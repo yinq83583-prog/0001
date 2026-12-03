@@ -48,6 +48,11 @@ private:
     bool is_paintable_volume(const ModelVolume* volume) const override;
     void generate_connectors();
 
+    // Native extraction controls; geometry and preview use the same options.
+    float m_connector_fit_gap_mm = 0.15f;
+    float m_connector_bed_flare_mm = 1.2f;
+    float m_connector_bridge_distance_mm = 25.0f;
+
     // Independent ZBrush-like mask extraction. Keep bridge/down-to-bed as the
     // default mode to preserve existing connector-paint project behavior.
     bool m_extract_surface = false;

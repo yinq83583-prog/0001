@@ -47,6 +47,7 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "libslic3r/Connector/PaintedSurfaceConnector.hpp"
+#include "libslic3r/Connector/SurfaceMaskExtract.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Model.hpp"
 
@@ -336,7 +337,7 @@ void GLGizmoPaintedConnector::on_render_input_window(float x, float y, float bot
     const bool can_generate_connectors = mo->is_connector_painted() && mo->instances.size() == 1 &&
         m_parent.get_canvas_type() != GLCanvas3D::CanvasAssembleView;
     m_imgui->disabled_begin(!can_generate_connectors);
-    const bool generate_clicked = m_imgui->button(has_generated_connectors ? _L("Regenerate connectors") : _L("Generate connectors"));
+    const bool generate_clicked = m_imgui->button(m_extract_surface ? _L("Extract painted surface") : (has_generated_connectors ? _L("Regenerate connectors") : _L("Generate connectors")));
     if (can_generate_connectors && generate_clicked)
         generate_connectors();
     m_imgui->disabled_end();
@@ -363,14 +364,22 @@ void GLGizmoPaintedConnector::on_render_input_window(float x, float y, float bot
             // Rebuild only after the user releases an edited control. Avoid expensive
             // mesh generation and undo snapshots on every intermediate drag frame.
             bool connector_options_committed = false;
+            ImGui::Checkbox("Extract painted surface##mode", &m_extract_surface);
+            if (m_extract_surface) {
+                ImGui::Checkbox("Double sided##extract", &m_extract_double_sided);
+                ImGui::DragFloat("Thickness (mm)##extract", &m_extract_thickness_mm, 0.05f, 0.01f, 100.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::DragFloat("Fit gap (mm)##extract", &m_extract_fit_gap_mm, 0.01f, 0.0f, 20.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat("Boundary smooth##extract", &m_extract_smooth_boundary, 0.0f, 1.0f);
+            } else {
             ImGui::DragFloat("Fit gap (mm)##connector", &m_connector_fit_gap_mm, 0.01f, 0.0f, 5.0f, "%.2f");
             connector_options_committed |= ImGui::IsItemDeactivatedAfterEdit();
             ImGui::DragFloat("Max bridge (mm)##connector", &m_connector_bridge_distance_mm, 0.5f, 0.0f, 200.0f, "%.1f");
             connector_options_committed |= ImGui::IsItemDeactivatedAfterEdit();
             ImGui::DragFloat("Bed flare (mm)##connector", &m_connector_bed_flare_mm, 0.05f, 0.0f, 10.0f, "%.2f");
             connector_options_committed |= ImGui::IsItemDeactivatedAfterEdit();
+            }
             ImGui::PopItemWidth();
-        if (can_generate_connectors && has_generated_connectors && connector_options_committed)
+        if (!m_extract_surface && can_generate_connectors && has_generated_connectors && connector_options_committed)
             generate_connectors();
     }
     ImGui::End();
@@ -495,23 +504,32 @@ void GLGizmoPaintedConnector::generate_connectors()
     options.fit_gap_mm = m_connector_fit_gap_mm;
     options.bed_flare_mm = m_connector_bed_flare_mm;
     options.max_bridge_distance_mm = m_connector_bridge_distance_mm;
-    const Slic3r::Connector::ConnectorResult generated =
-        Slic3r::Connector::generate_connectors(painted, options);
-    if (generated.triangles.empty()) {
-        wxMessageBox(_L("No printable connector could be generated from the painted regions. Check the selected surfaces and their orientation."),
+    std::vector<Slic3r::Connector::Triangle> generated_triangles;
+    if (m_extract_surface) {
+        Slic3r::Connector::SurfaceExtractOptions extract;
+        extract.thickness_mm = m_extract_thickness_mm;
+        extract.fit_gap_mm = m_extract_fit_gap_mm;
+        extract.boundary_smooth = m_extract_smooth_boundary;
+        extract.double_sided = m_extract_double_sided;
+        generated_triangles = Slic3r::Connector::extract_painted_surface(painted, extract).triangles;
+    } else {
+        generated_triangles = Slic3r::Connector::generate_connectors(painted, options).triangles;
+    }
+    if (generated_triangles.empty()) {
+        wxMessageBox(m_extract_surface ? _L("No printable surface could be extracted. Check the mask, thickness and build plate clearance.") : _L("No printable connector could be generated from the painted regions. Check the selected surfaces and their orientation."),
                      _L("Painted Surface Connector"), wxOK | wxICON_WARNING, wxGetApp().GetTopWindow());
         return;
     }
 
     indexed_triangle_set connector_its;
-    connector_its.vertices.reserve(generated.triangles.size() * 3);
-    connector_its.indices.reserve(generated.triangles.size());
+    connector_its.vertices.reserve(generated_triangles.size() * 3);
+    connector_its.indices.reserve(generated_triangles.size());
     const Transform3d world_to_object = object_to_world.inverse();
     // Conversion back into a mirrored instance's local coordinates reverses
     // winding again. Keep the stored mesh outward-oriented for slicing.
     const bool mirrored_instance = object_to_world.linear().determinant() < 0.0;
 
-    for (const auto& triangle : generated.triangles) {
+    for (const auto& triangle : generated_triangles) {
         const std::array<Slic3r::Connector::Vec3, 3> points = {triangle.a, triangle.b, triangle.c};
         const int first = static_cast<int>(connector_its.vertices.size());
         for (const auto& point : points) {
@@ -537,7 +555,7 @@ void GLGizmoPaintedConnector::generate_connectors()
         return;
 
     Plater::TakeSnapshot snapshot(wxGetApp().plater(),
-        _u8L("Generate Painted Surface Connector"),
+        m_extract_surface ? _u8L("Extract Painted Surface") : _u8L("Generate Painted Surface Connector"),
         UndoRedo::SnapshotType::GizmoAction);
 
     // Replace any previous generated connector only after the new mesh has

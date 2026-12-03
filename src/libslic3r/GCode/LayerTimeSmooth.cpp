@@ -720,6 +720,21 @@ bool LayerTimeSmooth::process(
     for (double& value : config.manual_profile)
         value = clampv(value, 0.0, 1.0);
 
+    // G93 and G95 change the physical meaning of F (inverse-time or
+    // units/revolution). Rewriting these as mm/min could cause unsafe motion.
+    // Refuse the entire file, even if G94 appears later, until the pipeline
+    // explicitly models transitions between feed modes.
+    {
+        std::istringstream safety_input(gcode);
+        std::string safety_line;
+        while (std::getline(safety_input, safety_line)) {
+            const std::string mode = command(code_part(safety_line));
+            if (mode == "G93" || mode == "G95")
+                return finish(LayerTimeSmoothReport::Status::Failed,
+                    "Unsupported G93/G95 feedrate mode; G-code left unchanged.");
+        }
+    }
+
     const bool trailing_newline = !gcode.empty() && gcode.back() == '\n';
     std::vector<std::string> lines;
     std::istringstream input_stream(gcode);
@@ -741,11 +756,25 @@ bool LayerTimeSmooth::process(
     const Analysis after = analyze_gcode(rewritten.lines, config);
     const double total_before = sum_values(before.times);
     const double total_after = sum_values(after.times);
+    // Validate *rewritten* F words, not only theoretical layer targets.
+    // Rounding and modal-feed restores must not silently exceed the configured
+    // whole-print time budget. Reject on an unsafe estimate without modifying
+    // the original G-code.
+    const double budget_limit = total_before *
+        (1.0 + config.max_total_time_increase_percent / 100.0);
+    if (after.spans.size() != before.spans.size() ||
+        !std::isfinite(total_before) || !std::isfinite(total_after) ||
+        total_before <= 0.0 ||
+        total_after > budget_limit + std::max(0.01, total_before * 1e-6))
+        return finish(LayerTimeSmoothReport::Status::Failed,
+            "Rewritten feedrates failed the layer-count or total-time budget check; G-code unchanged.");
     result.layers = before.spans.size();
     result.changed_moves = rewritten.changed_moves;
     result.restored_moves = rewritten.restored_moves;
     result.time_before = total_before;
     result.time_after = total_after;
+    result.time_before_per_layer = before.times;
+    result.time_after_per_layer = after.times;
     result.max_jump_before = max_relative_jump(before.times);
     result.max_jump_after = max_relative_jump(after.times);
     result.effective_layer_ratio = scales.effective_ratio;
@@ -767,8 +796,31 @@ bool LayerTimeSmooth::process(
             << " CHANGED_EXTRUSION_MOVES=" << rewritten.changed_moves
             << " RESTORE_FEED_MOVES=" << rewritten.restored_moves << line_suffix;
     markers.push_back(details.str());
-    rewritten.lines.insert(rewritten.lines.begin() + static_cast<std::ptrdiff_t>(before.spans.front().begin),
-        markers.begin(), markers.end());
+    // Insert global metadata once and one record after each physical layer
+    // marker. Build the output in a single pass: repeated vector::insert in
+    // a multi-million-line G-code can become quadratic.
+    std::vector<std::string> annotated;
+    annotated.reserve(rewritten.lines.size() + markers.size() +
+        (config.write_layer_report ? before.spans.size() : 0));
+    std::size_t layer_index = 0;
+    for (std::size_t i = 0; i < rewritten.lines.size(); ++i) {
+        if (i == before.spans.front().begin)
+            annotated.insert(annotated.end(), markers.begin(), markers.end());
+        annotated.push_back(std::move(rewritten.lines[i]));
+        if (layer_index < before.spans.size() && i == before.spans[layer_index].begin) {
+            if (config.write_layer_report) {
+                std::ostringstream entry;
+                entry << "; LTS_V5_LAYER_INDEX=" << layer_index
+                      << " TIME_BEFORE_S=" << std::fixed << std::setprecision(2)
+                      << before.times[layer_index]
+                      << " TIME_AFTER_S=" << after.times[layer_index]
+                      << line_suffix;
+                annotated.push_back(entry.str());
+            }
+            ++layer_index;
+        }
+    }
+    rewritten.lines = std::move(annotated);
 
     std::ostringstream message;
     message << "V5.2.1 processed " << before.spans.size() << " layers; adjusted "

@@ -4,6 +4,10 @@ on:
     branches:
       - main
       - release/*
+      - integration/*
+  push:
+    branches:
+      - integration/*
   workflow_dispatch:
 
 # Avoid duplicate push + pull_request runs for the same PR head.
@@ -35,8 +39,16 @@ jobs:
             src/libslic3r/Connector/PaintedSurfaceConnector.cpp \
             tests/native_painted_surface_connector.cpp \
             -o build-native-tests/painted_connector_test
+      - name: Compile mask extraction geometry tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -O2 \
+            src/libslic3r/Connector/PaintedSurfaceConnector.cpp \
+            src/libslic3r/Connector/SurfaceMaskExtract.cpp \
+            tests/native_surface_mask_extract.cpp \
+            -o build-native-tests/surface_mask_extract_test
       - name: Execute native tests
         run: |
           build-native-tests/layer_time_smooth_test
           build-native-tests/layer_time_smooth_safety_test
           build-native-tests/painted_connector_test
+          build-native-tests/surface_mask_extract_test

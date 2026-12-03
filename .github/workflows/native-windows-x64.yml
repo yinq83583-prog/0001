@@ -1,8 +1,15 @@
 name: Native Windows x64 build
 
 # Build all already compiles the complete Windows x64 target for every PR head.
-# Keep this focused variant manual so it does not duplicate that long dependency build.
+# Build only Windows x64 on isolated integration pushes; release PRs use Build all.
 on:
+  push:
+    branches:
+      - integration/*
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - '.github/workflows/native-windows-x64.yml'
   workflow_dispatch:
 
 concurrency:

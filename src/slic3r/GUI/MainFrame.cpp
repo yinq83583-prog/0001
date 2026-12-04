@@ -713,7 +713,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     m_plater->get_ui_job_worker().is_idle() &&
                     !m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false);
             };
-            button->Bind(wxEVT_UPDATE_UI, [ready](wxUpdateUIEvent& event) {
+            button->Bind(wxEVT_UPDATE_UI, [this, ready, workspace](wxUpdateUIEvent& event) {
+                const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
+                auto* control = static_cast<wxWindow*>(event.GetEventObject());
+                if (control && control->IsShown() != visible) {
+                    control->Show(visible);
+                    workspace->Layout();
+                }
                 event.Enable(ready());
             });
             button->Bind(wxEVT_BUTTON, [this, ready, supports](wxCommandEvent&) {

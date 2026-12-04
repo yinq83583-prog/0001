@@ -757,6 +757,85 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         };
         add_resin_action(_L("Automatic supports"), true);
         add_resin_action(_L("Hollowing"), false);
+        // First native manual editing operation: remove selected support points
+        // from a completed support set, preserving the remaining point geometry.
+        auto* edit_points = new wxButton(workspace, wxID_ANY, _L("Edit support points"));
+        workspace_sizer->Add(edit_points, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        auto points_ready = [this]() {
+            return m_plater && m_plater->printer_technology() == ptSLA &&
+                m_plater->is_view3D_shown() && can_add_models() &&
+                !m_plater->is_export_gcode_scheduled() &&
+                m_plater->get_ui_job_worker().is_idle() &&
+                !m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false);
+        };
+        edit_points->Bind(wxEVT_UPDATE_UI, [this, edit_points, workspace, points_ready](wxUpdateUIEvent& event) {
+            const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
+            if (edit_points->IsShown() != visible) {
+                edit_points->Show(visible);
+                workspace->Layout();
+            }
+            event.Enable(points_ready());
+        });
+        edit_points->Bind(wxEVT_BUTTON, [this, points_ready](wxCommandEvent&) {
+            if (!points_ready()) return;
+            const int index = m_plater->get_selection().get_object_idx();
+            auto& objects = m_plater->model().objects;
+            if (index < 0 || static_cast<size_t>(index) >= objects.size()) {
+                wxMessageBox(_L("Select one model in the 3D view first."), _L("Edit support points"), wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+            auto* object = objects[static_cast<size_t>(index)];
+            const auto object_id = object->id();
+            auto points = object->sla_support_points;
+            if (object->sla_points_status != sla::PointsStatus::UserModified) {
+                points.clear();
+                for (const auto* printed : m_plater->sla_print().objects()) {
+                    if (!(printed->model_object()->id() == object_id) || !printed->is_step_done(slaposSupportPoints))
+                        continue;
+                    points = printed->get_support_points();
+                    const auto inverse = Transform3f(printed->trafo().inverse().cast<float>());
+                    for (auto& point : points)
+                        point.pos = inverse * point.pos;
+                    break;
+                }
+            }
+            if (points.empty()) {
+                wxMessageBox(_L("Generate supports before editing support points."), _L("Edit support points"), wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+            wxArrayString labels;
+            for (size_t i = 0; i < points.size(); ++i) {
+                const auto& p = points[i];
+                labels.Add(wxString::Format("%u: X %.3f  Y %.3f  Z %.3f  D %.3f mm",
+                    static_cast<unsigned>(i + 1), double(p.pos.x()), double(p.pos.y()), double(p.pos.z()),
+                    double(p.head_front_radius * 2.f)));
+            }
+            wxMultiChoiceDialog dialog(this, _L("Select support points to remove (model coordinates)."),
+                _L("Edit support points"), labels);
+            if (dialog.ShowModal() != wxID_OK) return;
+            const auto selected = dialog.GetSelections();
+            if (selected.empty()) return;
+            if (static_cast<size_t>(selected.size()) >= points.size()) {
+                wxMessageBox(_L("Keep at least one support point, or disable supports in the process settings."),
+                    _L("Edit support points"), wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+            if (!points_ready() || m_plater->get_selection().get_object_idx() != index ||
+                static_cast<size_t>(index) >= objects.size() || !(objects[static_cast<size_t>(index)]->id() == object_id))
+                return;
+            std::vector<bool> remove(points.size(), false);
+            for (int i : selected)
+                if (i >= 0 && static_cast<size_t>(i) < points.size()) remove[static_cast<size_t>(i)] = true;
+            sla::SupportPoints kept;
+            kept.reserve(points.size());
+            for (size_t i = 0; i < points.size(); ++i)
+                if (!remove[i]) kept.push_back(points[i]);
+            m_plater->take_snapshot("Edit SLA support points");
+            object = objects[static_cast<size_t>(index)];
+            object->sla_support_points = std::move(kept);
+            object->sla_points_status = sla::PointsStatus::UserModified;
+            m_plater->reslice_SLA_supports(*object);
+        });
         workspace_sizer->AddStretchSpacer();
         workspace->SetSizer(workspace_sizer);
         sizer->Add(workspace, 0, wxEXPAND);

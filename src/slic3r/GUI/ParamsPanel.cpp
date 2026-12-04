@@ -520,15 +520,30 @@ void ParamsPanel::create_layout()
 
 void ParamsPanel::rebuild_panels()
 {
+    wxPanel* previous = m_current_tab;
     refresh_tabs();
     free_sizers();
     create_layout();
+    if (previous && previous != m_current_tab) {
+        if (m_tab_print || m_tab_filament)
+            select_default_tab();
+        else if (m_tab_printer)
+            set_active_tab(m_tab_printer);
+    }
 }
 
 void ParamsPanel::refresh_tabs()
 {
     auto& tabs_list = wxGetApp().tabs_list;
     auto print_tech = wxGetApp().preset_bundle->printers.get_selected_preset().printer_technology();
+    // Clear stale references before selecting the controls for the new technology.
+    m_tab_print = m_tab_filament = m_tab_printer = nullptr;
+    for (auto tab : tabs_list) {
+        if (tab->GetParent() == this && !tab->supports_printer_technology(print_tech)) {
+            tab->Hide();
+            if (m_current_tab == tab) m_current_tab = nullptr;
+        }
+    }
     for (auto tab : tabs_list)
         if (tab->supports_printer_technology(print_tech))
         {
@@ -552,7 +567,15 @@ void ParamsPanel::refresh_tabs()
                     break;
             }
         }
-    if (m_top_panel) {
+    if (print_tech == ptSLA) {
+        for (auto* panel : {m_tab_print_plate, m_tab_print_object, m_tab_print_part, m_tab_print_layer}) {
+            if (panel) panel->Hide();
+            if (m_current_tab == panel) m_current_tab = nullptr;
+        }
+        m_tab_print_plate = m_tab_print_object = m_tab_print_part = m_tab_print_layer = nullptr;
+        if (m_mode_region) m_mode_region->Enable(false);
+    } else if (m_top_panel) {
+        if (m_mode_region) m_mode_region->Enable(true);
         m_tab_print_plate = wxGetApp().get_plate_tab();
         m_tab_print_object = wxGetApp().get_model_tab();
         m_tab_print_part = wxGetApp().get_model_tab(true);

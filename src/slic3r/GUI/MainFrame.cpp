@@ -3,6 +3,8 @@
 #include <wx/event.h>
 #include <wx/button.h>
 #include <wx/choicdlg.h>
+#include <wx/textdlg.h>
+#include <cmath>
 #include <wx/msgdlg.h>
 #include "slic3r/GUI/Event.hpp"
 #include <wx/gdicmn.h>
@@ -810,12 +812,28 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     static_cast<unsigned>(i + 1), double(p.pos.x()), double(p.pos.y()), double(p.pos.z()),
                     double(p.head_front_radius * 2.f)));
             }
-            wxMultiChoiceDialog dialog(this, _L("Select support points to remove (model coordinates)."),
+            wxMultiChoiceDialog dialog(this, _L("Select support points to edit (model coordinates)."),
                 _L("Edit support points"), labels);
             if (dialog.ShowModal() != wxID_OK) return;
             const auto selected = dialog.GetSelections();
             if (selected.empty()) return;
-            if (static_cast<size_t>(selected.size()) >= points.size()) {
+            wxArrayString operations;
+            operations.Add(_L("Delete selected support points"));
+            operations.Add(_L("Change selected support tip diameters"));
+            wxSingleChoiceDialog operation(this, _L("Choose an editing operation"), _L("Edit support points"), operations);
+            if (operation.ShowModal() != wxID_OK) return;
+            const bool resize = operation.GetSelection() == 1;
+            double diameter = 0.0;
+            if (resize) {
+                wxTextEntryDialog input(this, _L("Support tip diameter in mm (0.05 - 5.0)"),
+                    _L("Support tip diameter"), wxString::Format("%.3f", double(points[static_cast<size_t>(selected[0])].head_front_radius * 2.f)));
+                if (input.ShowModal() != wxID_OK) return;
+                if (!input.GetValue().ToDouble(&diameter) || !std::isfinite(diameter) || diameter < 0.05 || diameter > 5.0) {
+                    wxMessageBox(_L("Enter a valid diameter between 0.05 and 5.0 mm."), _L("Support tip diameter"), wxOK | wxICON_WARNING, this);
+                    return;
+                }
+            }
+            if (!resize && static_cast<size_t>(selected.size()) >= points.size()) {
                 wxMessageBox(_L("Keep at least one support point, or disable supports in the process settings."),
                     _L("Edit support points"), wxOK | wxICON_INFORMATION, this);
                 return;
@@ -829,7 +847,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             sla::SupportPoints kept;
             kept.reserve(points.size());
             for (size_t i = 0; i < points.size(); ++i)
-                if (!remove[i]) kept.push_back(points[i]);
+                if (resize || !remove[i]) {
+                    auto point = points[i];
+                    if (resize && remove[i])
+                        point.head_front_radius = static_cast<float>(diameter * 0.5);
+                    kept.push_back(point);
+                }
             m_plater->take_snapshot("Edit SLA support points");
             object = objects[static_cast<size_t>(index)];
             object->sla_support_points = std::move(kept);

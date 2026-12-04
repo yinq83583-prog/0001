@@ -9954,8 +9954,13 @@ void GUI_App::open_web_page_localized(const std::string &http_address)
 // Because of we can't to print the multi-part objects with SLA technology.
 bool GUI_App::may_switch_to_SLA_preset(const wxString& caption)
 {
+    // Do not activate the native resin engine until its parameter tabs are ready.
+    if (!get_tab(Preset::TYPE_SLA_PRINT) || !get_tab(Preset::TYPE_SLA_MATERIAL)) {
+        wxMessageBox(_L("The native SLA/LCD workspace is not ready: resin process and material settings must be available before switching."), caption, wxOK | wxICON_INFORMATION, mainframe);
+        return false;
+    }
     if (model_has_multi_part_objects(model())) {
-        // BBS: remove SLA related message
+        wxMessageBox(_L("The current project contains multi-part objects. Save it and open a compatible resin project before switching."), caption, wxOK | wxICON_WARNING, mainframe);
         return false;
     }
     return true;

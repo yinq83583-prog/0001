@@ -1,6 +1,9 @@
 #include "MainFrame.hpp"
 
 #include <wx/event.h>
+#include <wx/button.h>
+#include <wx/choicdlg.h>
+#include <wx/msgdlg.h>
 #include "slic3r/GUI/Event.hpp"
 #include <wx/gdicmn.h>
 #include <wx/dcclient.h>
@@ -645,6 +648,65 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
      sizer->Add(panel_topbar, 0, wxEXPAND);
 #endif // __WINDOWS__
 
+
+    if (wxGetApp().is_editor()) {
+        auto* workspace = new wxPanel(this, wxID_ANY);
+        auto* workspace_sizer = new wxBoxSizer(wxHORIZONTAL);
+        auto add_workspace = [this, workspace, workspace_sizer](const wxString& label, PrinterTechnology target) {
+            auto* button = new wxButton(workspace, wxID_ANY, label);
+            workspace_sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+            button->Bind(wxEVT_UPDATE_UI, [this, target](wxUpdateUIEvent& event) {
+                event.Enable(m_plater && wxGetApp().preset_bundle &&
+                    !m_plater->is_background_process_slicing() &&
+                    !m_plater->only_gcode_mode() && !m_plater->using_exported_file() &&
+                    m_plater->printer_technology() != target);
+            });
+            button->Bind(wxEVT_BUTTON, [this, target](wxCommandEvent&) {
+                if (!m_plater || !wxGetApp().preset_bundle || !can_add_models() ||
+                    !m_plater->get_ui_job_worker().is_idle())
+                    return;
+                auto* printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER);
+                if (!printer_tab || m_plater->printer_technology() == target)
+                    return;
+                if (target == ptSLA && !wxGetApp().may_switch_to_SLA_preset(_L("Print technology")))
+                    return;
+                wxArrayString labels;
+                std::vector<std::string> names;
+                for (const auto& preset : wxGetApp().preset_bundle->printers.get_presets()) {
+                    if (preset.is_visible && !preset.is_default && preset.printer_technology() == target) {
+                        labels.Add(from_u8(preset.name));
+                        names.push_back(preset.name);
+                    }
+                }
+                if (names.empty()) {
+                    wxMessageBox(_L("No installed printer preset is available for this technology."),
+                        _L("Print technology"), wxOK | wxICON_INFORMATION, this);
+                    return;
+                }
+                wxSingleChoiceDialog dialog(this, _L("Select a printer for the workspace"),
+                    _L("Print technology"), labels);
+                if (dialog.ShowModal() != wxID_OK)
+                    return;
+                const int selected = dialog.GetSelection();
+                if (selected < 0 || static_cast<std::size_t>(selected) >= names.size() || !can_add_models() ||
+                    !m_plater->get_ui_job_worker().is_idle())
+                    return;
+                if (!printer_tab->select_preset(names[static_cast<std::size_t>(selected)]))
+                    return;
+                wxGetApp().preset_bundle->physical_printers.unselect_printer();
+                m_plater->on_config_change(wxGetApp().preset_bundle->full_config());
+                wxGetApp().obj_list()->update_object_list_by_printer_technology();
+                m_plater->update();
+                if (m_tabpanel)
+                    m_tabpanel->SelectPageByName(TAB_ID_PREPARE);
+            });
+        };
+        add_workspace(_L("FDM"), ptFFF);
+        add_workspace(_L("SLA / LCD"), ptSLA);
+        workspace_sizer->AddStretchSpacer();
+        workspace->SetSizer(workspace_sizer);
+        sizer->Add(workspace, 0, wxEXPAND);
+    }
 
     sizer->Add(m_main_sizer, 1, wxEXPAND);
     SetSizerAndFit(sizer);

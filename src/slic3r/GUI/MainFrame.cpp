@@ -710,6 +710,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto ready = [this]() {
                 return m_plater && m_plater->printer_technology() == ptSLA &&
                     m_plater->is_view3D_shown() && can_add_models() &&
+                    !m_plater->is_export_gcode_scheduled() &&
                     m_plater->get_ui_job_worker().is_idle() &&
                     !m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false);
             };

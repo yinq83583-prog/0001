@@ -736,6 +736,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxMessageBox(_L("Replace manually edited support points with automatic supports?"),
                         _L("Automatic supports"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES)
                     return;
+                // The confirmation dialog may process pending UI events; revalidate
+                // selection and worker state before mutating the shared project.
+                if (!ready() || m_plater->get_selection().get_object_idx() != index ||
+                    static_cast<std::size_t>(index) >= objects.size() ||
+                    objects[static_cast<std::size_t>(index)] != &object)
+                    return;
                 m_plater->take_snapshot(supports ? "Automatic SLA supports" : "SLA hollowing");
                 if (supports) {
                     object.config.set_key_value("supports_enable", new ConfigOptionBool(true));

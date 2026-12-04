@@ -4698,8 +4698,15 @@ void MainFrame::technology_changed()
 {
     // update menu titles
     PrinterTechnology pt = plater()->printer_technology();
-    if (int id = m_menubar->FindMenu(pt == ptFFF ? _omitL("Material Settings") : _L("Filament settings")); id != wxNOT_FOUND)
-        m_menubar->SetMenuLabel(id, pt == ptSLA ? _omitL("Material Settings") : _L("Filament settings"));
+    if (m_menubar) {
+        if (int id = m_menubar->FindMenu(pt == ptFFF ? _omitL("Material Settings") : _L("Filament settings")); id != wxNOT_FOUND)
+            m_menubar->SetMenuLabel(id, pt == ptSLA ? _omitL("Material Settings") : _L("Filament settings"));
+    }
+    // Rebind the existing parameter panels to the newly selected technology.
+    if (m_param_panel)
+        m_param_panel->rebuild_panels();
+    if (m_param_dialog)
+        m_param_dialog->panel()->rebuild_panels();
 }
 
 // Opens the calibration wizard for `calib_kind`. Single source of truth for the wizard lifecycle:

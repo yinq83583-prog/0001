@@ -20991,6 +20991,12 @@ void Plater::reslice_SLA_hollowing(const ModelObject &object, bool postpone_erro
 
 void Plater::reslice_SLA_until_step(SLAPrintObjectStep step, const ModelObject &object, bool postpone_error_messages)
 {
+    // Keep pending exports intact and never dispatch a resin task to the FDM engine.
+    if (p->printer_technology != ptSLA || p->background_process.is_export_scheduled())
+        return;
+    const auto& objects = p->model.objects;
+    if (std::find(objects.begin(), objects.end(), &object) == objects.end())
+        return;
     //FIXME Don't reslice if export of G-code or sending to OctoPrint is running.
     // bitmask of UpdateBackgroundProcessReturnState
     unsigned int state = this->p->update_background_process(true, postpone_error_messages);

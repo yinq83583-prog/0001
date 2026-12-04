@@ -9784,89 +9784,25 @@ void TabSLAMaterial::build()
     m_presets = &m_preset_bundle->sla_materials;
     load_initial_data();
 
-    //auto page = add_options_page(L("Material"), "");
-
-    //auto optgroup = page->new_optgroup(L("Material"));
-    //optgroup->append_single_option_line("material_colour");
-    //optgroup->append_single_option_line("bottle_cost");
-    //optgroup->append_single_option_line("bottle_volume");
-    //optgroup->append_single_option_line("bottle_weight");
-    //optgroup->append_single_option_line("material_density");
-
-    //optgroup->m_on_change = [this, optgroup](t_config_option_key opt_key, boost::any value)
-    //{
-    //    if (opt_key == "material_colour") {
-    //        update_dirty();
-    //        on_value_change(opt_key, value);
-    //        return;
-    //    }
-
-    //    DynamicPrintConfig new_conf = *m_config;
-
-    //    if (opt_key == "bottle_volume") {
-    //        double new_bottle_weight =  boost::any_cast<double>(value)*(new_conf.option("material_density")->getFloat() / 1000);
-    //        new_conf.set_key_value("bottle_weight", new ConfigOptionFloat(new_bottle_weight));
-    //    }
-    //    if (opt_key == "bottle_weight") {
-    //        double new_bottle_volume =  boost::any_cast<double>(value)/new_conf.option("material_density")->getFloat() * 1000;
-    //        new_conf.set_key_value("bottle_volume", new ConfigOptionFloat(new_bottle_volume));
-    //    }
-    //    if (opt_key == "material_density") {
-    //        double new_bottle_volume = new_conf.option("bottle_weight")->getFloat() / boost::any_cast<double>(value) * 1000;
-    //        new_conf.set_key_value("bottle_volume", new ConfigOptionFloat(new_bottle_volume));
-    //    }
-
-    //    load_config(new_conf);
-
-    //    update_dirty();
-
-    //    // BBS
-    //    // Change of any from those options influences for an update of "Sliced Info"
-    //    //wxGetApp().sidebar().Layout();
-    //};
-
-    //optgroup = page->new_optgroup(L("Layers"));
-    //optgroup->append_single_option_line("initial_layer_height");
-
-    //optgroup = page->new_optgroup(L("Exposure"));
-    //optgroup->append_single_option_line("exposure_time");
-    //optgroup->append_single_option_line("initial_exposure_time");
-
-    //optgroup = page->new_optgroup(L("Corrections"));
-    //auto line = Line{ m_config->def()->get("material_correction")->full_label, "" };
-    //for (auto& axis : { "X", "Y", "Z" }) {
-    //    auto opt = optgroup->get_option(std::string("material_correction_") + char(std::tolower(axis[0])));
-    //    opt.opt.label = axis;
-    //    line.append_option(opt);
-    //}
-
-    //optgroup->append_line(line);
-
-    //page = add_options_page(L("Dependencies"), "wrench.png");
-    //optgroup = page->new_optgroup(L("Profile dependencies"));
-
-    //create_line_with_widget(optgroup.get(), "compatible_printers", "", [this](wxWindow* parent) {
-    //    return compatible_widget_create(parent, m_compatible_printers);
-    //});
-    //
-    //Option option = optgroup->get_option("compatible_printers_condition");
-    //option.opt.full_width = true;
-    //optgroup->append_single_option_line(option);
-
-    //create_line_with_widget(optgroup.get(), "compatible_prints", "", [this](wxWindow* parent) {
-    //    return compatible_widget_create(parent, m_compatible_prints);
-    //});
-
-    //option = optgroup->get_option("compatible_prints_condition");
-    //option.opt.full_width = true;
-    //optgroup->append_single_option_line(option);
-
-    //build_preset_description_line(optgroup.get());
-
-    //page = add_options_page(L("Material printing profile"), "printer.png");
-    //optgroup = page->new_optgroup(L("Material printing profile"));
-    //option = optgroup->get_option("material_print_speed");
-    //optgroup->append_single_option_line(option);
+    auto page = add_options_page(L("Material"), "");
+    {
+        auto optgroup = page->new_optgroup(L("Material"));
+        if (m_config->option("material_colour")) optgroup->append_single_option_line("material_colour");
+        if (m_config->option("bottle_cost")) optgroup->append_single_option_line("bottle_cost");
+        if (m_config->option("bottle_volume")) optgroup->append_single_option_line("bottle_volume");
+        if (m_config->option("bottle_weight")) optgroup->append_single_option_line("bottle_weight");
+        if (m_config->option("material_density")) optgroup->append_single_option_line("material_density");
+    }
+    page = add_options_page(L("Exposure"), "");
+    {
+        auto optgroup = page->new_optgroup(L("Layers"));
+        if (m_config->option("initial_layer_height")) optgroup->append_single_option_line("initial_layer_height");
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Exposure"));
+        if (m_config->option("exposure_time")) optgroup->append_single_option_line("exposure_time");
+        if (m_config->option("initial_exposure_time")) optgroup->append_single_option_line("initial_exposure_time");
+    }
 }
 
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
@@ -9906,101 +9842,51 @@ void TabSLAPrint::build()
     m_presets = &m_preset_bundle->sla_prints;
     load_initial_data();
 
-//    auto page = add_options_page(L("Layers and perimeters"), "layers");
-//
-//    auto optgroup = page->new_optgroup(L("Layers"));
-//    optgroup->append_single_option_line("layer_height");
-//    optgroup->append_single_option_line("faded_layers");
-//
-//    page = add_options_page(L("Supports"), "support"/*"sla_supports"*/);
-//    optgroup = page->new_optgroup(L("Supports"));
-//    optgroup->append_single_option_line("supports_enable");
-//
-//    optgroup = page->new_optgroup(L("Support head"));
-//    optgroup->append_single_option_line("support_head_front_diameter");
-//    optgroup->append_single_option_line("support_head_penetration");
-//    optgroup->append_single_option_line("support_head_width");
-//
-//    optgroup = page->new_optgroup(L("Support pillar"));
-//    optgroup->append_single_option_line("support_pillar_diameter");
-//    optgroup->append_single_option_line("support_small_pillar_diameter_percent");
-//    optgroup->append_single_option_line("support_max_bridges_on_pillar");
-//
-//    optgroup->append_single_option_line("support_pillar_connection_mode");
-//    optgroup->append_single_option_line("support_buildplate_only");
-//    // TODO: This parameter is not used at the moment.
-//    // optgroup->append_single_option_line("support_pillar_widening_factor");
-//    optgroup->append_single_option_line("support_base_diameter");
-//    optgroup->append_single_option_line("support_base_height");
-//    optgroup->append_single_option_line("support_base_safety_distance");
-//
-//    // Mirrored parameter from Pad page for toggling elevation on the same page
-//    optgroup->append_single_option_line("support_object_elevation");
-//
-//    Line line{ "", "" };
-//    line.full_width = 1;
-//    line.widget = [this](wxWindow* parent) {
-//        return description_line_widget(parent, &m_support_object_elevation_description_line);
-//    };
-//    optgroup->append_line(line);
-//
-//    optgroup = page->new_optgroup(L("Connection of the support sticks and junctions"));
-//    optgroup->append_single_option_line("support_critical_angle");
-//    optgroup->append_single_option_line("support_max_bridge_length");
-//    optgroup->append_single_option_line("support_max_pillar_link_distance");
-//
-//    optgroup = page->new_optgroup(L("Automatic generation"));
-//    optgroup->append_single_option_line("support_points_density_relative");
-//    optgroup->append_single_option_line("support_points_minimal_distance");
-//
-//    page = add_options_page(L("Pad"), "");
-//    optgroup = page->new_optgroup(L("Pad"));
-//    optgroup->append_single_option_line("pad_enable");
-//    optgroup->append_single_option_line("pad_wall_thickness");
-//    optgroup->append_single_option_line("pad_wall_height");
-//    optgroup->append_single_option_line("pad_brim_size");
-//    optgroup->append_single_option_line("pad_max_merge_distance");
-//    // TODO: Disabling this parameter for the beta release
-////    optgroup->append_single_option_line("pad_edge_radius");
-//    optgroup->append_single_option_line("pad_wall_slope");
-//
-//    optgroup->append_single_option_line("pad_around_object");
-//    optgroup->append_single_option_line("pad_around_object_everywhere");
-//    optgroup->append_single_option_line("pad_object_gap");
-//    optgroup->append_single_option_line("pad_object_connector_stride");
-//    optgroup->append_single_option_line("pad_object_connector_width");
-//    optgroup->append_single_option_line("pad_object_connector_penetration");
-//
-//    page = add_options_page(L("Hollowing"), "hollowing");
-//    optgroup = page->new_optgroup(L("Hollowing"));
-//    optgroup->append_single_option_line("hollowing_enable");
-//    optgroup->append_single_option_line("hollowing_min_thickness");
-//    optgroup->append_single_option_line("hollowing_quality");
-//    optgroup->append_single_option_line("hollowing_closing_distance");
-//
-//    page = add_options_page(L("Advanced"), "advanced");
-//    optgroup = page->new_optgroup(L("Slicing"));
-//    optgroup->append_single_option_line("slice_closing_radius");
-//    optgroup->append_single_option_line("slicing_mode");
-//
-//    page = add_options_page(L("Output options"), "output+page_white");
-//    optgroup = page->new_optgroup(L("Output file"));
-//    Option option = optgroup->get_option("filename_format");
-//    option.opt.full_width = true;
-//    optgroup->append_single_option_line(option);
-//
-//    page = add_options_page(L("Dependencies"), "advanced");
-//    optgroup = page->new_optgroup(L("Profile dependencies"));
-//
-//    create_line_with_widget(optgroup.get(), "compatible_printers", "", [this](wxWindow* parent) {
-//        return compatible_widget_create(parent, m_compatible_printers);
-//    });
-//
-//    option = optgroup->get_option("compatible_printers_condition");
-//    option.opt.full_width = true;
-//    optgroup->append_single_option_line(option);
-//
-//    build_preset_description_line(optgroup.get());
+    auto page = add_options_page(L("Layers and perimeters"), "");
+    {
+        auto optgroup = page->new_optgroup(L("Layers"));
+        if (m_config->option("layer_height")) optgroup->append_single_option_line("layer_height");
+        if (m_config->option("faded_layers")) optgroup->append_single_option_line("faded_layers");
+    }
+    page = add_options_page(L("Supports"), "");
+    {
+        auto optgroup = page->new_optgroup(L("Support head"));
+        if (m_config->option("supports_enable")) optgroup->append_single_option_line("supports_enable");
+        if (m_config->option("support_head_front_diameter")) optgroup->append_single_option_line("support_head_front_diameter");
+        if (m_config->option("support_head_penetration")) optgroup->append_single_option_line("support_head_penetration");
+        if (m_config->option("support_head_width")) optgroup->append_single_option_line("support_head_width");
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Support pillar"));
+        if (m_config->option("support_pillar_diameter")) optgroup->append_single_option_line("support_pillar_diameter");
+        if (m_config->option("support_base_diameter")) optgroup->append_single_option_line("support_base_diameter");
+        if (m_config->option("support_base_height")) optgroup->append_single_option_line("support_base_height");
+        if (m_config->option("support_object_elevation")) optgroup->append_single_option_line("support_object_elevation");
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Automatic generation"));
+        if (m_config->option("support_critical_angle")) optgroup->append_single_option_line("support_critical_angle");
+        if (m_config->option("support_max_bridge_length")) optgroup->append_single_option_line("support_max_bridge_length");
+        if (m_config->option("support_points_density_relative")) optgroup->append_single_option_line("support_points_density_relative");
+        if (m_config->option("support_points_minimal_distance")) optgroup->append_single_option_line("support_points_minimal_distance");
+    }
+    page = add_options_page(L("Pad"), "");
+    {
+        auto optgroup = page->new_optgroup(L("Pad"));
+        if (m_config->option("pad_enable")) optgroup->append_single_option_line("pad_enable");
+        if (m_config->option("pad_wall_thickness")) optgroup->append_single_option_line("pad_wall_thickness");
+        if (m_config->option("pad_wall_height")) optgroup->append_single_option_line("pad_wall_height");
+        if (m_config->option("pad_brim_size")) optgroup->append_single_option_line("pad_brim_size");
+        if (m_config->option("pad_around_object")) optgroup->append_single_option_line("pad_around_object");
+    }
+    page = add_options_page(L("Hollowing"), "");
+    {
+        auto optgroup = page->new_optgroup(L("Hollowing"));
+        if (m_config->option("hollowing_enable")) optgroup->append_single_option_line("hollowing_enable");
+        if (m_config->option("hollowing_min_thickness")) optgroup->append_single_option_line("hollowing_min_thickness");
+        if (m_config->option("hollowing_quality")) optgroup->append_single_option_line("hollowing_quality");
+        if (m_config->option("hollowing_closing_distance")) optgroup->append_single_option_line("hollowing_closing_distance");
+    }
 }
 
 // Reload current config (aka presets->edited_preset->config) into the UI fields.

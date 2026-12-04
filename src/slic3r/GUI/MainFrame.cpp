@@ -703,6 +703,47 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         };
         add_workspace(_L("FDM"), ptFFF);
         add_workspace(_L("SLA / LCD"), ptSLA);
+        // Invoke the existing native resin backend on the selected model.
+        auto add_resin_action = [this, workspace, workspace_sizer](const wxString& label, bool supports) {
+            auto* button = new wxButton(workspace, wxID_ANY, label);
+            workspace_sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+            auto ready = [this]() {
+                return m_plater && m_plater->printer_technology() == ptSLA &&
+                    m_plater->is_view3D_shown() && can_add_models() &&
+                    m_plater->get_ui_job_worker().is_idle() &&
+                    !m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false);
+            };
+            button->Bind(wxEVT_UPDATE_UI, [ready](wxUpdateUIEvent& event) {
+                event.Enable(ready());
+            });
+            button->Bind(wxEVT_BUTTON, [this, ready, supports](wxCommandEvent&) {
+                if (!ready()) return;
+                const int index = m_plater->get_selection().get_object_idx();
+                auto& objects = m_plater->model().objects;
+                if (index < 0 || static_cast<std::size_t>(index) >= objects.size()) {
+                    wxMessageBox(_L("Select one model in the 3D view first."),
+                        _L("SLA / LCD"), wxOK | wxICON_INFORMATION, this);
+                    return;
+                }
+                auto& object = *objects[static_cast<std::size_t>(index)];
+                if (supports && object.sla_points_status == sla::PointsStatus::UserModified &&
+                    wxMessageBox(_L("Replace manually edited support points with automatic supports?"),
+                        _L("Automatic supports"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES)
+                    return;
+                m_plater->take_snapshot(supports ? "Automatic SLA supports" : "SLA hollowing");
+                if (supports) {
+                    object.config.set_key_value("supports_enable", new ConfigOptionBool(true));
+                    object.sla_support_points.clear();
+                    object.sla_points_status = sla::PointsStatus::NoPoints;
+                    m_plater->reslice_SLA_supports(object);
+                } else {
+                    object.config.set_key_value("hollowing_enable", new ConfigOptionBool(true));
+                    m_plater->reslice_SLA_hollowing(object);
+                }
+            });
+        };
+        add_resin_action(_L("Automatic supports"), true);
+        add_resin_action(_L("Hollowing"), false);
         workspace_sizer->AddStretchSpacer();
         workspace->SetSizer(workspace_sizer);
         sizer->Add(workspace, 0, wxEXPAND);

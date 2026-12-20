@@ -762,7 +762,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         // First native manual editing operation: remove selected support points
         // from a completed support set, preserving the remaining point geometry.
         auto* edit_points = new wxButton(workspace, wxID_ANY, _L("Edit support points"));
-        edit_points->SetToolTip(_L("Delete or resize existing support points. To add a point directly, select the model and Ctrl+Alt+left click its surface in the 3D view after generating supports."));
+        edit_points->SetToolTip(_L("Generate supports and select the model. Hold Ctrl+Alt to show contact points; left click to add a point, or hold Shift too and click near a tip to remove it. Use this button for batch deletion and tip diameter edits."));
         workspace_sizer->Add(edit_points, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         auto points_ready = [this]() {
             return m_plater && m_plater->printer_technology() == ptSLA &&

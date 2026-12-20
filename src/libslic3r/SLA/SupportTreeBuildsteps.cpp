@@ -716,11 +716,12 @@ void SupportTreeBuildsteps::filter()
             lmin = 0., lmax = m_cfg.head_penetration_mm;
         }
 
-        // The distance needed for a pinhead to not collide with model.
-        double w = lmin + 2 * back_r + 2 * m_cfg.head_front_radius_mm -
-                   m_cfg.head_penetration_mm;
-
-        double pin_r = double(m_support_pts[fidx].head_front_radius);
+        // Match the clearance to the actual point radius, including manually
+        // edited tips. The global radius is only the default for new points.
+        const double pin_r = double(m_support_pts[fidx].head_front_radius);
+        const double head_offset = 2 * back_r + 2 * pin_r -
+                                   m_cfg.head_penetration_mm;
+        double w = lmin + head_offset;
 
         // Reassemble the now corrected normal
         auto nn = spheric_to_dir(polar, azimuth).normalized();
@@ -738,14 +739,16 @@ void SupportTreeBuildsteps::filter()
             solver.seed(0); // we want deterministic behavior
 
             auto oresult = solver.to_max().optimize(
-                [this, pin_r, back_r, hp](const opt::Input<3> &input)
+                [this, pin_r, back_r, hp, head_offset](const opt::Input<3> &input)
                 {
                     auto &[plr, azm, l] = input;
-
                     auto dir = spheric_to_dir(plr, azm).normalized();
+                    const double width = l + head_offset;
 
+                    // Compare free clearance, not raw ray length, so fallback
+                    // heads with different widths are evaluated consistently.
                     return pinhead_mesh_intersect(
-                        hp, dir, pin_r, back_r, l).distance();
+                        hp, dir, pin_r, back_r, width).distance() - width;
                 },
                 initvals({polar, azimuth, (lmin + lmax) / 2.}), // start with what we have
                 bounds({
@@ -754,12 +757,19 @@ void SupportTreeBuildsteps::filter()
                     {lmin, lmax}
                 }));
 
-            if(oresult.score > w) {
-                polar = std::get<0>(oresult.optimum);
-                azimuth = std::get<1>(oresult.optimum);
-                nn = spheric_to_dir(polar, azimuth).normalized();
-                lmin = std::get<2>(oresult.optimum);
-                t = IndexedMesh::hit_result(oresult.score);
+            if (oresult.score > 0.) {
+                const auto candidate_dir = spheric_to_dir(
+                    std::get<0>(oresult.optimum), std::get<1>(oresult.optimum)).normalized();
+                const double candidate_l = std::get<2>(oresult.optimum);
+                const double candidate_w = candidate_l + head_offset;
+                auto candidate_hit = pinhead_mesh_intersect(
+                    hp, candidate_dir, pin_r, back_r, candidate_w);
+                if (candidate_hit.distance() > candidate_w) {
+                    nn = candidate_dir;
+                    lmin = candidate_l;
+                    w = candidate_w;
+                    t = candidate_hit;
+                }
             }
         }
 

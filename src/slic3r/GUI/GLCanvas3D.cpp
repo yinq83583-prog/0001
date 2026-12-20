@@ -1843,9 +1843,21 @@ const float GLCanvas3D::get_scale() const
 #endif
 }
 
+void GLCanvas3D::cancel_sla_point_drag()
+{
+    const bool owned_capture = m_sla_point_drag_origin.has_value();
+    m_sla_point_drag_origin.reset();
+    m_sla_point_drag_preview.reset();
+    m_sla_point_drag_moved = false;
+    m_sla_pending_point_move.reset();
+    if (owned_capture && m_canvas && m_canvas->HasCapture())
+        m_canvas->ReleaseMouse();
+    m_dirty = true;
+}
+
 void GLCanvas3D::reset_volumes()
 {
-    m_sla_pending_point_move.reset();
+    cancel_sla_point_drag();
     if (!m_initialized)
         return;
 
@@ -2209,7 +2221,7 @@ void GLCanvas3D::set_config(const DynamicPrintConfig* config)
 
 void GLCanvas3D::set_model(Model* model)
 {
-    m_sla_pending_point_move.reset();
+    cancel_sla_point_drag();
     m_model = model;
     m_selection.set_model(m_model);
 }
@@ -2985,6 +2997,9 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
                 GLModel::Geometry selected_data;
                 selected_data.format = data.format;
                 selected_data.color = ColorRGBA(1.f, 0.9f, 0.15f, 1.f);
+                GLModel::Geometry preview_data;
+                preview_data.format = data.format;
+                preview_data.color = ColorRGBA(0.15f, 1.f, 0.35f, 1.f);
                 std::set<int> drawn_instances;
                 for (const GLVolume* volume : m_volumes.volumes) {
                     if (!volume || !volume->is_active || volume->disabled || volume->is_modifier ||
@@ -3017,9 +3032,25 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
                             geometry.add_vertex(b);
                             geometry.add_line(id, id + 1);
                         }
+                        if (selected && m_sla_point_drag_preview) {
+                            const Vec3f target = m_sla_point_drag_preview->cast<float>();
+                            const unsigned int line_id = static_cast<unsigned int>(preview_data.vertices_count());
+                            preview_data.add_vertex(center.cast<float>());
+                            preview_data.add_vertex(target);
+                            preview_data.add_line(line_id, line_id + 1);
+                            for (int axis = 0; axis < 3; ++axis) {
+                                Vec3f a = target, b = target;
+                                a(axis) -= radius;
+                                b(axis) += radius;
+                                const unsigned int id = static_cast<unsigned int>(preview_data.vertices_count());
+                                preview_data.add_vertex(a);
+                                preview_data.add_vertex(b);
+                                preview_data.add_line(id, id + 1);
+                            }
+                        }
                     }
                 }
-                if (data.vertices_count() > 0 || selected_data.vertices_count() > 0)
+                if (data.vertices_count() > 0 || selected_data.vertices_count() > 0 || preview_data.vertices_count() > 0)
                     if (auto* shader = wxGetApp().get_shader("flat")) {
                         const bool depth_enabled = ::glIsEnabled(GL_DEPTH_TEST);
                         glsafe(::glEnable(GL_DEPTH_TEST));
@@ -3035,6 +3066,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
                         };
                         draw_markers(data);
                         draw_markers(selected_data);
+                        draw_markers(preview_data);
                         shader->stop_using();
                         if (!depth_enabled)
                             glsafe(::glDisable(GL_DEPTH_TEST));
@@ -3290,7 +3322,7 @@ void GLCanvas3D::mirror_selection(Axis axis)
 // 5) Out of bed collision status & message overlay (texture)
 void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_refresh)
 {
-    m_sla_pending_point_move.reset();
+    cancel_sla_point_drag();
     if (m_canvas == nullptr || m_config == nullptr || m_model == nullptr)
         return;
 
@@ -4069,6 +4101,8 @@ void GLCanvas3D::bind_event_handlers()
                         down = false;
                 }
                 m_navigator_dragging = false;
+                if (m_sla_point_drag_origin)
+                    cancel_sla_point_drag();
                 render();
             });
         m_event_handlers_bound = true;
@@ -4535,8 +4569,7 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
     if (!imgui_claimed)
     {
         if (evt.GetEventType() == wxEVT_KEY_DOWN && keyCode == WXK_ESCAPE && m_sla_pending_point_move) {
-            m_sla_pending_point_move.reset();
-            m_dirty = true;
+            cancel_sla_point_drag();
             return;
         }
         // Before the gizmos and the selection, which Esc also closes.
@@ -4921,9 +4954,60 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     // while a non-ImGui drag is already in progress (gizmo grabber, object move, rectangle selection, layer editing),
     // don't let ImGui/ImGuizmo claim the event just because the cursor is hovering something like the navigator cube
     // that incorrectly suppresses the active drag's tooltip and can interrupt its processing. The active drag always takes priority.
-    const bool other_drag_active = m_gizmos.is_dragging() || m_mouse.dragging || m_rectangle_selection.is_dragging() || m_layers_editing.state == LayersEditing::Editing;
+    const bool other_drag_active = m_gizmos.is_dragging() || m_mouse.dragging || m_rectangle_selection.is_dragging() ||
+        m_layers_editing.state == LayersEditing::Editing || m_sla_point_drag_origin.has_value();
+    const bool imgui_mouse_claimed = imgui->update_mouse_data(evt);
+    bool sla_drag_release = false;
 
-    if (imgui->update_mouse_data(evt) && !other_drag_active) {
+    // Own mouse motion and release while dragging a selected SLA tip. Preview
+    // is display-only; no project or support-tree mutation until valid release.
+    if (m_sla_point_drag_origin && m_sla_pending_point_move) {
+        if (evt.LeftUp()) {
+            const bool moved = m_sla_point_drag_moved ||
+                (pos.cast<double>() - *m_sla_point_drag_origin).squaredNorm() >= 16.;
+            m_sla_point_drag_origin.reset();
+            m_sla_point_drag_preview.reset();
+            m_sla_point_drag_moved = false;
+            if (m_canvas && m_canvas->HasCapture())
+                m_canvas->ReleaseMouse();
+            m_mouse.position = pos.cast<double>();
+            m_mouse.ignore_left_up = true;
+            m_dirty = true;
+            if (!moved)
+                return; // Preserve the previously available two-click move.
+            if (imgui_mouse_claimed || !evt.ControlDown() || !evt.AltDown() || evt.ShiftDown()) {
+                m_sla_pending_point_move.reset();
+                return;
+            }
+            sla_drag_release = true;
+        } else if (evt.Dragging() && evt.LeftIsDown()) {
+            m_sla_point_drag_moved |=
+                (pos.cast<double>() - *m_sla_point_drag_origin).squaredNorm() >= 16.;
+            m_sla_point_drag_preview.reset();
+            m_mouse.position = pos.cast<double>();
+            if (m_sla_point_drag_moved && !imgui_mouse_claimed && m_process &&
+                !m_process->running() && m_model && m_canvas_type == CanvasView3D &&
+                current_printer_technology() == ptSLA) {
+                const ClippingPlane clip = get_raycaster_clipping_plane();
+                const auto hit = m_scene_raycaster.hit(pos.cast<double>(), wxGetApp().plater()->get_camera(), &clip);
+                if (hit.is_valid() && hit.type == SceneRaycaster::EType::Volume &&
+                    hit.raycaster_id >= 0 && static_cast<size_t>(hit.raycaster_id) < m_volumes.volumes.size()) {
+                    const GLVolume* volume = m_volumes.volumes[hit.raycaster_id];
+                    if (volume && volume->is_active && !volume->disabled && !volume->is_modifier &&
+                        volume->volume_idx() >= 0 && volume->instance_idx() == m_sla_pending_point_move->instance_idx &&
+                        volume->object_idx() >= 0 && static_cast<size_t>(volume->object_idx()) < m_model->objects.size() &&
+                        m_model->objects[volume->object_idx()]->id().id == m_sla_pending_point_move->object_id)
+                        m_sla_point_drag_preview = hit.position.cast<double>();
+                }
+            }
+            m_dirty = true;
+            return;
+        } else if (evt.Leaving() || evt.Moving() || evt.Entering()) {
+            return;
+        }
+    }
+
+    if (imgui_mouse_claimed && !other_drag_active) {
         if ((evt.LeftDown() || (evt.Moving() && (evt.AltDown() || evt.ShiftDown()))) && m_canvas != nullptr)
             m_canvas->SetFocus();
         m_mouse.position = evt.Leaving() ? Vec2d(-1.0, -1.0) : pos.cast<double>();
@@ -5004,7 +5088,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     const int layer_editing_object_idx = is_layers_editing_enabled() ? selected_object_idx : -1;
     const bool mouse_in_layer_editing  = layer_editing_object_idx != -1 && m_layers_editing.bar_rect_contains(*this, pos(0), pos(1));
 
-    if (!mouse_in_layer_editing && m_main_toolbar.on_mouse(evt, *this)) {
+    if (!sla_drag_release && !mouse_in_layer_editing && m_main_toolbar.on_mouse(evt, *this)) {
         if (m_main_toolbar.is_any_item_pressed())
             m_gizmos.reset_all_states();
         if (evt.LeftUp() || evt.MiddleUp() || evt.RightUp())
@@ -5014,14 +5098,14 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     }
 
     //BBS: GUI refactor: GLToolbar
-    if (!mouse_in_layer_editing && m_assemble_view_toolbar.on_mouse(evt, *this)) {
+    if (!sla_drag_release && !mouse_in_layer_editing && m_assemble_view_toolbar.on_mouse(evt, *this)) {
         if (evt.LeftUp() || evt.MiddleUp() || evt.RightUp())
             mouse_up_cleanup();
         m_mouse.set_start_position_3D_as_invalid();
         return;
     }
 
-    if (!mouse_in_layer_editing && collapse_toolbar().on_mouse(evt, *this)) {
+    if (!sla_drag_release && !mouse_in_layer_editing && collapse_toolbar().on_mouse(evt, *this)) {
         if (evt.LeftUp() || evt.MiddleUp() || evt.RightUp())
             mouse_up_cleanup();
         m_mouse.set_start_position_3D_as_invalid();
@@ -5050,7 +5134,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         m_dirty = true;
     };
 
-    if (!mouse_in_layer_editing && m_gizmos.on_mouse(evt)) {
+    if (!sla_drag_release && !mouse_in_layer_editing && m_gizmos.on_mouse(evt)) {
         if (m_gizmos.is_running()) {
             _deactivate_arrange_menu();
             _deactivate_orient_menu();
@@ -5122,10 +5206,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             m_dirty = true;
         }
     }
-    if (evt.LeftDown() && evt.ControlDown() && evt.AltDown() &&
+    if ((evt.LeftDown() || sla_drag_release) && evt.ControlDown() && evt.AltDown() &&
         m_canvas_type == CanvasView3D && !m_design_canvas &&
         current_printer_technology() == ptSLA && !mouse_in_layer_editing &&
-        !other_drag_active && m_gizmos.get_current() == nullptr) {
+        (!other_drag_active || sla_drag_release) && m_gizmos.get_current() == nullptr) {
         const bool remove_point = evt.ShiftDown();
         if (remove_point)
             m_sla_pending_point_move.reset();
@@ -5195,6 +5279,9 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         instance_trafo.translation().z() += volume->get_sla_shift_z();
         const Vec3d model_pos = instance_trafo.inverse() * hit.position.cast<double>();
         if (!model_pos.allFinite())
+            return;
+        // A drag release must finish on the selected model's actual surface.
+        if (sla_drag_release && volume->volume_idx() < 0)
             return;
         const Vec3d print_pos = printed->trafo() * model_pos;
         // Bounded nearest-tip selection for delete and the first half of a move.
@@ -5268,7 +5355,12 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         } else if (nearest != points.end()) {
             m_sla_pending_point_move = SLAPendingPointMove{
                 object->id().id, volume->instance_idx(), nearest->pos, nearest->head_front_radius };
-            notify(_u8L("Support point selected. Ctrl+Alt+click a new model surface position, or press Esc to cancel."), false);
+            m_sla_point_drag_origin = pos.cast<double>();
+            m_sla_point_drag_moved = false;
+            m_sla_point_drag_preview.reset();
+            if (m_canvas && !m_canvas->HasCapture())
+                m_canvas->CaptureMouse();
+            notify(_u8L("Support point selected. Drag to a new position, or Ctrl+Alt+click a new location. Esc cancels."), false);
             return;
         } else {
             if (volume->volume_idx() < 0) {

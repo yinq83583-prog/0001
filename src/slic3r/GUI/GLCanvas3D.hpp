@@ -664,6 +664,10 @@ private:
         float radius;
     };
     std::optional<SLAPendingPointMove> m_sla_pending_point_move;
+    std::optional<Vec2d> m_sla_point_drag_origin;
+    std::optional<Vec3d> m_sla_point_drag_preview;
+    bool m_sla_point_drag_moved{false};
+    void cancel_sla_point_drag();
     // Orca: Gesture pans have their own lifecycle and stable world-space anchor.
     std::optional<Vec3d> m_gesture_pan_anchor;
     GLGizmosManager m_gizmos;

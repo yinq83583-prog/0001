@@ -3035,7 +3035,8 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
                         if (selected && m_sla_point_drag_preview) {
                             const Vec3f target = m_sla_point_drag_preview->cast<float>();
                             const unsigned int line_id = static_cast<unsigned int>(preview_data.vertices_count());
-                            preview_data.add_vertex(center.cast<float>());
+                            const Vec3f start = center.cast<float>();
+                            preview_data.add_vertex(start);
                             preview_data.add_vertex(target);
                             preview_data.add_line(line_id, line_id + 1);
                             for (int axis = 0; axis < 3; ++axis) {

@@ -5011,6 +5011,100 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         // Grab keyboard focus on any mouse click event.
         m_canvas->SetFocus();
 
+    // SLA-only direct point placement: Ctrl+Alt+left click on the selected
+    // model. Use the same scene raycaster as normal viewport selection and
+    // preserve all existing support points before switching to manual mode.
+    if (evt.LeftDown() && evt.ControlDown() && evt.AltDown() && !evt.ShiftDown() &&
+        m_canvas_type == CanvasView3D && !m_design_canvas &&
+        current_printer_technology() == ptSLA && !mouse_in_layer_editing &&
+        !other_drag_active && m_gizmos.get_current() == nullptr) {
+        auto* plater = wxGetApp().plater();
+        auto notify = [](const std::string& message, bool warning) {
+            if (auto* notifications = wxGetApp().notification_manager())
+                notifications->push_notification(NotificationType::CustomNotification,
+                    warning ? NotificationManager::NotificationLevel::WarningNotificationLevel :
+                              NotificationManager::NotificationLevel::RegularNotificationLevel,
+                    message);
+        };
+        m_mouse.ignore_left_up = true;
+        m_mouse.position = pos.cast<double>();
+        m_dirty = true;
+        if (!plater || !m_model || !m_process || m_process->running() ||
+            plater->is_export_gcode_scheduled() ||
+            plater->is_background_process_update_scheduled() ||
+            !plater->get_ui_job_worker().is_idle()) {
+            notify(_u8L("Wait until support generation finishes before adding another point."), true);
+            return;
+        }
+        const int object_idx = m_selection.get_object_idx();
+        if (!m_selection.is_from_single_object() || object_idx < 0 ||
+            static_cast<size_t>(object_idx) >= m_model->objects.size()) {
+            notify(_u8L("Select one model before adding a support point."), true);
+            return;
+        }
+        const ClippingPlane clipping_plane = get_raycaster_clipping_plane();
+        const auto hit = m_scene_raycaster.hit(pos.cast<double>(), plater->get_camera(), &clipping_plane);
+        if (!hit.is_valid() || hit.type != SceneRaycaster::EType::Volume ||
+            hit.raycaster_id < 0 || static_cast<size_t>(hit.raycaster_id) >= m_volumes.volumes.size()) {
+            notify(_u8L("Click a visible surface of the selected model."), true);
+            return;
+        }
+        const GLVolume* volume = m_volumes.volumes[hit.raycaster_id];
+        if (!volume || !volume->is_active || volume->disabled || volume->is_modifier ||
+            volume->object_idx() != object_idx || volume->volume_idx() < 0) {
+            notify(_u8L("Click the model surface rather than a support or pad."), true);
+            return;
+        }
+        ModelObject* object = m_model->objects[static_cast<size_t>(object_idx)];
+        const SLAPrint* print = sla_print();
+        const SLAPrintObject* printed = nullptr;
+        if (print)
+            for (const auto* candidate : print->objects())
+                if (candidate->model_object()->id() == object->id() &&
+                    candidate->is_step_done(slaposSupportPoints)) {
+                    printed = candidate;
+                    break;
+                }
+        if (!printed || !printed->config().supports_enable.getBool()) {
+            notify(_u8L("Generate automatic supports before adding a manual point."), true);
+            return;
+        }
+
+        auto points = object->sla_support_points;
+        if (object->sla_points_status != sla::PointsStatus::UserModified) {
+            points = printed->get_support_points();
+            const Transform3f inverse = printed->trafo().inverse().cast<float>();
+            for (auto& point : points)
+                point.pos = inverse * point.pos;
+        }
+        // SLA display elevation is separate from the model instance transform.
+        // Store the hit in the same model coordinates as existing points.
+        Transform3d instance_trafo = volume->get_instance_transformation().get_matrix();
+        instance_trafo.translation().z() += volume->get_sla_shift_z();
+        const Vec3d model_pos = instance_trafo.inverse() * hit.position.cast<double>();
+        if (!model_pos.allFinite())
+            return;
+        const Vec3d print_pos = printed->trafo() * model_pos;
+        const bool duplicate = std::any_of(points.begin(), points.end(), [&](const sla::SupportPoint& point) {
+            const Vec3d existing = printed->trafo() * point.pos.cast<double>();
+            return (existing - print_pos).squaredNorm() < 0.15 * 0.15;
+        });
+        if (duplicate) {
+            notify(_u8L("A support point already exists near this position."), true);
+            return;
+        }
+        const float radius = static_cast<float>(0.5 * printed->config().support_head_front_diameter.getFloat());
+        if (!std::isfinite(radius) || radius <= 0.f)
+            return;
+        points.emplace_back(model_pos.cast<float>(), radius, false);
+        plater->take_snapshot("Add SLA support point");
+        object->sla_support_points = std::move(points);
+        object->sla_points_status = sla::PointsStatus::UserModified;
+        plater->reslice_SLA_supports(*object);
+        notify(_u8L("Support point added. Rebuilding supports."), false);
+        return;
+    }
+
     // A click on a center of mass marker shows its details instead of selecting.
     if (evt.LeftDown() && !mouse_in_layer_editing && m_center_of_mass.on_left_down(*this, pos.cast<double>())) {
         m_mouse.ignore_left_up = true;

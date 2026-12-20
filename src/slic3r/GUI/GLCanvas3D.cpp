@@ -1845,6 +1845,7 @@ const float GLCanvas3D::get_scale() const
 
 void GLCanvas3D::reset_volumes()
 {
+    m_sla_pending_point_move.reset();
     if (!m_initialized)
         return;
 
@@ -2208,6 +2209,7 @@ void GLCanvas3D::set_config(const DynamicPrintConfig* config)
 
 void GLCanvas3D::set_model(Model* model)
 {
+    m_sla_pending_point_move.reset();
     m_model = model;
     m_selection.set_model(m_model);
 }
@@ -2980,6 +2982,9 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
                 data.format = { GLModel::Geometry::EPrimitiveType::Lines, GLModel::Geometry::EVertexLayout::P3 };
                 data.color = wxGetKeyState(WXK_SHIFT) ? ColorRGBA(1.f, 0.35f, 0.12f, 1.f) :
                                                        ColorRGBA(0.1f, 0.95f, 0.95f, 1.f);
+                GLModel::Geometry selected_data;
+                selected_data.format = data.format;
+                selected_data.color = ColorRGBA(1.f, 0.9f, 0.15f, 1.f);
                 std::set<int> drawn_instances;
                 for (const GLVolume* volume : m_volumes.volumes) {
                     if (!volume || !volume->is_active || volume->disabled || volume->is_modifier ||
@@ -2994,28 +2999,42 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
                         const Vec3d center = to_scene * point.pos.cast<double>();
                         if (!center.allFinite() || clip.is_point_clipped(center))
                             continue;
-                        const float radius = std::clamp(point.head_front_radius + 0.15f, 0.35f, 1.2f);
+                        const Vec3d local = to_model * point.pos.cast<double>();
+                        const bool selected = m_sla_pending_point_move &&
+                            m_sla_pending_point_move->object_id == object->id().id &&
+                            m_sla_pending_point_move->instance_idx == volume->instance_idx() &&
+                            (local - m_sla_pending_point_move->position.cast<double>()).squaredNorm() < 1e-6 &&
+                            std::abs(point.head_front_radius - m_sla_pending_point_move->radius) < 1e-5f;
+                        GLModel::Geometry& geometry = selected ? selected_data : data;
+                        const float radius = std::clamp(point.head_front_radius + 0.15f, 0.35f, 1.2f) *
+                                             (selected ? 1.5f : 1.f);
                         for (int axis = 0; axis < 3; ++axis) {
                             Vec3f a = center.cast<float>(), b = a;
                             a(axis) -= radius;
                             b(axis) += radius;
-                            const unsigned int id = static_cast<unsigned int>(data.vertices_count());
-                            data.add_vertex(a);
-                            data.add_vertex(b);
-                            data.add_line(id, id + 1);
+                            const unsigned int id = static_cast<unsigned int>(geometry.vertices_count());
+                            geometry.add_vertex(a);
+                            geometry.add_vertex(b);
+                            geometry.add_line(id, id + 1);
                         }
                     }
                 }
-                if (data.vertices_count() > 0)
+                if (data.vertices_count() > 0 || selected_data.vertices_count() > 0)
                     if (auto* shader = wxGetApp().get_shader("flat")) {
-                        GLModel markers;
-                        markers.init_from(std::move(data));
                         const bool depth_enabled = ::glIsEnabled(GL_DEPTH_TEST);
                         glsafe(::glEnable(GL_DEPTH_TEST));
                         shader->start_using();
                         shader->set_uniform("view_model_matrix", camera.get_view_matrix());
                         shader->set_uniform("projection_matrix", camera.get_projection_matrix());
-                        markers.render();
+                        auto draw_markers = [](GLModel::Geometry& geometry) {
+                            if (geometry.vertices_count() == 0)
+                                return;
+                            GLModel markers;
+                            markers.init_from(std::move(geometry));
+                            markers.render();
+                        };
+                        draw_markers(data);
+                        draw_markers(selected_data);
                         shader->stop_using();
                         if (!depth_enabled)
                             glsafe(::glDisable(GL_DEPTH_TEST));
@@ -3271,6 +3290,7 @@ void GLCanvas3D::mirror_selection(Axis axis)
 // 5) Out of bed collision status & message overlay (texture)
 void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_refresh)
 {
+    m_sla_pending_point_move.reset();
     if (m_canvas == nullptr || m_config == nullptr || m_model == nullptr)
         return;
 
@@ -4514,6 +4534,11 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
         render();
     if (!imgui_claimed)
     {
+        if (evt.GetEventType() == wxEVT_KEY_DOWN && keyCode == WXK_ESCAPE && m_sla_pending_point_move) {
+            m_sla_pending_point_move.reset();
+            m_dirty = true;
+            return;
+        }
         // Before the gizmos and the selection, which Esc also closes.
         if (evt.GetEventType() == wxEVT_KEY_DOWN && keyCode == WXK_ESCAPE &&
             (std::exchange(m_section_view->panel_open, false) || m_center_of_mass.hide_details(*this))) {
@@ -5089,13 +5114,21 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         // Grab keyboard focus on any mouse click event.
         m_canvas->SetFocus();
 
-    // SLA direct point editing: Ctrl+Alt+click adds; additionally hold Shift
-    // to remove the nearest existing tip on the selected model.
+    // SLA direct editing: Ctrl+Alt+click on a free surface adds a point;
+    // clicking an existing tip selects it for a second-click move. Shift removes.
+    if (evt.LeftDown() && (!evt.ControlDown() || !evt.AltDown())) {
+        if (m_sla_pending_point_move) {
+            m_sla_pending_point_move.reset();
+            m_dirty = true;
+        }
+    }
     if (evt.LeftDown() && evt.ControlDown() && evt.AltDown() &&
         m_canvas_type == CanvasView3D && !m_design_canvas &&
         current_printer_technology() == ptSLA && !mouse_in_layer_editing &&
         !other_drag_active && m_gizmos.get_current() == nullptr) {
         const bool remove_point = evt.ShiftDown();
+        if (remove_point)
+            m_sla_pending_point_move.reset();
         auto* plater = wxGetApp().plater();
         auto notify = [](const std::string& message, bool warning) {
             if (auto* notifications = wxGetApp().notification_manager())
@@ -5130,8 +5163,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         const GLVolume* volume = m_volumes.volumes[hit.raycaster_id];
         if (!volume || !volume->is_active || volume->disabled || volume->is_modifier ||
             volume->object_idx() != object_idx ||
-            (volume->volume_idx() < 0 && !(remove_point && volume->volume_idx() == -int(slaposSupportTree)))) {
-            notify(_u8L("Click the model surface or, when removing a point, its support tip."), true);
+            (volume->volume_idx() < 0 && volume->volume_idx() != -int(slaposSupportTree))) {
+            notify(_u8L("Click the model surface or a support tip."), true);
             return;
         }
         ModelObject* object = m_model->objects[static_cast<size_t>(object_idx)];
@@ -5164,20 +5197,20 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         if (!model_pos.allFinite())
             return;
         const Vec3d print_pos = printed->trafo() * model_pos;
-        if (remove_point) {
-            // Choose the nearest tip within its own bounded pick radius, never
-            // an arbitrarily distant point on a different part of the model.
-            auto nearest = points.end();
-            double best_distance = std::numeric_limits<double>::infinity();
-            for (auto it = points.begin(); it != points.end(); ++it) {
-                const Vec3d existing = printed->trafo() * it->pos.cast<double>();
-                const double distance = (existing - print_pos).squaredNorm();
-                const double tolerance = std::clamp(double(it->head_front_radius) + 0.35, 0.5, 1.5);
-                if (distance <= tolerance * tolerance && distance < best_distance) {
-                    nearest = it;
-                    best_distance = distance;
-                }
+        // Bounded nearest-tip selection for delete and the first half of a move.
+        auto nearest = points.end();
+        double best_distance = std::numeric_limits<double>::infinity();
+        for (auto it = points.begin(); it != points.end(); ++it) {
+            const Vec3d existing = printed->trafo() * it->pos.cast<double>();
+            const double distance = (existing - print_pos).squaredNorm();
+            const double tolerance = std::clamp(double(it->head_front_radius) + 0.35, 0.5, 1.5);
+            if (distance <= tolerance * tolerance && distance < best_distance) {
+                nearest = it;
+                best_distance = distance;
             }
+        }
+        bool moved_point = false;
+        if (remove_point) {
             if (nearest == points.end()) {
                 notify(_u8L("Click closer to an existing support tip to remove it."), true);
                 return;
@@ -5187,7 +5220,61 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 return;
             }
             points.erase(nearest);
+        } else if (m_sla_pending_point_move) {
+            const auto pending = *m_sla_pending_point_move;
+            if (pending.object_id != object->id().id || pending.instance_idx != volume->instance_idx()) {
+                m_sla_pending_point_move.reset();
+                notify(_u8L("Selection changed. Select a support tip again to move it."), true);
+                return;
+            }
+            auto source = std::find_if(points.begin(), points.end(), [&](const sla::SupportPoint& point) {
+                return (point.pos - pending.position).squaredNorm() < 1e-6f &&
+                    std::abs(point.head_front_radius - pending.radius) < 1e-5f;
+            });
+            if (source == points.end()) {
+                m_sla_pending_point_move.reset();
+                notify(_u8L("Support points changed. Select the tip again."), true);
+                return;
+            }
+            if (volume->volume_idx() < 0) {
+                if (nearest == source) {
+                    m_sla_pending_point_move.reset();
+                    notify(_u8L("Support point move canceled."), false);
+                } else {
+                    notify(_u8L("Click the new position on the model surface."), true);
+                }
+                return;
+            }
+            const Vec3d source_pos = printed->trafo() * source->pos.cast<double>();
+            if ((source_pos - print_pos).squaredNorm() < 0.15 * 0.15) {
+                m_sla_pending_point_move.reset();
+                notify(_u8L("Support point move canceled."), false);
+                return;
+            }
+            for (auto it = points.begin(); it != points.end(); ++it) {
+                if (it == source)
+                    continue;
+                const Vec3d existing = printed->trafo() * it->pos.cast<double>();
+                if ((existing - print_pos).squaredNorm() < 0.15 * 0.15) {
+                    notify(_u8L("Another support point already exists near this position."), true);
+                    return;
+                }
+            }
+            // Preserve the selected tip's radius and island metadata; apply
+            // only its position, and rebuild once after the confirmed move.
+            source->pos = model_pos.cast<float>();
+            m_sla_pending_point_move.reset();
+            moved_point = true;
+        } else if (nearest != points.end()) {
+            m_sla_pending_point_move = SLAPendingPointMove{
+                object->id().id, volume->instance_idx(), nearest->pos, nearest->head_front_radius };
+            notify(_u8L("Support point selected. Ctrl+Alt+click a new model surface position, or press Esc to cancel."), false);
+            return;
         } else {
+            if (volume->volume_idx() < 0) {
+                notify(_u8L("Click the model surface to add a support point."), true);
+                return;
+            }
             const bool duplicate = std::any_of(points.begin(), points.end(), [&](const sla::SupportPoint& point) {
                 const Vec3d existing = printed->trafo() * point.pos.cast<double>();
                 return (existing - print_pos).squaredNorm() < 0.15 * 0.15;
@@ -5201,12 +5288,14 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 return;
             points.emplace_back(model_pos.cast<float>(), radius, false);
         }
-        plater->take_snapshot(remove_point ? "Remove SLA support point" : "Add SLA support point");
+        plater->take_snapshot(remove_point ? "Remove SLA support point" :
+                              moved_point ? "Move SLA support point" : "Add SLA support point");
         object->sla_support_points = std::move(points);
         object->sla_points_status = sla::PointsStatus::UserModified;
         plater->reslice_SLA_supports(*object);
         notify(remove_point ? _u8L("Support point removed. Rebuilding supports.") :
-                              _u8L("Support point added. Rebuilding supports."), false);
+               moved_point ? _u8L("Support point moved. Rebuilding supports.") :
+                             _u8L("Support point added. Rebuilding supports."), false);
         return;
     }
 

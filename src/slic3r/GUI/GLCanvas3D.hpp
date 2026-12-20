@@ -657,6 +657,13 @@ private:
     bool m_fps_overlay_tick{ false };
     LayersEditing m_layers_editing;
     Mouse m_mouse;
+    struct SLAPendingPointMove {
+        size_t object_id;
+        int instance_idx;
+        Vec3f position;
+        float radius;
+    };
+    std::optional<SLAPendingPointMove> m_sla_pending_point_move;
     // Orca: Gesture pans have their own lifecycle and stable world-space anchor.
     std::optional<Vec3d> m_gesture_pan_anchor;
     GLGizmosManager m_gizmos;

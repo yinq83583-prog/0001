@@ -39,6 +39,8 @@
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
 #include <wx/window.h>
+#include <wx/choicdlg.h>
+#include <wx/textdlg.h>
 #include "slic3r/GUI/GLTexture.hpp"
 #include <ratio>
 #include <wx/string.h>
@@ -1856,7 +1858,7 @@ void GLCanvas3D::cancel_sla_point_drag()
     m_dirty = true;
 }
 
-void GLCanvas3D::delete_sla_points_in_box(const SLAPointBox& box)
+void GLCanvas3D::edit_sla_points_in_box(const SLAPointBox& box)
 {
     auto* plater = wxGetApp().plater();
     auto notify = [](const std::string& message, bool warning) {
@@ -1934,8 +1936,8 @@ void GLCanvas3D::delete_sla_points_in_box(const SLAPointBox& box)
     const Points projected = CameraUtils::project(camera, positions);
     const Vec2d lo = box.origin.cwiseMin(box.cursor);
     const Vec2d hi = box.origin.cwiseMax(box.cursor);
-    std::vector<bool> remove(points.size(), false);
-    size_t removed = 0;
+    std::vector<bool> selected(points.size(), false);
+    size_t selected_count = 0;
     for (size_t i = 0; i < projected.size(); ++i) {
         const Vec2d screen = projected[i].cast<double>();
         if (screen.x() < lo.x() || screen.x() > hi.x() || screen.y() < lo.y() || screen.y() > hi.y())
@@ -1954,27 +1956,98 @@ void GLCanvas3D::delete_sla_points_in_box(const SLAPointBox& box)
         const double tolerance = std::clamp(double(points[indices[i]].head_front_radius) + 0.35, 0.5, 1.5);
         if ((hit.position.cast<double>() - positions[i]).squaredNorm() > tolerance * tolerance)
             continue;
-        remove[indices[i]] = true;
-        ++removed;
+        selected[indices[i]] = true;
+        ++selected_count;
     }
-    if (removed == 0) {
+    if (selected_count == 0) {
         notify(_u8L("No visible support points in the selection box."), true);
         return;
     }
-    if (removed >= points.size()) {
+
+    // A box is a multi-selection, not an immediate destructive operation.
+    // Offer both batch edits without requiring a second selection.
+    wxArrayString actions;
+    actions.Add(_L("Change selected support tip diameters"));
+    actions.Add(_L("Delete selected support points"));
+    wxSingleChoiceDialog action(m_canvas,
+        wxString::Format(_L("Selected support points: %u"), static_cast<unsigned>(selected_count)),
+        _L("Edit support points"), actions);
+    if (action.ShowModal() != wxID_OK)
+        return;
+    const bool resize = action.GetSelection() == 0;
+    if (!resize && selected_count >= points.size()) {
         notify(_u8L("Keep at least one support point, or disable supports in the process settings."), true);
         return;
     }
+    float radius = 0.f;
+    if (resize) {
+        const size_t first = static_cast<size_t>(std::find(selected.begin(), selected.end(), true) - selected.begin());
+        wxTextEntryDialog dialog(m_canvas, _L("Support tip diameter in mm (0.05 - 5.0)"),
+            _L("Support tip diameter"), wxString::Format("%.3f", double(points[first].head_front_radius) * 2.));
+        if (dialog.ShowModal() != wxID_OK)
+            return;
+        double diameter = 0.;
+        if (!dialog.GetValue().ToDouble(&diameter) || !std::isfinite(diameter) || diameter < 0.05 || diameter > 5.) {
+            notify(_u8L("Enter a valid diameter between 0.05 and 5.0 mm."), true);
+            return;
+        }
+        radius = static_cast<float>(diameter * 0.5);
+    }
+
+    // Modal dialogs can dispatch events. Reacquire the model and backend
+    // rather than retaining stale pointers or applying to changed points.
+    if (!m_model || !m_process || m_process->running() || current_printer_technology() != ptSLA ||
+        !m_selection.is_from_single_object() || m_selection.get_object_idx() != object_idx ||
+        static_cast<size_t>(object_idx) >= m_model->objects.size() ||
+        plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+        !plater->get_ui_job_worker().is_idle())
+        return;
+    object = m_model->objects[static_cast<size_t>(object_idx)];
+    if (object->id().id != box.object_id)
+        return;
+    auto current_points = object->sla_support_points;
+    if (object->sla_points_status != sla::PointsStatus::UserModified) {
+        const SLAPrintObject* current_printed = nullptr;
+        if (const auto* print = sla_print())
+            for (const auto* candidate : print->objects())
+                if (candidate->model_object()->id() == object->id() && candidate->is_step_done(slaposSupportPoints)) {
+                    current_printed = candidate;
+                    break;
+                }
+        if (!current_printed || !current_printed->config().supports_enable.getBool())
+            return;
+        current_points = current_printed->get_support_points();
+        const Transform3f inverse = current_printed->trafo().inverse().cast<float>();
+        for (auto& point : current_points)
+            point.pos = inverse * point.pos;
+    }
+    if (current_points != points) {
+        notify(_u8L("Support points changed. Select them again."), true);
+        return;
+    }
     sla::SupportPoints remaining;
-    remaining.reserve(points.size() - removed);
-    for (size_t i = 0; i < points.size(); ++i)
-        if (!remove[i])
-            remaining.push_back(points[i]);
-    plater->take_snapshot("Box remove SLA support points");
+    remaining.reserve(resize ? points.size() : points.size() - selected_count);
+    bool changed = !resize;
+    for (size_t i = 0; i < points.size(); ++i) {
+        if (!resize && selected[i])
+            continue;
+        auto point = points[i];
+        if (resize && selected[i]) {
+            changed |= std::abs(point.head_front_radius - radius) > 1e-6f;
+            point.head_front_radius = radius;
+        }
+        remaining.push_back(point);
+    }
+    if (!changed) {
+        notify(_u8L("The selected support tips already have this diameter."), false);
+        return;
+    }
+    plater->take_snapshot(resize ? "Box resize SLA support tips" : "Box remove SLA support points");
     object->sla_support_points = std::move(remaining);
     object->sla_points_status = sla::PointsStatus::UserModified;
     plater->reslice_SLA_supports(*object);
-    notify(_u8L("Selected support points removed. Rebuilding supports once."), false);
+    notify(resize ? _u8L("Selected support tip diameters updated. Rebuilding supports once.") :
+                    _u8L("Selected support points removed. Rebuilding supports once."), false);
 }
 
 void GLCanvas3D::reset_volumes()
@@ -5107,7 +5180,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             if (imgui_mouse_claimed || !evt.ControlDown() || !evt.AltDown() || !evt.ShiftDown())
                 return;
             if ((box.cursor - box.origin).cwiseAbs().maxCoeff() >= 5.) {
-                delete_sla_points_in_box(box);
+                edit_sla_points_in_box(box);
                 return;
             }
             sla_box_click = true; // A click still deletes a single nearby tip.

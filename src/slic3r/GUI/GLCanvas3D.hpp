@@ -675,7 +675,7 @@ private:
         Vec2d cursor;
     };
     std::optional<SLAPointBox> m_sla_point_box;
-    void delete_sla_points_in_box(const SLAPointBox& box);
+    void edit_sla_points_in_box(const SLAPointBox& box);
 
     // Orca: Gesture pans have their own lifecycle and stable world-space anchor.
     std::optional<Vec3d> m_gesture_pan_anchor;

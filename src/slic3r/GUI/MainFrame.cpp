@@ -99,6 +99,7 @@
 #include "I18N.hpp"
 #include "GLCanvas3D.hpp"
 #include "Plater.hpp"
+#include "BackgroundSlicingProcess.hpp"
 #ifdef SLIC3R_CAD
 #include "slic3r/GUI/CAD/DesignPanel.hpp"
 #include "slic3r/GUI/CAD/McpControl.hpp"
@@ -727,6 +728,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return m_plater && m_plater->printer_technology() == ptSLA &&
                     m_plater->is_view3D_shown() && can_add_models() &&
                     !m_plater->is_export_gcode_scheduled() &&
+                    !m_plater->background_process().running() &&
+                    !m_plater->is_background_process_update_scheduled() &&
                     m_plater->get_ui_job_worker().is_idle() &&
                     !m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false);
             };
@@ -743,22 +746,24 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if (!ready()) return;
                 const int index = m_plater->get_selection().get_object_idx();
                 auto& objects = m_plater->model().objects;
-                if (index < 0 || static_cast<std::size_t>(index) >= objects.size()) {
+                if (!m_plater->get_selection().is_from_single_object() || index < 0 || static_cast<std::size_t>(index) >= objects.size()) {
                     wxMessageBox(_L("Select one model in the 3D view first."),
                         _L("SLA / LCD"), wxOK | wxICON_INFORMATION, this);
                     return;
                 }
-                auto& object = *objects[static_cast<std::size_t>(index)];
-                if (supports && object.sla_points_status == sla::PointsStatus::UserModified &&
+                const auto object_id = objects[static_cast<std::size_t>(index)]->id();
+                if (supports && objects[static_cast<std::size_t>(index)]->sla_points_status == sla::PointsStatus::UserModified &&
                     wxMessageBox(_L("Replace manually edited support points with automatic supports?"),
                         _L("Automatic supports"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES)
                     return;
                 // The confirmation dialog may process pending UI events; revalidate
                 // selection and worker state before mutating the shared project.
-                if (!ready() || m_plater->get_selection().get_object_idx() != index ||
+                if (!ready() || !m_plater->get_selection().is_from_single_object() ||
+                    m_plater->get_selection().get_object_idx() != index ||
                     static_cast<std::size_t>(index) >= objects.size() ||
-                    objects[static_cast<std::size_t>(index)] != &object)
+                    !(objects[static_cast<std::size_t>(index)]->id() == object_id))
                     return;
+                auto& object = *objects[static_cast<std::size_t>(index)];
                 m_plater->take_snapshot(supports ? "Automatic SLA supports" : "SLA hollowing");
                 if (supports) {
                     object.config.set_key_value("supports_enable", new ConfigOptionBool(true));
@@ -782,6 +787,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             return m_plater && m_plater->printer_technology() == ptSLA &&
                 m_plater->is_view3D_shown() && can_add_models() &&
                 !m_plater->is_export_gcode_scheduled() &&
+                !m_plater->background_process().running() &&
+                !m_plater->is_background_process_update_scheduled() &&
                 m_plater->get_ui_job_worker().is_idle() &&
                 !m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false);
         };
@@ -797,25 +804,33 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if (!points_ready()) return;
             const int index = m_plater->get_selection().get_object_idx();
             auto& objects = m_plater->model().objects;
-            if (index < 0 || static_cast<size_t>(index) >= objects.size()) {
+            if (!m_plater->get_selection().is_from_single_object() || index < 0 || static_cast<size_t>(index) >= objects.size()) {
                 wxMessageBox(_L("Select one model in the 3D view first."), _L("Edit support points"), wxOK | wxICON_INFORMATION, this);
                 return;
             }
             auto* object = objects[static_cast<size_t>(index)];
             const auto object_id = object->id();
-            auto points = object->sla_support_points;
-            if (object->sla_points_status != sla::PointsStatus::UserModified) {
-                points.clear();
+            // Read the authoritative support set in model coordinates. The
+            // automatic set belongs to the backend until the first manual edit.
+            auto read_points = [this](const ModelObject& current) {
+                sla::SupportPoints points;
                 for (const auto* printed : m_plater->sla_print().objects()) {
-                    if (!(printed->model_object()->id() == object_id) || !printed->is_step_done(slaposSupportPoints))
+                    if (!printed || !(printed->model_object()->id() == current.id()) ||
+                        !printed->is_step_done(slaposSupportPoints) ||
+                        !printed->config().supports_enable.getBool())
                         continue;
+                    if (current.sla_points_status == sla::PointsStatus::UserModified)
+                        return current.sla_support_points;
                     points = printed->get_support_points();
                     const auto inverse = Transform3f(printed->trafo().inverse().cast<float>());
                     for (auto& point : points)
                         point.pos = inverse * point.pos;
                     break;
                 }
-            }
+                return points;
+            };
+            const auto original_status = object->sla_points_status;
+            const auto points = read_points(*object);
             if (points.empty()) {
                 wxMessageBox(_L("Generate supports before editing support points."), _L("Edit support points"), wxOK | wxICON_INFORMATION, this);
                 return;
@@ -853,9 +868,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     _L("Edit support points"), wxOK | wxICON_INFORMATION, this);
                 return;
             }
-            if (!points_ready() || m_plater->get_selection().get_object_idx() != index ||
+            if (!points_ready() || !m_plater->get_selection().is_from_single_object() ||
+                m_plater->get_selection().get_object_idx() != index ||
                 static_cast<size_t>(index) >= objects.size() || !(objects[static_cast<size_t>(index)]->id() == object_id))
                 return;
+            object = objects[static_cast<size_t>(index)];
+            if (object->sla_points_status != original_status || read_points(*object) != points) {
+                wxMessageBox(_L("Support points changed. Select them again."),
+                    _L("Edit support points"), wxOK | wxICON_WARNING, this);
+                return;
+            }
             std::vector<bool> remove(points.size(), false);
             for (int i : selected)
                 if (i >= 0 && static_cast<size_t>(i) < points.size()) remove[static_cast<size_t>(i)] = true;
@@ -868,8 +890,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         point.head_front_radius = static_cast<float>(diameter * 0.5);
                     kept.push_back(point);
                 }
+            if (kept == points)
+                return;
             m_plater->take_snapshot("Edit SLA support points");
-            object = objects[static_cast<size_t>(index)];
             object->sla_support_points = std::move(kept);
             object->sla_points_status = sla::PointsStatus::UserModified;
             m_plater->reslice_SLA_supports(*object);

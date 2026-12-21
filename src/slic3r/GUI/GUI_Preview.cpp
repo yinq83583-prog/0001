@@ -400,19 +400,17 @@ void Preview::load_print_as_sla()
     }
     m_sla_controls->Show();
     m_sla_layers.clear();
-    // The native slice index includes model and support geometry. Convert the
-    // print-level key to bed-relative millimetres just as the SLA cap renderer does.
-    const double first_layer = print->material_config().initial_layer_height.value;
+    // SliceRecord stores the exact physical Z height in slice_level().
+    // Do not reconstruct Z from print_level(): the integer key is a lookup
+    // key, not a guaranteed bed-relative height, and per-object origins can
+    // differ when several resin objects are present.
     for (const SLAPrintObject* object : print->objects()) {
-        if (!object->is_step_done(slaposSliceSupports))
+        if (!object || !object->is_step_done(slaposSliceSupports))
             continue;
-        const auto& index = object->get_slice_index();
-        if (index.empty())
-            continue;
-        const coord_t origin = index.front().print_level();
-        for (const auto& record : index)
+        for (const auto& record : object->get_slice_index()) {
             if (record.is_valid())
-                m_sla_layers.push_back(first_layer + double(record.print_level() - origin) * SCALING_FACTOR);
+                m_sla_layers.push_back(static_cast<double>(record.slice_level()));
+        }
     }
     std::sort(m_sla_layers.begin(), m_sla_layers.end());
     m_sla_layers.erase(std::unique(m_sla_layers.begin(), m_sla_layers.end(),

@@ -12650,6 +12650,11 @@ void GLCanvas3D::_render_sla_slices()
         return;
 
     const SLAPrint* print = this->sla_print();
+    // The print object may be cleared while switching printer technology or
+    // rebuilding the SLA scene. Do not dereference it during that transition.
+    if (print == nullptr)
+        return;
+
     const PrintObjects& print_objects = print->objects();
     if (print_objects.empty())
         // nothing to render, return

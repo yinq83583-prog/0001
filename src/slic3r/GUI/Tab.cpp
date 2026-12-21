@@ -5481,9 +5481,7 @@ void TabPrinter::build()
     // For DiffPresetDialog we use options list which is saved in Searcher class.
     // Options for the Searcher is added in the moment of pages creation.
     // So, build first of all printer pages for non-selected printer technology...
-    //std::string def_preset_name = "- default " + std::string(m_printer_technology == ptSLA ? "FFF" : "SLA") + " -";
-    std::string def_preset_name = "Default Printer";
-    m_config = &m_presets->find_preset(def_preset_name)->config;
+    m_config = &m_presets->default_preset(m_printer_technology == ptSLA ? 0 : 1).config;
     m_printer_technology == ptSLA ? build_fff() : build_sla();
     if (m_printer_technology == ptSLA)
         m_extruders_count_old = 0;// revert this value
@@ -5827,61 +5825,25 @@ void TabPrinter::build_fff()
 
 void TabPrinter::build_sla()
 {
-    //if (!m_pages.empty())
-    //    m_pages.resize(0);
-    //auto page = add_options_page(L("General"), "printer");
-    //auto optgroup = page->new_optgroup(L("Size and coordinates"));
+    m_pages.clear();
+    auto page = add_options_page(L("General"), "custom-gcode_object-info");
+    auto optgroup = page->new_optgroup(L("Size and coordinates"));
+    optgroup->append_single_option_line("printable_height");
 
-    //create_line_with_widget(optgroup.get(), "printable_area", "custom-svg-and-png-bed-textures_124612", [this](wxWindow* parent) {
-    //    return 	create_bed_shape_widget(parent);
-    //});
-    //optgroup->append_single_option_line("printable_height");
+    optgroup = page->new_optgroup(L("Display"));
+    for (const char* key : {"display_width", "display_height", "display_pixels_x", "display_pixels_y",
+                            "display_orientation", "display_mirror_x", "display_mirror_y"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
 
-    //optgroup = page->new_optgroup(L("Display"));
-    //optgroup->append_single_option_line("display_width");
-    //optgroup->append_single_option_line("display_height");
+    optgroup = page->new_optgroup(L("Corrections"));
+    for (const char* key : {"relative_correction_x", "relative_correction_y", "relative_correction_z",
+                            "absolute_correction", "elefant_foot_compensation", "elefant_foot_min_width", "gamma_correction"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
 
-    //auto option = optgroup->get_option("display_pixels_x");
-    //Line line = { option.opt.full_label, "" };
-    //line.append_option(option);
-    //line.append_option(optgroup->get_option("display_pixels_y"));
-    //optgroup->append_line(line);
-    //optgroup->append_single_option_line("display_orientation");
-
-    //// FIXME: This should be on one line in the UI
-    //optgroup->append_single_option_line("display_mirror_x");
-    //optgroup->append_single_option_line("display_mirror_y");
-
-    //optgroup = page->new_optgroup(L("Tilt"));
-    //line = { L("Tilt time"), "" };
-    //line.append_option(optgroup->get_option("fast_tilt_time"));
-    //line.append_option(optgroup->get_option("slow_tilt_time"));
-    //optgroup->append_line(line);
-    //optgroup->append_single_option_line("area_fill");
-
-    //optgroup = page->new_optgroup(L("Corrections"));
-    //line = Line{ m_config->def()->get("relative_correction")->full_label, "" };
-    //for (auto& axis : { "X", "Y", "Z" }) {
-    //    auto opt = optgroup->get_option(std::string("relative_correction_") + char(std::tolower(axis[0])));
-    //    opt.opt.label = axis;
-    //    line.append_option(opt);
-    //}
-    //optgroup->append_line(line);
-    //optgroup->append_single_option_line("absolute_correction");
-    //optgroup->append_single_option_line("elefant_foot_compensation");
-    //optgroup->append_single_option_line("elefant_foot_min_width");
-    //optgroup->append_single_option_line("gamma_correction");
-    //
-    //optgroup = page->new_optgroup(L("Exposure"));
-    //optgroup->append_single_option_line("min_exposure_time");
-    //optgroup->append_single_option_line("max_exposure_time");
-    //optgroup->append_single_option_line("min_initial_exposure_time");
-    //optgroup->append_single_option_line("max_initial_exposure_time");
-
-    //page = add_options_page(L("Dependencies"), "wrench.png");
-    //optgroup = page->new_optgroup(L("Profile dependencies"));
-
-    //build_preset_description_line(optgroup.get());
+    optgroup = page->new_optgroup(L("Exposure"));
+    for (const char* key : {"min_exposure_time", "max_exposure_time",
+                            "min_initial_exposure_time", "max_initial_exposure_time"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
 }
 
 void TabPrinter::extruders_count_changed(size_t extruders_count)
@@ -6454,6 +6416,8 @@ if (is_marlin_flavor)
 // this gets executed after preset is loaded and before GUI fields are updated
 void TabPrinter::on_preset_loaded()
 {
+    if (m_presets->get_edited_preset().printer_technology() != ptFFF)
+        return;
     // R8: reset the belt-tilt transition tracking to reflect the freshly loaded preset WITHOUT
     // running update_fff()'s reset logic. on_preset_loaded() is called from Tab::load_current_preset()
     // on every printer preset load, right before update()->update_fff(). Seeding m_was_belt_printer
@@ -6591,7 +6555,7 @@ void TabPrinter::reload_config()
     if (m_active_page && m_active_page->title() == "Multimaterial")
         m_active_page->set_value("extruders_count", int(m_extruders_count));
 
-    if (m_config) {
+    if (m_config && m_presets->get_edited_preset().printer_technology() == ptFFF) {
         // imex_tool_layout / imex_viz_theme are now real enum options handled by
         // standard Choice fields; only the modes grid still needs explicit re-sync
         // because it spans three options at once and isn't a Field.
@@ -7325,6 +7289,9 @@ void Tab::load_current_preset()
                     }
                     if (tab->supports_printer_technology(printer_technology))
                     {
+                        if (wxGetApp().tab_panel()->FindPage(tab) != wxNOT_FOUND ||
+                            wxGetApp().tab_panel()->FindPage(this) == wxNOT_FOUND)
+                            continue;
 #ifdef _MSW_DARK_MODE
                         if (!wxGetApp().tabs_as_menu()) {
                             std::string bmp_name = tab->type() == Slic3r::Preset::TYPE_FILAMENT      ? "spool" :
@@ -7342,14 +7309,16 @@ void Tab::load_current_preset()
                     }
                     else {
                         int page_id = wxGetApp().tab_panel()->FindPage(tab);
-                        wxGetApp().tab_panel()->GetPage(page_id)->Show(false);
-                        wxGetApp().tab_panel()->RemovePage(page_id);
+                        if (page_id != wxNOT_FOUND) {
+                            wxGetApp().tab_panel()->GetPage(page_id)->Show(false);
+                            wxGetApp().tab_panel()->RemovePage(page_id);
+                        }
                     }
                 }
                 static_cast<TabPrinter*>(this)->m_printer_technology = printer_technology;
                 m_active_page = tmp_page;
 #ifdef _MSW_DARK_MODE
-                if (!wxGetApp().tabs_as_menu())
+                if (!wxGetApp().tabs_as_menu() && wxGetApp().tab_panel()->FindPage(this) != wxNOT_FOUND)
                     dynamic_cast<Notebook*>(wxGetApp().tab_panel())->SetPageImage(wxGetApp().tab_panel()->FindPage(this), printer_technology == ptFFF ? "printer" : "sla_printer");
 #endif
             }
@@ -7764,7 +7733,7 @@ bool Tab::select_preset(
         apply_config_from_cache();
 
         // Orca: update presets for the selected printer
-        if (m_type == Preset::TYPE_PRINTER && wxGetApp().app_config->get_bool("remember_printer_config")) {
+        if (m_type == Preset::TYPE_PRINTER && m_presets->get_edited_preset().printer_technology() == ptFFF && wxGetApp().app_config->get_bool("remember_printer_config")) {
             m_preset_bundle->update_selections(*wxGetApp().app_config);
             wxGetApp().plater()->sidebar().on_filament_count_change(m_preset_bundle->filament_presets.size());
         }

@@ -526,20 +526,21 @@ PresetBundle::PresetBundle()
     this->sla_prints.default_preset().compatible_printers_condition();
     this->sla_prints.default_preset().inherits();
 
-    //this->printers.add_default_preset(Preset::sla_printer_options(), static_cast<const SLAMaterialConfig &>(SLAFullPrintConfig::defaults()), "- default SLA -");
-    //this->printers.preset(1).printer_technology_ref() = ptSLA;
-    for (size_t i = 0; i < 1; ++i) {
-        // The following ugly switch is to avoid printers.preset(0) to return the edited instance, as the 0th default is the current one.
+    // The native resin engine needs a printer default independently of FFF.
+    this->printers.add_default_preset(Preset::sla_printer_options(),
+        static_cast<const SLAPrinterConfig &>(SLAFullPrintConfig::defaults()), "Generic SLA-LCD (preview)");
+    this->printers.default_preset(1).printer_technology_ref() = ptSLA;
+    for (size_t i = 0; i < 2; ++i) {
         Preset &preset = this->printers.default_preset(i);
-        for (const char *key : {"printer_settings_id", "printer_model", "printer_variant", "thumbnails"}) preset.config.optptr(key, true);
-        //if (i == 0) {
+        for (const char *key : {"printer_settings_id", "printer_model", "printer_variant", "thumbnails"})
+            preset.config.optptr(key, true);
+        if (i == 0) {
             preset.config.optptr("default_print_profile", true);
             preset.config.option<ConfigOptionStrings>("default_filament_profile", true);
-        //} else {
-        //    preset.config.optptr("default_sla_print_profile", true);
-        //    preset.config.optptr("default_sla_material_profile", true);
-        //}
-        // default_sla_material_profile
+        } else {
+            preset.config.optptr("default_sla_print_profile", true);
+            preset.config.optptr("default_sla_material_profile", true);
+        }
         preset.inherits();
     }
 
@@ -4061,7 +4062,7 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
     std::string initial_filament_profile_name     = config.get_printer_setting(initial_printer_profile_name, PRESET_FILAMENT_NAME);
 
     //BBS: set default print/filament profiles to BBL's default setting
-    if (preferred_printer)
+    if (preferred_printer && preferred_printer->printer_technology() == ptFFF)
     {
         const std::string& prefered_print_profile = preferred_printer->config.opt_string("default_print_profile");
         if ((!initial_print_profile_name.compare("Default Setting")) && (prefered_print_profile.size() > 0))
@@ -4232,6 +4233,10 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
 void PresetBundle::export_selections(AppConfig &config)
 {
     if (m_selection_export_blockers > 0)
+        return;
+    // Preserve the last FFF startup selection while the resin workspace is active.
+    // The current exporter below serializes FFF-only filament settings.
+    if (this->printers.get_edited_preset().printer_technology() == ptSLA)
         return;
 	assert(this->printers.get_edited_preset().printer_technology() != ptFFF || filament_presets.size() >= 1);
 	//assert(this->printers.get_edited_preset().printer_technology() != ptFFF || filament_presets.size() > 1 || filaments.get_selected_preset_name() == filament_presets.front());
@@ -5469,7 +5474,7 @@ DynamicPrintConfig PresetBundle::full_config(bool apply_extruder, std::optional<
 
 DynamicPrintConfig PresetBundle::full_config_secure(std::optional<std::vector<int>>filament_maps) const
 {
-    DynamicPrintConfig config = this->full_fff_config(false, filament_maps);
+    DynamicPrintConfig config = this->full_config(false, filament_maps);
     //FIXME legacy, the keys should not be there after conversion to a Physical Printer profile.
     config.erase("print_host");
     config.erase("print_host_webui");

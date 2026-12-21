@@ -680,20 +680,34 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         names.push_back(preset.name);
                     }
                 }
+                auto& printers = wxGetApp().preset_bundle->printers;
+                Preset* fallback = nullptr;
                 if (names.empty()) {
-                    wxMessageBox(_L("No installed printer preset is available for this technology."),
-                        _L("Print technology"), wxOK | wxICON_INFORMATION, this);
-                    return;
+                    fallback = &printers.default_preset(target == ptSLA ? 1 : 0);
+                    if (fallback->printer_technology() != target)
+                        return;
+                    names.push_back(fallback->name);
                 }
-                wxSingleChoiceDialog dialog(this, _L("Select a printer for the workspace"),
-                    _L("Print technology"), labels);
-                if (dialog.ShowModal() != wxID_OK)
-                    return;
-                const int selected = dialog.GetSelection();
+                int selected = 0;
+                if (names.size() > 1) {
+                    wxSingleChoiceDialog dialog(this, _L("Select a printer for the workspace"),
+                        _L("Print technology"), labels);
+                    if (dialog.ShowModal() != wxID_OK)
+                        return;
+                    selected = dialog.GetSelection();
+                }
                 if (selected < 0 || static_cast<std::size_t>(selected) >= names.size() || !can_add_models() ||
                     !m_plater->get_ui_job_worker().is_idle())
                     return;
-                if (!printer_tab->select_preset(names[static_cast<std::size_t>(selected)]))
+                const bool was_visible = fallback && fallback->is_visible;
+                if (fallback)
+                    fallback->is_visible = true;
+                if (!printer_tab->select_preset(names[static_cast<std::size_t>(selected)])) {
+                    if (fallback)
+                        fallback->is_visible = was_visible;
+                    return;
+                }
+                if (printers.get_edited_preset().printer_technology() != target)
                     return;
                 wxGetApp().preset_bundle->physical_printers.unselect_printer();
                 m_plater->on_config_change(wxGetApp().preset_bundle->full_config());

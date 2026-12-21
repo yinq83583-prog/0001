@@ -876,6 +876,8 @@ struct Sidebar::priv
     Plater *plater;
 
     wxPanel *scrolled = nullptr;
+    bool resin_sidebar_active = false;
+    bool filament_wrapper_was_shown = true;
     PlaterPresetComboBox *combo_sla_print = nullptr;
     PlaterPresetComboBox *combo_sla_material = nullptr;
 
@@ -1178,19 +1180,20 @@ void Sidebar::priv::show_preset_comboboxes()
 {
     const bool showSLA = wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA;
 
-//BBS
-#if 0
-    for (size_t i = 0; i < 4; ++i)
-        sizer_presets->Show(i, !showSLA);
-
-    for (size_t i = 4; i < 8; ++i) {
-        if (sizer_presets->IsShown(i) != showSLA)
-            sizer_presets->Show(i, showSLA);
+    if (showSLA != resin_sidebar_active) {
+        if (showSLA) {
+            filament_wrapper_was_shown = m_filament_area_wrapper->IsShown();
+            m_panel_filament_title->Hide();
+            m_filament_area_wrapper->Hide();
+            panel_nozzle_dia->Hide();
+            panel_printer_bed->Hide();
+        } else {
+            m_panel_filament_title->Show();
+            m_filament_area_wrapper->Show(filament_wrapper_was_shown);
+            panel_nozzle_dia->Show();
+        }
+        resin_sidebar_active = showSLA;
     }
-
-    frequently_changed_parameters->Show(!showSLA);
-#endif
-
     scrolled->GetParent()->Layout();
     scrolled->Refresh();
 }
@@ -3805,6 +3808,14 @@ void Sidebar::update_all_preset_comboboxes()
 {
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
     const auto print_tech = preset_bundle.printers.get_edited_preset().printer_technology();
+    if (print_tech == ptSLA) {
+        p->show_preset_comboboxes();
+        if (p->combo_printer)
+            p->combo_printer->update();
+        Layout();
+        return;
+    }
+    p->show_preset_comboboxes();
 
     bool is_bbl_vendor = preset_bundle.is_bbl_vendor();
 
@@ -3932,6 +3943,14 @@ void Sidebar::update_presets(Preset::Type preset_type)
 {
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
     const auto print_tech = preset_bundle.printers.get_edited_preset().printer_technology();
+    if (print_tech == ptSLA) {
+        if (preset_type == Preset::TYPE_PRINTER) {
+            update_all_preset_comboboxes();
+            if (auto* printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER))
+                printer_tab->update();
+        }
+        return;
+    }
 
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": enter, preset_type %1%")%preset_type;
     switch (preset_type) {

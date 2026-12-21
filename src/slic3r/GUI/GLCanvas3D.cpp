@@ -12665,7 +12665,9 @@ void GLCanvas3D::_render_sla_slices()
     for (unsigned int i = 0; i < (unsigned int)print_objects.size(); ++i) {
         const SLAPrintObject* obj = print_objects[i];
 
-        if (!obj->is_step_done(slaposSliceSupports))
+        // Print objects can be transiently unavailable while the SLA print is
+        // being rebuilt. Skip missing entries rather than dereferencing them.
+        if (obj == nullptr || !obj->is_step_done(slaposSliceSupports))
             continue;
 
         SlaCap::ObjectIdToModelsMap::iterator it_caps_bottom = m_sla_caps[0].triangles.find(i);

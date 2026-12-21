@@ -4246,6 +4246,8 @@ void GLCanvas3D::load_sla_preview()
         _load_sla_shells();
         _update_sla_shells_outside_state();
         _set_warning_notification_if_needed(EWarning::SlaSupportsOutside);
+        set_as_dirty();
+        request_extra_frame();
     }
 }
 

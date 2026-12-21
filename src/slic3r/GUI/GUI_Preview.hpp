@@ -23,6 +23,7 @@ namespace Slic3r { struct GCodeProcessorResult; }
 class wxGLCanvas;
 class wxBoxSizer;
 class wxStaticText;
+class wxSlider;
 class wxComboBox;
 class wxComboCtrl;
 class wxCheckBox;
@@ -111,6 +112,11 @@ class Preview : public wxPanel
     //BBS: add only gcode mode
     bool m_only_gcode { false };
     bool m_reload_paint_after_background_process_apply{false};
+    wxPanel* m_sla_controls{nullptr};
+    wxSlider* m_sla_layer_slider{nullptr};
+    wxStaticText* m_sla_layer_label{nullptr};
+    std::vector<double> m_sla_layers;
+    bool m_sla_preview_active{false};
 
 public:
     enum class OptionType : unsigned int
@@ -182,6 +188,8 @@ private:
     void update_layers_slider_mode();
     //BBS: add only gcode mode
     void load_print_as_fff(bool keep_z_range = false, bool only_gcode = false);
+    void load_print_as_sla();
+    void update_sla_layer_section();
 };
 
 

@@ -4953,7 +4953,7 @@ void MainFrame::technology_changed()
     if (m_slice_btn && m_print_btn) {
         m_slice_btn->SetLabel(pt == ptSLA ? _L("Slice") :
             (m_slice_select == eSliceAll ? _L("Slice all") : _L("Slice plate")));
-        m_print_btn->SetLabel(pt == ptSLA ? _L("Export SLA file") : print_select_type_label(m_print_select));
+        m_print_btn->SetLabel(pt == ptSLA ? _L("Export SLA file") : print_select_type_label(static_cast<PrintSelectType>(m_print_select)));
         m_slice_option_btn->Show(pt == ptFFF);
         m_print_option_btn->Show(pt == ptFFF);
         m_slice_btn->Enable(get_enable_slice_status());

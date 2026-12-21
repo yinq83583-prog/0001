@@ -43,6 +43,7 @@
 
 // this include must follow the wxWidgets ones or it won't compile on Windows -> see http://trac.wxwidgets.org/ticket/2421
 #include "libslic3r/Print.hpp"
+#include "libslic3r/SLAPrint.hpp"
 #include "NotificationManager.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/MultiMaterialSegmentation.hpp"
@@ -302,6 +303,18 @@ bool Preview::init(wxWindow* parent, Bed3D& bed, Model* model)
     // sizer, m_canvas_widget
     wxBoxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
     main_sizer->Add(m_canvas_widget, 1, wxALL | wxEXPAND, 0);
+    // A dedicated resin layer control, independent of FFF G-code sliders.
+    m_sla_controls = new wxPanel(this);
+    auto* layer_sizer = new wxBoxSizer(wxHORIZONTAL);
+    m_sla_layer_label = new wxStaticText(m_sla_controls, wxID_ANY, _L("SLA layers"));
+    m_sla_layer_slider = new wxSlider(m_sla_controls, wxID_ANY, 0, 0, 1);
+    layer_sizer->Add(m_sla_layer_label, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(6));
+    layer_sizer->Add(m_sla_layer_slider, 1, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(6));
+    m_sla_controls->SetSizer(layer_sizer);
+    main_sizer->Add(m_sla_controls, 0, wxEXPAND);
+    m_sla_controls->Hide();
+    m_sla_layer_slider->Bind(wxEVT_SLIDER, [this](wxCommandEvent&) { update_sla_layer_section(); });
+
 
     SetSizer(main_sizer);
     SetMinSize(GetSize());
@@ -350,10 +363,94 @@ void Preview::set_drop_target(wxDropTarget* target)
 void Preview::load_print(bool keep_z_range, bool only_gcode)
 {
     PrinterTechnology tech = m_process->current_printer_technology();
-    if (tech == ptFFF)
+    if (tech == ptSLA) {
+        load_print_as_sla();
+    } else if (tech == ptFFF) {
+        if (m_sla_preview_active) {
+            m_sla_preview_active = false;
+            m_sla_layers.clear();
+            m_sla_controls->Hide();
+            m_canvas->set_use_clipping_planes(false);
+            m_canvas->reset_clipping_planes_cache();
+            m_canvas->reset_volumes();
+            m_canvas->get_gcode_viewer().enable_legend(true);
+            m_loaded_print = nullptr;
+        }
         load_print_as_fff(keep_z_range, only_gcode);
-
+    }
     Layout();
+}
+
+void Preview::load_print_as_sla()
+{
+    if (!m_canvas || !m_sla_controls || !wxGetApp().mainframe || wxGetApp().is_recreating_gui())
+        return;
+    const SLAPrint* print = m_process->sla_print();
+    if (!print)
+        return;
+
+    const bool at_top = m_sla_layers.empty() ||
+        m_sla_layer_slider->GetValue() >= static_cast<int>(m_sla_layers.size()) - 1;
+    const int old_index = m_sla_layer_slider->GetValue();
+    if (!m_sla_preview_active) {
+        m_canvas->reset_gcode_toolpaths();
+        m_canvas->reset_shells();
+        m_canvas->get_gcode_viewer().enable_legend(false);
+        m_sla_preview_active = true;
+    }
+    m_sla_controls->Show();
+    m_sla_layers.clear();
+    // The native slice index includes model and support geometry. Convert the
+    // print-level key to bed-relative millimetres just as the SLA cap renderer does.
+    const double first_layer = print->material_config().initial_layer_height.value;
+    for (const SLAPrintObject* object : print->objects()) {
+        if (!object->is_step_done(slaposSliceSupports))
+            continue;
+        const auto& index = object->get_slice_index();
+        if (index.empty())
+            continue;
+        const coord_t origin = index.front().print_level();
+        for (const auto& record : index)
+            if (record.is_valid())
+                m_sla_layers.push_back(first_layer + double(record.print_level() - origin) * SCALING_FACTOR);
+    }
+    std::sort(m_sla_layers.begin(), m_sla_layers.end());
+    m_sla_layers.erase(std::unique(m_sla_layers.begin(), m_sla_layers.end(),
+        [](double a, double b) { return std::abs(a - b) < 1e-6; }), m_sla_layers.end());
+
+    const int max_index = m_sla_layers.empty() ? 0 : static_cast<int>(m_sla_layers.size()) - 1;
+    m_sla_layer_slider->SetRange(0, std::max(1, max_index));
+    m_sla_layer_slider->SetValue(at_top ? max_index : std::min(old_index, max_index));
+    m_sla_layer_slider->Enable(max_index > 0);
+    if (IsShown()) {
+        m_canvas->load_sla_preview();
+        m_canvas->reset_clipping_planes_cache();
+        update_sla_layer_section();
+    }
+    m_loaded_print = (!IsShown() || m_sla_layers.empty()) ? nullptr : print;
+}
+
+void Preview::update_sla_layer_section()
+{
+    if (!m_sla_preview_active || !m_canvas)
+        return;
+    if (m_sla_layers.empty()) {
+        m_sla_layer_label->SetLabel(_L("Slice the resin model to view layers"));
+        m_canvas->set_use_clipping_planes(false);
+    } else {
+        const size_t layer = std::min<size_t>(m_sla_layer_slider->GetValue(), m_sla_layers.size() - 1);
+        const double z = m_sla_layers[layer];
+        m_sla_layer_label->SetLabel(wxString::Format(_L("Layer %d / %d  |  Z %.3f mm"),
+            static_cast<int>(layer + 1), static_cast<int>(m_sla_layers.size()), z));
+        // Full height at the last layer; otherwise clip the native shells and
+        // render the exact model/support cap at the selected printable layer.
+        m_canvas->set_clipping_plane(0, ClippingPlane(-Vec3d::UnitZ(), 0.0));
+        m_canvas->set_clipping_plane(1, ClippingPlane(Vec3d::UnitZ(), z));
+        m_canvas->set_use_clipping_planes(layer + 1 < m_sla_layers.size());
+    }
+    m_sla_controls->Layout();
+    m_canvas->set_as_dirty();
+    m_canvas_widget->Refresh();
 }
 
 //BBS: add only gcode mode

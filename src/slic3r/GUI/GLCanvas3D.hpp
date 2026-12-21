@@ -668,6 +668,15 @@ private:
     std::optional<Vec3d> m_sla_point_drag_preview;
     bool m_sla_point_drag_moved{false};
     void cancel_sla_point_drag();
+    struct SLAPointBox {
+        size_t object_id;
+        int instance_idx;
+        Vec2d origin;
+        Vec2d cursor;
+    };
+    std::optional<SLAPointBox> m_sla_point_box;
+    void delete_sla_points_in_box(const SLAPointBox& box);
+
     // Orca: Gesture pans have their own lifecycle and stable world-space anchor.
     std::optional<Vec3d> m_gesture_pan_anchor;
     GLGizmosManager m_gizmos;

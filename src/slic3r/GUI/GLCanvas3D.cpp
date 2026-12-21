@@ -1845,7 +1845,8 @@ const float GLCanvas3D::get_scale() const
 
 void GLCanvas3D::cancel_sla_point_drag()
 {
-    const bool owned_capture = m_sla_point_drag_origin.has_value();
+    const bool owned_capture = m_sla_point_drag_origin.has_value() || m_sla_point_box.has_value();
+    m_sla_point_box.reset();
     m_sla_point_drag_origin.reset();
     m_sla_point_drag_preview.reset();
     m_sla_point_drag_moved = false;
@@ -1853,6 +1854,127 @@ void GLCanvas3D::cancel_sla_point_drag()
     if (owned_capture && m_canvas && m_canvas->HasCapture())
         m_canvas->ReleaseMouse();
     m_dirty = true;
+}
+
+void GLCanvas3D::delete_sla_points_in_box(const SLAPointBox& box)
+{
+    auto* plater = wxGetApp().plater();
+    auto notify = [](const std::string& message, bool warning) {
+        if (auto* notifications = wxGetApp().notification_manager())
+            notifications->push_notification(NotificationType::CustomNotification,
+                warning ? NotificationManager::NotificationLevel::WarningNotificationLevel :
+                          NotificationManager::NotificationLevel::RegularNotificationLevel, message);
+    };
+    if (!plater || !m_model || !m_process || m_process->running() ||
+        current_printer_technology() != ptSLA || !m_selection.is_from_single_object() ||
+        plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+        !plater->get_ui_job_worker().is_idle())
+        return;
+    const int object_idx = m_selection.get_object_idx();
+    if (object_idx < 0 || static_cast<size_t>(object_idx) >= m_model->objects.size())
+        return;
+    ModelObject* object = m_model->objects[static_cast<size_t>(object_idx)];
+    if (object->id().id != box.object_id || box.instance_idx < 0 ||
+        static_cast<size_t>(box.instance_idx) >= object->instances.size())
+        return;
+    const int selection_instance = m_selection.get_instance_idx();
+    if ((selection_instance >= 0 && selection_instance != box.instance_idx) ||
+        (selection_instance < 0 && object->instances.size() != 1))
+        return;
+
+    const GLVolume* instance_volume = nullptr;
+    for (const GLVolume* volume : m_volumes.volumes)
+        if (volume && volume->is_active && !volume->disabled && !volume->is_modifier &&
+            volume->object_idx() == object_idx && volume->instance_idx() == box.instance_idx &&
+            volume->volume_idx() >= 0) {
+            instance_volume = volume;
+            break;
+        }
+    if (!instance_volume)
+        return;
+
+    const SLAPrintObject* printed = nullptr;
+    if (const auto* print = sla_print())
+        for (const auto* candidate : print->objects())
+            if (candidate->model_object()->id() == object->id() && candidate->is_step_done(slaposSupportPoints)) {
+                printed = candidate;
+                break;
+            }
+    if (!printed || !printed->config().supports_enable.getBool())
+        return;
+
+    auto points = object->sla_support_points;
+    if (object->sla_points_status != sla::PointsStatus::UserModified) {
+        points = printed->get_support_points();
+        const Transform3f inverse = printed->trafo().inverse().cast<float>();
+        for (auto& point : points)
+            point.pos = inverse * point.pos;
+    }
+    if (points.empty())
+        return;
+
+    const auto& camera = plater->get_camera();
+    const auto clip = get_raycaster_clipping_plane();
+    Transform3d instance = instance_volume->get_instance_transformation().get_matrix();
+    instance.translation().z() += instance_volume->get_sla_shift_z();
+    std::vector<Vec3d> positions;
+    std::vector<size_t> indices;
+    positions.reserve(points.size());
+    indices.reserve(points.size());
+    for (size_t i = 0; i < points.size(); ++i) {
+        const Vec3d center = instance * points[i].pos.cast<double>();
+        if (center.allFinite() && !clip.is_point_clipped(center) &&
+            (camera.get_view_matrix() * center).z() < 0.) {
+            positions.push_back(center);
+            indices.push_back(i);
+        }
+    }
+    if (positions.empty())
+        return;
+    const Points projected = CameraUtils::project(camera, positions);
+    const Vec2d lo = box.origin.cwiseMin(box.cursor);
+    const Vec2d hi = box.origin.cwiseMax(box.cursor);
+    std::vector<bool> remove(points.size(), false);
+    size_t removed = 0;
+    for (size_t i = 0; i < projected.size(); ++i) {
+        const Vec2d screen = projected[i].cast<double>();
+        if (screen.x() < lo.x() || screen.x() > hi.x() || screen.y() < lo.y() || screen.y() > hi.y())
+            continue;
+        // Test depth at the projected contact point, so a box on the front
+        // cannot silently remove points hidden behind other model surfaces.
+        const auto hit = m_scene_raycaster.hit(screen, camera, &clip);
+        if (!hit.is_valid() || hit.type != SceneRaycaster::EType::Volume ||
+            hit.raycaster_id < 0 || static_cast<size_t>(hit.raycaster_id) >= m_volumes.volumes.size())
+            continue;
+        const GLVolume* hit_volume = m_volumes.volumes[hit.raycaster_id];
+        if (!hit_volume || !hit_volume->is_active || hit_volume->disabled || hit_volume->is_modifier ||
+            hit_volume->object_idx() != object_idx || hit_volume->instance_idx() != box.instance_idx ||
+            (hit_volume->volume_idx() < 0 && hit_volume->volume_idx() != -int(slaposSupportTree)))
+            continue;
+        const double tolerance = std::clamp(double(points[indices[i]].head_front_radius) + 0.35, 0.5, 1.5);
+        if ((hit.position.cast<double>() - positions[i]).squaredNorm() > tolerance * tolerance)
+            continue;
+        remove[indices[i]] = true;
+        ++removed;
+    }
+    if (removed == 0) {
+        notify(_u8L("No visible support points in the selection box."), true);
+        return;
+    }
+    if (removed >= points.size()) {
+        notify(_u8L("Keep at least one support point, or disable supports in the process settings."), true);
+        return;
+    }
+    sla::SupportPoints remaining;
+    remaining.reserve(points.size() - removed);
+    for (size_t i = 0; i < points.size(); ++i)
+        if (!remove[i])
+            remaining.push_back(points[i]);
+    plater->take_snapshot("Box remove SLA support points");
+    object->sla_support_points = std::move(remaining);
+    object->sla_points_status = sla::PointsStatus::UserModified;
+    plater->reslice_SLA_supports(*object);
+    notify(_u8L("Selected support points removed. Rebuilding supports once."), false);
 }
 
 void GLCanvas3D::reset_volumes()
@@ -2749,6 +2871,15 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
 
     // IMEX ghost hover overlay: layered on top of the normal tooltip pass.
     _render_imex_ghost_tooltip();
+
+    if (m_sla_point_box) {
+        const Vec2d lo = m_sla_point_box->origin.cwiseMin(m_sla_point_box->cursor);
+        const Vec2d hi = m_sla_point_box->origin.cwiseMax(m_sla_point_box->cursor);
+        const ImVec2 a(float(lo.x()), float(lo.y())), b(float(hi.x()), float(hi.y()));
+        auto* draw = ImGui::GetForegroundDrawList();
+        draw->AddRectFilled(a, b, IM_COL32(255, 128, 45, 35));
+        draw->AddRect(a, b, IM_COL32(255, 150, 60, 255), 0.f, 0, 1.5f);
+    }
 
     wxGetApp().plater()->get_mouse3d_controller().render_settings_dialog(*this);
 
@@ -4102,7 +4233,7 @@ void GLCanvas3D::bind_event_handlers()
                         down = false;
                 }
                 m_navigator_dragging = false;
-                if (m_sla_point_drag_origin)
+                if (m_sla_point_drag_origin || m_sla_point_box)
                     cancel_sla_point_drag();
                 render();
             });
@@ -4569,7 +4700,8 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
         render();
     if (!imgui_claimed)
     {
-        if (evt.GetEventType() == wxEVT_KEY_DOWN && keyCode == WXK_ESCAPE && m_sla_pending_point_move) {
+        if (evt.GetEventType() == wxEVT_KEY_DOWN && keyCode == WXK_ESCAPE &&
+            (m_sla_pending_point_move || m_sla_point_box)) {
             cancel_sla_point_drag();
             return;
         }
@@ -4956,9 +5088,38 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     // don't let ImGui/ImGuizmo claim the event just because the cursor is hovering something like the navigator cube
     // that incorrectly suppresses the active drag's tooltip and can interrupt its processing. The active drag always takes priority.
     const bool other_drag_active = m_gizmos.is_dragging() || m_mouse.dragging || m_rectangle_selection.is_dragging() ||
-        m_layers_editing.state == LayersEditing::Editing || m_sla_point_drag_origin.has_value();
+        m_layers_editing.state == LayersEditing::Editing || m_sla_point_drag_origin.has_value() ||
+        m_sla_point_box.has_value();
     const bool imgui_mouse_claimed = imgui->update_mouse_data(evt);
     bool sla_drag_release = false;
+    bool sla_box_click = false;
+
+    if (m_sla_point_box) {
+        if (evt.LeftUp()) {
+            auto box = *m_sla_point_box;
+            box.cursor = pos.cast<double>();
+            m_sla_point_box.reset();
+            if (m_canvas && m_canvas->HasCapture())
+                m_canvas->ReleaseMouse();
+            m_mouse.ignore_left_up = true;
+            m_mouse.position = box.cursor;
+            m_dirty = true;
+            if (imgui_mouse_claimed || !evt.ControlDown() || !evt.AltDown() || !evt.ShiftDown())
+                return;
+            if ((box.cursor - box.origin).cwiseAbs().maxCoeff() >= 5.) {
+                delete_sla_points_in_box(box);
+                return;
+            }
+            sla_box_click = true; // A click still deletes a single nearby tip.
+        } else if (evt.Dragging() && evt.LeftIsDown()) {
+            m_sla_point_box->cursor = pos.cast<double>();
+            m_mouse.position = pos.cast<double>();
+            m_dirty = true;
+            return;
+        } else if (evt.Moving() || evt.Entering() || evt.Leaving()) {
+            return;
+        }
+    }
 
     // Own mouse motion and release while dragging a selected SLA tip. Preview
     // is display-only; no project or support-tree mutation until valid release.
@@ -5089,7 +5250,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     const int layer_editing_object_idx = is_layers_editing_enabled() ? selected_object_idx : -1;
     const bool mouse_in_layer_editing  = layer_editing_object_idx != -1 && m_layers_editing.bar_rect_contains(*this, pos(0), pos(1));
 
-    if (!sla_drag_release && !mouse_in_layer_editing && m_main_toolbar.on_mouse(evt, *this)) {
+    if (!sla_drag_release && !sla_box_click && !mouse_in_layer_editing && m_main_toolbar.on_mouse(evt, *this)) {
         if (m_main_toolbar.is_any_item_pressed())
             m_gizmos.reset_all_states();
         if (evt.LeftUp() || evt.MiddleUp() || evt.RightUp())
@@ -5099,14 +5260,14 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     }
 
     //BBS: GUI refactor: GLToolbar
-    if (!sla_drag_release && !mouse_in_layer_editing && m_assemble_view_toolbar.on_mouse(evt, *this)) {
+    if (!sla_drag_release && !sla_box_click && !mouse_in_layer_editing && m_assemble_view_toolbar.on_mouse(evt, *this)) {
         if (evt.LeftUp() || evt.MiddleUp() || evt.RightUp())
             mouse_up_cleanup();
         m_mouse.set_start_position_3D_as_invalid();
         return;
     }
 
-    if (!sla_drag_release && !mouse_in_layer_editing && collapse_toolbar().on_mouse(evt, *this)) {
+    if (!sla_drag_release && !sla_box_click && !mouse_in_layer_editing && collapse_toolbar().on_mouse(evt, *this)) {
         if (evt.LeftUp() || evt.MiddleUp() || evt.RightUp())
             mouse_up_cleanup();
         m_mouse.set_start_position_3D_as_invalid();
@@ -5135,7 +5296,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         m_dirty = true;
     };
 
-    if (!sla_drag_release && !mouse_in_layer_editing && m_gizmos.on_mouse(evt)) {
+    if (!sla_drag_release && !sla_box_click && !mouse_in_layer_editing && m_gizmos.on_mouse(evt)) {
         if (m_gizmos.is_running()) {
             _deactivate_arrange_menu();
             _deactivate_orient_menu();
@@ -5207,10 +5368,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             m_dirty = true;
         }
     }
-    if ((evt.LeftDown() || sla_drag_release) && evt.ControlDown() && evt.AltDown() &&
+    if ((evt.LeftDown() || sla_drag_release || sla_box_click) && evt.ControlDown() && evt.AltDown() &&
         m_canvas_type == CanvasView3D && !m_design_canvas &&
         current_printer_technology() == ptSLA && !mouse_in_layer_editing &&
-        (!other_drag_active || sla_drag_release) && m_gizmos.get_current() == nullptr) {
+        (!other_drag_active || sla_drag_release || sla_box_click) && m_gizmos.get_current() == nullptr) {
         const bool remove_point = evt.ShiftDown();
         if (remove_point)
             m_sla_pending_point_move.reset();
@@ -5236,6 +5397,20 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         if (!m_selection.is_from_single_object() || object_idx < 0 ||
             static_cast<size_t>(object_idx) >= m_model->objects.size()) {
             notify(_u8L("Select one model before editing support points."), true);
+            return;
+        }
+        if (remove_point && evt.LeftDown()) {
+            const auto* object = m_model->objects[static_cast<size_t>(object_idx)];
+            int instance_idx = m_selection.get_instance_idx();
+            if (instance_idx < 0 && object->instances.size() == 1)
+                instance_idx = 0;
+            if (instance_idx < 0 || static_cast<size_t>(instance_idx) >= object->instances.size()) {
+                notify(_u8L("Select a single model instance before box-editing support points."), true);
+                return;
+            }
+            m_sla_point_box = SLAPointBox{object->id().id, instance_idx, pos.cast<double>(), pos.cast<double>()};
+            if (m_canvas && !m_canvas->HasCapture())
+                m_canvas->CaptureMouse();
             return;
         }
         const ClippingPlane clipping_plane = get_raycaster_clipping_plane();

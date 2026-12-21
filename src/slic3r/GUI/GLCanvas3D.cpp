@@ -4243,6 +4243,8 @@ void GLCanvas3D::load_sla_preview()
         _set_current();
 	    // Release OpenGL data before generating new data.
 	    reset_volumes();
+        // Drop cached section caps because object geometry or ordering may have changed.
+        reset_clipping_planes_cache();
         _load_sla_shells();
         _update_sla_shells_outside_state();
         _set_warning_notification_if_needed(EWarning::SlaSupportsOutside);

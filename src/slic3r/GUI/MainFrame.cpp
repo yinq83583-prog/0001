@@ -2625,6 +2625,11 @@ wxBoxSizer* MainFrame::create_side_tools()
 
     m_slice_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event)
         {
+            if (m_plater->printer_technology() == ptSLA) {
+                m_plater->reslice();
+                m_tabpanel->SelectPageByName(TAB_ID_PREVIEW);
+                return;
+            }
 
             //this->m_plater->select_view_3D("Preview");
             m_plater->exit_gizmo();
@@ -2652,6 +2657,10 @@ wxBoxSizer* MainFrame::create_side_tools()
 
     m_print_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event)
         {
+            if (m_plater->printer_technology() == ptSLA) {
+                m_plater->export_gcode(false);
+                return;
+            }
             //this->m_plater->select_view_3D("Preview");
             if (m_print_select == ePrintAll || m_print_select == ePrintPlate || m_print_select == ePrintMultiMachine)
             {
@@ -2766,6 +2775,9 @@ bool MainFrame::get_enable_slice_status()
         return false;
     }
 
+    if (m_plater->printer_technology() == ptSLA)
+        return !m_plater->model().objects.empty() && !m_plater->sla_print().finished();
+
     PartPlateList &part_plate_list = m_plater->get_partplate_list();
     PartPlate *current_plate = part_plate_list.get_curr_plate();
 
@@ -2805,6 +2817,8 @@ bool MainFrame::get_enable_slice_status()
 
 bool MainFrame::get_enable_print_status()
 {
+    if (m_plater->printer_technology() == ptSLA)
+        return !m_plater->is_background_process_slicing() && m_plater->sla_print().finished();
     bool enable = true;
 
     PartPlateList &part_plate_list = m_plater->get_partplate_list();
@@ -4934,6 +4948,17 @@ void MainFrame::technology_changed()
     if (m_menubar) {
         if (int id = m_menubar->FindMenu(pt == ptFFF ? _omitL("Material Settings") : _L("Filament settings")); id != wxNOT_FOUND)
             m_menubar->SetMenuLabel(id, pt == ptSLA ? _omitL("Material Settings") : _L("Filament settings"));
+    }
+    // Native resin actions do not use the FFF plate/filament dispatch menu.
+    if (m_slice_btn && m_print_btn) {
+        m_slice_btn->SetLabel(pt == ptSLA ? _L("Slice") :
+            (m_slice_select == eSliceAll ? _L("Slice all") : _L("Slice plate")));
+        m_print_btn->SetLabel(pt == ptSLA ? _L("Export SLA file") : print_select_type_label(m_print_select));
+        m_slice_option_btn->Show(pt == ptFFF);
+        m_print_option_btn->Show(pt == ptFFF);
+        m_slice_btn->Enable(get_enable_slice_status());
+        m_print_btn->Enable(get_enable_print_status());
+        Layout();
     }
     // Rebind the existing parameter panels to the newly selected technology.
     if (m_param_panel)

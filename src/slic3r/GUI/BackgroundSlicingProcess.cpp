@@ -338,6 +338,10 @@ void BackgroundSlicingProcess::process_sla()
 {
     assert(m_print == m_sla_print);
     m_print->process();
+    // Support/hollowing tasks are intentionally partial, never finalize an
+    // archive or mark the full slice complete until rasterization is finished.
+    if (!m_sla_print->finished())
+        return;
     if (this->set_step_started(bspsGCodeFinalize)) {
         if (!m_export_path.empty()) {
             wxQueueEvent(GUI::wxGetApp().mainframe->m_plater, new wxCommandEvent(m_event_export_began_id));
@@ -345,9 +349,10 @@ void BackgroundSlicingProcess::process_sla()
             const std::string export_path = m_sla_print->print_statistics().finalize_output_path(m_export_path);
 
             // BBS: add plate id for thumbnail generation
-            ThumbnailsList thumbnails = this->render_thumbnails(
-                ThumbnailsParams{current_print()->full_print_config().option<ConfigOptionPoints>("thumbnails")->values, true, true, true,
-                                 true, 0});
+            const auto* sizes = current_print()->full_print_config().option<ConfigOptionPoints>("thumbnails");
+            ThumbnailsList thumbnails;
+            if (sizes && !sizes->values.empty())
+                thumbnails = this->render_thumbnails(ThumbnailsParams{sizes->values, true, true, true, true, 0});
 
             Zipper zipper(export_path);
             m_sla_archive.export_print(zipper, *m_sla_print); // true, false, true, true); // renders also supports and pad
@@ -738,9 +743,8 @@ StringObjectException BackgroundSlicingProcess::validate(std::vector<StringObjec
                                                          std::vector<std::pair<Polygon, float>>* height_polygons)
 {
     assert(m_print != nullptr);
-    assert(m_print == m_fff_print);
-
-    m_fff_print->is_BBL_printer() = GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+    if (m_print->technology() == ptFFF)
+        m_fff_print->is_BBL_printer() = GUI::wxGetApp().preset_bundle->is_bbl_vendor();
     return m_print->validate(warnings, collison_polygons, height_polygons);
 }
 
@@ -752,7 +756,9 @@ Print::ApplyStatus BackgroundSlicingProcess::apply(const Model& model, const Dyn
     assert(config.opt_enum<PrinterTechnology>("printer_technology") == m_print->technology());
     // TODO: add partplate config
     DynamicPrintConfig new_config = config;
-    new_config.apply(*m_current_plate->config());
+    // Per-plate FFF overrides must not leak into resin configuration.
+    if (m_print->technology() == ptFFF && m_current_plate)
+        new_config.apply(*m_current_plate->config());
     Print::ApplyStatus invalidated = m_print->apply(model, new_config);
 
     // Orca: prevent resetting under gcode viewer mode

@@ -7908,6 +7908,11 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
     this->q->SetFont(Slic3r::GUI::wxGetApp().normal_font());
 
+    // Register the native resin engine before any technology switch.
+    background_process.set_sla_print(&sla_print);
+    sla_print.set_status_callback([this](const Slic3r::PrintBase::SlicingStatus& status) {
+        wxQueueEvent(this->q, new Slic3r::SlicingStatusEvent(EVT_SLICING_UPDATE, 0, status));
+    });
     //BBS: use the first partplate's print for background process
     partplate_list.update_slice_context_to_current_plate(background_process);
     /*
@@ -11440,14 +11445,16 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
     {
         //BBS: update the current print to the current plate
         this->partplate_list.update_slice_context_to_current_plate(background_process);
-        this->preview->update_gcode_result(partplate_list.get_current_slice_result());
+        if (printer_technology == ptFFF)
+            this->preview->update_gcode_result(partplate_list.get_current_slice_result());
     }
 
-    background_process.fff_print()->set_check_multi_filaments_compatibility(wxGetApp().app_config->get("enable_high_low_temp_mixed_printing") == "false");
+    if (printer_technology == ptFFF)
+        background_process.fff_print()->set_check_multi_filaments_compatibility(wxGetApp().app_config->get("enable_high_low_temp_mixed_printing") == "false");
 
     Print::ApplyStatus invalidated;
     const auto& preset_bundle = wxGetApp().preset_bundle;
-    if (preset_bundle->get_printer_extruder_count() > 1) {
+    if (printer_technology == ptFFF && preset_bundle->get_printer_extruder_count() > 1) {
         PartPlate* cur_plate = background_process.get_current_plate();
         std::vector<int> f_maps = cur_plate->get_real_filament_maps(preset_bundle->project_config);
         std::vector<int> f_volume_maps = cur_plate->get_filament_volume_maps();
@@ -11512,7 +11519,7 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         q->post_process_string_object_exception(err);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": validate err=%1%, warnings=%2%")%err.string%warnings.size();
 
-        if (err.string.empty())
+        if (err.string.empty() && printer_technology == ptFFF)
             err.string = imex_placement_error(partplate_list.get_curr_plate());
 
         if (err.string.empty()) {
@@ -11800,10 +11807,12 @@ void Plater::priv::update_fff_scene_only_shells(bool only_shells)
 
 void Plater::priv::update_sla_scene()
 {
-    // Update the SLAPrint from the current Model, so that the reload_scene()
-    // pulls the correct data.
+    // Status events must only refresh the scene, not reapply the model or
+    // restart an in-flight support/hollowing task.
     delayed_scene_refresh = false;
-    this->update_restart_background_process(true, true);
+    view3D->reload_scene(false);
+    if (preview)
+        preview->reload_print();
 }
 
 bool Plater::priv::replace_volume_with_stl(int object_idx, int volume_idx, const fs::path& new_path, const std::string& snapshot)
@@ -13416,7 +13425,9 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
             std::vector<const ModelObject *> ptrs;
             for (auto oid : message.second)
             {
-                const PrintObject *print_object = this->background_process.m_fff_print->get_object(ObjectID(oid));
+                const PrintObjectBase* print_object = printer_technology == ptSLA ?
+                    static_cast<const PrintObjectBase*>(this->background_process.m_sla_print->get_object(ObjectID(oid))) :
+                    static_cast<const PrintObjectBase*>(this->background_process.m_fff_print->get_object(ObjectID(oid)));
                 if (print_object) { ptrs.push_back(print_object->model_object()); }
             }
             notification_manager->push_slicing_error_notification(message.first, ptrs);
@@ -13461,7 +13472,8 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
     //BBS: set the current plater's slice result to valid
     // A failed export or upload keeps a complete FFF slice valid, so Print and Export can be run again.
     if (!this->background_process.empty()) {
-        const bool slice_valid = evt.success() ||
+        const bool slice_valid = (evt.success() &&
+                                  (printer_technology == ptFFF || this->background_process.finished())) ||
                                  (evt.export_failed() && printer_technology == ptFFF && this->background_process.finished());
         this->background_process.get_current_plate()->update_slice_result_valid_state(slice_valid);
     }
@@ -13522,7 +13534,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
             notification_manager->push_exporting_finished_notification(last_output_path, last_output_dir_path, false);
 
         // BBS, Generate calibration thumbnail for current plate
-        if (!has_error && preview) {
+        if (!has_error && preview && printer_technology == ptFFF) {
             // generate calibration data
             /* BBS generate calibration data by printer
             preview->reload_print();
@@ -20209,7 +20221,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
 
         const SLAPrintObject *object = this->p->sla_print.get_print_object_by_model_object_id(mo.id());
 
-        if (auto m = object->get_mesh_to_print(); m.empty())
+        if (!object || object->get_mesh_to_print().empty())
             mesh = combine_mesh_fff(mo, instance_id, [this](const std::string& msg) {return get_notification_manager()->push_general_error_notification(msg); });
         else {
             const Transform3d mesh_trafo_inv = object->trafo().inverse();
@@ -20834,7 +20846,7 @@ void Plater::reslice()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: enter, process_completed_with_error=%2%")%__LINE__ %p->process_completed_with_error;
     // There is "invalid data" button instead "slice now"
-    if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
+    if (printer_technology() == ptFFF && p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
     {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": process_completed_with_error, return directly");
         reset_gcode_toolpaths();
@@ -20845,7 +20857,7 @@ void Plater::reslice()
     // time. MainFrame::get_enable_slice_status() already disables the Slice button for it, but the
     // Preview-tab switch, auto-slice and queued slice events reach reslice() directly, so refuse
     // here too instead of letting the engine slice the broken slot as a plain filament.
-    if (sidebar().has_broken_mixed_filament()) {
+    if (printer_technology() == ptFFF && sidebar().has_broken_mixed_filament()) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": broken mixed filament detected, refuse to slice";
         return;
     }
@@ -20860,7 +20872,7 @@ void Plater::reslice()
     // rebuilds the missing sets and notifications from the active presets without running
     // Print::validate; all other validation keeps upstream behavior and is surfaced by
     // update_background_process() below.
-    if (refresh_missing_plugin_block()) {
+    if (printer_technology() == ptFFF && refresh_missing_plugin_block()) {
         p->partplate_list.get_curr_plate()->update_slice_ready_status(false);
         p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, false);
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": required plugins missing; slicing blocked.";
@@ -21023,8 +21035,11 @@ void Plater::reslice_SLA_until_step(SLAPrintObjectStep step, const ModelObject &
         this->p->view3D->reload_scene(false);
 
     if (this->p->background_process.empty() || (state & priv::UPDATE_BACKGROUND_PROCESS_INVALID))
-        // Nothing to do on empty input or invalid configuration.
         return;
+    if (!p->sla_print.get_print_object_by_model_object_id(object.id())) {
+        show_error(this, _L("The selected model is outside the printable volume or is not printable."));
+        return;
+    }
 
     // Limit calculation to the single object only.
     PrintBase::TaskParams task;
@@ -22261,7 +22276,10 @@ bool Plater::set_printer_technology(PrinterTechnology printer_technology)
     p->printer_technology = printer_technology;
     bool ret = p->background_process.select_technology(printer_technology);
     if (ret) {
-        // Update the active presets.
+        // Never reuse a G-code result as an SLA result (or vice versa).
+        p->partplate_list.invalid_all_slice_result();
+        p->process_completed_with_error = -1;
+        p->m_slice_all = false;
     }
     //FIXME for SLA synchronize
     //p->background_process.apply(Model)!

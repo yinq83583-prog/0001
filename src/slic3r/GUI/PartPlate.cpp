@@ -5472,7 +5472,9 @@ void PartPlate::update_slice_context(BackgroundSlicingProcess & process)
 
 	process.set_fff_print(m_print);
 	process.set_gcode_result(m_gcode_result);
-	process.select_technology(this->printer_technology);
+	// The selected workspace owns the engine; FFF plate metadata must not
+	// force the active native SLA engine back to FFF.
+	process.select_technology(process.current_printer_technology() == ptSLA ? ptSLA : this->printer_technology);
 	process.set_current_plate(this);
 	m_print->set_status_callback(statuscb);
 	process.switch_print_preprocess();

@@ -2043,8 +2043,7 @@ void GLCanvas3D::edit_sla_points_in_box(const SLAPointBox& box)
         return;
     }
     plater->take_snapshot(resize ? "Box resize SLA support tips" : "Box remove SLA support points");
-    object->sla_support_points = std::move(remaining);
-    object->sla_points_status = sla::PointsStatus::UserModified;
+    object->replace_sla_support_points(std::move(remaining));
     plater->reslice_SLA_supports(*object);
     notify(resize ? _u8L("Selected support tip diameters updated. Rebuilding supports once.") :
                     _u8L("Selected support points removed. Rebuilding supports once."), false);
@@ -5635,8 +5634,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         }
         plater->take_snapshot(remove_point ? "Remove SLA support point" :
                               moved_point ? "Move SLA support point" : "Add SLA support point");
-        object->sla_support_points = std::move(points);
-        object->sla_points_status = sla::PointsStatus::UserModified;
+        object->replace_sla_support_points(std::move(points));
         plater->reslice_SLA_supports(*object);
         notify(remove_point ? _u8L("Support point removed. Rebuilding supports.") :
                moved_point ? _u8L("Support point moved. Rebuilding supports.") :

@@ -200,3 +200,39 @@ TEST_CASE("Repairing a part replaces its mesh only when the repair changes it", 
     CHECK_FALSE(stats.modified);
     CHECK(valid->id() == valid_id);
 }
+
+TEST_CASE("ModelObject SLA support point edit helpers keep ownership state consistent", "[Model][SLA]")
+{
+    Model model;
+    ModelObject* object = model.add_object();
+
+    CHECK(object->sla_points_status == sla::PointsStatus::NoPoints);
+    CHECK(object->sla_support_points.empty());
+
+    const sla::SupportPoint first(Vec3f(1.f, 2.f, 3.f), 0.4f, false);
+    object->add_sla_support_point(first);
+    REQUIRE(object->sla_support_points.size() == 1);
+    CHECK(object->sla_support_points.front() == first);
+    CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
+
+    const sla::SupportPoint moved(Vec3f(4.f, 5.f, 6.f), 0.6f, true);
+    CHECK(object->update_sla_support_point(0, moved));
+    CHECK(object->sla_support_points.front() == moved);
+    CHECK_FALSE(object->update_sla_support_point(1, first));
+
+    const sla::SupportPoint second(Vec3f(7.f, 8.f, 9.f), 0.3f, false);
+    object->replace_sla_support_points({ moved, second });
+    REQUIRE(object->sla_support_points.size() == 2);
+    CHECK(object->sla_support_points[0] == moved);
+    CHECK(object->sla_support_points[1] == second);
+
+    CHECK(object->erase_sla_support_point(0));
+    REQUIRE(object->sla_support_points.size() == 1);
+    CHECK(object->sla_support_points.front() == second);
+    CHECK_FALSE(object->erase_sla_support_point(1));
+
+    object->clear_sla_support_points();
+    CHECK(object->sla_support_points.empty());
+    CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
+}
+

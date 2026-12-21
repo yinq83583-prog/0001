@@ -12662,38 +12662,38 @@ void GLCanvas3D::_render_sla_slices()
         // nothing to render, return
         return;
 
-    double clip_min_z = -m_clipping_planes[0].get_data()[3];
-    double clip_max_z = m_clipping_planes[1].get_data()[3];
+    const double clip_min_z = -m_clipping_planes[0].get_data()[3];
+    const double clip_max_z = m_clipping_planes[1].get_data()[3];
+
+    // Each plane owns a cache for every object. Invalidate the entire plane
+    // before visiting objects so no later object can reuse a cap at an old Z.
+    if (!m_sla_caps[0].matches(clip_min_z)) {
+        m_sla_caps[0].reset();
+        m_sla_caps[0].z = clip_min_z;
+    }
+    if (!m_sla_caps[1].matches(clip_max_z)) {
+        m_sla_caps[1].reset();
+        m_sla_caps[1].z = clip_max_z;
+    }
+
     for (unsigned int i = 0; i < (unsigned int)print_objects.size(); ++i) {
         const SLAPrintObject* obj = print_objects[i];
 
-        // Print objects can be transiently unavailable while the SLA print is
-        // being rebuilt. Skip missing entries rather than dereferencing them.
-        if (obj == nullptr || !obj->is_step_done(slaposSliceSupports))
+        // Incomplete or invalidated slicing data must not leave a reusable cap.
+        if (obj == nullptr || !obj->is_step_done(slaposSliceSupports) || obj->get_slice_index().empty()) {
+            m_sla_caps[0].triangles.erase(i);
+            m_sla_caps[1].triangles.erase(i);
             continue;
-
-        SlaCap::ObjectIdToModelsMap::iterator it_caps_bottom = m_sla_caps[0].triangles.find(i);
-        SlaCap::ObjectIdToModelsMap::iterator it_caps_top = m_sla_caps[1].triangles.find(i);
-        {
-            if (it_caps_bottom == m_sla_caps[0].triangles.end())
-                it_caps_bottom = m_sla_caps[0].triangles.emplace(i, SlaCap::Triangles()).first;
-            if (!m_sla_caps[0].matches(clip_min_z)) {
-                m_sla_caps[0].z = clip_min_z;
-                it_caps_bottom->second.object.reset();
-                it_caps_bottom->second.supports.reset();
-            }
-            if (it_caps_top == m_sla_caps[1].triangles.end())
-                it_caps_top = m_sla_caps[1].triangles.emplace(i, SlaCap::Triangles()).first;
-            if (!m_sla_caps[1].matches(clip_max_z)) {
-                m_sla_caps[1].z = clip_max_z;
-                it_caps_top->second.object.reset();
-                it_caps_top->second.supports.reset();
-            }
         }
-        GLModel& bottom_obj_triangles = it_caps_bottom->second.object;
-        GLModel& bottom_sup_triangles = it_caps_bottom->second.supports;
-        GLModel& top_obj_triangles = it_caps_top->second.object;
-        GLModel& top_sup_triangles = it_caps_top->second.supports;
+
+        // An existing entry is also a cached empty section. This avoids
+        // repeated slice lookups/triangulation for objects outside a plane.
+        auto bottom = m_sla_caps[0].triangles.try_emplace(i);
+        auto top = m_sla_caps[1].triangles.try_emplace(i);
+        GLModel& bottom_obj_triangles = bottom.first->second.object;
+        GLModel& bottom_sup_triangles = bottom.first->second.supports;
+        GLModel& top_obj_triangles = top.first->second.object;
+        GLModel& top_sup_triangles = top.first->second.supports;
 
         auto init_model = [](GLModel& model, const Pointf3s& triangles, const ColorRGBA& color) {
             GLModel::Geometry init_data;
@@ -12715,8 +12715,7 @@ void GLCanvas3D::_render_sla_slices()
                 model.init_from(std::move(init_data));
         };
 
-        if ((!bottom_obj_triangles.is_initialized() || !bottom_sup_triangles.is_initialized() ||
-            !top_obj_triangles.is_initialized() || !top_sup_triangles.is_initialized()) && !obj->get_slice_index().empty()) {
+        if (bottom.second || top.second) {
             double layer_height         = print->default_object_config().layer_height.value;
             double initial_layer_height = print->material_config().initial_layer_height.value;
             bool   left_handed          = obj->is_left_handed();
@@ -12737,10 +12736,9 @@ void GLCanvas3D::_render_sla_slices()
             // Offset to avoid OpenGL Z fighting between the object's horizontal surfaces and the triangluated surfaces of the cuts.
             double plane_shift_z = 0.002;
 
-            if (slice_low.is_valid()) {
+            if (bottom.second && slice_low.is_valid()) {
                 const ExPolygons& obj_bottom = slice_low.get_slice(soModel);
                 const ExPolygons& sup_bottom = slice_low.get_slice(soSupport);
-                // calculate model bottom cap
                 // calculate model bottom cap
                 if (!bottom_obj_triangles.is_initialized() && !obj_bottom.empty())
                     init_model(bottom_obj_triangles, triangulate_expolygons_3d(obj_bottom, clip_min_z - plane_shift_z, !left_handed), { 1.0f, 0.37f, 0.0f, 1.0f });
@@ -12749,10 +12747,9 @@ void GLCanvas3D::_render_sla_slices()
                     init_model(bottom_sup_triangles, triangulate_expolygons_3d(sup_bottom, clip_min_z - plane_shift_z, !left_handed), { 1.0f, 0.0f, 0.37f, 1.0f });
             }
 
-            if (slice_high.is_valid()) {
+            if (top.second && slice_high.is_valid()) {
                 const ExPolygons& obj_top = slice_high.get_slice(soModel);
                 const ExPolygons& sup_top = slice_high.get_slice(soSupport);
-                // calculate model top cap
                 // calculate model top cap
                 if (!top_obj_triangles.is_initialized() && !obj_top.empty())
                     init_model(top_obj_triangles, triangulate_expolygons_3d(obj_top, clip_max_z + plane_shift_z, left_handed), { 1.0f, 0.37f, 0.0f, 1.0f });

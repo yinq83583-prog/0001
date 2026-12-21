@@ -1087,13 +1087,16 @@ public:
 
     void set_clipping_plane(unsigned int id, const ClippingPlane& plane)
     {
-        if (id < 2)
+        // The SLA layer slider updates both planes on every event. Preserve
+        // the cache when all plane coefficients are unchanged.
+        if (id < m_clipping_planes.size() &&
+            m_clipping_planes[id].get_data() != plane.get_data())
         {
             m_clipping_planes[id] = plane;
             m_sla_caps[id].reset();
         }
     }
-    void reset_clipping_planes_cache() { m_sla_caps[0].triangles.clear(); m_sla_caps[1].triangles.clear(); }
+    void reset_clipping_planes_cache() { for (auto& cap : m_sla_caps) cap.reset(); }
     void set_use_clipping_planes(bool use) { m_use_clipping_planes = use; }
 
     bool                                get_use_clipping_planes() const { return m_use_clipping_planes; }

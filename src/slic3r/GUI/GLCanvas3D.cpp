@@ -12713,10 +12713,14 @@ void GLCanvas3D::_render_sla_slices()
             bool   left_handed          = obj->is_left_handed();
 
             coord_t key_zero = obj->get_slice_index().front().print_level();
+            // The scene clipping planes are in the elevated display frame, while
+            // SliceRecord keys are in the object's local slicing frame.
+            const double local_clip_min_z = clip_min_z - obj->get_current_elevation();
+            const double local_clip_max_z = clip_max_z - obj->get_current_elevation();
             // Slice at the center of the slab starting at clip_min_z will be rendered for the lower plane.
-            coord_t key_low  = coord_t((clip_min_z - initial_layer_height + layer_height) / SCALING_FACTOR) + key_zero;
+            coord_t key_low  = coord_t((local_clip_min_z - initial_layer_height + layer_height) / SCALING_FACTOR) + key_zero;
             // Slice at the center of the slab ending at clip_max_z will be rendered for the upper plane.
-            coord_t key_high = coord_t((clip_max_z - initial_layer_height) / SCALING_FACTOR) + key_zero;
+            coord_t key_high = coord_t((local_clip_max_z - initial_layer_height) / SCALING_FACTOR) + key_zero;
 
             const SliceRecord& slice_low  = obj->closest_slice_to_print_level(key_low, coord_t(SCALED_EPSILON));
             const SliceRecord& slice_high = obj->closest_slice_to_print_level(key_high, coord_t(SCALED_EPSILON));

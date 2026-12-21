@@ -408,8 +408,13 @@ void Preview::load_print_as_sla()
         if (!object || !object->is_step_done(slaposSliceSupports))
             continue;
         for (const auto& record : object->get_slice_index()) {
-            if (record.is_valid())
-                m_sla_layers.push_back(static_cast<double>(record.slice_level()));
+            if (record.is_valid()) {
+                // Slice records are stored in the object's local slicing frame.
+                // Preview clipping operates in the elevated scene frame used by
+                // the SLA model/support/pad volumes.
+                m_sla_layers.push_back(
+                    static_cast<double>(record.slice_level()) + object->get_current_elevation());
+            }
         }
     }
     std::sort(m_sla_layers.begin(), m_sla_layers.end());

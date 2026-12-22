@@ -11,6 +11,7 @@ on:
       - 'src/**'
       - 'tests/**'
       - '.github/workflows/native-windows-x64.yml'
+      - '.github/workflows/build_orca.yml'
   workflow_dispatch:
 
 concurrency:

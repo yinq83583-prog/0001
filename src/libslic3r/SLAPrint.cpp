@@ -460,7 +460,8 @@ SLAPrint::ApplyStatus SLAPrint::apply(const Model &model, DynamicPrintConfig con
                 if (model_object.sla_drain_holes != model_object_new.sla_drain_holes)
                 {
                     model_object.sla_drain_holes = model_object_new.sla_drain_holes;
-                    update_apply_status(it_print_object_status->print_object->invalidate_step(slaposDrillHoles));
+                    if (it_print_object_status != print_object_status.end())
+                        update_apply_status(it_print_object_status->print_object->invalidate_step(slaposDrillHoles));
                 }
 
                 // Copy the ModelObject name, input_file and instances. The instances will compared against PrintObject instances in the next step.
@@ -961,11 +962,12 @@ bool SLAPrintObject::invalidate_state_by_config_options(const std::vector<t_conf
             steps.emplace_back(slaposObjectSlice);
         } else if (
                opt_key == "support_points_density_relative"
-            || opt_key == "support_points_minimal_distance") {
+            || opt_key == "support_points_minimal_distance"
+            || opt_key == "support_head_front_diameter") {
+            // Automatic point placement uses the head diameter, not just the tree.
             steps.emplace_back(slaposSupportPoints);
         } else if (
-               opt_key == "support_head_front_diameter"
-            || opt_key == "support_head_penetration"
+               opt_key == "support_head_penetration"
             || opt_key == "support_head_width"
             || opt_key == "support_pillar_diameter"
             || opt_key == "support_small_pillar_diameter_percent"

@@ -236,3 +236,45 @@ TEST_CASE("ModelObject SLA support point edit helpers keep ownership state consi
     CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
 }
 
+TEST_CASE("ModelObject SLA support point snapshots preserve edits independently", "[Model][SLA]")
+{
+    Model model;
+    ModelObject* object = model.add_object();
+    const ObjectID original_id = object->id();
+    const sla::SupportPoint first(Vec3f(1.f, 2.f, 3.f), 0.4f, false);
+    const sla::SupportPoint moved(Vec3f(4.f, 5.f, 6.f), 0.6f, true);
+    const sla::SupportPoint second(Vec3f(7.f, 8.f, 9.f), 0.3f, false);
+    object->add_sla_support_point(first);
+    object->add_sla_support_point(second);
+    const Model before(model);
+
+    REQUIRE(object->update_sla_support_point(0, moved));
+    REQUIRE(object->erase_sla_support_point(1));
+    const Model after(model);
+
+    REQUIRE(before.objects.size() == 1);
+    REQUIRE(before.objects.front()->sla_support_points.size() == 2);
+    CHECK(before.objects.front()->sla_support_points[0] == first);
+    CHECK(before.objects.front()->sla_support_points[1] == second);
+
+    model = before;
+    object = model.objects.front();
+    CHECK(object->id() == original_id);
+    CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
+    REQUIRE(object->sla_support_points.size() == 2);
+    CHECK(object->sla_support_points[0] == first);
+    CHECK(object->sla_support_points[1] == second);
+
+    model = after;
+    object = model.objects.front();
+    CHECK(object->id() == original_id);
+    CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
+    REQUIRE(object->sla_support_points.size() == 1);
+    CHECK(object->sla_support_points.front() == moved);
+
+    object->clear_sla_support_points();
+    CHECK(object->sla_support_points.empty());
+    CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
+    REQUIRE(after.objects.front()->sla_support_points.size() == 1);
+    CHECK(after.objects.front()->sla_support_points.front() == moved);
+}

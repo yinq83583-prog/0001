@@ -64,6 +64,7 @@
 #include <miniz.h>
 #include <ostream>
 #include <sstream>
+#include <locale>
 #include <set>
 #include <memory>
 #include <optional>
@@ -722,6 +723,85 @@ bool bbs_is_valid_object_type(const std::string& type)
 }
 
 namespace Slic3r {
+
+namespace {
+constexpr const char* SLA_MANUAL_SUPPORTS_KEY = "entropy_sla_manual_supports_v1";
+constexpr const char* SLA_DRAIN_HOLES_KEY = "entropy_sla_drain_holes_v1";
+
+// Object metadata follows the actual BBS object ID, including split-model and
+// selected-plate exports. Use locale-independent, round-trip float precision.
+std::string encode_sla_supports(const sla::SupportPoints& points)
+{
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(std::numeric_limits<float>::max_digits10) << points.size();
+    for (const auto& p : points)
+        out << ' ' << p.pos.x() << ' ' << p.pos.y() << ' ' << p.pos.z()
+            << ' ' << p.head_front_radius << ' ' << int(p.is_new_island);
+    return out.str();
+}
+
+std::string encode_sla_drain_holes(const sla::DrainHoles& holes)
+{
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(std::numeric_limits<float>::max_digits10) << holes.size();
+    for (const auto& h : holes)
+        out << ' ' << h.pos.x() << ' ' << h.pos.y() << ' ' << h.pos.z()
+            << ' ' << h.normal.x() << ' ' << h.normal.y() << ' ' << h.normal.z()
+            << ' ' << h.radius << ' ' << h.height;
+    return out.str();
+}
+
+bool decode_sla_supports(const std::string& value, ModelObject& object)
+{
+    std::istringstream in(value);
+    in.imbue(std::locale::classic());
+    size_t count = 0;
+    if (!(in >> count) || count > value.size() / 10)
+        return false;
+    sla::SupportPoints points;
+    for (size_t i = 0; i < count; ++i) {
+        Vec3f pos;
+        float radius;
+        int island;
+        if (!(in >> pos.x() >> pos.y() >> pos.z() >> radius >> island) ||
+            !pos.allFinite() || !std::isfinite(radius) || radius < 0.f ||
+            (island != 0 && island != 1))
+            return false;
+        points.emplace_back(pos, radius, island == 1);
+    }
+    if (!(in >> std::ws).eof())
+        return false;
+    // An explicitly empty manual list must not become automatic on reopen.
+    object.replace_sla_support_points(std::move(points));
+    return true;
+}
+
+bool decode_sla_drain_holes(const std::string& value, ModelObject& object)
+{
+    std::istringstream in(value);
+    in.imbue(std::locale::classic());
+    size_t count = 0;
+    if (!(in >> count) || count > value.size() / 16)
+        return false;
+    sla::DrainHoles holes;
+    for (size_t i = 0; i < count; ++i) {
+        Vec3f pos, normal;
+        float radius, height;
+        if (!(in >> pos.x() >> pos.y() >> pos.z() >> normal.x() >> normal.y() >> normal.z() >> radius >> height) ||
+            !pos.allFinite() || !normal.allFinite() || normal.squaredNorm() <= 0.f ||
+            !std::isfinite(normal.squaredNorm()) || !std::isfinite(radius) || radius <= 0.f ||
+            !std::isfinite(height) || height <= 0.f)
+            return false;
+        holes.emplace_back(pos, normal, radius, height);
+    }
+    if (!(in >> std::ws).eof())
+        return false;
+    object.sla_drain_holes = std::move(holes);
+    return true;
+}
+} // namespace
 
 bool is_published_3mf_flag(const std::string &value)
 {
@@ -2281,7 +2361,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     //BBS: add module name
                     else if (metadata.key == "module")
                         model_object->module_name = metadata.value;
-                    else
+                    else if (metadata.key == SLA_MANUAL_SUPPORTS_KEY) {
+                        if (!decode_sla_supports(metadata.value, *model_object))
+                            BOOST_LOG_TRIVIAL(warning) << "Ignoring malformed SLA support metadata";
+                    } else if (metadata.key == SLA_DRAIN_HOLES_KEY) {
+                        if (!decode_sla_drain_holes(metadata.value, *model_object))
+                            BOOST_LOG_TRIVIAL(warning) << "Ignoring malformed SLA drain hole metadata";
+                    } else
                         model_object->config.set_deserialize(metadata.key, metadata.value, config_substitutions);
                 }
 
@@ -2357,6 +2443,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         const Slic3r::Geometry::Transformation &inst_trafo = i->get_transformation();
                         i->set_offset((inst_trafo * vol_trafo).get_offset());
                     }
+                    // The object origin moved with the volume. Keep annotations in
+                    // object-local coordinates so their world positions remain unchanged.
+                    const Vec3f origin_shift = vol_trafo.get_offset().cast<float>();
+                    for (auto& point : o->sla_support_points)
+                        point.pos -= origin_shift;
+                    for (auto& hole : o->sla_drain_holes)
+                        hole.pos -= origin_shift;
                     v->set_offset(Vec3d::Zero());
                 }
             }
@@ -8354,6 +8447,15 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 //BBS: store object's module name
                 if (!obj->module_name.empty())
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"module\" " << VALUE_ATTR << "=\"" << xml_escape(obj->module_name) << "\"/>\n";
+
+                // Persist manual ownership even if every support was deleted.
+                // Automatic points are derived data and may be recalculated.
+                if (obj->sla_points_status == sla::PointsStatus::UserModified)
+                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << SLA_MANUAL_SUPPORTS_KEY
+                           << "\" " << VALUE_ATTR << "=\"" << encode_sla_supports(obj->sla_support_points) << "\"/>\n";
+                if (!obj->sla_drain_holes.empty())
+                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << SLA_DRAIN_HOLES_KEY
+                           << "\" " << VALUE_ATTR << "=\"" << encode_sla_drain_holes(obj->sla_drain_holes) << "\"/>\n";
 
                 // stores object's config data
                 for (const std::string& key : obj->config.keys()) {

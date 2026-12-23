@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iostream>
 #include <string>
+#include <sstream>
 
 using Slic3r::GCodeSmoothing::LayerTimeSmooth;
 using Slic3r::GCodeSmoothing::LayerTimeSmoothConfig;
@@ -247,5 +248,90 @@ int main() {
             std::min(after[i], after[i - 1]);
         assert(after_ratio <= std::max(before_ratio, report.effective_layer_ratio) + 1e-5);
     }
+
+    // Repeated mild bands: every neighboring jump is already below 25%,
+    // but the visual transition is still striped. Large radius must
+    // actively smooth this pattern without changing the user's limits.
+    c = settings();
+    c.max_slowdown_percent = 30;
+    c.min_speed_mm_s = 18;
+    c.max_total_time_increase_percent = 15;
+    c.smooth_radius = 20;
+    const std::vector<double> bands = {70,70,77,84.7,93.17,84.7,77,70,
+        77,84.7,93.17,84.7,77,70,70};
+    auto striped = duration_profile(bands);
+    assert(LayerTimeSmooth::process(striped, c, &report));
+    assert(report.max_jump_before < 0.25);
+    assert(report.max_jump_after < report.max_jump_before);
+    assert(curvature_energy(report.time_after_per_layer) <
+        curvature_energy(report.time_before_per_layer));
+    assert(report.time_after <= report.time_before * 1.15 + 0.01);
+
+    // The ideal distance/feed profile is perfectly uniform. Native motion
+    // timing exposes alternating immutable extra time (e.g. a tool-change
+    // dwell or acceleration overhead) which the old solver could not see.
+    const std::string multi = "G21\nG94\nG90\nM83\nG92 X0 Y0 Z0 E0\n"
+        "; CHANGE_LAYER\n;TYPE:Inner wall\nG1 X600 Y0 E1 F3600\n"
+        "; CHANGE_LAYER\n;TYPE:Inner wall\nG1 X1200 Y0 E1 F3600\nG4 S8\n"
+        "; CHANGE_LAYER\n;TYPE:Inner wall\nG1 X1800 Y0 E1 F3600\n"
+        "; CHANGE_LAYER\n;TYPE:Inner wall\nG1 X2400 Y0 E1 F3600\nG4 S8\n"
+        "; CHANGE_LAYER\n;TYPE:Inner wall\nG1 X3000 Y0 E1 F3600\n";
+    const auto mock_native = [](const std::string& code) {
+        std::istringstream input(code);
+        std::vector<double> result;
+        std::string line;
+        double feed = 3600.0;
+        while (std::getline(input, line)) {
+            if (line.rfind("G1 X", 0) == 0) {
+                const auto pos = line.find(" F");
+                if (pos != std::string::npos)
+                    feed = std::stod(line.substr(pos + 2));
+                result.push_back(36000.0 / feed);
+            } else if (line == "G4 S8") {
+                result.push_back(8.0);
+            } else {
+                result.push_back(0.0);
+            }
+        }
+        return result;
+    };
+    c = settings();
+    c.smooth_radius = 5;
+    c.max_slowdown_percent = 60;
+    c.max_total_time_increase_percent = 30;
+    auto uncalibrated = multi;
+    assert(!LayerTimeSmooth::process(uncalibrated, c, &report));
+    assert(uncalibrated == multi);
+    const auto native_before = mock_native(multi);
+    auto calibrated = multi;
+    assert(LayerTimeSmooth::process(calibrated, c, &report, &native_before));
+    assert(report.native_timing_used && !report.native_timing_verified);
+    assert(report.time_before_per_layer.size() == 5);
+    assert(std::abs(report.time_before_per_layer[1] - 18.0) < 1e-6);
+    assert(report.max_jump_after < report.max_jump_before);
+    assert(calibrated.find("G4 S8\n") != std::string::npos);
+    const auto actual = mock_native(calibrated);
+    assert(LayerTimeSmooth::verify_native_result(calibrated, actual, c, report));
+    assert(report.native_timing_verified);
+    assert(calibrated.find("; LTS_V5_NATIVE_TIMING=1") != std::string::npos);
+    assert(mock_native(calibrated).size() == actual.size());
+    assert(report.max_jump_after <= 0.2501);
+    assert(report.time_after <= report.time_before * 1.30 + 0.01);
+
+    // A rerender with unexpectedly high planner timing must be rejected,
+    // leaving the candidate bytes untouched for the caller to discard.
+    auto over_budget = actual;
+    for (double& seconds : over_budget)
+        seconds *= 2.0;
+    const auto before_validation = calibrated;
+    assert(!LayerTimeSmooth::verify_native_result(calibrated, over_budget, c, report));
+    assert(calibrated == before_validation);
+    auto misaligned = multi;
+    auto bad_timing = native_before;
+    bad_timing.pop_back();
+    assert(!LayerTimeSmooth::process(misaligned, c, &report, &bad_timing));
+    assert(report.status == LayerTimeSmoothReport::Status::Failed);
+    assert(misaligned == multi);
+
     std::cout << "Layer Time Smooth safety and feature tests passed\n";
 }

@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <algorithm>
+#include <numeric>
 #include <utility>
 #include <vector>
 #include "libslic3r/TriangleMesh.hpp"
@@ -17,6 +18,8 @@
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCode/LayerTimeSmooth.hpp"
 #include "libslic3r/PNGReadWrite.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "test_utils.hpp"
@@ -724,4 +727,48 @@ TEST_CASE("FFF config is valid while filament selections are not initialized", "
     REQUIRE(restored.option<ConfigOptionStrings>("filament_settings_id") != nullptr);
     CHECK(restored.option<ConfigOptionStrings>("filament_settings_id")->values == expected);
     CHECK(bundle.filament_presets == expected);
+}
+
+
+// Included in the Windows native regression gate: use the real processor
+// that supplies preview times, with non-extrusion dwell between motion blocks.
+TEST_CASE("Native planner exposes layer smoothing line times", "[Model][SLA][LayerTimeSmooth]")
+{
+    const std::string original =
+        "G21\nG90\nM83\nG92 X0 Y0 Z0 E0\nG1 Z0.2 F600\n"
+        "; CHANGE_LAYER\n; FEATURE: Inner wall\nG1 X100 Y0 E1 F600\nG1 X0 Y0 E1 F600\n"
+        "; CHANGE_LAYER\n; FEATURE: Inner wall\nG1 X100 Y0 E1 F600\nG4 S8\nG1 X0 Y0 E1 F600\n"
+        "; CHANGE_LAYER\n; FEATURE: Inner wall\nG1 X100 Y0 E1 F600\nG1 X0 Y0 E1 F600\n"
+        "; CHANGE_LAYER\n; FEATURE: Inner wall\nG1 X100 Y0 E1 F600\nG4 S8\nG1 X0 Y0 E1 F600\n"
+        "; CHANGE_LAYER\n; FEATURE: Inner wall\nG1 X100 Y0 E1 F600\nG1 X0 Y0 E1 F600\n";
+    const auto timings = [](const std::string& code) {
+        GCodeProcessor processor;
+        processor.initialize_result_moves();
+        processor.apply_config(static_cast<const PrintConfig&>(FullPrintConfig::defaults()));
+        processor.initialize("layer_smoothing_regression.gcode");
+        processor.process_buffer(code);
+        const auto lines = static_cast<size_t>(std::count(code.begin(), code.end(), '\n'));
+        return processor.layer_smoothing_line_times(lines);
+    };
+    const auto before = timings(original);
+    REQUIRE(before.size() == static_cast<size_t>(std::count(original.begin(), original.end(), '\n')));
+    CHECK(std::accumulate(before.begin(), before.end(), 0.0) > 100.0);
+
+    GCodeSmoothing::LayerTimeSmoothConfig config;
+    config.min_speed_mm_s = 1.0;
+    config.max_slowdown_percent = 60.0;
+    config.max_total_time_increase_percent = 50.0;
+    config.quality_speed = 1.0;
+    config.smooth_radius = 5;
+    std::string candidate = original;
+    GCodeSmoothing::LayerTimeSmoothReport report;
+    REQUIRE(GCodeSmoothing::LayerTimeSmooth::process(candidate, config, &report, &before));
+    CHECK(report.time_before_per_layer.size() == 5);
+    CHECK(report.native_timing_used);
+    const auto after = timings(candidate);
+    REQUIRE(after.size() == static_cast<size_t>(std::count(candidate.begin(), candidate.end(), '\n')));
+    REQUIRE(GCodeSmoothing::LayerTimeSmooth::verify_native_result(candidate, after, config, report));
+    CHECK(report.native_timing_verified);
+    CHECK(report.max_jump_after < report.max_jump_before);
+    CHECK(candidate.find("; LTS_V5_NATIVE_TIMING=1") != std::string::npos);
 }

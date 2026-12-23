@@ -1243,13 +1243,31 @@ void GUI_App::post_init()
     // between transitions. Never enabled during ordinary application startup.
     wxString workspace_smoke;
     if (is_editor() && wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE", &workspace_smoke) && workspace_smoke == "1") {
-        mainframe->select_tab(TAB_ID_PREPARE);
+        mainframe->select_prepare_for_gl_init();
+        plater_->select_view_3D("3D");
+        mainframe->Show(true);
+        mainframe->Layout();
+        BOOST_LOG_TRIVIAL(info) << "Workspace smoke: waiting for visible Prepare canvas";
         auto* timer = new wxTimer(mainframe);
         auto count = std::make_shared<int>(0);
+        auto wait_count = std::make_shared<int>(0);
         auto expected = std::make_shared<PrinterTechnology>(plater_->printer_technology());
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected](wxTimerEvent&) {
-            if (!plater_ || !mainframe || !plater_->canvas3D()->is_initialized())
-                return; // caller enforces a startup timeout
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count](wxTimerEvent&) {
+            if (!plater_ || !mainframe)
+                return;
+            auto* canvas = plater_->canvas3D();
+            if (!canvas->is_initialized()) {
+                const bool shown = canvas->get_wxglcanvas()->IsShownOnScreen();
+                if ((*wait_count)++ % 5 == 0)
+                    BOOST_LOG_TRIVIAL(info) << "Workspace smoke: GL wait; canvas shown=" << shown;
+                if (shown) {
+                    // The initial context can be created after the window maps.
+                    // Use the normal render entry point, which initializes GL.
+                    canvas->enable_render(true);
+                    canvas->render(true);
+                }
+                if (!canvas->is_initialized()) return;
+            }
             if (plater_->printer_technology() != *expected ||
                 preset_bundle->printers.get_edited_preset().printer_technology() != *expected) {
                 BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL technology mismatch";
@@ -8883,6 +8901,13 @@ ConfigOptionMode GUI_App::get_saved_mode()
 
 bool GUI_App::starts_on_prepare() const
 {
+#ifdef _WIN32
+    // A GUI smoke fixture must map its actual 3D canvas from the first frame,
+    // rather than starting on the hidden Home/WebView page.
+    wxString smoke;
+    if (wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE", &smoke) && smoke == "1")
+        return true;
+#endif
     return app_config->get("default_page") == "1";
 }
 

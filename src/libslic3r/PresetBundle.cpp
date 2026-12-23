@@ -5551,8 +5551,14 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
 	out.apply(this->printers.get_edited_preset().config);
     out.apply(this->project_config);
 
-    // BBS
-    size_t  num_filaments = this->filament_presets.size();
+    // A freshly constructed bundle or a workspace transition may request the
+    // FFF config before the UI has initialized the per-filament selections.
+    // Compose one valid default slot locally; never mutate remembered project
+    // selections while building a read-only config (especially during SLA).
+    std::vector<std::string> configured_filaments = this->filament_presets;
+    if (configured_filaments.empty())
+        configured_filaments.push_back(this->filaments.get_selected_preset_name());
+    const size_t num_filaments = configured_filaments.size();
 
     std::vector<int> filament_maps = out.option<ConfigOptionInts>("filament_map")->values;
     std::vector<int> filament_volume_maps(num_filaments, (int)nvtStandard);
@@ -5639,7 +5645,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
         compatible_prints_condition  .emplace_back(this->filaments.get_edited_preset().compatible_prints_condition());
         //BBS: add logic for settings check between different system presets
         //std::string filament_inherits = this->filaments.get_edited_preset().inherits();
-        std::string current_preset_name = this->filament_presets[0];
+        const std::string &current_preset_name = configured_filaments.front();
         const Preset* preset = this->filaments.find_preset(current_preset_name, true);
         std::string filament_inherits = preset->inherits();
         inherits                     .emplace_back(filament_inherits);
@@ -5665,7 +5671,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
         // Here this->filaments.find_preset() and this->filaments.first_visible() return the edited copy of the preset if active.
         std::vector<const DynamicPrintConfig*> filament_configs;
         std::vector<const Preset*> filament_presets;
-        for (const std::string& filament_preset_name : this->filament_presets) {
+        for (const std::string& filament_preset_name : configured_filaments) {
             const Preset* preset = this->filaments.find_preset(filament_preset_name, true);
             filament_presets.emplace_back(preset);
             filament_configs.emplace_back(&(preset->config));
@@ -5826,7 +5832,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
             opt->value = 0;
     }
     out.option<ConfigOptionString >("print_settings_id",    true)->value  = this->prints.get_selected_preset_name();
-    out.option<ConfigOptionStrings>("filament_settings_id", true)->values = this->filament_presets;
+    out.option<ConfigOptionStrings>("filament_settings_id", true)->values = configured_filaments;
     out.option<ConfigOptionString >("printer_settings_id",  true)->value  = this->printers.get_selected_preset_name();
     out.option<ConfigOptionStrings>("filament_ids", true)->values = filament_ids;
     out.option<ConfigOptionInts>("filament_map", true)->values = filament_maps;

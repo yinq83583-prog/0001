@@ -678,6 +678,50 @@ TEST_CASE("SLA workspace ignores FDM wipe tower placement estimates", "[Model][S
     resin.set_key_value("enable_prime_tower", new ConfigOptionBool(true));
     CHECK_FALSE(prime_tower_is_printed(resin, 2, 1, true));
     CHECK(estimate_wipe_tower_footprint(resin, type, {0u, 1u}, 0.05, 20.).width == 0.);
+    // A fresh bundle has no initialized filament slots here. Moving back to
+    // FFF must synthesize a valid config without indexing the empty list.
     bundle.printers.select_preset(0);
-    CHECK(bundle.full_config().opt_enum<PrinterTechnology>("printer_technology") == ptFFF);
+    const auto fff = bundle.full_config();
+    CHECK(fff.opt_enum<PrinterTechnology>("printer_technology") == ptFFF);
+    REQUIRE(fff.option<ConfigOptionStrings>("filament_settings_id") != nullptr);
+    CHECK(fff.option<ConfigOptionStrings>("filament_settings_id")->values.size() == 1);
+}
+
+TEST_CASE("FFF config is valid while filament selections are not initialized", "[Model][SLA]")
+{
+    PresetBundle bundle;
+    bundle.filament_presets.clear();
+    const std::vector<std::string> expected = {bundle.filaments.get_selected_preset_name()};
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        CAPTURE(cycle);
+        bundle.printers.select_preset(1);
+        const auto resin = bundle.full_config();
+        REQUIRE(resin.opt_enum<PrinterTechnology>("printer_technology") == ptSLA);
+        CHECK(resin.option("nozzle_diameter") == nullptr);
+        CHECK(bundle.filament_presets.empty());
+
+        bundle.printers.select_preset(0);
+        for (const bool apply_extruder : {false, true}) {
+            CAPTURE(apply_extruder);
+            const auto fff = bundle.full_config(apply_extruder);
+            REQUIRE(fff.opt_enum<PrinterTechnology>("printer_technology") == ptFFF);
+            REQUIRE(fff.option<ConfigOptionStrings>("filament_settings_id") != nullptr);
+            CHECK(fff.option<ConfigOptionStrings>("filament_settings_id")->values == expected);
+            REQUIRE(fff.option<ConfigOptionInts>("filament_map") != nullptr);
+            CHECK(fff.option<ConfigOptionInts>("filament_map")->values.size() == 1);
+            CHECK(bundle.filament_presets.empty());
+        }
+    }
+
+    // A normal configured project must keep its stored selection instead of
+    // replacing it with the fallback on either side of a workspace switch.
+    bundle.filament_presets = expected;
+    bundle.printers.select_preset(1);
+    CHECK(bundle.full_config().opt_enum<PrinterTechnology>("printer_technology") == ptSLA);
+    CHECK(bundle.filament_presets == expected);
+    bundle.printers.select_preset(0);
+    const auto restored = bundle.full_config();
+    REQUIRE(restored.option<ConfigOptionStrings>("filament_settings_id") != nullptr);
+    CHECK(restored.option<ConfigOptionStrings>("filament_settings_id")->values == expected);
+    CHECK(bundle.filament_presets == expected);
 }

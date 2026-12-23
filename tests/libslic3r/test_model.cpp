@@ -16,6 +16,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Format/SL1.hpp"
+#include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/PNGReadWrite.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "test_utils.hpp"
@@ -647,4 +648,31 @@ TEST_CASE("Native SLA exposure images update independently for multiple models",
     CHECK(model_area(first->id()) == Catch::Approx(initial_first));
     CHECK(model_area(second->id()) == Catch::Approx(initial_second));
     CHECK(exposure_sum() == initial_exposure);
+}
+
+
+TEST_CASE("SLA workspace ignores FDM wipe tower placement estimates", "[Model][SLA]")
+{
+    PresetBundle bundle;
+    bundle.printers.select_preset(1);
+    auto resin = bundle.full_config();
+    REQUIRE(resin.opt_enum<PrinterTechnology>("printer_technology") == ptSLA);
+    REQUIRE(resin.option("wipe_tower_x") == nullptr);
+    REQUIRE(resin.option("nozzle_diameter") == nullptr);
+
+    // A platform resize formerly requested a two-tool wipe tower estimate even
+    // for an empty resin project. The estimate and outline must remain empty.
+    const auto type = resolve_wipe_tower_type(resin);
+    const auto footprint = estimate_wipe_tower_footprint(resin, type, {0u, 1u}, 0.05, 0.);
+    CHECK(footprint.width == 0.);
+    CHECK(footprint.depth == 0.);
+    CHECK(footprint.height == 0.);
+    CHECK(estimate_wipe_tower_first_layer_outline(resin, type, 30., 30., 20.).points.empty());
+
+    // Even stale FDM values may not enable a purge tower under resin technology.
+    resin.set_key_value("enable_prime_tower", new ConfigOptionBool(true));
+    CHECK_FALSE(prime_tower_is_printed(resin, 2, 1, true));
+    CHECK(estimate_wipe_tower_footprint(resin, type, {0u, 1u}, 0.05, 20.).width == 0.);
+    bundle.printers.select_preset(0);
+    CHECK(bundle.full_config().opt_enum<PrinterTechnology>("printer_technology") == ptFFF);
 }

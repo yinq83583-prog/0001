@@ -15057,8 +15057,9 @@ void Plater::priv::set_bed_shape(const Pointfs       &shape,
 
     float prev_height_lid, prev_height_rod;
     partplate_list.get_height_limits(prev_height_lid, prev_height_rod);
-    double height_to_lid = config->opt_float("extruder_clearance_height_to_lid");
-    double height_to_rod = config->opt_float("extruder_clearance_height_to_rod");
+    const bool resin = printer_technology == ptSLA;
+    double height_to_lid = resin ? 0.0 : config->opt_float("extruder_clearance_height_to_lid");
+    double height_to_rod = resin ? 0.0 : config->opt_float("extruder_clearance_height_to_rod");
 
     Pointfs prev_exclude_areas = partplate_list.get_exclude_area();
     Pointfs prev_wrapping_exclude_areas = partplate_list.get_wrapping_exclude_area();
@@ -15075,9 +15076,11 @@ void Plater::priv::set_bed_shape(const Pointfs       &shape,
         // BBS: to be checked
         Vec3d max = bed.printable_bounding_box().max;
         Vec3d min = bed.printable_bounding_box().min;
-        double z = config->opt_float("printable_height");
+        double z = printable_height;
 
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: begin plate size reset, resin=" << resin;
         partplate_list.reset_size(max.x() - min.x() - Bed3D::Axes::DefaultTipRadius, max.y() - min.y() - Bed3D::Axes::DefaultTipRadius, z);
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: apply plate outline";
         partplate_list.set_shapes(shape, exclude_areas, wrapping_exclude_areas, extruder_areas, extruder_heights, custom_texture, height_to_lid, height_to_rod);
 
         Vec2d new_shape_position = partplate_list.get_current_shape_position();
@@ -21864,6 +21867,29 @@ void Plater::set_bed_shape() const
                 texture_filename = bundle->get_texture_for_printer_model(printer_model->value);
             }
         }
+    }
+    if (bundle && bundle->printers.get_edited_preset().printer_technology() == ptSLA) {
+        // Apply the resin printer's actual platform, not the previous FDM
+        // nozzle zones, wrapping areas or clearance settings.
+        const auto &resin = bundle->printers.get_edited_preset().config;
+        const auto *area = resin.option<ConfigOptionPoints>("printable_area");
+        const auto *height = resin.option<ConfigOptionFloat>("printable_height");
+        const auto *texture = resin.option<ConfigOptionString>("bed_custom_texture");
+        const auto *model = resin.option<ConfigOptionString>("bed_custom_model");
+        Pointfs shape = area ? area->values : Pointfs{};
+        if (shape.size() < 3) {
+            const auto *width = resin.option<ConfigOptionFloat>("display_width");
+            const auto *depth = resin.option<ConfigOptionFloat>("display_height");
+            if (width && depth && width->value > 0. && depth->value > 0.)
+                shape = {Vec2d(0., 0.), Vec2d(width->value, 0.), Vec2d(width->value, depth->value), Vec2d(0., depth->value)};
+        }
+        if (shape.size() >= 3 && height && height->value > 0.) {
+            set_bed_shape(shape, {}, {}, height->value, {}, {},
+                          texture && !texture->value.empty() ? texture->value : texture_filename,
+                          model ? model->value : std::string());
+        } else
+            BOOST_LOG_TRIVIAL(error) << "Workspace switch: invalid resin platform dimensions";
+        return;
     }
     const ConfigOptionPoints *bed_exclude_area = p->config->option<ConfigOptionPoints>("bed_exclude_area");
     set_bed_shape(p->config->option<ConfigOptionPoints>("printable_area")->values,

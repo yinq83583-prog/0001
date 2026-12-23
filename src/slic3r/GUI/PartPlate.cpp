@@ -1188,7 +1188,7 @@ Polygon PartPlate::imex_wipe_tower_hull() const
     if (!m_plater || !m_print || !m_model)
         return Polygon();
     PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    if (!preset_bundle)
+    if (!preset_bundle || preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
         return Polygon();
 
     const DynamicPrintConfig& print_cfg = preset_bundle->prints.get_edited_preset().config;
@@ -3063,6 +3063,8 @@ int PartPlate::picking_id_component(int idx) const
 
 std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, bool expand_mixed_slots) const
 {
+    auto *bundle = wxGetApp().preset_bundle;
+    if (!bundle || bundle->printers.get_edited_preset().printer_technology() != ptFFF) return {};
 	std::vector<int> plate_extruders;
     if (check_objects_empty_and_gcode3mf(plate_extruders)) {
         return plate_extruders;
@@ -3075,6 +3077,9 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, bool expand
 // application object. get_extruders(bool) passes the edited presets; a full config serves both.
 std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config, bool expand_mixed_slots) const
 {
+    const auto *technology = glb_config.option("printer_technology");
+    if (technology && technology->getInt() != int(ptFFF))
+        return {};
 	std::vector<int> plate_extruders;
 	// A plate from a sliced .gcode.3mf holds no objects, so report the filaments the G-code
 	// used. check_objects_empty_and_gcode3mf does this for get_extruders(bool), but reaches
@@ -3973,6 +3978,9 @@ bool PartPlate::check_compatible_of_nozzle_and_filament(const DynamicPrintConfig
 
 WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintConfig &config, int plate_extruder_size, bool use_global_objects) const
 {
+    const auto *technology = config.option("printer_technology");
+    if (technology && technology->getInt() != int(ptFFF))
+        return {};
     // The CLI calls this too, so the plate's filaments are derived from the passed config:
     // get_extruders(bool) reads the same keys off wxGetApp()'s presets, which the CLI has none of.
     // An explicit count is a floor: init-time and arrange estimates size an empty plate for that
@@ -4057,6 +4065,12 @@ Polygons PartPlate::wipe_tower_obstacles(const DynamicPrintConfig &config) const
 arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int plate_extruder_size, bool use_global_objects,
                                                             WipeTowerRelocation *relocation) const
 {
+    const auto *technology = config.option("printer_technology");
+    if (technology && technology->getInt() != int(ptFFF)) {
+        wt_pos = Vec3d::Zero();
+        wt_size = Vec3d::Zero();
+        return {};
+    }
 	float x = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_x"))->get_at(plate_index);
 	float y = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_y"))->get_at(plate_index);
 	//float a = dynamic_cast<const ConfigOptionFloat*>(config.option("wipe_tower_rotation_angle"))->value;
@@ -6332,11 +6346,25 @@ void PartPlateList::release_icon_textures()
 
 void PartPlateList::set_default_wipe_tower_pos_for_plate(int plate_idx, bool init_pos)
 {
+    // reset_size() calls this during a printer/workspace switch, even when the
+    // plate is empty. Resin has no wipe tower and must never read FFF-only
+    // project/nozzle fields or overwrite the remembered FFF tower position.
+    auto *preset_bundle = wxGetApp().preset_bundle;
+    if (!preset_bundle || preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) {
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: skipping FDM wipe tower positioning in SLA";
+        return;
+    }
+    if (plate_idx < 0 || size_t(plate_idx) >= m_plate_list.size())
+        return;
     DynamicConfig &     proj_cfg     = wxGetApp().preset_bundle->project_config;
     ConfigOptionFloats *wipe_tower_x = proj_cfg.opt<ConfigOptionFloats>("wipe_tower_x");
     ConfigOptionFloats *wipe_tower_y = proj_cfg.opt<ConfigOptionFloats>("wipe_tower_y");
-    wipe_tower_x->values.resize(m_plate_list.size(), wipe_tower_x->values.front());
-    wipe_tower_y->values.resize(m_plate_list.size(), wipe_tower_y->values.front());
+    if (!wipe_tower_x || !wipe_tower_y)
+        return;
+    const double previous_x = wipe_tower_x->values.empty() ? WIPE_TOWER_DEFAULT_X_POS : wipe_tower_x->values.front();
+    const double previous_y = wipe_tower_y->values.empty() ? WIPE_TOWER_DEFAULT_Y_POS : wipe_tower_y->values.front();
+    wipe_tower_x->values.resize(m_plate_list.size(), previous_x);
+    wipe_tower_y->values.resize(m_plate_list.size(), previous_y);
 
     auto printer_structure_opt = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure");
     // set the default position, the same with print config(left top)
@@ -6432,6 +6460,7 @@ void PartPlateList::reset_size(int width, int depth, double height, bool reload_
 		m_plate_depth = depth;
 		m_plate_height = height;
 		update_all_plates_pos_and_size(false, false, true);
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: plate dimensions updated";
 		if (update_shapes) {
 			set_shapes(m_shape, m_exclude_areas, m_wrapping_exclude_areas, m_extruder_areas, m_extruder_heights, m_logo_texture_filename, m_height_to_lid, m_height_to_rod);
 		}

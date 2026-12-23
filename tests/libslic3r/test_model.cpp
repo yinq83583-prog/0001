@@ -395,7 +395,12 @@ TEST_CASE("SLA printer preset transition has no FDM extruder variant options", "
     CHECK(resin.config.option("nozzle_diameter") == nullptr);
     CHECK(resin.config.option("printer_agent") == nullptr);
     CHECK(resin.config.option("single_extruder_multi_material") == nullptr);
-    CHECK(bundle.min_filament_count() == 1);
+    // The public filament-update hooks must be no-ops for a resin preset.
+    // Keep private implementation details private and verify the user-visible state.
+    const auto remembered_filaments = bundle.filament_presets;
+    bundle.update_filament_count();
+    bundle.update_multi_material_filament_presets();
+    CHECK(bundle.filament_presets == remembered_filaments);
     CHECK(bundle.get_printer_extruder_count() == 1);
     const auto resin_config = bundle.full_config();
     CHECK(resin_config.opt_enum<PrinterTechnology>("printer_technology") == ptSLA);

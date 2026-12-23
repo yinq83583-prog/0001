@@ -1253,12 +1253,13 @@ void GUI_App::post_init()
         auto wait_count = std::make_shared<int>(0);
         auto expected = std::make_shared<PrinterTechnology>(plater_->printer_technology());
         auto two_plates = std::make_shared<bool>(false);
+        auto model_wait_ticks = std::make_shared<int>(0);
         if (*expected != ptSLA) {
             BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL expected SLA at first GUI initialization";
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -1286,7 +1287,30 @@ void GUI_App::post_init()
                     timer->Stop();
                     return;
                 }
-                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates";
+                // Both recent Windows logs reach SLA successfully, then stop
+                // after loading real geometry. Exercise the real import path
+                // and keep the event loop alive for rendering/backup callbacks.
+                if (*model_wait_ticks == 0) {
+                    wxString path;
+                    if (!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL", &path) ||
+                        !plater_->add_model(false, path.ToStdString()) ||
+                        plater_->model().objects.empty()) {
+                        BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL SLA STL import";
+                        timer->Stop();
+                        return;
+                    }
+                    BOOST_LOG_TRIVIAL(info) << "Workspace smoke: SLA STL imported, objects=" << plater_->model().objects.size();
+                }
+                canvas->enable_render(true);
+                canvas->render(true);
+                if (++*model_wait_ticks < 8)
+                    return;
+                if (plater_->model().objects.empty() || plater_->printer_technology() != ptSLA) {
+                    BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL model or SLA state lost after import";
+                    timer->Stop();
+                    return;
+                }
+                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import";
                 timer->Stop();
                 return;
             }

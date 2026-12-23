@@ -9,6 +9,40 @@ $exePath = (Resolve-Path -LiteralPath $Exe).Path
 $data = Join-Path $env:RUNNER_TEMP ("entropy-workspace-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $data | Out-Null
 $env:ENTROPY_WORKSPACE_GUI_SMOKE = '1'
+# Simple closed 20 mm tetrahedron, generated locally (not a private user model).
+$env:ENTROPY_WORKSPACE_SMOKE_MODEL = Join-Path $data 'workspace-smoke.stl'
+@'
+solid workspace_smoke
+facet normal 0 0 -1
+outer loop
+vertex 0 0 0
+vertex 0 20 0
+vertex 20 0 0
+endloop
+endfacet
+facet normal 0 -1 0
+outer loop
+vertex 0 0 0
+vertex 20 0 0
+vertex 0 0 20
+endloop
+endfacet
+facet normal -1 0 0
+outer loop
+vertex 0 0 0
+vertex 0 0 20
+vertex 0 20 0
+endloop
+endfacet
+facet normal 0.57735 0.57735 0.57735
+outer loop
+vertex 20 0 0
+vertex 0 20 0
+vertex 0 0 20
+endloop
+endfacet
+endsolid workspace_smoke
+'@ | Set-Content -LiteralPath $env:ENTROPY_WORKSPACE_SMOKE_MODEL -Encoding ascii
 # GitHub's display driver could not initialize GL in Build 54/55, even
 # on a visible canvas. Use the signed official MSYS2 Mesa software GL
 # package in an isolated fixture only. The real release is never modified.
@@ -70,12 +104,16 @@ try {
             if (([regex]::Matches($log,'Workspace frame: presented successfully')).Count -lt 4) {
                 throw 'Not all workspace transitions presented a real OpenGL frame'
             }
+            if ($log -notmatch 'Workspace smoke: SLA STL imported, objects=[1-9]' -or
+                $log -notmatch 'PASS four GUI transitions with two plates and SLA STL import') { throw 'Real SLA STL import/render regression was not completed' }
             if ($proc.HasExited) { throw "GUI exited after workspace switch: $($proc.ExitCode)" }
             Write-Host 'Workspace GUI smoke: PASS (four original button callbacks, with event-loop intervals)'
             exit 0
         }
         if ($proc.HasExited) {
-            if ($started -or $gizmoStarted) { throw "GUI crashed during workspace switch or actual gizmo initialization: $($proc.ExitCode)" }
+            if ($proc.ExitCode -ne 0 -or $started -or $gizmoStarted -or $log -match 'ACCESS_VIOLATION|Exception Code') {
+                throw "GUI crashed during startup, workspace switch or model import: $($proc.ExitCode)"
+            }
             Write-Host "Workspace GUI smoke: NOT RUN (application did not reach its initialized GUI; exit $($proc.ExitCode))"
             exit 0
         }
@@ -90,6 +128,7 @@ try {
     }
     if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
     Remove-Item Env:ENTROPY_WORKSPACE_GUI_SMOKE -ErrorAction SilentlyContinue
+    Remove-Item Env:ENTROPY_WORKSPACE_SMOKE_MODEL -ErrorAction SilentlyContinue
     Remove-Item Env:GALLIUM_DRIVER -ErrorAction SilentlyContinue
     Remove-Item Env:LIBGL_ALWAYS_SOFTWARE -ErrorAction SilentlyContinue
     $env:PATH = $originalPath

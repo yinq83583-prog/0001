@@ -1796,6 +1796,11 @@ void Tab::reload_config()
 void Tab::update_mode()
 {
     m_mode = wxGetApp().get_mode();
+    // All tabs (including hidden object/plate FDM tabs) receive mode updates.
+    // Do not rebuild pages or read parameters for the inactive technology.
+    if (m_preset_bundle == nullptr || m_config == nullptr ||
+        !supports_printer_technology(m_preset_bundle->printers.get_edited_preset().printer_technology()))
+        return;
 
     // toggle_options reads m_mode to gate Lines whose contents are mode-mixed
     // (e.g., a multi-option row where some options are Advanced and some Expert):
@@ -3610,7 +3615,9 @@ void TabPrint::update_description_lines()
 
 void TabPrint::toggle_options()
 {
-    if (!m_active_page) return;
+    if (!m_active_page || !m_config || !m_preset_bundle || !m_extruder_switch ||
+        m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
     // BBS: whether the preset is Bambu Lab printer
     if (m_preset_bundle) {
         bool is_BBL_printer = wxGetApp().preset_bundle->is_bbl_vendor();
@@ -5204,9 +5211,10 @@ unsigned int TabFilament::selected_variant_index() const
 
 void TabFilament::toggle_options()
 {
-    const unsigned int variant_index = selected_variant_index();
-    if (!m_active_page)
+    if (!m_active_page || !m_config || !m_preset_bundle ||
+        m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
         return;
+    const unsigned int variant_index = selected_variant_index();
     bool is_BBL_printer = false;
     if (m_preset_bundle) {
         is_BBL_printer = wxGetApp().preset_bundle->is_bbl_vendor();
@@ -9910,7 +9918,8 @@ void TabSLAPrint::update_description_lines()
 
 void TabSLAPrint::toggle_options()
 {
-    if (m_active_page)
+    if (m_active_page && m_config && m_preset_bundle &&
+        m_preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA)
         m_config_manipulation.toggle_print_sla_options(m_config);
 }
 

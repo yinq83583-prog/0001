@@ -647,6 +647,7 @@ private:
 #endif
     unsigned int m_last_w, m_last_h;
     bool m_in_render;
+    bool m_workspace_frame_trace_pending {false};
     // How many canvases are inside _render_frame() right now - see is_frame_in_progress().
     static int s_frames_in_progress;
     wxTimer m_timer;
@@ -1028,6 +1029,7 @@ public:
     void on_change_color_mode(bool is_dark, bool reinit = true);
     const bool get_dark_mode_status() { return m_is_dark; }
     void set_as_dirty() { m_dirty = true; }
+    void trace_next_workspace_frame() { m_workspace_frame_trace_pending = true; set_as_dirty(); }
     // True while any GLCanvas3D is inside _render_frame(). The other surfaces that share the app's one
     // GL context (the UV editor canvas) check this before making themselves current: a frame interrupted
     // by another surface finishes drawing into that surface and then presents a window the context no

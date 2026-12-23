@@ -2750,6 +2750,11 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     if (!_is_shown_on_screen() || !_set_current() || !wxGetApp().init_opengl())
         return;
 
+    const bool trace_workspace_frame = m_workspace_frame_trace_pending;
+    if (trace_workspace_frame) {
+        BOOST_LOG_TRIVIAL(info) << "Workspace frame: GL context ready, initialize=" << !is_initialized();
+        scene_dirty = true;
+    }
     if (!is_initialized() && !init())
         return;
 
@@ -2815,6 +2820,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     if (_update_inactive_plates_visibility())
         scene_dirty = true;
 
+    if (trace_workspace_frame) BOOST_LOG_TRIVIAL(info) << "Workspace frame: picking";
     if (m_picking_enabled && !m_benchmarking) {
         if (m_rectangle_selection.is_dragging())
             // picking pass using rectangle selection
@@ -2845,6 +2851,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
         m_frame_profiler.begin_frame();
     Slic3r::ScopeGuard profiler_guard([this]() { m_frame_profiler.end_frame(); });
     if (!reuse_scene) {
+        if (trace_workspace_frame) BOOST_LOG_TRIVIAL(info) << "Workspace frame: draw scene";
         _render_scene(camera, cnv_size);
         if (!overlay_tick)
             m_render_stats.increment_scene_fps_counter();
@@ -2857,6 +2864,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     }
 
     // draw overlays
+    if (trace_workspace_frame) BOOST_LOG_TRIVIAL(info) << "Workspace frame: draw overlay";
     _render_overlays();
     m_frame_profiler.mark("ui");
 
@@ -2987,6 +2995,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
         m_scene_cache.render(m_background);
     }
 
+    if (trace_workspace_frame) BOOST_LOG_TRIVIAL(info) << "Workspace frame: draw toolbars";
     _render_overlay_toolbars();
     m_frame_profiler.mark("toolbars");
 
@@ -3001,7 +3010,12 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     // belongs to: on Mesa/X11 that is a fatal BadMatch, not the no-op it is on other platforms. Draws
     // already issued before this point cannot be redirected - only this swap is protected.
     if (m_canvas->IsShownOnScreen() && _set_current()) {
+        if (trace_workspace_frame) BOOST_LOG_TRIVIAL(info) << "Workspace frame: swap buffers";
         m_canvas->SwapBuffers();
+        if (trace_workspace_frame) {
+            BOOST_LOG_TRIVIAL(info) << "Workspace frame: presented successfully";
+            m_workspace_frame_trace_pending = false;
+        }
         m_frame_profiler.mark("swap");
         if (!overlay_tick)
             m_render_stats.increment_fps_counter();
@@ -4070,8 +4084,31 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
     //BBS:exclude the assmble view
     if (m_canvas_type != ECanvasType::CanvasAssembleView) {
         _update_slice_error_status();
+        // Resin uses its own native geometry/print validation. In particular,
+        // neither nozzle nor filament compatibility keys exist in a resin
+        // full_config, and the FDM checks below may dereference them.
+        if (printer_technology == ptSLA) {
+            ModelInstanceEPrintVolumeState state = ModelInstancePVS_Inside;
+            const bool fits = !m_volumes.empty() && m_volumes.check_outside_state(m_bed.build_volume(), &state, nullptr);
+            const bool model_fits = fits && !m_model->objects.empty() && state != ModelInstancePVS_Partly_Outside;
+            _set_warning_notification(EWarning::FlushingVolumeZero, false);
+            _set_warning_notification(EWarning::ObjectClashed, false);
+            _set_warning_notification(EWarning::LeftExtruderPrintableError, false);
+            _set_warning_notification(EWarning::RightExtruderPrintableError, false);
+            _set_warning_notification(EWarning::TPUPrintableError, false);
+            _set_warning_notification(EWarning::FilamentPrintableError, false);
+            _set_warning_notification(EWarning::MixUsePLAAndPETG, false);
+            _set_warning_notification(EWarning::SingleExtruderMixedFilament, false);
+            _set_warning_notification(EWarning::PrimeTowerOutside, false);
+            _set_warning_notification(EWarning::MultiExtruderPrintableError, false);
+            _set_warning_notification(EWarning::MultiExtruderHeightOutside, false);
+            _set_warning_notification(EWarning::NozzleFilamentIncompatible, false);
+            _set_warning_notification(EWarning::MixtureFilamentIncompatible, false);
+            post_event(Event<bool>(EVT_GLCANVAS_ENABLE_ACTION_BUTTONS, model_fits));
+            ppl.get_curr_plate()->update_slice_ready_status(model_fits);
+        }
         // checks for geometry outside the print volume to render it accordingly
-        if (!m_volumes.empty()) {
+        else if (!m_volumes.empty()) {
             ModelInstanceEPrintVolumeState state;
             ObjectFilamentResults object_results;
             const bool contained_min_one = m_volumes.check_outside_state(m_bed.build_volume(), &state, &object_results);
@@ -7767,7 +7804,14 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
     } else {
         visible_volumes = volumes.volumes;
     }
-    //BoundingBoxf3 volumes_box = plate_build_volume;
+    // Empty plates (especially after a technology change) have no finite
+    // model bounding box. Avoid passing infinities to camera zoom/projection.
+    // The caller will read the cleared transparent framebuffer as usual.
+    if (visible_volumes.empty()) {
+        glsafe(::glClearColor(0.f, 0.f, 0.f, 0.f));
+        glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+        return;
+    }
     BoundingBoxf3 volumes_box;
     volumes_box.min.z() = 0;
     volumes_box.max.z() = 0;
@@ -8767,7 +8811,8 @@ BoundingBoxf3 GLCanvas3D::_max_bounding_box(bool include_gizmos, bool include_be
             bb.merge(m_gcode_viewer.get_shell_bounding_box());
     }
 
-    if ((m_canvas_type == CanvasView3D) && (fff_print()->config().print_sequence == PrintSequence::ByObject)) {
+    if (m_canvas_type == CanvasView3D && m_process && current_printer_technology() == ptFFF &&
+        fff_print() && fff_print()->config().print_sequence == PrintSequence::ByObject) {
         float height_to_lid, height_to_rod;
         wxGetApp().plater()->get_partplate_list().get_height_limits(height_to_lid, height_to_rod);
         bb.max.z() = std::max(bb.max.z(), (double)height_to_lid);
@@ -10970,13 +11015,14 @@ void GLCanvas3D::_render_overlays()
 
     m_gizmos.render_overlay_input_window();
 
-    if (m_layers_editing.last_object_id >= 0 && m_layers_editing.object_max_z() > 0.0f)
+    const bool is_fff = m_process && current_printer_technology() == ptFFF;
+    if (is_fff && m_layers_editing.last_object_id >= 0 && m_layers_editing.object_max_z() > 0.0f)
         m_layers_editing.render_variable_layer_height_dialog(*this);
 
-	auto curr_plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
-    auto curr_print_seq = curr_plate->get_real_print_seq();
-    const Print* print = fff_print();
-    bool sequential_print = (curr_print_seq == PrintSequence::ByObject) || print->config().print_order == PrintOrder::AsObjectList;
+    const auto* curr_plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
+    const Print* print = is_fff ? fff_print() : nullptr;
+    const bool sequential_print = print && curr_plate &&
+        (curr_plate->get_real_print_seq() == PrintSequence::ByObject || print->config().print_order == PrintOrder::AsObjectList);
     std::vector<const ModelInstance*> sorted_instances;
     if (sequential_print) {
         if (print) {
@@ -11018,7 +11064,8 @@ void GLCanvas3D::_render_overlay_toolbars()
     //move gizmos behind of main
     _render_gizmos_overlay();
 
-    if (m_layers_editing.last_object_id >= 0 && m_layers_editing.object_max_z() > 0.0f)
+    if (m_process && current_printer_technology() == ptFFF &&
+        m_layers_editing.last_object_id >= 0 && m_layers_editing.object_max_z() > 0.0f)
         m_layers_editing.render_overlay(*this);
 }
 

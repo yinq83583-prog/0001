@@ -706,6 +706,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const bool was_visible = fallback && fallback->is_visible;
                 if (fallback)
                     fallback->is_visible = true;
+                // Close active FDM painting tools while their original
+                // preset and hardware configuration still exist.
+                if (auto* canvas = m_plater->get_view3D_canvas3D())
+                    canvas->reset_all_gizmos();
                 // Leave Preview before selecting a printer. Its old G-code/SL1
                 // controls must not refresh while the backend is being replaced.
                 if (m_tabpanel)
@@ -4710,7 +4714,10 @@ void MainFrame::on_presets_changed(SimpleEvent &event)
             return;
         }
 
-        m_plater->on_config_change(*tab->get_config());
+        if (wxGetApp().preset_bundle &&
+            !tab->supports_printer_technology(wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology()))
+            return; // delayed preset event from a previously active workspace
+        on_config_changed(tab->get_config());
 
         m_plater->sidebar().update_presets(preset_type);
     }
@@ -4726,8 +4733,11 @@ void MainFrame::on_value_changed(wxCommandEvent& event)
 
     auto opt_key = event.GetString();
     if (m_plater) {
-        m_plater->on_config_change(*tab->get_config()); // propagate config change events to the plater
-        if (opt_key == "extruders_count") {
+        if (wxGetApp().preset_bundle &&
+            !tab->supports_printer_technology(wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology()))
+            return;
+        on_config_changed(tab->get_config());
+        if (opt_key == "extruders_count" && m_plater->printer_technology() == ptFFF) {
             auto value = event.GetInt();
             m_plater->on_filament_count_change(value);
         }

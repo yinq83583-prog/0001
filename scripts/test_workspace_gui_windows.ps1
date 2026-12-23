@@ -9,8 +9,40 @@ $exePath = (Resolve-Path -LiteralPath $Exe).Path
 $data = Join-Path $env:RUNNER_TEMP ("entropy-workspace-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $data | Out-Null
 $env:ENTROPY_WORKSPACE_GUI_SMOKE = '1'
+# GitHub's display driver could not initialize GL in Build 54/55, even
+# on a visible canvas. Use the signed official MSYS2 Mesa software GL
+# package in an isolated fixture only. The real release is never modified.
+$originalPath = $env:PATH
+$mesaFixture = Join-Path $env:RUNNER_TEMP ("entropy-mesa-" + [Guid]::NewGuid().ToString("N"))
+$mesaBin = 'C:\msys64\ucrt64\bin'
+$msysBash = 'C:\msys64\usr\bin\bash.exe'
+if (Test-Path -LiteralPath $msysBash) {
+    try {
+        if (-not (Test-Path -LiteralPath (Join-Path $mesaBin 'opengl32.dll'))) {
+            & $msysBash -lc 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-mesa'
+            if ($LASTEXITCODE -ne 0) { throw "MSYS2 Mesa package install returned $LASTEXITCODE" }
+        }
+        if (Test-Path -LiteralPath (Join-Path $mesaBin 'opengl32.dll')) {
+            Copy-Item -LiteralPath (Split-Path $exePath) -Destination $mesaFixture -Recurse -Force
+            $fixtureExe = Join-Path $mesaFixture (Split-Path $exePath -Leaf)
+            Copy-Item -LiteralPath (Join-Path $mesaBin 'opengl32.dll') -Destination $mesaFixture -Force
+            if (Test-Path -LiteralPath (Join-Path $mesaBin 'libgallium_wgl.dll')) {
+                Copy-Item -LiteralPath (Join-Path $mesaBin 'libgallium_wgl.dll') -Destination $mesaFixture -Force
+            }
+            if (-not (Test-Path -LiteralPath $fixtureExe)) { throw "Isolated fixture executable missing" }
+            $env:PATH = "$mesaBin;$originalPath"
+            $env:GALLIUM_DRIVER = 'llvmpipe'
+            $env:LIBGL_ALWAYS_SOFTWARE = '1'
+            $exePath = $fixtureExe
+            Write-Host 'Workspace GUI smoke: isolated Mesa software renderer selected'
+        }
+    } catch {
+        Write-Host "Workspace GUI smoke: software renderer unavailable: $_"
+    }
+}
 $proc = $null
 $started = $false
+$gizmoStarted = $false
 function Read-WorkspaceLog {
     $log = Get-ChildItem -LiteralPath $data -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -match '\.log(?:\.|$)' } |
@@ -27,22 +59,28 @@ try {
         Start-Sleep -Seconds 2
         $log = Read-WorkspaceLog
         if ($log -match 'Workspace smoke: START') { $started = $true }
+        if ($log -match 'Initialize gizmo:') { $gizmoStarted = $true }
         if ($log -match 'Workspace smoke: FAIL') { throw 'Actual GUI workspace button regression failed' }
         if ($log -match 'Workspace smoke: PASS four GUI transitions') {
             if (([regex]::Matches($log,'Workspace switch: complete')).Count -lt 4) {
                 throw 'GUI technology changed without completing all four button callbacks'
+            }
+            if ($log -notmatch 'Workspace smoke: first GUI starts with native SLA preset' -or
+                $log -notmatch 'Workspace smoke: two plates=(true|1)') { throw 'Required startup/two-plate fixture was not exercised' }
+            if (([regex]::Matches($log,'Workspace frame: presented successfully')).Count -lt 4) {
+                throw 'Not all workspace transitions presented a real OpenGL frame'
             }
             if ($proc.HasExited) { throw "GUI exited after workspace switch: $($proc.ExitCode)" }
             Write-Host 'Workspace GUI smoke: PASS (four original button callbacks, with event-loop intervals)'
             exit 0
         }
         if ($proc.HasExited) {
-            if ($started) { throw "GUI crashed during workspace switch: $($proc.ExitCode)" }
+            if ($started -or $gizmoStarted) { throw "GUI crashed during workspace switch or actual gizmo initialization: $($proc.ExitCode)" }
             Write-Host "Workspace GUI smoke: NOT RUN (application did not reach its initialized GUI; exit $($proc.ExitCode))"
             exit 0
         }
     }
-    if ($started) { throw 'Actual GUI workspace switch timed out after starting' }
+    if ($started -or $gizmoStarted) { throw 'Actual GUI workspace switch or gizmo initialization timed out after starting' }
     Write-Host 'Workspace GUI smoke: NOT RUN (interactive/OpenGL startup unavailable or blocked)'
 } finally {
     $diagnostic = Read-WorkspaceLog
@@ -52,4 +90,8 @@ try {
     }
     if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
     Remove-Item Env:ENTROPY_WORKSPACE_GUI_SMOKE -ErrorAction SilentlyContinue
+    Remove-Item Env:GALLIUM_DRIVER -ErrorAction SilentlyContinue
+    Remove-Item Env:LIBGL_ALWAYS_SOFTWARE -ErrorAction SilentlyContinue
+    $env:PATH = $originalPath
+    if (Test-Path -LiteralPath $mesaFixture) { Remove-Item -LiteralPath $mesaFixture -Recurse -Force -ErrorAction SilentlyContinue }
 }

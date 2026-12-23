@@ -656,6 +656,8 @@ void PartPlate::calc_triangles(const ExPolygon &poly)
 void PartPlate::calc_exclude_triangles(const ExPolygon &poly)
 {
     m_exclude_triangles.reset();
+    if (poly.contour.points.empty())
+        return; // A resin plate normally has no FDM exclusion region.
 
     if (!init_model_from_poly(m_exclude_triangles, poly, GROUND_Z))
 		BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":Unable to create exclude triangles\n";
@@ -3860,8 +3862,17 @@ bool PartPlate::check_mixture_filament_compatible(const DynamicPrintConfig &conf
 
 bool PartPlate::check_compatible_of_nozzle_and_filament(const DynamicPrintConfig &config, const std::vector<std::string> &filament_presets, std::string &error_msg)
 {
-    float nozzle_diameter = config.option<ConfigOptionFloats>("nozzle_diameter")->values[0];
-    auto  volume_type_opt = config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    error_msg.clear();
+    const auto* tech = config.option<ConfigOptionEnum<PrinterTechnology>>("printer_technology");
+    if (tech && tech->value != ptFFF)
+        return true;
+    const auto* nozzles = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto* volume_type_opt = config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    if (!nozzles || nozzles->values.empty() || !volume_type_opt || volume_type_opt->values.empty()) {
+        error_msg = _u8L("Nozzle compatibility could not be checked: nozzle configuration is missing.");
+        return false;
+    }
+    float nozzle_diameter = nozzles->values[0];
 
     auto get_filament_alias = [](std::string preset_name) -> std::string {
         size_t      at_pos = preset_name.find('@');
@@ -8107,6 +8118,11 @@ bool PartPlateList::set_shapes(const Pointfs              &shape,
                                float                       height_to_rod)
 {
 	const std::lock_guard<std::mutex> local_lock(m_plates_mutex);
+    // Scene picking stores references to each plate mesh raycaster. Remove
+    // these BEFORE set_shape() frees/replaces them; rebind the new geometry
+    // once all plates have their new dimensions.
+    auto* canvas = m_plater ? m_plater->get_view3D_canvas3D() : nullptr;
+    if (canvas) canvas->remove_raycasters_for_picking(SceneRaycaster::EType::Bed);
 	m_shape = shape;
 	m_exclude_areas = exclude_areas;
     m_wrapping_exclude_areas = wrapping_exclude_areas;
@@ -8134,6 +8150,10 @@ bool PartPlateList::set_shapes(const Pointfs              &shape,
 	calc_bounding_boxes();
 
 	update_logo_texture_filename(texture_filename);
+    if (canvas && canvas->is_initialized()) {
+        register_raycasters_for_picking(*canvas);
+        canvas->set_as_dirty();
+    }
 
 	return true;
 }

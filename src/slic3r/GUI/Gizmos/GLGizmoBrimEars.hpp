@@ -115,6 +115,7 @@ private:
     void render_points(const Selection& selection);
 
     float m_new_point_head_radius;          // Radius of a new point.
+    bool m_radius_needs_fff_config {false}; // First GUI frame may be SLA.
     float m_max_angle = 125.f;
     float m_detection_radius = 1.f;
     double m_detection_radius_max = .0f;

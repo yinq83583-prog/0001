@@ -22290,12 +22290,12 @@ const GLCanvas3D* Plater::canvas3D() const
 
 GLCanvas3D* Plater::get_view3D_canvas3D()
 {
-    return p ? p->view3D->get_canvas3d() : nullptr;
+    return p && p->view3D ? p->view3D->get_canvas3d() : nullptr;
 }
 
 GLCanvas3D* Plater::get_preview_canvas3D()
 {
-    return p->preview->get_canvas3d();
+    return p && p->preview ? p->preview->get_canvas3d() : nullptr;
 }
 
 GLCanvas3D* Plater::get_assmeble_canvas3D()
@@ -22373,6 +22373,8 @@ bool Plater::set_printer_technology(PrinterTechnology printer_technology)
     p->printer_technology = printer_technology;
     bool ret = p->background_process.select_technology(printer_technology);
     if (ret) {
+        if (auto* canvas = get_view3D_canvas3D())
+            canvas->trace_next_workspace_frame();
         // Never reuse a G-code result as an SLA result (or vice versa).
         p->partplate_list.invalid_all_slice_result();
         p->process_completed_with_error = -1;

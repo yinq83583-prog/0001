@@ -1252,7 +1252,13 @@ void GUI_App::post_init()
         auto count = std::make_shared<int>(0);
         auto wait_count = std::make_shared<int>(0);
         auto expected = std::make_shared<PrinterTechnology>(plater_->printer_technology());
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count](wxTimerEvent&) {
+        auto two_plates = std::make_shared<bool>(false);
+        if (*expected != ptSLA) {
+            BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL expected SLA at first GUI initialization";
+            delete timer;
+            return;
+        }
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -1275,12 +1281,29 @@ void GUI_App::post_init()
                 return;
             }
             if (*count == 4) {
-                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions";
+                if (!*two_plates) {
+                    BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL two-plate fixture not exercised";
+                    timer->Stop();
+                    return;
+                }
+                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates";
                 timer->Stop();
                 return;
             }
             if (*count == 0)
                 BOOST_LOG_TRIVIAL(info) << "Workspace smoke: START";
+            // The uploaded crash logs consistently contain two plates. Create
+            // the second through the normal FDM add-plate action and keep both
+            // for the remaining workspace transitions.
+            if (*expected == ptFFF && !*two_plates) {
+                if (plater_->get_partplate_list().get_plate_count() < 2 && plater_->add_plate() < 0) {
+                    BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL could not create second plate";
+                    timer->Stop();
+                    return;
+                }
+                *two_plates = plater_->get_partplate_list().get_plate_count() >= 2;
+                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: two plates=" << *two_plates;
+            }
             const auto target = *expected == ptFFF ? ptSLA : ptFFF;
             auto* button = wxWindow::FindWindowByName(
                 target == ptFFF ? "entropy-workspace-fdm" : "entropy-workspace-sla", mainframe);
@@ -3849,6 +3872,17 @@ bool GUI_App::on_init_inner()
     }
     else {
         if (scrn) { scrn->SetText(_L("Loading current preset") + dots, 85); wxYield(); }
+#ifdef _WIN32
+        wxString smoke_start;
+        if (wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE", &smoke_start) && smoke_start == "1") {
+            // Reproduce the user's early switch: the first actual OpenGL
+            // initialization sees a resin preset, with no nozzle_diameter.
+            preset_bundle->printers.default_preset(1).is_visible = true;
+            preset_bundle->printers.select_preset(1);
+            preset_bundle->update_compatible(PresetSelectCompatibleType::Always, PresetSelectCompatibleType::Always);
+            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: first GUI starts with native SLA preset";
+        }
+#endif
         load_current_presets();
     }
 

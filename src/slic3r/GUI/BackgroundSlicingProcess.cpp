@@ -188,9 +188,11 @@ bool BackgroundSlicingProcess::select_technology(PrinterTechnology tech)
     bool changed = false;
     if (m_printer_tech != tech) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": change the printer technology from %1% to %2%") % m_printer_tech % tech;
-        m_printer_tech = tech;
+        // Cancel/reset the outgoing print while both the technology and the
+        // print pointer still refer to the outgoing engine.
         if (m_print != nullptr)
             this->reset();
+        m_printer_tech = tech;
         changed = true;
     }
 

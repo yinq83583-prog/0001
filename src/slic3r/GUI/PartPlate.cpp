@@ -261,6 +261,7 @@ void PartPlate::init()
 
 	m_print_index = -1;
 	m_print = nullptr;
+	m_gcode_result = nullptr;
 	m_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = FilamentMapMode::fmmAutoForFlush;
 }
 
@@ -4332,13 +4333,13 @@ void PartPlate::generate_plate_name_texture()
 
 void PartPlate::invalidate_plate_name_texture()
 {
-	m_plate_name_edit_icon.mesh_raycaster.reset();
-
 	auto canvas = (m_plater != nullptr) ? m_plater->get_view3D_canvas3D() : nullptr;
 	if (canvas != nullptr) {
+		// Remove the registered object before releasing its owner.
 		canvas->remove_raycasters_for_picking(SceneRaycaster::EType::Bed, picking_id_component(6));
 		canvas->set_as_dirty();
 	}
+	m_plate_name_edit_icon.mesh_raycaster.reset();
 }
 
 // True if a G-code template uses {plate_name}. filename_format is skipped: the file name is

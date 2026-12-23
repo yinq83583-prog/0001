@@ -657,6 +657,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         auto* workspace_sizer = new wxBoxSizer(wxHORIZONTAL);
         auto add_workspace = [this, workspace, workspace_sizer](const wxString& label, PrinterTechnology target) {
             auto* button = new wxButton(workspace, wxID_ANY, label);
+            button->SetName(target == ptFFF ? "entropy-workspace-fdm" : "entropy-workspace-sla");
             workspace_sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
             button->Bind(wxEVT_UPDATE_UI, [this, target](wxUpdateUIEvent& event) {
                 event.Enable(m_plater && wxGetApp().preset_bundle &&
@@ -690,7 +691,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     names.push_back(fallback->name);
                 }
                 int selected = 0;
-                if (names.size() > 1) {
+                wxString smoke_test;
+                const bool smoke = wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE", &smoke_test) && smoke_test == "1";
+                if (names.size() > 1 && !smoke) {
                     wxSingleChoiceDialog dialog(this, _L("Select a printer for the workspace"),
                         _L("Print technology"), labels);
                     if (dialog.ShowModal() != wxID_OK)
@@ -703,6 +706,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const bool was_visible = fallback && fallback->is_visible;
                 if (fallback)
                     fallback->is_visible = true;
+                // Leave Preview before selecting a printer. Its old G-code/SL1
+                // controls must not refresh while the backend is being replaced.
+                if (m_tabpanel)
+                    m_tabpanel->SelectPageByName(TAB_ID_PREPARE);
                 BOOST_LOG_TRIVIAL(info) << "Workspace switch: select target printer technology " << int(target);
                 if (!printer_tab->select_preset(names[static_cast<std::size_t>(selected)])) {
                     if (fallback)
@@ -4729,8 +4736,28 @@ void MainFrame::on_value_changed(wxCommandEvent& event)
 
 void MainFrame::on_config_changed(DynamicPrintConfig* config) const
 {
-    if (m_plater)
-        m_plater->on_config_change(*config); // propagate config change events to the plater
+    if (!m_plater || !config)
+        return;
+
+    // A printer tab emits a partial printer configuration before the dependent
+    // process/material tabs are refreshed. Never rebuild the platform from that
+    // partial configuration across a technology boundary.
+    auto* bundle = wxGetApp().preset_bundle;
+    const auto* incoming = config->option<ConfigOptionEnum<PrinterTechnology>>("printer_technology");
+    if (bundle) {
+        const auto selected = bundle->printers.get_edited_preset().printer_technology();
+        if (incoming && incoming->value != selected) {
+            BOOST_LOG_TRIVIAL(info) << "Workspace switch: ignore stale printer config event";
+            return;
+        }
+        const auto* current = m_plater->config() ? m_plater->config()->option<ConfigOptionEnum<PrinterTechnology>>("printer_technology") : nullptr;
+        if (incoming && (m_plater->printer_technology() != selected || !current || current->value != selected)) {
+            BOOST_LOG_TRIVIAL(info) << "Workspace switch: apply complete target config before GUI refresh";
+            m_plater->on_config_change(bundle->full_config());
+            return;
+        }
+    }
+    m_plater->on_config_change(*config);
 }
 
 void MainFrame::set_print_button_to_default(PrintSelectType select_type)

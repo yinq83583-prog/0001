@@ -5399,7 +5399,11 @@ bool PresetBundle::is_the_only_edited_filament(unsigned int filament_index)
 void PresetBundle::reset_default_nozzle_volume_type()
 {
     Preset& current_printer = this->printers.get_edited_preset();
-    this->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
+    if (current_printer.printer_technology() != ptFFF) return;
+    auto* target = this->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    const auto* defaults = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type");
+    if (target && defaults)
+        target->values = defaults->values;
 }
 
 int PresetBundle::get_printer_extruder_count() const
@@ -8639,24 +8643,34 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
     // Now verify if flush_volumes_matrix has proper size (it is used to deduce number of extruders in wipe tower generator):
     std::vector<double> old_matrix = this->project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
     size_t old_nozzle_nums = this->project_config.option<ConfigOptionFloats>("flush_multiplier")->values.size();
-    size_t old_number_of_filaments = size_t(sqrt(old_matrix.size() / old_nozzle_nums) + EPSILON);
+    // A fresh/resin project or a partially loaded FFF preset may have no
+    // purge multipliers. Only read the old matrix if it is a complete square
+    // for every old nozzle; otherwise rebuild from the safe purge defaults.
+    const size_t cells_per_nozzle = old_nozzle_nums > 0 && old_matrix.size() % old_nozzle_nums == 0
+        ? old_matrix.size() / old_nozzle_nums : 0;
+    const size_t candidate_filaments = size_t(sqrt(double(cells_per_nozzle)) + EPSILON);
+    const size_t old_number_of_filaments = candidate_filaments * candidate_filaments == cells_per_nozzle
+        ? candidate_filaments : 0;
     size_t nozzle_nums = get_printer_extruder_count();
     if (old_nozzle_nums != nozzle_nums) {
         std::vector<double>& f_multiplier = this->project_config.option<ConfigOptionFloats>("flush_multiplier")->values;
         f_multiplier.resize(nozzle_nums, 1.f);
     }
 
-    if (old_matrix.size() != num_filaments * num_filaments * nozzle_nums) {
-        // First verify if purging volumes presets for each extruder matches number of extruders
+    if (old_matrix.size() != num_filaments * num_filaments * nozzle_nums ||
+        old_number_of_filaments == 0 || old_nozzle_nums != nozzle_nums) {
+        // Normalize the pairwise volume vector even for an odd/empty input;
+        // popping or pushing in pairs previously left a malformed slot.
         std::vector<double>& filaments = this->project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values;
-        while (filaments.size() < 2* num_filaments) {
-            filaments.push_back(filaments.size()>1 ? filaments[0] : 140.);  // copy the values from the first extruder
-            filaments.push_back(filaments.size()>1 ? filaments[1] : 140.);
-        }
-        while (filaments.size() > 2* num_filaments) {
+        const double first_out = filaments.size() > 1 ? filaments[0] : 140.;
+        const double first_in  = filaments.size() > 1 ? filaments[1] : 140.;
+        if (filaments.size() % 2 != 0)
             filaments.pop_back();
-            filaments.pop_back();
+        while (filaments.size() < 2 * num_filaments) {
+            filaments.push_back(first_out);
+            filaments.push_back(first_in);
         }
+        filaments.resize(2 * num_filaments);
 
         size_t old_matrix_size = old_number_of_filaments * old_number_of_filaments;
         size_t new_matrix_size = num_filaments * num_filaments;
@@ -8670,8 +8684,10 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
                         // Orca: only copy from old_matrix when the old layout actually has data
                         // for this nozzle slot; otherwise initialize from the per-filament
                         // flush volumes the same way the (i,j) out-of-range branch does.
-                        if (nozzle_id < old_nozzle_nums) {
-                            new_matrix[i * num_filaments + j + new_matrix_size * nozzle_id] = old_matrix[old_i * old_number_of_filaments + old_j + old_matrix_size * nozzle_id];
+                        const size_t old_index = old_i * old_number_of_filaments + old_j + old_matrix_size * nozzle_id;
+                        if (nozzle_id < old_nozzle_nums && old_i < old_number_of_filaments &&
+                            old_j < old_number_of_filaments && old_index < old_matrix.size()) {
+                            new_matrix[i * num_filaments + j + new_matrix_size * nozzle_id] = old_matrix[old_index];
                         } else {
                             new_matrix[i * num_filaments + j + new_matrix_size * nozzle_id] = (i == j ? 0. : filaments[2 * i] + filaments[2 * j + 1]);
                         }

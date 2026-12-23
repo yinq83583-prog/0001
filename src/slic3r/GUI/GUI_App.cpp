@@ -1130,6 +1130,9 @@ void GUI_App::post_init()
     // Neither wxShowEvent nor wxWindowCreateEvent work reliably.
     if (this->preset_updater) { // G-Code Viewer does not initialize preset_updater.
         CallAfter([this] {
+            wxString smoke;
+            if (wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE", &smoke) && smoke == "1")
+                return; // isolated GUI integration fixture: no setup/cloud dialogs
             bool cw_showed = this->config_wizard_startup();
 
             if (!app_config->get_stealth_mode()) {
@@ -1234,6 +1237,52 @@ void GUI_App::post_init()
         std::exchange(m_startup_cloud_report, nullptr)();
 
     BOOST_LOG_TRIVIAL(info) << "finished post_init";
+#ifdef _WIN32
+    // Opt-in Windows integration smoke test. This dispatches the SAME wx button
+    // events as a real click, allowing the window and OpenGL event loop to run
+    // between transitions. Never enabled during ordinary application startup.
+    wxString workspace_smoke;
+    if (is_editor() && wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE", &workspace_smoke) && workspace_smoke == "1") {
+        mainframe->select_tab(TAB_ID_PREPARE);
+        auto* timer = new wxTimer(mainframe);
+        auto count = std::make_shared<int>(0);
+        auto expected = std::make_shared<PrinterTechnology>(plater_->printer_technology());
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected](wxTimerEvent&) {
+            if (!plater_ || !mainframe || !plater_->canvas3D()->is_initialized())
+                return; // caller enforces a startup timeout
+            if (plater_->printer_technology() != *expected ||
+                preset_bundle->printers.get_edited_preset().printer_technology() != *expected) {
+                BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL technology mismatch";
+                timer->Stop();
+                return;
+            }
+            if (*count == 4) {
+                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions";
+                timer->Stop();
+                return;
+            }
+            if (*count == 0)
+                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: START";
+            const auto target = *expected == ptFFF ? ptSLA : ptFFF;
+            auto* button = wxWindow::FindWindowByName(
+                target == ptFFF ? "entropy-workspace-fdm" : "entropy-workspace-sla", mainframe);
+            if (!button || !button->IsEnabled()) {
+                BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL workspace button unavailable";
+                timer->Stop();
+                return;
+            }
+            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: click " << int(target);
+            wxCommandEvent click(wxEVT_BUTTON, button->GetId());
+            click.SetEventObject(button);
+            button->GetEventHandler()->ProcessEvent(click);
+            *expected = target;
+            ++*count;
+            // Verify on the next tick (including the final transition) so
+            // asynchronous UI rebuild/rendering is not skipped by the test.
+        }, timer->GetId());
+        timer->Start(1800);
+    }
+#endif
 //BBS: remove the single instance currently
 #ifdef _WIN32
     // Sets window property to mainframe so other instances can indentify it.

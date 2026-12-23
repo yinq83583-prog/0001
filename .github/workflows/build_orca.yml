@@ -547,6 +547,14 @@ jobs:
         # the checkout cpack re-installs from when it builds the NSIS installer.
         run: scripts\build_preset_cache.bat --prune-source "%BUILD_DIR%" "resources\profiles" "%BUILD_DIR%\OrcaSlicer\resources\profiles"
 
+      - name: Exercise actual FDM and SLA/LCD GUI workspaces (Windows x64)
+        if: runner.os == 'Windows' && inputs.arch == 'x64' && github.repository == 'yinq83583-prog/0001'
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          $gui = Join-Path $env:BUILD_DIR 'OrcaSlicer/orca-slicer.exe'
+          & .\scripts\test_workspace_gui_windows.ps1 -Exe $gui
+
       # Taken after the build because the token lasts an hour, which covers signing, the installer
       # build and the checks.
       - name: Authenticate to Google Cloud for code signing

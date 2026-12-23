@@ -5728,6 +5728,16 @@ void Sidebar::jump_to_option(size_t selected)
 // BBS. Move logic from Plater::on_extruders_change() to Sidebar::on_filament_count_change().
 void Sidebar::on_filament_count_change(size_t num_filaments)
 {
+    auto* bundle = wxGetApp().preset_bundle;
+    if (!bundle || bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
+    if (num_filaments == 0) {
+        // A temporary empty list during preset switching must not destroy the
+        // last physical control: creation previously assumed a nonempty vector.
+        bundle->update_filament_count();
+        num_filaments = bundle->filament_presets.size();
+        if (num_filaments == 0) return;
+    }
     // num_filaments counts every slot; mixed-color slots are virtual and get no combo of
     // their own (they are rendered by update_mixed_filament_list instead), so the physical
     // subset drives the combo list.
@@ -5754,7 +5764,7 @@ void Sidebar::on_filament_count_change(size_t num_filaments)
         return;
     }
 
-    if (choices.size() == 1 || num_physical == 1)
+    if (!choices.empty() && (choices.size() == 1 || num_physical == 1))
         choices[0]->GetDropDown().Invalidate();
 
     wxWindowUpdateLocker noUpdates_scrolled_panel(this);
@@ -5764,12 +5774,13 @@ void Sidebar::on_filament_count_change(size_t num_filaments)
     {
         PlaterPresetComboBox* choice/*{ nullptr }*/;
         init_filament_combo(&choice, physical_indices[i]);
-        int last_selection = choices.back()->GetSelection();
+        int last_selection = choices.empty() ? wxNOT_FOUND : choices.back()->GetSelection();
         choices.push_back(choice);
 
-        // initialize selection
+        // initialize selection; a fresh FDM panel has no preceding combo.
         choice->update();
-        choice->SetSelection(last_selection);
+        if (last_selection != wxNOT_FOUND && last_selection < int(choice->GetCount()))
+            choice->SetSelection(last_selection);
         ++i;
     }
 
@@ -15079,9 +15090,13 @@ void Plater::priv::set_bed_shape(const Pointfs       &shape,
         double z = printable_height;
 
         BOOST_LOG_TRIVIAL(info) << "Workspace switch: begin plate size reset, resin=" << resin;
-        partplate_list.reset_size(max.x() - min.x() - Bed3D::Axes::DefaultTipRadius, max.y() - min.y() - Bed3D::Axes::DefaultTipRadius, z);
+        // Install dimensions and target outline together. Rebuilding the old
+        // FDM outline at the new resin dimensions exposes stale extrusion zones
+        // and raycasters, and reloads the model against the wrong plate shape.
+        partplate_list.reset_size(max.x() - min.x() - Bed3D::Axes::DefaultTipRadius, max.y() - min.y() - Bed3D::Axes::DefaultTipRadius, z, false, false);
         BOOST_LOG_TRIVIAL(info) << "Workspace switch: apply plate outline";
         partplate_list.set_shapes(shape, exclude_areas, wrapping_exclude_areas, extruder_areas, extruder_heights, custom_texture, height_to_lid, height_to_rod);
+        partplate_list.reload_all_objects();
 
         Vec2d new_shape_position = partplate_list.get_current_shape_position();
         if (shape_position != new_shape_position)
@@ -21650,11 +21665,39 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
 
     const bool resin_preset = wxGetApp().preset_bundle &&
         wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA;
+    const auto* incoming_technology = config.option<ConfigOptionEnum<PrinterTechnology>>("printer_technology");
+    const auto* stored_technology = p->config->option<ConfigOptionEnum<PrinterTechnology>>("printer_technology");
+    const bool changing_technology = incoming_technology &&
+        (incoming_technology->value != p->printer_technology || !stored_technology ||
+         stored_technology->value != incoming_technology->value);
+
+    const auto retain_fff_setting = [resin_preset](const std::string& key) {
+        return resin_preset && (key == "filament_colour" || key == "filament_type" ||
+                                key == "filament_is_support" || key == "extruder_colour");
+    };
+    if (changing_technology) {
+        // Apply all matching target fields before any callback can inspect the
+        // bed, nozzle geometry, or selected technology. The diff's key order is
+        // not a safe order for changing engines and rebuilding a viewport.
+        for (const auto& key : diff_keys) {
+            const auto* value = config.option(key);
+            if (value && !retain_fff_setting(key))
+                p->config->set_key_value(key, value->clone());
+        }
+        p->config->set_key_value("printer_technology", incoming_technology->clone());
+        this->set_printer_technology(incoming_technology->value);
+        bed_shape_changed = update_scheduled = exclusion_preview_changed = true;
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: complete target fields committed";
+        p->reset_gcode_toolpaths();
+        p->view3D->get_canvas3d()->reset_sequential_print_clearance();
+        p->preview->get_canvas3d()->reset_volumes();
+    }
     for (auto opt_key : diff_keys) {
         // Deferred FDM filament events can arrive during a resin switch.
         // Leave the FDM project values intact and do not refresh nozzle UI.
-        if (resin_preset && (opt_key == "filament_colour" || opt_key == "filament_type" ||
-                            opt_key == "filament_is_support" || opt_key == "extruder_colour"))
+        if (retain_fff_setting(opt_key) || !config.option(opt_key))
+            continue;
+        if (changing_technology && opt_key == "printer_technology")
             continue;
         if (opt_key == "filament_colour") {
             update_scheduled = true; // update should be scheduled (for update 3DScene) #2738
@@ -21738,7 +21781,7 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
         }
         else if (opt_key == "printer_model") {
             p->reset_gcode_toolpaths();
-            if (old_nozzle_size != new_nozzle_size) {
+            if (!changing_technology && !resin_preset && old_nozzle_size != new_nozzle_size) {
                 update_flush_volume_matrix(old_nozzle_size, new_nozzle_size);
             }
 
@@ -21772,6 +21815,11 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
     if (bed_shape_changed) {
         set_bed_shape();
         get_current_canvas3D()->requires_check_outside_state();
+    }
+    if (changing_technology) {
+        p->sidebar->update_searcher();
+        p->partplate_list.invalid_all_slice_result();
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: platform and search index ready";
     }
 
     if (exclusion_preview_changed)

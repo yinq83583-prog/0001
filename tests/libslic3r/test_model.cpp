@@ -772,3 +772,40 @@ TEST_CASE("Native planner exposes layer smoothing line times", "[Model][SLA][Lay
     CHECK(report.max_jump_after < report.max_jump_before);
     CHECK(candidate.find("; LTS_V5_NATIVE_TIMING=1") != std::string::npos);
 }
+
+
+TEST_CASE("Returning to FFF repairs an empty or malformed purge layout", "[Model][SLA]")
+{
+    PresetBundle bundle;
+    bundle.printers.select_preset(0);
+    bundle.filament_presets = {bundle.filaments.get_selected_preset_name(),
+                               bundle.filaments.get_selected_preset_name()};
+    auto *matrix = bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix");
+    auto *multiplier = bundle.project_config.option<ConfigOptionFloats>("flush_multiplier");
+    auto *pair_volumes = bundle.project_config.option<ConfigOptionFloats>("flush_volumes_vector");
+    REQUIRE(matrix);
+    REQUIRE(multiplier);
+    REQUIRE(pair_volumes);
+    for (const bool malformed_matrix : {false, true}) {
+        CAPTURE(malformed_matrix);
+        matrix->values = malformed_matrix ? std::vector<double>{10., 20., 30.} : std::vector<double>{};
+        multiplier->values.clear();
+        pair_volumes->values = {123., 456., 789.};
+        const auto remembered = matrix->values;
+        bundle.printers.select_preset(1);
+        bundle.reset_default_nozzle_volume_type();
+        bundle.update_multi_material_filament_presets();
+        CHECK(matrix->values == remembered);
+        CHECK(multiplier->values.empty());
+        bundle.printers.select_preset(0);
+        bundle.update_multi_material_filament_presets();
+        REQUIRE(multiplier->values.size() == size_t(bundle.get_printer_extruder_count()));
+        REQUIRE(pair_volumes->values.size() == 4);
+        REQUIRE(matrix->values.size() == 4 * multiplier->values.size());
+        CHECK(matrix->values[0] == 0.);
+        CHECK(matrix->values[1] == 579.);
+        CHECK(matrix->values[2] == 579.);
+        CHECK(matrix->values[3] == 0.);
+        CHECK(bundle.full_config().opt_enum<PrinterTechnology>("printer_technology") == ptFFF);
+    }
+}

@@ -5405,6 +5405,7 @@ void PresetBundle::reset_default_nozzle_volume_type()
 int PresetBundle::get_printer_extruder_count() const
 {
     const Preset& printer_preset = this->printers.get_edited_preset();
+    if (printer_preset.printer_technology() != ptFFF) return 1;
 
     const auto* nozzle_diameter = printer_preset.config.option<ConfigOptionFloats>("nozzle_diameter");
     if (nozzle_diameter == nullptr) {
@@ -5423,7 +5424,11 @@ int PresetBundle::get_printer_extruder_count() const
 
 size_t PresetBundle::min_filament_count() const
 {
-    if (printers.get_edited_preset().config.opt_bool("single_extruder_multi_material"))
+    const auto &printer = printers.get_edited_preset();
+    if (printer.printer_technology() != ptFFF)
+        return 1; // neutral UI slot count, not an FDM tool on a resin printer
+    const auto *semm = printer.config.option<ConfigOptionBool>("single_extruder_multi_material");
+    if (semm && semm->value)
         return 1;
     return static_cast<size_t>(get_printer_extruder_count());
 }

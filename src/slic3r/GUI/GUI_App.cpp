@@ -4351,11 +4351,19 @@ void GUI_App::switch_printer_agent()
     // why: installing an agent updates the sidebar and the main frame's print button; until the
     // main window exists, load_current_presets() has not run Tab::on_presets_changed(), which
     // installs the selected preset's agent once the window is up
-    if (!mainframe || !plater_)
+    if (!mainframe || !plater_ || !preset_bundle)
         return;
 
-    const DynamicPrintConfig& config = preset_bundle->printers.get_edited_preset().config;
-    const std::string effective_agent_id = resolve_printer_agent_id(config.opt_string("printer_agent"));
+    const auto &printer = preset_bundle->printers.get_edited_preset();
+    // The native resin workspace does not have FDM printer-agent settings.
+    // Leave the remembered FDM connection alone while working on resin files.
+    if (printer.printer_technology() != ptFFF) {
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: skip FDM printer-agent refresh for SLA";
+        return;
+    }
+    const DynamicPrintConfig& config = printer.config;
+    const auto *agent_option = config.option<ConfigOptionString>("printer_agent");
+    const std::string effective_agent_id = resolve_printer_agent_id(agent_option ? agent_option->value : std::string());
 
     // Check if agent is registered
     const PrinterAgentInfo* agent_info_ptr = NetworkAgentFactory::get_printer_agent_info(effective_agent_id);
@@ -4426,7 +4434,11 @@ void GUI_App::switch_printer_agent_if_pending()
     if (!m_agent || !preset_bundle)
         return;
 
-    const std::string wanted_agent_id = resolve_printer_agent_id(preset_bundle->printers.get_edited_preset().config.opt_string("printer_agent"));
+    const auto &printer = preset_bundle->printers.get_edited_preset();
+    if (printer.printer_technology() != ptFFF)
+        return;
+    const auto *agent_option = printer.config.option<ConfigOptionString>("printer_agent");
+    const std::string wanted_agent_id = resolve_printer_agent_id(agent_option ? agent_option->value : std::string());
     const auto        live_agent      = m_agent->get_printer_agent();
     if (live_agent && live_agent->get_agent_info().id == wanted_agent_id)
         return;
@@ -4442,6 +4454,9 @@ void GUI_App::select_machine(const std::string& agent_id)
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": no device manager or preset bundle";
         return;
     }
+
+    if (preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
 
     // Orca: Bambu printers are not tied to the preset's print_host. Reconnect the one the user last
     // selected, as BambuStudio does at startup: a saved LAN printer now, a cloud printer once the
@@ -5399,9 +5414,9 @@ bool GUI_App::is_user_login(const std::string& provider/* = ORCA_CLOUD_PROVIDER*
 
 std::string GUI_App::get_printer_cloud_provider() const
 {
-    const std::string agent_id = resolve_printer_agent_id(
-        preset_bundle ? preset_bundle->printers.get_edited_preset().config.opt_string("printer_agent")
-                      : std::string());
+    const auto *agent_option = preset_bundle ?
+        preset_bundle->printers.get_edited_preset().config.option<ConfigOptionString>("printer_agent") : nullptr;
+    const std::string agent_id = resolve_printer_agent_id(agent_option ? agent_option->value : std::string());
     return agent_id == BBL_PRINTER_AGENT_ID ? BBL_CLOUD_PROVIDER : ORCA_CLOUD_PROVIDER;
 }
 

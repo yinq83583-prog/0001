@@ -644,6 +644,13 @@ void ParamsPanel::OnToggled(wxCommandEvent& event)
 void ParamsPanel::set_active_tab(wxPanel* tab)
 {
     Tab* cur_tab = dynamic_cast<Tab *> (tab);
+    const auto technology = wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology();
+    if (cur_tab && !cur_tab->supports_printer_technology(technology)) return;
+    if (!cur_tab && technology == ptSLA) {
+        if (m_tab_print && static_cast<Tab*>(m_tab_print)->supports_printer_technology(technology))
+            set_active_tab(m_tab_print);
+        return;
+    }
 
     if (cur_tab == nullptr) {
         // Printer/material dialogs do not have the Global/Objects switch.
@@ -771,12 +778,14 @@ void ParamsPanel::msw_rescale()
 
 void ParamsPanel::switch_to_global()
 {
+    if (!m_mode_region) return;
     m_mode_region->SetValue(false);
     set_active_tab(nullptr);
 }
 
 void ParamsPanel::switch_to_object(bool with_tips)
 {
+    if (!m_mode_region || wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) return;
     m_mode_region->SetValue(true);
     set_active_tab(nullptr);
     if (with_tips) {
@@ -787,6 +796,7 @@ void ParamsPanel::switch_to_object(bool with_tips)
 
 void ParamsPanel::notify_object_config_changed()
 {
+    if (!m_mode_region || wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) return;
     auto & model = wxGetApp().model();
     bool has_config = false;
     for (auto obj : model.objects) {
@@ -819,6 +829,7 @@ void ParamsPanel::notify_object_config_changed()
 
 void ParamsPanel::switch_to_object_if_has_object_configs()
 {
+    if (!m_mode_region || wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) return;
     if (m_has_object_config)
         m_mode_region->SetValue(true);
     set_active_tab(nullptr);

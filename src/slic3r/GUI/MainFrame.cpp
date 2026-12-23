@@ -714,9 +714,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 BOOST_LOG_TRIVIAL(info) << "Workspace switch: preset selected; apply configuration";
                 wxGetApp().preset_bundle->physical_printers.unselect_printer();
                 m_plater->on_config_change(wxGetApp().preset_bundle->full_config());
+                BOOST_LOG_TRIVIAL(info) << "Workspace switch: full configuration applied";
                 if (auto* object_list = wxGetApp().obj_list())
                     object_list->update_object_list_by_printer_technology();
+                BOOST_LOG_TRIVIAL(info) << "Workspace switch: object list refreshed";
                 m_plater->update();
+                BOOST_LOG_TRIVIAL(info) << "Workspace switch: scene refreshed";
                 if (m_tabpanel)
                     m_tabpanel->SelectPageByName(TAB_ID_PREPARE);
                 BOOST_LOG_TRIVIAL(info) << "Workspace switch: complete";

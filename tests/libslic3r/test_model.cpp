@@ -387,15 +387,21 @@ TEST_CASE("SLA printer preset transition has no FDM extruder variant options", "
     // This is the fallback resin preset used by the workspace selector.
     // It is intentionally not populated with artificial FDM values.
     bundle.printers.select_preset(1);
+    bundle.update_compatible(PresetSelectCompatibleType::Always, PresetSelectCompatibleType::Always);
     const auto &resin = bundle.printers.get_edited_preset();
     REQUIRE(resin.printer_technology() == ptSLA);
     CHECK(resin.config.option("extruder_type") == nullptr);
     CHECK(resin.config.option("nozzle_diameter") == nullptr);
+    CHECK(resin.config.option("printer_agent") == nullptr);
+    CHECK(resin.config.option("single_extruder_multi_material") == nullptr);
+    CHECK(bundle.min_filament_count() == 1);
+    CHECK(bundle.get_printer_extruder_count() == 1);
     const auto resin_config = bundle.full_config();
     CHECK(resin_config.opt_enum<PrinterTechnology>("printer_technology") == ptSLA);
     CHECK(resin_config.option("hollowing_enable") != nullptr);
 
     bundle.printers.select_preset(0);
+    bundle.update_compatible(PresetSelectCompatibleType::Always, PresetSelectCompatibleType::Always);
     CHECK(bundle.printers.get_edited_preset().printer_technology() == ptFFF);
     CHECK(bundle.printers.get_edited_preset().config.option("extruder_type") != nullptr);
 }

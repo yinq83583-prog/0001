@@ -2827,7 +2827,7 @@ void Tab::on_presets_changed()
 
         // Trigger per-vendor preset update check
         const Preset& printer_preset = m_preset_bundle->printers.get_edited_preset();
-        if (printer_preset.vendor) {
+        if (printer_preset.vendor && wxGetApp().get_preset_updater()) {
             wxGetApp().get_preset_updater()->check_vendor_update(printer_preset.vendor->id);
         }
     }
@@ -2846,9 +2846,12 @@ void Tab::on_presets_changed()
     }
 
     // Printer selected at the Printer tab, update "compatible" marks at the print and filament selectors.
-    for (auto t: m_dependent_tabs)
+    auto dependent_tabs = std::move(m_dependent_tabs);
+    m_dependent_tabs.clear();
+    for (auto t: dependent_tabs)
     {
         Tab* tab = wxGetApp().get_tab(t);
+        if (!tab) continue;
         // If the printer tells us that the print or filament/sla_material preset has been switched or invalidated,
         // refresh the print or filament/sla_material tab page.
         // But if there are options, moved from the previously selected preset, update them to edited preset
@@ -2946,7 +2949,8 @@ void Tab::update_preset_description_line()
                             // TRN Short for "version"
                             ", " + _L("ver") + ": " + parent->vendor->config_version.to_string();
         if (m_type == Slic3r::Preset::TYPE_PRINTER) {
-            const std::string &printer_model = preset.config.opt_string("printer_model");
+            const auto *model_option = preset.config.option<ConfigOptionString>("printer_model");
+            const std::string printer_model = model_option ? model_option->value : std::string();
             if (! printer_model.empty())
                 description_line += "\n\n\t" + _(L("printer model")) + ": \n\t\t" + printer_model;
             switch (preset.printer_technology()) {
@@ -6529,7 +6533,9 @@ void TabPrinter::update_pages()
     if (new_printer_technology == m_printer_technology)
         return;
 
-    //clear all active pages before switching
+    // Drop the old active page pointer before clearing its controls and swapping page sets.
+    m_active_page = nullptr;
+    m_last_select_item = -1;
     clear_pages();
 
     // set m_pages to m_pages_(technology before changing)
@@ -7280,61 +7286,20 @@ void Tab::load_current_preset()
         // checking out if this Tab exists till this moment
         if (!wxGetApp().checked_tab(this))
             return;
-        update_tab_ui();
+        // on_presets_changed() is called once below, after the technology/page switch.
+        update_tab_ui(false);
 
         // update show/hide tabs
         if (m_type == Slic3r::Preset::TYPE_PRINTER) {
             const PrinterTechnology printer_technology = m_presets->get_edited_preset().printer_technology();
             if (printer_technology != static_cast<TabPrinter*>(this)->m_printer_technology)
             {
-                // The change of the technology requires to remove some of unrelated Tabs
-                // During this action, wxNoteBook::RemovePage invoke wxEVT_NOTEBOOK_PAGE_CHANGED
-                // and as a result a function select_active_page() is called fron Tab::OnActive()
-                // But we don't need it. So, to avoid activation of the page, set m_active_page to NULL
-                // till unusable Tabs will be deleted
-                Page* tmp_page = m_active_page;
-                m_active_page = nullptr;
-                for (auto tab : wxGetApp().tabs_list) {
-                    if (tab->type() == Preset::TYPE_PRINTER) { // Printer tab is shown every time
-                        int cur_selection = wxGetApp().tab_panel()->GetSelection();
-                        if (cur_selection != 0)
-                            wxGetApp().tab_panel()->SetSelection(wxGetApp().tab_panel()->GetPageCount() - 1);
-                        continue;
-                    }
-                    if (tab->supports_printer_technology(printer_technology))
-                    {
-                        if (wxGetApp().tab_panel()->FindPage(tab) != wxNOT_FOUND ||
-                            wxGetApp().tab_panel()->FindPage(this) == wxNOT_FOUND)
-                            continue;
-#ifdef _MSW_DARK_MODE
-                        if (!wxGetApp().tabs_as_menu()) {
-                            std::string bmp_name = tab->type() == Slic3r::Preset::TYPE_FILAMENT      ? "spool" :
-                                                   tab->type() == Slic3r::Preset::TYPE_SLA_MATERIAL  ? "" : "cog";
-                            tab->Hide(); // #ys_WORKAROUND : Hide tab before inserting to avoid unwanted rendering of the tab
-                            dynamic_cast<Notebook*>(wxGetApp().tab_panel())->InsertPage(wxGetApp().tab_panel()->FindPage(this), wxString(), tab, tab->title(), bmp_name);
-                        }
-                        else
-#endif
-                            wxGetApp().tab_panel()->InsertPage(wxGetApp().tab_panel()->FindPage(this), tab, tab->title(), "");
-                        #ifdef __linux__ // the tabs apparently need to be explicitly shown on Linux (pull request #1563)
-                            int page_id = wxGetApp().tab_panel()->FindPage(tab);
-                            wxGetApp().tab_panel()->GetPage(page_id)->Show(true);
-                        #endif // __linux__
-                    }
-                    else {
-                        int page_id = wxGetApp().tab_panel()->FindPage(tab);
-                        if (page_id != wxNOT_FOUND) {
-                            wxGetApp().tab_panel()->GetPage(page_id)->Show(false);
-                            wxGetApp().tab_panel()->RemovePage(page_id);
-                        }
-                    }
-                }
+                // Parameter tabs are owned by ParamsPanel, not the main notebook.
+                // The old notebook reparenting code selected unrelated Prepare/Device
+                // pages in the middle of preset loading. Rebuild panels once when
+                // MainFrame::technology_changed() is called after preset selection.
                 static_cast<TabPrinter*>(this)->m_printer_technology = printer_technology;
-                m_active_page = tmp_page;
-#ifdef _MSW_DARK_MODE
-                if (!wxGetApp().tabs_as_menu() && wxGetApp().tab_panel()->FindPage(this) != wxNOT_FOUND)
-                    dynamic_cast<Notebook*>(wxGetApp().tab_panel())->SetPageImage(wxGetApp().tab_panel()->FindPage(this), printer_technology == ptFFF ? "printer" : "sla_printer");
-#endif
+
             }
             // FDM-only extruder migration must not run on resin configurations.
             if (printer_technology == ptFFF && m_presets->get_edited_preset().config.option("printer_extruder_variant")) {
@@ -7413,7 +7378,8 @@ void Tab::rebuild_page_tree()
     // BBS: fix new layout, record last select
     if (sel_item < 0)
         sel_item = m_last_select_item;
-    const auto selected = sel_item >= 0 ? m_tabctrl->GetItemText(sel_item) : "";
+    const auto selected = sel_item >= 0 && sel_item < static_cast<int>(m_tabctrl->GetCount()) ?
+        m_tabctrl->GetItemText(sel_item) : wxString();
 
     int item = -1;
 
@@ -7618,7 +7584,7 @@ bool Tab::select_preset(
             };
             Preset *to_be_selected = m_presets->find_preset(preset_name, false, true);
             ConfigOptionStrings* cur_opt2 = dynamic_cast <ConfigOptionStrings *>(m_presets->get_edited_preset().config.option("printer_extruder_variant"));
-            ConfigOptionStrings* to_select_opt2 = dynamic_cast <ConfigOptionStrings *>(to_be_selected->config.option("printer_extruder_variant"));
+            const auto* to_select_opt2 = to_be_selected ? to_be_selected->config.option<ConfigOptionStrings>("printer_extruder_variant") : nullptr;
             // Resin presets need not define an FDM extruder variant. Never dereference
             // missing options, or transfer extruder-specific settings across technologies.
             const bool no_transfer_variant = old_printer_technology != new_printer_technology ||
@@ -7723,8 +7689,10 @@ bool Tab::select_preset(
             	update_compatible_type(technology_changed, print_tab,   (print_tab ? this : wxGetApp().get_tab(Preset::TYPE_PRINT))->m_show_incompatible_presets),
             	update_compatible_type(technology_changed, false, 		wxGetApp().get_tab(Preset::TYPE_FILAMENT)->m_show_incompatible_presets));
         // Initialize the UI from the current preset.
-        if (printer_tab)
+        if (printer_tab) {
+            BOOST_LOG_TRIVIAL(info) << "Workspace switch: update printer parameter pages";
             static_cast<TabPrinter*>(this)->update_pages();
+        }
 
         if (! is_selected && printer_tab)
         {
@@ -7751,7 +7719,9 @@ bool Tab::select_preset(
             m_preset_bundle->update_selections(*wxGetApp().app_config);
             wxGetApp().plater()->sidebar().on_filament_count_change(m_preset_bundle->filament_presets.size());
         }
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: reload current preset controls";
         load_current_preset();
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: preset controls loaded";
 
         // Wait for the settings dialog to close; its edits are still provisional.
         if (printer_tab && is_selected) {
@@ -8792,8 +8762,10 @@ void TabPrinter::refresh_printer_agent_dropdown() const
         return;
 
     // why: rows live on PrinterAgentChoice now; rebuild them from the live registry and re-select the stored id.
-    const std::string selected_agent = wxGetApp().preset_bundle->printers.get_edited_preset()
-                                                 .config.opt_string("printer_agent");
+    const auto &printer = wxGetApp().preset_bundle->printers.get_edited_preset();
+    if (printer.printer_technology() != ptFFF) return;
+    const auto *agent_option = printer.config.option<ConfigOptionString>("printer_agent");
+    const std::string selected_agent = agent_option ? agent_option->value : std::string();
     choice->reload_rows();
     choice->set_value(selected_agent, false);
     this->GetParent()->Layout();
@@ -9833,7 +9805,8 @@ void TabSLAMaterial::reload_config()
 void TabSLAMaterial::toggle_options()
 {
     const Preset &current_printer = m_preset_bundle->printers.get_edited_preset();
-    std::string model = current_printer.config.opt_string("printer_model");
+    const auto *model_option = current_printer.config.option<ConfigOptionString>("printer_model");
+    const std::string model = model_option ? model_option->value : std::string();
     m_config_manipulation.toggle_field("material_print_speed", model != "SL1", -1, _L("Material print speed cannot be edited for the SL1 printer."));
 }
 
@@ -9960,11 +9933,8 @@ void TabSLAPrint::update()
     if (m_update_cnt == 0) {
         toggle_options();
 
-        // update() could be called during undo/redo execution
-        // Update of objectList can cause a crash in this case (because m_objects doesn't match ObjectList)
-        if (!wxGetApp().plater()->inside_snapshot_capture())
-            wxGetApp().obj_list()->update_and_show_object_settings_item();
-
+        // Resin has its own parameter panel. Do not open the FDM per-object
+        // settings controls as a side effect of loading a resin process.
         wxGetApp().mainframe->on_config_changed(m_config);
     }
 }

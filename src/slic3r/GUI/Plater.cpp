@@ -10708,7 +10708,7 @@ void Plater::priv::object_list_changed()
     //sidebar->enable_buttons(!model.objects.empty() && !export_in_progress && model_fits && part_plate->has_printable_instances());
     // A mixed filament with deleted or type-mismatched components cannot be resolved at slicing
     // time, so block the slice buttons the same way MainFrame::get_enable_slice_status() does.
-    bool mixed_broken = sidebar->has_broken_mixed_filament();
+    bool mixed_broken = printer_technology == ptFFF && sidebar->has_broken_mixed_filament();
     bool can_slice = !model.objects.empty() && !export_in_progress && model_fits && part_plate->has_printable_instances()
                      && !mixed_broken;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": can_slice %1%, model_fits= %2%, export_in_progress %3%, has_printable_instances %4% ")%can_slice %model_fits %export_in_progress %part_plate->has_printable_instances();
@@ -21792,7 +21792,7 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
     // A preset switch can reference plugins this machine lacks, e.g. a process or filament preset synced
     // from another computer. Offer them now instead of at the next plate validation. When the slicing block
     // toggles, update() re-evaluates the Slice button.
-    if (p->main_frame->is_loaded()) {
+    if (p->main_frame->is_loaded() && !resin_preset) {
         bool plugins_block_changed = false;
         refresh_missing_plugin_block(&plugins_block_changed);
         update_scheduled |= plugins_block_changed;
@@ -23062,6 +23062,10 @@ void Plater::validate_current_plate(bool& model_fits, bool& validate_error)
 
 bool Plater::refresh_missing_plugin_block(bool* block_toggled)
 {
+    if (printer_technology() != ptFFF || wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) {
+        if (block_toggled) *block_toggled = false;
+        return false;
+    }
     // PluginResolver owns the per-preset-type missing sets; rebuild them from each preset's own
     // "plugins" manifest so the state is always fresh. A plugin is resolved when it is
     // installed/loaded, or when no active setting references it any more (refresh drops it then).

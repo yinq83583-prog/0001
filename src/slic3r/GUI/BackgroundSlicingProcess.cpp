@@ -210,6 +210,22 @@ PrinterTechnology BackgroundSlicingProcess::current_printer_technology() const
     // return m_print->technology();
 }
 
+std::vector<double> BackgroundSlicingProcess::sla_exposure_layer_heights()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_state != STATE_IDLE || !m_sla_print || m_print != m_sla_print)
+        return {};
+    return m_sla_print->exposure_layer_heights();
+}
+
+sla::EncodedRaster BackgroundSlicingProcess::sla_exposure_layer(size_t index)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_state != STATE_IDLE || !m_sla_print || m_print != m_sla_print)
+        return {};
+    return m_sla_print->exposure_layer(index);
+}
+
 std::string BackgroundSlicingProcess::output_filepath_for_project(const boost::filesystem::path& project_path)
 {
     assert(m_print != nullptr);

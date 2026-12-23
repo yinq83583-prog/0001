@@ -450,6 +450,8 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
     REQUIRE(print.is_step_done(slaposSupportPoints));
     REQUIRE_FALSE(print.objects().front()->get_support_points().empty());
     CHECK_FALSE(print.finished());
+    CHECK(print.exposure_layer_heights().empty());
+    CHECK(print.exposure_layer(0).size() == 0);
     ScopedTemporaryFile premature(".sl1");
     CHECK_THROWS_AS(archive.export_print(premature.string(), print), Slic3r::SlicingError);
     CHECK_FALSE(boost::filesystem::exists(premature.path()));
@@ -478,6 +480,12 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
         } reader;
         REQUIRE(open_zip_reader(&reader.zip, tmp.string()));
         const auto count = print.print_layers().size();
+        const auto layers = print.exposure_layer_heights();
+        REQUIRE(layers.size() == count);
+        REQUIRE_FALSE(layers.empty());
+        CHECK(layers.front() == Catch::Approx(0.25));
+        CHECK(std::is_sorted(layers.begin(), layers.end()));
+        CHECK(print.exposure_layer(count).size() == 0);
         REQUIRE(mz_zip_reader_get_num_files(&reader.zip) == count + 2);
         REQUIRE(mz_zip_reader_locate_file(&reader.zip, "config.ini", nullptr, 0) >= 0);
         REQUIRE(mz_zip_reader_locate_file(&reader.zip, "prusaslicer.ini", nullptr, 0) >= 0);
@@ -492,6 +500,11 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
             REQUIRE(stat.m_uncomp_size > 0);
             std::vector<uint8_t> bytes(size_t(stat.m_uncomp_size), 0);
             REQUIRE(mz_zip_reader_extract_to_mem(&reader.zip, i, bytes.data(), bytes.size(), 0));
+            // Preview must return the exact byte-for-byte exported exposure,
+            // not an independently re-rendered polygon image.
+            const auto exposure = print.exposure_layer(png_count);
+            REQUIRE(exposure.size() == bytes.size());
+            CHECK(std::equal(bytes.begin(), bytes.end(), static_cast<const uint8_t*>(exposure.data())));
             png::ImageGreyscale img{};
             REQUIRE(png::decode_png(png::ReadBuf{bytes.data(), bytes.size()}, img));
             CHECK(img.cols == size_t(width));
@@ -540,4 +553,92 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
     REQUIRE_FALSE(print.objects().front()->get_support_points().empty());
     REQUIRE_FALSE(print.objects().front()->support_mesh().empty());
     check_archive(240, 160);
+}
+
+
+TEST_CASE("Native SLA exposure images update independently for multiple models", "[Model][SLA]")
+{
+    Model model;
+    auto *first = model.add_object();
+    first->add_volume(make_cube(20, 20, 10), ModelVolumeType::MODEL_PART, false);
+    first->add_instance()->set_offset(Vec3d(15., 20., 0.));
+    auto *second = model.add_object();
+    second->add_volume(make_cube(10, 10, 8), ModelVolumeType::MODEL_PART, false);
+    second->add_instance()->set_offset(Vec3d(60., 20., 0.));
+
+    SLAFullPrintConfig options;
+    options.printer_technology.value = ptSLA;
+    options.supports_enable.value = false;
+    options.pad_enable.value = false;
+    options.hollowing_enable.value = false;
+    options.layer_height.value = 0.5;
+    options.initial_layer_height.value = 0.5;
+    options.display_width.value = 100.;
+    options.display_height.value = 80.;
+    options.display_pixels_x.value = 200;
+    options.display_pixels_y.value = 160;
+    options.display_orientation.value = sladoLandscape;
+    options.display_mirror_x.value = false;
+    options.display_mirror_y.value = false;
+    options.absolute_correction.value = 0.;
+    options.elefant_foot_compensation.value = 0.;
+
+    SL1Archive archive;
+    SLAPrint print;
+    print.set_printer(&archive);
+    auto slice = [&] {
+        print.apply(model, DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        print.set_task(PrintBase::TaskParams{});
+        print.process();
+        print.finalize();
+        REQUIRE(print.finished());
+        REQUIRE(print.objects().size() == 2);
+    };
+    auto model_area = [&](ObjectID id) {
+        const auto *obj = print.get_print_object_by_model_object_id(id);
+        REQUIRE(obj != nullptr);
+        double area = 0.;
+        for (const auto &layer : obj->get_slice_index())
+            for (const auto &polygon : layer.get_slice(soModel))
+                area += polygon.area();
+        return area;
+    };
+    auto exposure_sum = [&] {
+        const auto heights = print.exposure_layer_heights();
+        REQUIRE_FALSE(heights.empty());
+        uint64_t sum = 0;
+        for (size_t i = 0; i < heights.size(); ++i) {
+            const auto exposure = print.exposure_layer(i);
+            REQUIRE(exposure.size() > 0);
+            png::ImageGreyscale image{};
+            REQUIRE(png::decode_png(png::ReadBuf{exposure.data(), exposure.size()}, image));
+            for (const auto pixel : image.buf) sum += pixel;
+        }
+        return sum;
+    };
+
+    slice();
+    const auto layer_heights = print.exposure_layer_heights();
+    const auto initial_first = model_area(first->id());
+    const auto initial_second = model_area(second->id());
+    const auto initial_exposure = exposure_sum();
+    REQUIRE(initial_exposure > 0);
+
+    // Edit the first model only. Its hollow interior and drain cylinder must
+    // survive through the merged stack, without changing the second model.
+    first->config.set_key_value("hollowing_enable", new ConfigOptionBool(true));
+    first->config.set_key_value("hollowing_min_thickness", new ConfigOptionFloat(2.));
+    first->sla_drain_holes.emplace_back(Vec3f(10.f, 10.f, 0.f), Vec3f(0.f, 0.f, 1.f), 2.f, 8.f);
+    slice();
+    CHECK(model_area(first->id()) < initial_first);
+    CHECK(model_area(second->id()) == Catch::Approx(initial_second));
+    CHECK(print.exposure_layer_heights() == layer_heights);
+    CHECK(exposure_sum() < initial_exposure);
+
+    first->config.set_key_value("hollowing_enable", new ConfigOptionBool(false));
+    first->sla_drain_holes.clear();
+    slice();
+    CHECK(model_area(first->id()) == Catch::Approx(initial_first));
+    CHECK(model_area(second->id()) == Catch::Approx(initial_second));
+    CHECK(exposure_sum() == initial_exposure);
 }

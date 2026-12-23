@@ -36,6 +36,8 @@
 #include <wx/glcanvas.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
+#include <wx/statbmp.h>
+#include <wx/image.h>
 #include <wx/choice.h>
 #include <wx/combo.h>
 #include <wx/combobox.h>
@@ -44,6 +46,7 @@
 // this include must follow the wxWidgets ones or it won't compile on Windows -> see http://trac.wxwidgets.org/ticket/2421
 #include "libslic3r/Print.hpp"
 #include "libslic3r/SLAPrint.hpp"
+#include "libslic3r/PNGReadWrite.hpp"
 #include "NotificationManager.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/MultiMaterialSegmentation.hpp"
@@ -302,7 +305,24 @@ bool Preview::init(wxWindow* parent, Bed3D& bed, Model* model)
 
     // sizer, m_canvas_widget
     wxBoxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
-    main_sizer->Add(m_canvas_widget, 1, wxALL | wxEXPAND, 0);
+    auto* preview_row = new wxBoxSizer(wxHORIZONTAL);
+    preview_row->Add(m_canvas_widget, 1, wxEXPAND);
+    m_sla_exposure_panel = new wxPanel(this);
+    auto* exposure_sizer = new wxBoxSizer(wxVERTICAL);
+    auto* exposure_title = new wxStaticText(m_sla_exposure_panel, wxID_ANY, _L("LCD exposure image"));
+    exposure_sizer->Add(exposure_title, 0, wxALL, FromDIP(8));
+    const wxSize image_size = FromDIP(wxSize(300, 200));
+    wxImage blank(image_size.x, image_size.y);
+    blank.SetRGB(wxRect(0, 0, image_size.x, image_size.y), 0, 0, 0);
+    m_sla_exposure_bitmap = new wxStaticBitmap(m_sla_exposure_panel, wxID_ANY, wxBitmap(blank));
+    exposure_sizer->Add(m_sla_exposure_bitmap, 0, wxALL | wxALIGN_CENTER_HORIZONTAL, FromDIP(8));
+    m_sla_exposure_status = new wxStaticText(m_sla_exposure_panel, wxID_ANY, _L("Complete slicing to view exposure images"));
+    m_sla_exposure_status->Wrap(image_size.x);
+    exposure_sizer->Add(m_sla_exposure_status, 0, wxALL | wxEXPAND, FromDIP(8));
+    m_sla_exposure_panel->SetSizer(exposure_sizer);
+    preview_row->Add(m_sla_exposure_panel, 0, wxEXPAND);
+    m_sla_exposure_panel->Hide();
+    main_sizer->Add(preview_row, 1, wxEXPAND);
     // A dedicated resin layer control, independent of FFF G-code sliders.
     m_sla_controls = new wxPanel(this);
     auto* layer_sizer = new wxBoxSizer(wxHORIZONTAL);
@@ -310,6 +330,14 @@ bool Preview::init(wxWindow* parent, Bed3D& bed, Model* model)
     m_sla_layer_slider = new wxSlider(m_sla_controls, wxID_ANY, 0, 0, 1);
     layer_sizer->Add(m_sla_layer_label, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(6));
     layer_sizer->Add(m_sla_layer_slider, 1, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(6));
+    m_sla_exposure_toggle = new wxCheckBox(m_sla_controls, wxID_ANY, _L("Show exposure image"));
+    m_sla_exposure_toggle->SetValue(true);
+    layer_sizer->Add(m_sla_exposure_toggle, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(6));
+    m_sla_exposure_toggle->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
+        m_sla_exposure_panel->Show(m_sla_preview_active && m_sla_exposure_toggle->GetValue());
+        update_sla_layer_section();
+        Layout();
+    });
     m_sla_controls->SetSizer(layer_sizer);
     main_sizer->Add(m_sla_controls, 0, wxEXPAND);
     m_sla_controls->Hide();
@@ -369,7 +397,9 @@ void Preview::load_print(bool keep_z_range, bool only_gcode)
         if (m_sla_preview_active) {
             m_sla_preview_active = false;
             m_sla_layers.clear();
+            m_sla_exposure_ready = false;
             m_sla_controls->Hide();
+            m_sla_exposure_panel->Hide();
             m_canvas->set_use_clipping_planes(false);
             m_canvas->reset_clipping_planes_cache();
             m_canvas->reset_volumes();
@@ -399,12 +429,14 @@ void Preview::load_print_as_sla()
         m_sla_preview_active = true;
     }
     m_sla_controls->Show();
-    m_sla_layers.clear();
+    m_sla_exposure_panel->Show(m_sla_exposure_toggle->GetValue());
+    m_sla_layers = m_process->sla_exposure_layer_heights();
+    m_sla_exposure_ready = !m_sla_layers.empty();
     // SliceRecord stores the exact physical Z height in slice_level().
     // Do not reconstruct Z from print_level(): the integer key is a lookup
     // key, not a guaranteed bed-relative height, and per-object origins can
     // differ when several resin objects are present.
-    for (const SLAPrintObject* object : print->objects()) {
+    if (!m_sla_exposure_ready) for (const SLAPrintObject* object : print->objects()) {
         if (!object || !object->is_step_done(slaposSliceSupports))
             continue;
         for (const auto& record : object->get_slice_index()) {
@@ -417,9 +449,11 @@ void Preview::load_print_as_sla()
             }
         }
     }
-    std::sort(m_sla_layers.begin(), m_sla_layers.end());
-    m_sla_layers.erase(std::unique(m_sla_layers.begin(), m_sla_layers.end(),
-        [](double a, double b) { return std::abs(a - b) < 1e-6; }), m_sla_layers.end());
+    if (!m_sla_exposure_ready) {
+        std::sort(m_sla_layers.begin(), m_sla_layers.end());
+        m_sla_layers.erase(std::unique(m_sla_layers.begin(), m_sla_layers.end(),
+            [](double a, double b) { return std::abs(a - b) < 1e-6; }), m_sla_layers.end());
+    }
 
     const int max_index = m_sla_layers.empty() ? 0 : static_cast<int>(m_sla_layers.size()) - 1;
     m_sla_layer_slider->SetRange(0, std::max(1, max_index));
@@ -440,6 +474,7 @@ void Preview::update_sla_layer_section()
     if (m_sla_layers.empty()) {
         m_sla_layer_label->SetLabel(_L("Slice the resin model to view layers"));
         m_canvas->set_use_clipping_planes(false);
+        update_sla_exposure(0);
     } else {
         const size_t layer = std::min<size_t>(m_sla_layer_slider->GetValue(), m_sla_layers.size() - 1);
         const double z = m_sla_layers[layer];
@@ -450,10 +485,50 @@ void Preview::update_sla_layer_section()
         m_canvas->set_clipping_plane(0, ClippingPlane(-Vec3d::UnitZ(), 0.0));
         m_canvas->set_clipping_plane(1, ClippingPlane(Vec3d::UnitZ(), z));
         m_canvas->set_use_clipping_planes(layer + 1 < m_sla_layers.size());
+        update_sla_exposure(layer);
     }
     m_sla_controls->Layout();
     m_canvas->set_as_dirty();
     m_canvas_widget->Refresh();
+}
+
+void Preview::update_sla_exposure(size_t layer)
+{
+    if (!m_sla_exposure_panel || !m_sla_exposure_panel->IsShown())
+        return;
+    const wxSize target = FromDIP(wxSize(300, 200));
+    wxImage thumbnail(target.x, target.y);
+    thumbnail.SetRGB(wxRect(0, 0, target.x, target.y), 0, 0, 0);
+    wxString status = _L("Complete slicing to view exposure images");
+    if (m_sla_exposure_ready) {
+        // The copied PNG is exactly the one that will be written to SL1.
+        // Decode only the current layer, never allocate a full RGB stack.
+        const auto raster = m_process->sla_exposure_layer(layer);
+        png::ImageGreyscale pixels{};
+        if (raster.size() && png::decode_png(png::ReadBuf{raster.data(), raster.size()}, pixels) &&
+            pixels.rows && pixels.cols) {
+            const double scale = std::min(double(target.x) / pixels.cols, double(target.y) / pixels.rows);
+            const int width = std::max(1, std::min(target.x, int(pixels.cols * scale)));
+            const int height = std::max(1, std::min(target.y, int(pixels.rows * scale)));
+            const int left = (target.x - width) / 2, top = (target.y - height) / 2;
+            unsigned char* rgb = thumbnail.GetData();
+            // Nearest-neighbour grayscale, preserving the source mask values.
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x) {
+                    const auto value = pixels.get(size_t(y) * pixels.rows / height,
+                                                  size_t(x) * pixels.cols / width);
+                    auto* dst = rgb + 3 * ((top + y) * target.x + left + x);
+                    dst[0] = dst[1] = dst[2] = value;
+                }
+            status = wxString::Format(_L("Exposure layer %d / %d | %d x %d px"),
+                int(layer + 1), int(m_sla_layers.size()), int(pixels.cols), int(pixels.rows));
+        } else
+            status = _L("Exposure image unavailable; finish slicing first");
+    }
+    m_sla_exposure_bitmap->SetBitmap(wxBitmap(thumbnail));
+    m_sla_exposure_status->SetLabel(status);
+    m_sla_exposure_status->Wrap(target.x);
+    m_sla_exposure_panel->Layout();
 }
 
 //BBS: add only gcode mode

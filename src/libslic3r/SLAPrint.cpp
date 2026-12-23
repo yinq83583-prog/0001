@@ -148,6 +148,7 @@ void SLAPrint::clear()
     for (SLAPrintObject *object : m_objects)
         delete object;
     m_objects.clear();
+    m_printer_input.clear();
     m_model.clear_objects();
 }
 
@@ -693,6 +694,30 @@ StringObjectException SLAPrint::validate(std::vector<StringObjectException> *war
         return {L("Initial exposition time is out of printer profile bounds.")};
 
     return {};
+}
+
+std::vector<double> SLAPrint::exposure_layer_heights() const
+{
+    if (!finished() || !m_printer || !m_printer->has_complete_layers(m_printer_input.size()))
+        return {};
+    std::vector<double> heights;
+    heights.reserve(m_printer_input.size());
+    for (const auto &layer : m_printer_input) {
+        // The merged level is the bed-relative top of the actual printed
+        // layer. Subtract half its thickness for the corresponding section.
+        if (layer.slices().empty()) return {};
+        heights.push_back(unscaled<double>(layer.level()) -
+                          0.5 * layer.slices().front().get().layer_height());
+    }
+    return heights;
+}
+
+sla::EncodedRaster SLAPrint::exposure_layer(size_t index) const
+{
+    if (!finished() || !m_printer || index >= m_printer_input.size() ||
+        !m_printer->has_complete_layers(m_printer_input.size()))
+        return {};
+    return m_printer->layer_copy(index);
 }
 
 void SLAPrint::set_printer(SLAArchive *arch)

@@ -450,6 +450,12 @@ public:
         if (cancelfn()) m_layers.clear();
     }
 
+    // Read an encoded image only while its owning printing process is idle.
+    sla::EncodedRaster layer_copy(size_t index) const
+    {
+        return index < m_layers.size() ? m_layers[index] : sla::EncodedRaster{};
+    }
+
     bool has_complete_layers(size_t count) const
     {
         return count > 0 && m_layers.size() == count &&
@@ -569,6 +575,11 @@ public:
     // The aggregated and leveled print records from various objects.
     // TODO: use this structure for the preview in the future.
     const std::vector<PrintLayer>& print_layers() const { return m_printer_input; }
+
+    // Exposure preview is the exact encoded raster stack used by SL1 export,
+    // not a second rendering of the model mesh. Call only when slicing is idle.
+    std::vector<double> exposure_layer_heights() const;
+    sla::EncodedRaster exposure_layer(size_t index) const;
 
     void set_printer(SLAArchive *archiver);
 

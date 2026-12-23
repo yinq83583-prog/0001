@@ -40039,3 +40039,18 @@ msgstr "SLA 曝光图像生成需要打印机配置及可打印层。"
 
 msgid "Masked SLA file exported to %1%"
 msgstr "SLA 曝光文件已导出到 %1%"
+
+msgid "LCD exposure image"
+msgstr "LCD 曝光图像"
+
+msgid "Show exposure image"
+msgstr "显示曝光图像"
+
+msgid "Complete slicing to view exposure images"
+msgstr "完成整盘切片后查看曝光图像"
+
+msgid "Exposure layer %d / %d | %d x %d px"
+msgstr "曝光层 %d / %d | %d x %d 像素"
+
+msgid "Exposure image unavailable; finish slicing first"
+msgstr "曝光图像暂不可用，请先完成切片"

@@ -12601,6 +12601,15 @@ void Plater::priv::set_current_panel(wxPanel* panel, bool no_slice)
 
     //BBS: add slice logic when switch to preview page
     auto do_reslice = [this, no_slice]() {
+            if (printer_technology == ptSLA) {
+                // Resin preview has no extruder/filament/G-code prerequisites.
+                if (!no_slice && !model.objects.empty() && !background_process.is_export_scheduled() &&
+                    !background_process.running() && !background_process.finished())
+                    q->reslice();
+                preview->reload_print();
+                preview->set_as_dirty();
+                return;
+            }
             // see: Plater::priv::object_list_changed()
             // FIXME: it may be better to have a single function making this check and let it be called wherever needed
             bool export_in_progress = this->background_process.is_export_scheduled();
@@ -13211,7 +13220,7 @@ void Plater::priv::on_slicing_update(SlicingStatusEvent &evt)
             break;
         default: break;
         }
-    } else if (evt.status.flags & PrintBase::SlicingStatus::RELOAD_SLA_PREVIEW) {
+    } else if (printer_technology == ptSLA && (evt.status.flags & PrintBase::SlicingStatus::RELOAD_SLA_PREVIEW)) {
         // Update the SLA preview. Only called if not RELOAD_SLA_SUPPORT_POINTS, as the block above will refresh the preview anyways.
         this->preview->reload_print();
     }
@@ -13475,7 +13484,8 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         const bool slice_valid = (evt.success() &&
                                   (printer_technology == ptFFF || this->background_process.finished())) ||
                                  (evt.export_failed() && printer_technology == ptFFF && this->background_process.finished());
-        this->background_process.get_current_plate()->update_slice_result_valid_state(slice_valid);
+        if (auto *plate = this->background_process.get_current_plate())
+            plate->update_slice_result_valid_state(slice_valid);
     }
 
     //BBS: update the action button according to the current plate's status
@@ -19542,7 +19552,7 @@ void Plater::export_gcode(bool prefer_removable)
     //if (get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(true))
     //    return;
 
-    if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
+    if (printer_technology() == ptFFF && p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
         return;
 
     // If possible, remove accents from accented latin characters.

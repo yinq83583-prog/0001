@@ -23,6 +23,7 @@ namespace Slic3r { struct GCodeProcessorResult; }
 class wxGLCanvas;
 class wxBoxSizer;
 class wxStaticText;
+class wxStaticBitmap;
 class wxSlider;
 class wxComboBox;
 class wxComboCtrl;
@@ -115,6 +116,11 @@ class Preview : public wxPanel
     wxPanel* m_sla_controls{nullptr};
     wxSlider* m_sla_layer_slider{nullptr};
     wxStaticText* m_sla_layer_label{nullptr};
+    wxCheckBox* m_sla_exposure_toggle{nullptr};
+    wxPanel* m_sla_exposure_panel{nullptr};
+    wxStaticBitmap* m_sla_exposure_bitmap{nullptr};
+    wxStaticText* m_sla_exposure_status{nullptr};
+    bool m_sla_exposure_ready{false};
     std::vector<double> m_sla_layers;
     bool m_sla_preview_active{false};
 
@@ -190,6 +196,7 @@ private:
     void load_print_as_fff(bool keep_z_range = false, bool only_gcode = false);
     void load_print_as_sla();
     void update_sla_layer_section();
+    void update_sla_exposure(size_t layer);
 };
 
 

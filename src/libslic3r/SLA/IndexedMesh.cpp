@@ -18,6 +18,9 @@
 
 #include <limits>
 #include <numeric>
+#include <array>
+#include <map>
+#include <cstdint>
 #include <vector>
 
 #ifdef SLIC3R_HOLE_RAYCASTER
@@ -328,6 +331,110 @@ double IndexedMesh::squared_distance(const Vec3d &p, int& i, Vec3d& c) const {
     return sqdst;
 }
 
+
+SupportQualityReport assess_support_quality(const IndexedMesh &mesh, const SupportPoints &points,
+    const std::vector<Vec3f> &support_vertices, double allowed_penetration_mm)
+{
+    SupportQualityReport result;
+    result.contacts = points.size();
+    if (mesh.indices().empty() || mesh.vertices().empty()) {
+        result.invalid_contacts = points.size();
+        return result;
+    }
+    if (!std::isfinite(allowed_penetration_mm) || allowed_penetration_mm < 0.)
+        allowed_penetration_mm = 0.;
+    constexpr double contact_tolerance = 0.15;
+    std::vector<bool> valid(points.size(), false), flagged(points.size(), false);
+    double max_radius = 0.;
+    for (size_t i = 0; i < points.size(); ++i) {
+        const auto &p = points[i];
+        if (!p.pos.allFinite() || !std::isfinite(p.head_front_radius) ||
+            p.head_front_radius <= 0.f || p.pos.cwiseAbs().maxCoeff() > 1e7f ||
+            p.head_front_radius > 100.f) {
+            ++result.invalid_contacts;
+            flagged[i] = true;
+            continue;
+        }
+        valid[i] = true;
+        max_radius = std::max(max_radius, double(p.head_front_radius));
+        int face = -1;
+        Vec3d closest = Vec3d::Zero();
+        const Vec3d pos = p.pos.cast<double>();
+        const double sq = mesh.squared_distance(pos, face, closest);
+        if (!std::isfinite(sq) || sq < 0. || face < 0 || size_t(face) >= mesh.indices().size()) {
+            ++result.invalid_contacts;
+            flagged[i] = true;
+            valid[i] = false;
+            continue;
+        }
+        const double distance = std::sqrt(sq);
+        result.worst_surface_distance_mm = std::max(result.worst_surface_distance_mm, distance);
+        const Vec3d n = mesh.normal_by_face_id(face);
+        // Nearest oriented face is a local sign hint, not a guarantee on an open mesh.
+        const double signed_side = n.allFinite() ? (pos-closest).dot(n) : 0.;
+        if (distance > contact_tolerance + double(p.head_front_radius) && signed_side >= 0.) {
+            ++result.detached_contacts;
+            flagged[i] = true;
+        } else if (distance > allowed_penetration_mm + contact_tolerance && signed_side < 0.) {
+            ++result.deep_contacts;
+            flagged[i] = true;
+        }
+    }
+
+    // Spatial grid limits most overlap comparisons to nearby contacts.
+    // Bound pathological duplicates rather than freezing the user's UI.
+    using Cell = std::array<int64_t, 3>;
+    std::map<Cell, std::vector<size_t>> buckets;
+    const double cell_size = std::max(0.1, 2. * max_radius);
+    constexpr size_t comparison_limit = 2000000;
+    size_t comparisons = 0;
+    for (size_t i = 0; i < points.size() && !result.overlap_scan_limited; ++i) {
+        if (!valid[i]) continue;
+        const Vec3d pos = points[i].pos.cast<double>();
+        Cell cell{};
+        for (int a=0; a<3; ++a) cell[a] = int64_t(std::floor(pos[a]/cell_size));
+        for (int dx=-1; dx<=1 && !result.overlap_scan_limited; ++dx)
+            for (int dy=-1; dy<=1 && !result.overlap_scan_limited; ++dy)
+                for (int dz=-1; dz<=1 && !result.overlap_scan_limited; ++dz) {
+                    const Cell adjacent{cell[0]+dx, cell[1]+dy, cell[2]+dz};
+                    const auto it = buckets.find(adjacent);
+                    if (it == buckets.end()) continue;
+                    for (size_t j : it->second) {
+                        if (++comparisons > comparison_limit) { result.overlap_scan_limited = true; break; }
+                        const double r = double(points[i].head_front_radius) + double(points[j].head_front_radius);
+                        if ((pos - points[j].pos.cast<double>()).squaredNorm() < r*r) {
+                            ++result.overlapping_pairs;
+                            flagged[i] = flagged[j] = true;
+                        }
+                    }
+                }
+        buckets[cell].push_back(i);
+    }
+    for (size_t i=0; i<flagged.size() && result.suspect_contact_indices.size()<16; ++i)
+        if (flagged[i]) result.suspect_contact_indices.push_back(i);
+
+    // Flag only deep samples beyond the permitted tip contact zone, using
+    // two independent inside rays to reduce edge/concavity false positives.
+    constexpr size_t sample_limit = 4096;
+    const size_t count = std::min(sample_limit, support_vertices.size());
+    const double depth_limit = allowed_penetration_mm + max_radius + 0.2;
+    const Vec3d ray_a = Vec3d(1., 0.371, 0.593).normalized();
+    const Vec3d ray_b = Vec3d(-0.283, 1., 0.419).normalized();
+    for (size_t k=0; k<count; ++k) {
+        const size_t v = count == 1 ? 0 :
+            std::min(support_vertices.size()-1, size_t(double(k)*double(support_vertices.size()-1)/double(count-1)));
+        const Vec3d p = support_vertices[v].cast<double>();
+        if (!p.allFinite()) continue;
+        ++result.sampled_vertices;
+        const double sq = mesh.squared_distance(p);
+        if (!std::isfinite(sq) || sq <= depth_limit*depth_limit) continue;
+        const auto a = mesh.query_ray_hit(p, ray_a);
+        if (!a.is_inside()) continue;
+        const auto b = mesh.query_ray_hit(p, ray_b);
+        if (b.is_inside()) ++result.suspected_penetrating_vertices;
+    }
+    return result;
+}
 
 static bool point_on_edge(const Vec3d& p, const Vec3d& e1, const Vec3d& e2,
                           double eps = 0.05)

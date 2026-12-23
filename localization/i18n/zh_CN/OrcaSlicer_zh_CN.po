@@ -40102,3 +40102,63 @@ msgstr "已添加排液孔，正在更新掏空、支撑和底筏。"
 
 msgid "Toggle resin pad"
 msgstr "切换底筏"
+
+msgid "Support quality check"
+msgstr "支撑质量检测"
+
+msgid "Check contact distance, tip overlap and suspected deep model penetration."
+msgstr "检测支撑接触距离、尖端重叠与疑似模型深层穿透。"
+
+msgid "Generate supports before running the quality check."
+msgstr "请先生成支撑再进行质量检测。"
+
+msgid "Support contacts"
+msgstr "支撑接触点"
+
+msgid "Invalid contacts"
+msgstr "无效接触点"
+
+msgid "Suspected detached contacts"
+msgstr "疑似悬空接触点"
+
+msgid "Suspected deep contacts"
+msgstr "疑似过深接触点"
+
+msgid "Overlapping contact pairs"
+msgstr "尖端重叠对数"
+
+msgid "Support mesh samples"
+msgstr "支撑网格抽样点数"
+
+msgid "Suspected deep support mesh samples"
+msgstr "疑似深层穿透抽样点"
+
+msgid "Maximum tip-to-surface distance"
+msgstr "尖端距模型表面最大距离"
+
+msgid "Review support contact numbers"
+msgstr "建议检查支撑点编号"
+
+msgid "Dense overlap scan reached its limit; reported pairs are a lower bound."
+msgstr "重叠检测达到上限，当前重叠对数为下限。"
+
+msgid "No completed support tree is available for mesh sampling."
+msgstr "尚未生成完整支撑树，无法进行支撑网格抽样。"
+
+msgid "No support contacts are present. Review unsupported regions."
+msgstr "没有支撑接触点，请检查未支撑区域。"
+
+msgid "Geometric screening only. Mesh sampling does not prove that every support is collision-free."
+msgstr "仅为几何筛查；网格抽样不能证明所有支撑均无碰撞。"
+
+msgid "Export exposure PNGs"
+msgstr "导出 LCD 曝光层 PNG"
+
+msgid "ZIP archive (*.zip)"
+msgstr "ZIP 压缩包 (*.zip)"
+
+msgid "Exposure ZIP exported. It contains the exact raster PNGs and layer height manifest, not a standalone printer file."
+msgstr "曝光层 ZIP 已导出，包含原始曝光 PNG 与层高明细，不是可直接打印的设备文件。"
+
+msgid "The completed exposure stack is not PNG encoded."
+msgstr "已完成的曝光层数据不是 PNG 编码。"

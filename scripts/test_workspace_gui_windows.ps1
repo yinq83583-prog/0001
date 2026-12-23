@@ -88,7 +88,7 @@ function Read-WorkspaceLog {
 }
 try {
     $proc = Start-Process -FilePath $exePath -WorkingDirectory (Split-Path $exePath) -ArgumentList @('--datadir', ('"' + $data + '"')) -PassThru
-    $deadline = (Get-Date).AddMinutes(3)
+    $deadline = (Get-Date).AddMinutes(6)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 2
         $log = Read-WorkspaceLog
@@ -105,7 +105,8 @@ try {
                 throw 'Not all workspace transitions presented a real OpenGL frame'
             }
             if ($log -notmatch 'Workspace smoke: SLA STL imported, objects=[1-9]' -or
-                $log -notmatch 'PASS four GUI transitions with two plates and SLA STL import') { throw 'Real SLA STL import/render regression was not completed' }
+                $log -notmatch 'PASS four GUI transitions with two plates and SLA STL import and LCD export' -or
+                $log -notmatch 'Workspace smoke: LCD exposure ZIP completed, layers=[1-9]') { throw 'Actual SLA import, slicing, preview and LCD export regression was not completed' }
             if ($proc.HasExited) { throw "GUI exited after workspace switch: $($proc.ExitCode)" }
             Write-Host 'Workspace GUI smoke: PASS (four original button callbacks, with event-loop intervals)'
             exit 0

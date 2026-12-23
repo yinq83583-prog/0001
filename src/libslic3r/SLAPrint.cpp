@@ -29,6 +29,9 @@
 #include <exception>
 #include <unordered_set>
 #include <numeric>
+#include <sstream>
+#include <iomanip>
+#include <locale>
 
 #include <tbb/parallel_for.h>
 #include <boost/filesystem/path.hpp>
@@ -720,6 +723,45 @@ sla::EncodedRaster SLAPrint::exposure_layer(size_t index) const
     return m_printer->layer_copy(index);
 }
 
+bool SLAPrint::exposure_stack_ready() const
+{
+    return finished() && m_printer && m_printer->has_complete_layers(m_printer_input.size());
+}
+
+void SLAPrint::export_exposure_stack(Zipper &zipper) const
+{
+    const auto heights = exposure_layer_heights();
+    if (heights.empty() || heights.size() != m_printer_input.size())
+        throw Slic3r::SlicingError(L("SLA layer images are incomplete. Slice the entire plate before exporting."));
+    for (size_t i=0; i<heights.size(); ++i) {
+        const auto* image = m_printer->layer_view(i);
+        if (!image || image->size() == 0 || std::string(image->extension()) != "png")
+            throw Slic3r::SlicingError(L("The completed exposure stack is not PNG encoded."));
+    }
+    std::ostringstream csv;
+    csv.imbue(std::locale::classic());
+    csv << std::fixed << std::setprecision(6);
+    csv << "layer,z_center_mm,thickness_mm,estimated_cycle_seconds,image\n";
+    for (size_t i=0; i<heights.size(); ++i) {
+        std::ostringstream name;
+        name.imbue(std::locale::classic());
+        name << "layers/" << std::setfill('0') << std::setw(6) << i+1 << ".png";
+        const auto filename = name.str();
+        const auto &raster = *m_printer->layer_view(i);
+        zipper.add_entry(filename, raster.data(), raster.size());
+        csv << i+1 << ',' << heights[i] << ',' << m_printer_input[i].slices().front().get().layer_height() << ',';
+        if (i < m_print_statistics.layers_times.size())
+            csv << m_print_statistics.layers_times[i];
+        csv << ',' << filename << '\n';
+    }
+    zipper.add_entry("layers.csv");
+    zipper << csv.str();
+    zipper.add_entry("README.txt");
+    zipper << "Exact native LCD exposure PNGs, oriented/mirrored per the selected printer profile.\n"
+              "This ZIP is for inspection and processing; it is not a standalone printer job.\n"
+              "Use Export SLA file for the SL1 machine archive.\n";
+}
+
 void SLAPrint::set_printer(SLAArchive *arch)
 {
     invalidate_step(slapsRasterize);
@@ -1134,6 +1176,16 @@ const SliceRecord SliceRecord::EMPTY(0, std::nanf(""), 0.f);
 const std::vector<sla::SupportPoint>& SLAPrintObject::get_support_points() const
 {
     return m_supportdata? m_supportdata->pts : EMPTY_SUPPORT_POINTS;
+}
+
+sla::SupportQualityReport SLAPrintObject::support_quality() const
+{
+    if (!m_supportdata || !is_step_done(slaposSupportPoints))
+        return {};
+    static const std::vector<Vec3f> empty;
+    const auto& vertices = is_step_done(slaposSupportTree) ? support_mesh().its.vertices : empty;
+    return sla::assess_support_quality(m_supportdata->emesh, m_supportdata->pts,
+        vertices, m_config.support_head_penetration.getFloat());
 }
 
 const std::vector<ExPolygons> &SLAPrintObject::get_support_slices() const

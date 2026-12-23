@@ -17,8 +17,10 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
+#include "libslic3r/SLA/IndexedMesh.hpp"
 #include <Eigen/Geometry>
 #include <limits>
+#include <cstdio>
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -470,6 +472,7 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
     CHECK_FALSE(print.finished());
     CHECK(print.exposure_layer_heights().empty());
     CHECK(print.exposure_layer(0).size() == 0);
+    CHECK_FALSE(print.exposure_stack_ready());
     ScopedTemporaryFile premature(".sl1");
     CHECK_THROWS_AS(archive.export_print(premature.string(), print), Slic3r::SlicingError);
     CHECK_FALSE(boost::filesystem::exists(premature.path()));
@@ -534,6 +537,44 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
         CHECK(exposes_pixels);
     };
     check_archive(200, 160);
+
+    // The independent LCD analysis ZIP must contain the native raster bytes,
+    // the layer-height manifest and the explicit non-firmware-format notice.
+    {
+        REQUIRE(print.exposure_stack_ready());
+        ScopedTemporaryFile stack_file(".zip");
+        {
+            Zipper zip(stack_file.string(), Zipper::NO_COMPRESSION);
+            REQUIRE_NOTHROW(print.export_exposure_stack(zip));
+            zip.finalize();
+        }
+        struct Reader {
+            mz_zip_archive zip{};
+            ~Reader() { if (zip.m_pState) close_zip_reader(&zip); }
+        } reader;
+        REQUIRE(open_zip_reader(&reader.zip, stack_file.string()));
+        const size_t count = print.print_layers().size();
+        REQUIRE(mz_zip_reader_get_num_files(&reader.zip) == count + 2);
+        REQUIRE(mz_zip_reader_locate_file(&reader.zip, "layers.csv", nullptr, 0) >= 0);
+        REQUIRE(mz_zip_reader_locate_file(&reader.zip, "README.txt", nullptr, 0) >= 0);
+        size_t manifest_size = 0;
+        auto* manifest = mz_zip_reader_extract_file_to_heap(&reader.zip, "layers.csv", &manifest_size, 0);
+        REQUIRE(manifest != nullptr);
+        const std::string csv(static_cast<const char*>(manifest), manifest_size);
+        mz_free(manifest);
+        CHECK(csv.find("layer,z_center_mm,thickness_mm,estimated_cycle_seconds,image") == 0);
+        CHECK(csv.find("layers/000001.png") != std::string::npos);
+        for (size_t i=0; i<count; ++i) {
+            char name[64];
+            std::snprintf(name, sizeof(name), "layers/%06u.png", unsigned(i+1));
+            const int index = mz_zip_reader_locate_file(&reader.zip, name, nullptr, 0);
+            REQUIRE(index >= 0);
+            const auto image = print.exposure_layer(i);
+            std::vector<uint8_t> bytes(image.size());
+            REQUIRE(mz_zip_reader_extract_to_mem(&reader.zip, mz_uint(index), bytes.data(), bytes.size(), 0));
+            CHECK(std::equal(bytes.begin(), bytes.end(), static_cast<const uint8_t*>(image.data())));
+        }
+    }
 
     // Changing a metadata-only printer bound must not discard a completed image stack.
     options.printable_height.value += 10.;
@@ -860,4 +901,33 @@ TEST_CASE("SLA drain placement uses inward normal and correct scaled coordinates
     CHECK((transformed[0].pos.cast<double>() + expected_axis * sla::HoleStickOutLength)
           .isApprox(printed->trafo() * hole->pos.cast<double>(), 1e-5));
     CHECK(transformed[0].height == Catch::Approx(8. + sla::HoleStickOutLength));
+}
+
+TEST_CASE("SLA support quality detects detached, deep and overlapping contacts", "[Model][SLA]")
+{
+    const TriangleMesh cube = make_cube(20,20,20);
+    const sla::IndexedMesh mesh(cube);
+    sla::SupportPoints points;
+    points.emplace_back(Vec3f(0.f,5.f,5.f), 0.4f, false);
+    points.emplace_back(Vec3f(0.f,5.2f,5.f), 0.4f, false);
+    points.emplace_back(Vec3f(-2.f,10.f,10.f), 0.4f, false);
+    points.emplace_back(Vec3f(2.f,10.f,10.f), 0.4f, false);
+    points.emplace_back(Vec3f(0.f,10.f,10.f), -1.f, false);
+    const std::vector<Vec3f> samples{Vec3f(10.f,10.f,10.f),Vec3f(-3.f,10.f,10.f),Vec3f(0.1f,5.f,5.f)};
+    const auto report = sla::assess_support_quality(mesh, points, samples, 0.5);
+    CHECK(report.contacts == 5);
+    CHECK(report.invalid_contacts == 1);
+    CHECK(report.detached_contacts == 1);
+    CHECK(report.deep_contacts == 1);
+    CHECK(report.overlapping_pairs == 1);
+    CHECK(report.worst_surface_distance_mm == Catch::Approx(2.));
+    CHECK(report.sampled_vertices == 3);
+    CHECK(report.suspected_penetrating_vertices == 1);
+    CHECK(report.suspect_contact_indices.size() == 5);
+    CHECK_FALSE(report.overlap_scan_limited);
+    // Dense duplicate inputs must be bounded and reported, never quadratic without a limit.
+    sla::SupportPoints dense(2100, points.front());
+    const auto limited = sla::assess_support_quality(mesh, dense, {}, 0.5);
+    CHECK(limited.overlap_scan_limited);
+    CHECK(limited.overlapping_pairs == 2000000);
 }

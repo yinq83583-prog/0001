@@ -44,6 +44,7 @@
 #include <algorithm>
 #include <wx/dirdlg.h>
 #include <exception>
+#include <stdexcept>
 #include <wx/filedlg.h>
 #include "slic3r/GUI/Lazy.hpp"
 #include <wx/filefn.h>
@@ -1030,6 +1031,108 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             m_plater->take_snapshot("Toggle SLA pad");
             object->config.set_key_value("pad_enable", new ConfigOptionBool(!enabled));
             m_plater->reslice_SLA_supports(*object);
+        });
+
+        auto* quality = new wxButton(workspace, wxID_ANY, _L("Support quality check"));
+        quality->SetToolTip(_L("Check contact distance, tip overlap and suspected deep model penetration."));
+        workspace_sizer->Add(quality, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        quality->Bind(wxEVT_UPDATE_UI, [this, quality, workspace, points_ready](wxUpdateUIEvent& evt) {
+            const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
+            if (quality->IsShown() != visible) { quality->Show(visible); workspace->Layout(); }
+            evt.Enable(points_ready());
+        });
+        quality->Bind(wxEVT_BUTTON, [this, points_ready](wxCommandEvent&) {
+            if (!points_ready()) return;
+            const int index = m_plater->get_selection().get_object_idx();
+            const auto& objects = m_plater->model().objects;
+            if (!m_plater->get_selection().is_from_single_object() || index < 0 || size_t(index) >= objects.size()) {
+                wxMessageBox(_L("Select one model in the 3D view first."), _L("Support quality check"), wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+            const auto* object = objects[size_t(index)];
+            const auto* printed = m_plater->sla_print().get_print_object_by_model_object_id(object->id());
+            if (!printed || !printed->is_step_done(slaposSupportPoints) || !printed->config().supports_enable.getBool()) {
+                wxMessageBox(_L("Generate supports before running the quality check."), _L("Support quality check"), wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+            sla::SupportQualityReport report;
+            {
+                wxBusyCursor busy;
+                report = printed->support_quality();
+            }
+            wxString message;
+            auto row = [&](const wxString& label, size_t count) {
+                message += label + wxString::Format(": %llu\n", static_cast<unsigned long long>(count));
+            };
+            row(_L("Support contacts"), report.contacts);
+            row(_L("Invalid contacts"), report.invalid_contacts);
+            row(_L("Suspected detached contacts"), report.detached_contacts);
+            row(_L("Suspected deep contacts"), report.deep_contacts);
+            row(_L("Overlapping contact pairs"), report.overlapping_pairs);
+            row(_L("Support mesh samples"), report.sampled_vertices);
+            row(_L("Suspected deep support mesh samples"), report.suspected_penetrating_vertices);
+            message += _L("Maximum tip-to-surface distance") + wxString::Format(": %.3f mm\n", report.worst_surface_distance_mm);
+            if (!report.suspect_contact_indices.empty()) {
+                message += "\n" + _L("Review support contact numbers") + ": ";
+                for (size_t i : report.suspect_contact_indices)
+                    message += wxString::Format("%llu ", static_cast<unsigned long long>(i+1));
+                message += "\n";
+            }
+            if (report.overlap_scan_limited)
+                message += "\n" + _L("Dense overlap scan reached its limit; reported pairs are a lower bound.") + "\n";
+            if (!printed->is_step_done(slaposSupportTree) || printed->support_mesh().empty())
+                message += "\n" + _L("No completed support tree is available for mesh sampling.") + "\n";
+            if (report.contacts == 0)
+                message += "\n" + _L("No support contacts are present. Review unsupported regions.") + "\n";
+            message += "\n" + _L("Geometric screening only. Mesh sampling does not prove that every support is collision-free.");
+            const bool warning = report.contacts == 0 || report.invalid_contacts || report.detached_contacts ||
+                report.deep_contacts || report.overlapping_pairs || report.suspected_penetrating_vertices ||
+                report.overlap_scan_limited || !printed->is_step_done(slaposSupportTree) || printed->support_mesh().empty();
+            wxMessageBox(message, _L("Support quality check"), wxOK | (warning ? wxICON_WARNING : wxICON_INFORMATION), this);
+        });
+
+        // Export the exact native LCD raster stack. A temporary sibling ZIP
+        // ensures a write failure never replaces a previously exported file.
+        auto* exposure = new wxButton(workspace, wxID_ANY, _L("Export exposure PNGs"));
+        exposure->SetName("entropy-sla-exposure-export");
+        workspace_sizer->Add(exposure, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        auto exposure_ready = [this]() {
+            return m_plater && m_plater->printer_technology() == ptSLA &&
+                !m_plater->background_process().running() && !m_plater->is_export_gcode_scheduled() &&
+                !m_plater->is_background_process_update_scheduled() &&
+                m_plater->get_ui_job_worker().is_idle() && m_plater->sla_print().exposure_stack_ready();
+        };
+        exposure->Bind(wxEVT_UPDATE_UI, [this, exposure, workspace, exposure_ready](wxUpdateUIEvent& evt) {
+            const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
+            if (exposure->IsShown() != visible) { exposure->Show(visible); workspace->Layout(); }
+            evt.Enable(exposure_ready());
+        });
+        exposure->Bind(wxEVT_BUTTON, [this, exposure_ready](wxCommandEvent&) {
+            if (!exposure_ready()) return;
+            const int plate = m_plater->get_partplate_list().get_curr_plate_index();
+            wxFileDialog dialog(this, _L("Export exposure PNGs"), "", "lcd-exposure.zip",
+                                _L("ZIP archive (*.zip)") + "|*.zip", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+            if (dialog.ShowModal() != wxID_OK || !exposure_ready() ||
+                plate != m_plater->get_partplate_list().get_curr_plate_index()) return;
+            const auto dest = into_path(dialog.GetPath());
+            const auto temp = dest.parent_path() / boost::filesystem::unique_path("lcd-exposure-%%%%-%%%%-%%%%.tmp");
+            try {
+                wxBusyCursor busy;
+                {
+                    Zipper zip(temp.string(), Zipper::NO_COMPRESSION);
+                    m_plater->sla_print().export_exposure_stack(zip);
+                    zip.finalize();
+                }
+                const auto error = Slic3r::rename_file(temp.string(), dest.string());
+                if (error) throw std::runtime_error(error.message());
+            } catch (const std::exception &e) {
+                boost::system::error_code ignored;
+                boost::filesystem::remove(temp, ignored);
+                wxMessageBox(from_u8(e.what()), _L("Export exposure PNGs"), wxOK | wxICON_ERROR, this);
+                return;
+            }
+            wxMessageBox(_L("Exposure ZIP exported. It contains the exact raster PNGs and layer height manifest, not a standalone printer file."),
+                _L("Export exposure PNGs"), wxOK | wxICON_INFORMATION, this);
         });
 
         workspace_sizer->AddStretchSpacer();
@@ -2455,6 +2558,12 @@ bool MainFrame::can_export_gcode() const
     if (m_plater->is_export_gcode_scheduled())
         return false;
 
+    // SLA readiness is native raster completion, not FDM G-code cache readiness.
+    if (m_plater->printer_technology() == ptSLA)
+        return !m_plater->is_background_process_slicing() &&
+               !m_plater->is_background_process_update_scheduled() &&
+               m_plater->sla_print().exposure_stack_ready();
+
     // TODO:: add other filters
     PartPlateList &part_plate_list = m_plater->get_partplate_list();
     PartPlate *current_plate = part_plate_list.get_curr_plate();
@@ -2710,8 +2819,10 @@ wxBoxSizer* MainFrame::create_side_tools()
     print_panel->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#3B4446")));
 
     m_slice_btn = new SideButton(slice_panel, _L("Slice plate"), "");
+    m_slice_btn->SetName("entropy-workspace-slice");
     m_slice_option_btn = new SideButton(slice_panel, "", "sidebutton_dropdown", 0, 14);
     m_print_btn = new SideButton(print_panel, _L("Print plate"), "");
+    m_print_btn->SetName("entropy-workspace-print");
     m_print_option_btn = new SideButton(print_panel, "", "sidebutton_dropdown", 0, 14);
 
     // Orca: restore the last used print/export action if the user opted to remember it
@@ -2976,7 +3087,9 @@ bool MainFrame::get_enable_slice_status()
 bool MainFrame::get_enable_print_status()
 {
     if (m_plater->printer_technology() == ptSLA)
-        return !m_plater->is_background_process_slicing() && m_plater->sla_print().finished();
+        return !m_plater->is_background_process_slicing() &&
+               !m_plater->is_export_gcode_scheduled() &&
+               m_plater->sla_print().exposure_stack_ready();
     bool enable = true;
 
     PartPlateList &part_plate_list = m_plater->get_partplate_list();

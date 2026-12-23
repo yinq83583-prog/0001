@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <libslic3r/Point.hpp>
+#include "SupportPoint.hpp"
 
 // There is an implementation of a hole-aware raycaster that was eventually
 // not used in production version. It is now hidden under following define
@@ -145,6 +146,19 @@ public:
 
     const indexed_triangle_set * get_triangle_mesh() const { return m_tm; }
 };
+
+// Geometric review using the same indexed mesh as native support generation.
+// Penetration is a bounded sample, not a full collision guarantee.
+struct SupportQualityReport {
+    size_t contacts = 0, invalid_contacts = 0, detached_contacts = 0, deep_contacts = 0;
+    size_t overlapping_pairs = 0, sampled_vertices = 0, suspected_penetrating_vertices = 0;
+    bool overlap_scan_limited = false;
+    double worst_surface_distance_mm = 0.;
+    std::vector<size_t> suspect_contact_indices;
+};
+
+SupportQualityReport assess_support_quality(const IndexedMesh &mesh, const SupportPoints &points,
+    const std::vector<Vec3f> &support_vertices, double allowed_penetration_mm);
 
 // Calculate the normals for the selected points (from 'points' set) on the
 // mesh. This will call squared distance for each point.

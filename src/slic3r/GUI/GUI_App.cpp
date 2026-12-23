@@ -6,6 +6,11 @@
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Platform.hpp"
 #include "GUI_App.hpp"
+#include "GUI_Utils.hpp"
+#include "BackgroundSlicingProcess.hpp"
+#include "libslic3r/SLAPrint.hpp"
+#include "libslic3r/Zipper.hpp"
+#include <stdexcept>
 #include "BBLTopbar.hpp"
 #include "Shortcuts.hpp"
 #include "DeviceCore/DevConfigUtil.h"
@@ -1254,12 +1259,13 @@ void GUI_App::post_init()
         auto expected = std::make_shared<PrinterTechnology>(plater_->printer_technology());
         auto two_plates = std::make_shared<bool>(false);
         auto model_wait_ticks = std::make_shared<int>(0);
+        auto raster_ready_ticks = std::make_shared<int>(0);
         if (*expected != ptSLA) {
             BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL expected SLA at first GUI initialization";
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -1301,16 +1307,66 @@ void GUI_App::post_init()
                     }
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: SLA STL imported, objects=" << plater_->model().objects.size();
                 }
-                canvas->enable_render(true);
-                canvas->render(true);
-                if (++*model_wait_ticks < 8)
+                if (*model_wait_ticks < 8) {
+                    canvas->enable_render(true);
+                    canvas->render(true);
+                    ++*model_wait_ticks;
                     return;
+                }
                 if (plater_->model().objects.empty() || plater_->printer_technology() != ptSLA) {
                     BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL model or SLA state lost after import";
                     timer->Stop();
                     return;
                 }
-                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import";
+                if (*model_wait_ticks == 8) {
+                    auto* button = wxWindow::FindWindowByName("entropy-workspace-slice", mainframe);
+                    if (!button || !button->IsEnabled()) {
+                        BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL SLA slice button unavailable after STL import";
+                        timer->Stop();
+                        return;
+                    }
+                    BOOST_LOG_TRIVIAL(info) << "Workspace smoke: click native SLA Slice";
+                    ++*model_wait_ticks;
+                    wxCommandEvent click(wxEVT_BUTTON, button->GetId());
+                    click.SetEventObject(button);
+                    button->GetEventHandler()->ProcessEvent(click);
+                    return;
+                }
+                if (plater_->background_process().running() ||
+                    plater_->is_background_process_update_scheduled() ||
+                    !plater_->sla_print().exposure_stack_ready())
+                    return;
+                if (++*raster_ready_ticks < 4)
+                    return;
+                auto* exposure = wxWindow::FindWindowByName("entropy-sla-exposure-export", mainframe);
+                auto* print_button = wxWindow::FindWindowByName("entropy-workspace-print", mainframe);
+                if (exposure) exposure->UpdateWindowUI();
+                if (!plater_->is_preview_shown() || !exposure || !exposure->IsEnabled() ||
+                    !print_button || !print_button->IsEnabled()) {
+                    BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL completed SLA preview/export actions unavailable";
+                    timer->Stop();
+                    return;
+                }
+                try {
+                    wxString model_path;
+                    if (!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL", &model_path))
+                        throw std::runtime_error("Missing smoke model path");
+                    const auto file = into_path(model_path).parent_path() / "workspace-exposure-smoke.zip";
+                    {
+                        Zipper zip(file.string(), Zipper::NO_COMPRESSION);
+                        plater_->sla_print().export_exposure_stack(zip);
+                        zip.finalize();
+                    }
+                    if (!boost::filesystem::exists(file) || boost::filesystem::file_size(file) == 0)
+                        throw std::runtime_error("Missing generated exposure ZIP");
+                    BOOST_LOG_TRIVIAL(info) << "Workspace smoke: LCD exposure ZIP completed, layers=" <<
+                        plater_->sla_print().print_layers().size();
+                } catch (const std::exception &e) {
+                    BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL LCD exposure export: " << e.what();
+                    timer->Stop();
+                    return;
+                }
+                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                 timer->Stop();
                 return;
             }

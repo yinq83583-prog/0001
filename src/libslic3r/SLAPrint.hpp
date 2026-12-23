@@ -134,6 +134,8 @@ public:
 
     // This method returns the support points of this SLAPrintObject.
     const std::vector<sla::SupportPoint>& get_support_points() const;
+    // Caller must be idle; reuses the support-generation AABB cache.
+    sla::SupportQualityReport support_quality() const;
 
     // The public Slice record structure. It corresponds to one printable layer.
     class SliceRecord {
@@ -456,6 +458,11 @@ public:
         return index < m_layers.size() ? m_layers[index] : sla::EncodedRaster{};
     }
 
+    const sla::EncodedRaster* layer_view(size_t index) const
+    {
+        return index < m_layers.size() ? &m_layers[index] : nullptr;
+    }
+
     bool has_complete_layers(size_t count) const
     {
         return count > 0 && m_layers.size() == count &&
@@ -580,6 +587,9 @@ public:
     // not a second rendering of the model mesh. Call only when slicing is idle.
     std::vector<double> exposure_layer_heights() const;
     sla::EncodedRaster exposure_layer(size_t index) const;
+    bool exposure_stack_ready() const;
+    // Exact printer raster images for analysis, not a standalone firmware job.
+    void export_exposure_stack(Zipper &zipper) const;
 
     void set_printer(SLAArchive *archiver);
 

@@ -12,6 +12,7 @@
 
 #include <libslic3r/Exception.hpp>
 #include <libslic3r/SLAPrintSteps.hpp>
+#include <libslic3r/MeshBoolean.hpp>
 #include <libslic3r/TriangleMeshSlicer.hpp>
 
 // Need the cylinder method for the drainholes in hollowing step
@@ -162,7 +163,11 @@ void SLAPrint::Steps::hollow_model(SLAPrintObject &po)
     double closing_d = po.m_config.hollowing_closing_distance.getFloat();
     sla::HollowingConfig hlwcfg{thickness, quality, closing_d};
 
-    sla::InteriorPtr interior = generate_interior(po.transformed_mesh(), hlwcfg);
+    sla::JobController ctl;
+    ctl.stopcondition = [this]() { return canceled(); };
+    ctl.cancelfn = [this]() { throw_if_canceled(); };
+    sla::InteriorPtr interior = generate_interior(po.transformed_mesh(), hlwcfg, ctl);
+    throw_if_canceled();
 
     if (!interior || sla::get_mesh(*interior).empty())
         BOOST_LOG_TRIVIAL(warning) << "Hollowed interior is empty!";
@@ -364,138 +369,44 @@ remove_unconnected_vertices(const indexed_triangle_set &its)
 // Drill holes into the hollowed/original mesh.
 void SLAPrint::Steps::drill_holes(SLAPrintObject &po)
 {
-    /*
-    bool needs_drilling = ! po.m_model_object->sla_drain_holes.empty();
-    bool is_hollowed =
-        (po.m_hollowing_data && po.m_hollowing_data->interior &&
-         !sla::get_mesh(*po.m_hollowing_data->interior).empty());
+    const auto holes = po.transformed_drainhole_points();
+    const bool hollowed = po.m_hollowing_data && po.m_hollowing_data->interior &&
+                          !sla::get_mesh(*po.m_hollowing_data->interior).empty();
 
-    if (! is_hollowed && ! needs_drilling) {
-        // In this case we can dump any data that might have been
-        // generated on previous runs.
+    if (!hollowed && holes.empty()) {
         po.m_hollowing_data.reset();
         return;
     }
 
-    if (! po.m_hollowing_data)
+    if (!po.m_hollowing_data)
         po.m_hollowing_data.reset(new SLAPrintObject::HollowingData());
 
-    // Hollowing and/or drilling is active, m_hollowing_data is valid.
+    auto &data = *po.m_hollowing_data;
+    // Never reuse a previously drilled mesh after changing or removing holes.
+    data.hollow_mesh_with_holes = TriangleMesh{};
+    data.hollow_mesh_with_holes_trimmed = TriangleMesh{};
+    TriangleMesh preview = po.transformed_mesh();
+    if (hollowed)
+        sla::hollow_mesh(preview, *data.interior);
 
-    // Regenerate hollowed mesh, even if it was there already. It may contain
-    // holes that are no longer on the frontend.
-    TriangleMesh &hollowed_mesh = po.m_hollowing_data->hollow_mesh_with_holes;
-    hollowed_mesh = po.transformed_mesh();
-    if (is_hollowed)
-        sla::hollow_mesh(hollowed_mesh, *po.m_hollowing_data->interior);
-
-    TriangleMesh &mesh_view = po.m_hollowing_data->hollow_mesh_with_holes_trimmed;
-
-    if (! needs_drilling) {
-        mesh_view = po.transformed_mesh();
-
-        if (is_hollowed)
-            sla::hollow_mesh(mesh_view, *po.m_hollowing_data->interior,
-                             sla::hfRemoveInsideTriangles);
-
-        BOOST_LOG_TRIVIAL(info) << "Drilling skipped (no holes).";
-        return;
-    }
-
-    BOOST_LOG_TRIVIAL(info) << "Drilling drainage holes.";
-    sla::DrainHoles drainholes = po.transformed_drainhole_points();
-
-    auto tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(
-        hollowed_mesh.its.vertices,
-        hollowed_mesh.its.indices
-    );
-
-    std::uniform_real_distribution<float> dist(0., float(EPSILON));
-    auto holes_mesh_cgal = MeshBoolean::cgal::triangle_mesh_to_cgal({}, {});
-    indexed_triangle_set part_to_drill = hollowed_mesh.its;
-
-    bool hole_fail = false;
-    for (size_t i = 0; i < drainholes.size(); ++i) {
-        sla::DrainHole holept = drainholes[i];
-
-        holept.normal += Vec3f{dist(m_rng), dist(m_rng), dist(m_rng)};
-        holept.normal.normalize();
-        holept.pos += Vec3f{dist(m_rng), dist(m_rng), dist(m_rng)};
-        indexed_triangle_set m = holept.to_mesh();
-
-        part_to_drill.indices.clear();
-        auto bb = bounding_box(m);
-        Eigen::AlignedBox<float, 3> ebb{bb.min.cast<float>(),
-                                        bb.max.cast<float>()};
-        //BBS
-        //AABBTreeIndirect::traverse(
-        //            tree,
-        //            AABBTreeIndirect::intersecting(ebb),
-        //            [&part_to_drill, &hollowed_mesh](size_t faceid)
-        //{
-        //    part_to_drill.indices.emplace_back(hollowed_mesh.its.indices[faceid]);
-        //});
-
-        auto cgal_meshpart = MeshBoolean::cgal::triangle_mesh_to_cgal(
-            remove_unconnected_vertices(part_to_drill));
-
-        if (MeshBoolean::cgal::does_self_intersect(*cgal_meshpart)) {
-            BOOST_LOG_TRIVIAL(error) << "Failed to drill hole";
-
-            hole_fail = drainholes[i].failed =
-                    po.model_object()->sla_drain_holes[i].failed = true;
-
-            continue;
-        }
-
-        auto cgal_hole = MeshBoolean::cgal::triangle_mesh_to_cgal(m);
-        MeshBoolean::cgal::plus(*holes_mesh_cgal, *cgal_hole);
-    }
-
-    if (MeshBoolean::cgal::does_self_intersect(*holes_mesh_cgal))
-        throw Slic3r::SlicingError(L("Too many overlapping holes."));
-
-    auto hollowed_mesh_cgal = MeshBoolean::cgal::triangle_mesh_to_cgal(hollowed_mesh);
-
-    if (!MeshBoolean::cgal::does_bound_a_volume(*hollowed_mesh_cgal)) {
-        po.active_step_add_warning(
-            PrintStateBase::WarningLevel::NON_CRITICAL,
-            L("Mesh to be hollowed is not suitable for hollowing (does not "
-              "bound a volume)."));
-    }
-
-    if (!MeshBoolean::cgal::empty(*holes_mesh_cgal)
-        && !MeshBoolean::cgal::does_bound_a_volume(*holes_mesh_cgal)) {
-        po.active_step_add_warning(
-            PrintStateBase::WarningLevel::NON_CRITICAL,
-            L("Unable to drill the current configuration of holes into the "
-              "model."));
-    }
-
+    // This mesh is for the viewport and support ray queries. Printable layers
+    // are calculated independently below, so a Boolean failure cannot silently
+    // omit drain holes from the exported image stack.
     try {
-        if (!MeshBoolean::cgal::empty(*holes_mesh_cgal))
-            MeshBoolean::cgal::minus(*hollowed_mesh_cgal, *holes_mesh_cgal);
-
-        hollowed_mesh = MeshBoolean::cgal::cgal_to_triangle_mesh(*hollowed_mesh_cgal);
-        mesh_view = hollowed_mesh;
-
-        if (is_hollowed) {
-            auto &interior = *po.m_hollowing_data->interior;
-            std::vector<bool> exclude_mask =
-                    create_exclude_mask(mesh_view.its, interior, drainholes);
-
-            sla::remove_inside_triangles(mesh_view, interior, exclude_mask);
+        for (const auto &hole : holes) {
+            throw_if_canceled();
+            MeshBoolean::cgal::minus(preview, TriangleMesh{hole.to_mesh()});
         }
+        throw_if_canceled();
+        if (preview.empty())
+            throw Slic3r::RuntimeError("Empty SLA preview mesh");
+        data.hollow_mesh_with_holes = preview;
+        data.hollow_mesh_with_holes_trimmed = std::move(preview);
     } catch (const Slic3r::RuntimeError &) {
-        throw Slic3r::SlicingError(L(
-            "Drilling holes into the mesh failed. "
-            "This is usually caused by broken model. Try to fix it first."));
+        po.active_step_add_warning(
+            PrintStateBase::WarningLevel::NON_CRITICAL,
+            L("Unable to build the drilled 3D preview. Drain holes will still be applied to the sliced layers."));
     }
-
-    if (hole_fail)
-        po.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                                   L("Failed to drill some holes into the model"));
-     */
 }
 
 // The slicing will be performed on an imaginary 1D grid which starts from
@@ -508,7 +419,9 @@ void SLAPrint::Steps::drill_holes(SLAPrintObject &po)
 // same imaginary grid (the height vector argument to TriangleMeshSlicer).
 void SLAPrint::Steps::slice_model(SLAPrintObject &po)
 {
-    const TriangleMesh &mesh = po.get_mesh_to_slice();
+    // Slice the original shell, then subtract the hollow interior and holes.
+    // The optional Boolean preview must not be sliced again (or be empty).
+    const TriangleMesh &mesh = po.transformed_mesh();
 
     // We need to prepare the slice index...
 
@@ -580,6 +493,9 @@ void SLAPrint::Steps::slice_model(SLAPrintObject &po)
                            });
     }
 
+    sla::cut_drainholes(po.m_model_slices, slice_grid, 0.f,
+                        po.transformed_drainhole_points(), thr);
+
     auto mit = slindex_it;
     for (size_t id = 0;
          id < po.m_model_slices.size() && mit != po.m_slice_index.end();
@@ -590,10 +506,10 @@ void SLAPrint::Steps::slice_model(SLAPrintObject &po)
     // We apply the printer correction offset here.
     apply_printer_corrections(po, soModel);
 
-    if(po.m_config.supports_enable.getBool() || po.m_config.pad_enable.getBool())
-    {
+    if (po.m_config.supports_enable.getBool() || po.m_config.pad_enable.getBool())
         po.m_supportdata.reset(new SLAPrintObject::SupportData(po.get_mesh_to_print()));
-    }
+    else
+        po.m_supportdata.reset();
 }
 
 // In this step we check the slices, identify island and cover them with
@@ -781,6 +697,11 @@ void SLAPrint::Steps::slice_supports(SLAPrintObject &po) {
 
         sd->support_slices = sd->support_tree_ptr->slice(
             heights, float(po.config().slice_closing_radius.value));
+        // Keep the configured hole volume clear where an embedded pad or a
+        // support intersects it; use the same coordinates as the model slices.
+        sla::cut_drainholes(sd->support_slices, heights, 0.f,
+                            po.transformed_drainhole_points(),
+                            [this]() { throw_if_canceled(); });
     }
 
     for (size_t i = 0; i < sd->support_slices.size() && i < po.m_slice_index.size(); ++i)

@@ -14,6 +14,8 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/SLAPrint.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/libslic3r.h"
@@ -277,4 +279,84 @@ TEST_CASE("ModelObject SLA support point snapshots preserve edits independently"
     CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
     REQUIRE(after.objects.front()->sla_support_points.size() == 1);
     CHECK(after.objects.front()->sla_support_points.front() == moved);
+}
+
+
+TEST_CASE("Native SLA updates model slices when drain holes or hollowing change", "[Model][SLA]")
+{
+    Model model;
+    auto *object = model.add_object();
+    object->add_volume(make_cube(20, 20, 20), ModelVolumeType::MODEL_PART, false);
+    object->add_instance();
+
+    SLAFullPrintConfig options;
+    options.printer_technology.value = ptSLA;
+    options.supports_enable.value = false;
+    options.pad_enable.value = false;
+    options.hollowing_enable.value = false;
+    options.layer_height.value = 0.5;
+    options.initial_layer_height.value = 0.5;
+    options.absolute_correction.value = 0.;
+    options.elefant_foot_compensation.value = 0.;
+    SLAPrint print;
+    auto process = [&] {
+        print.apply(model, DynamicPrintConfig(options));
+        PrintBase::TaskParams task;
+        task.to_object_step = slaposSliceSupports;
+        print.set_task(task);
+        print.process();
+        print.finalize();
+        REQUIRE(print.objects().size() == 1);
+        REQUIRE(print.is_step_done(slaposObjectSlice));
+        REQUIRE_FALSE(print.objects().front()->get_model_slices().empty());
+    };
+    auto area_sum = [&] {
+        double area = 0.;
+        for (const auto &layer : print.objects().front()->get_model_slices())
+            for (const auto &polygon : layer)
+                area += polygon.area();
+        return area;
+    };
+
+    process();
+    const double solid = area_sum();
+    REQUIRE(solid > 0.);
+    object->sla_drain_holes.emplace_back(Vec3f(10.f, 10.f, 0.f),
+                                         Vec3f(0.f, 0.f, 1.f), 2.f, 8.f);
+    process();
+    CHECK(area_sum() < solid);
+
+    object->sla_drain_holes.clear();
+    process();
+    CHECK(area_sum() == Catch::Approx(solid));
+
+    options.hollowing_enable.value = true;
+    options.hollowing_min_thickness.value = 2.;
+    process();
+    REQUIRE_FALSE(print.objects().front()->hollowed_interior_mesh().empty());
+    const double hollow = area_sum();
+    CHECK(hollow > 0.);
+    CHECK(hollow < solid);
+
+    object->sla_drain_holes.emplace_back(Vec3f(10.f, 10.f, 0.f),
+                                         Vec3f(0.f, 0.f, 1.f), 2.f, 8.f);
+    process();
+    CHECK(area_sum() < hollow);
+    object->sla_drain_holes.clear();
+    options.hollowing_enable.value = false;
+    process();
+    CHECK(area_sum() == Catch::Approx(solid));
+
+    // A pad can be regenerated independently even with supports off.
+    options.pad_enable.value = true;
+    options.pad_around_object.value = true;
+    options.pad_around_object_everywhere.value = true;
+    process();
+    REQUIRE(print.is_step_done(slaposPad));
+    CHECK_FALSE(print.objects().front()->pad_mesh().empty());
+    REQUIRE_FALSE(print.objects().front()->get_support_slices().empty());
+    options.pad_enable.value = false;
+    process();
+    CHECK(print.objects().front()->pad_mesh().empty());
+    CHECK(print.objects().front()->get_support_slices().empty());
 }

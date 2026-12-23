@@ -363,48 +363,122 @@ double profile_at(const std::vector<double>& profile, double position)
     return clampv(profile[low] * (1.0 - fraction) + profile[high] * fraction, 0.0, 1.0);
 }
 
-std::pair<std::vector<double>, std::vector<double>> project_targets(
-    const std::vector<double>& times, const std::vector<LayerStats>& stats, double ratio)
-{
+// Bounds are built once and reused by the budget search. Work in physical
+// seconds for the movement limits, and in log-time for smooth relative ramps.
+struct TargetConstraints {
     std::vector<double> caps;
-    caps.reserve(times.size());
-    for (std::size_t i = 0; i < times.size(); ++i) {
-        const LayerStats& layer = stats[i];
-        if (layer.adjustable <= 1e-9 || layer.eligible == 0)
-            caps.push_back(times[i]);
-        else
-            caps.push_back(layer.fixed + layer.max_adjustable_time);
-    }
+    std::vector<double> edge_ratio;
+    std::vector<double> strength;
+};
 
-    // Each source layer influences its neighbors through a chain of caps
-    // and divisions by ratio >= 1. A reversal cannot increase that
-    // contribution. One monotone sweep in each direction therefore reaches
-    // the same fixed point as repeated relaxation, in O(layer count).
-    std::vector<double> target = times;
+TargetConstraints target_constraints(const std::vector<double>& times,
+    const std::vector<LayerStats>& stats, const LayerTimeSmoothConfig& config)
+{
+    TargetConstraints result;
+    result.caps.reserve(times.size());
+    result.edge_ratio.reserve(times.size() - 1);
+    result.strength.reserve(times.size());
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        const auto& layer = stats[i];
+        const double strength = config.quality_speed * profile_at(config.manual_profile,
+            static_cast<double>(i) / static_cast<double>(std::max<std::size_t>(1, times.size() - 1)));
+        const double capacity = layer.adjustable > 1e-9 && layer.eligible != 0 ?
+            std::max(0.0, layer.fixed + layer.max_adjustable_time - times[i]) : 0.0;
+        // Zero profile is a hard protection. Intermediate strength limits
+        // how much of the safe slowdown range may be used.
+        result.strength.push_back(strength);
+        result.caps.push_back(times[i] + strength * capacity);
+        if (i != 0)
+            result.edge_ratio.push_back(std::max(times[i], times[i - 1]) /
+                std::min(times[i], times[i - 1]));
+    }
+    return result;
+}
+
+std::vector<double> local_safe_caps(const std::vector<double>& times,
+    const TargetConstraints& bounds, double ratio)
+{
+    // If a neighboring layer is pinned by its speed floor or profile,
+    // reducing another layer cannot create a larger local jump than the
+    // original jump (or the budget-adjusted target). Propagate these upper
+    // bounds both ways instead of dropping the entire smoothing operation.
+    auto caps = bounds.caps;
+    for (std::size_t i = 1; i < times.size(); ++i)
+        caps[i] = std::max(times[i], std::min(caps[i],
+            caps[i - 1] * std::max(ratio, bounds.edge_ratio[i - 1])));
+    for (std::size_t i = times.size(); i > 1; --i)
+        caps[i - 2] = std::max(times[i - 2], std::min(caps[i - 2],
+            caps[i - 1] * std::max(ratio, bounds.edge_ratio[i - 2])));
+    return caps;
+}
+
+std::vector<double> project_targets(const std::vector<double>& seed,
+    const std::vector<double>& caps, double ratio)
+{
+    // Minimum slowdown envelope in both directions. Its time requirement
+    // decreases monotonically with the allowed relative jump, allowing a
+    // logarithmic budget search even on very tall models.
+    std::vector<double> target = seed;
     for (std::size_t i = 1; i < target.size(); ++i)
         target[i] = std::max(target[i], std::min(caps[i], target[i - 1] / ratio));
     for (std::size_t i = target.size(); i > 1; --i)
         target[i - 2] = std::max(target[i - 2], std::min(caps[i - 2], target[i - 1] / ratio));
-    return {target, caps};
+    return target;
 }
 
-std::vector<double> shape_targets(
-    const std::vector<double>& times, const std::vector<double>& targets,
-    const std::vector<double>& caps, const LayerTimeSmoothConfig& config)
+double log_roughness(const std::vector<double>& times)
 {
-    std::vector<double> extra(times.size(), 0.0);
-    for (std::size_t i = 0; i < times.size(); ++i)
-        extra[i] = std::max(0.0, targets[i] - times[i]);
-    const std::vector<double> smooth_extra = gaussian_smooth(extra, config.smooth_radius);
-    std::vector<double> shaped;
-    shaped.reserve(times.size());
-    for (std::size_t i = 0; i < times.size(); ++i) {
-        const double strength = config.quality_speed * profile_at(config.manual_profile,
-            static_cast<double>(i) / static_cast<double>(std::max<std::size_t>(1, times.size() - 1)));
-        const double value = times[i] + std::max(0.0, smooth_extra[i]) * strength;
-        shaped.push_back(clampv(value, times[i], std::max(times[i], caps[i])));
+    // Penalize abrupt relative changes and abrupt changes of that slope.
+    // The latter distinguishes a gradual ramp from a sawtooth.
+    double score = 0.0;
+    double previous = 0.0;
+    for (std::size_t i = 1; i < times.size(); ++i) {
+        const double slope = std::log(times[i] / times[i - 1]);
+        score += slope * slope;
+        if (i > 1) {
+            const double curvature = slope - previous;
+            score += 0.5 * curvature * curvature;
+        }
+        previous = slope;
     }
-    return shaped;
+    return score;
+}
+
+std::vector<double> ease_targets(const std::vector<double>& times,
+    const std::vector<double>& primary, const std::vector<double>& caps,
+    const TargetConstraints& bounds, double ratio, const LayerTimeSmoothConfig& config)
+{
+    if (config.smooth_radius <= 1)
+        return primary;
+    std::vector<double> log_times;
+    log_times.reserve(times.size());
+    std::vector<double> log_gain;
+    log_gain.reserve(times.size());
+    bool changed = false;
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        log_times.push_back(std::log(primary[i]));
+        log_gain.push_back(std::max(0.0, log_times.back() - std::log(times[i])));
+        changed = changed || primary[i] > times[i] + 1e-9;
+    }
+    if (!changed)
+        return primary;
+
+    // Blur the logarithmic time envelope, not added seconds. Lift only
+    // its valleys so critical short layers retain the primary adjustment.
+    // Limit the lift by the nearby correction to avoid slowing unrelated
+    // plateaus, and fade toward zero when the budget is tight.
+    const auto smoothed = gaussian_smooth(log_times, config.smooth_radius);
+    const auto local_gain = gaussian_smooth(log_gain, config.smooth_radius);
+    std::vector<double> eased = primary;
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        if (local_gain[i] <= 1e-12 || bounds.strength[i] <= 0.0)
+            continue;
+        const double lift = std::min(2.0 * local_gain[i],
+            std::max(0.0, smoothed[i] - log_times[i]));
+        eased[i] = std::max(primary[i], std::min(caps[i],
+            std::exp(log_times[i] + lift * bounds.strength[i])));
+    }
+    return project_targets(eased, caps, ratio);
 }
 
 struct ScaleResult {
@@ -418,42 +492,56 @@ ScaleResult compute_layer_scales(
     const LayerTimeSmoothConfig& config)
 {
     const double ratio = 1.0 + config.max_layer_variation_percent / 100.0;
-    const auto projected = project_targets(times, stats, ratio);
+    const auto bounds = target_constraints(times, stats, config);
     ScaleResult result;
-    result.targets = shape_targets(times, projected.first, projected.second, config);
+    result.targets = project_targets(times, bounds.caps, ratio);
     result.effective_ratio = ratio;
 
     const double baseline_total = std::accumulate(times.begin(), times.end(), 0.0);
     const double budget = baseline_total * config.max_total_time_increase_percent / 100.0;
-    double extra = 0.0;
-    for (std::size_t i = 0; i < times.size(); ++i)
-        extra += std::max(0.0, result.targets[i] - times[i]);
+    const auto added_time = [&](const std::vector<double>& target) {
+        double extra = 0.0;
+        for (std::size_t i = 0; i < times.size(); ++i)
+            extra += std::max(0.0, target[i] - times[i]);
+        return extra;
+    };
 
-    if (extra > budget + 1e-6) {
+    // First spend the budget on reducing the largest adjacent-layer jump.
+    // Never relax that target merely to reserve time for cosmetic easing.
+    if (added_time(result.targets) > budget + 1e-6) {
         double low = ratio;
-        // The baseline's worst adjacent ratio is always feasible (zero
-        // added time). A fixed upper bound of 10 incorrectly discarded
-        // useful smoothing on layers differing by more than 10x.
         double high = ratio;
-        for (std::size_t i = 1; i < times.size(); ++i)
-            high = std::max(high, std::max(times[i], times[i - 1]) / std::min(times[i], times[i - 1]));
-        std::vector<double> best = times;
+        for (double edge : bounds.edge_ratio)
+            high = std::max(high, edge);
         for (int iteration = 0; iteration < 36; ++iteration) {
             const double mid = std::exp((std::log(low) + std::log(high)) / 2.0);
-            const auto trial_projected = project_targets(times, stats, mid);
-            const std::vector<double> trial = shape_targets(times, trial_projected.first, trial_projected.second, config);
-            double increase = 0.0;
-            for (std::size_t i = 0; i < times.size(); ++i)
-                increase += std::max(0.0, trial[i] - times[i]);
-            if (increase <= budget) {
-                best = trial;
+            const auto trial = project_targets(times, bounds.caps, mid);
+            if (added_time(trial) <= budget)
                 high = mid;
-            } else {
+            else
                 low = mid;
-            }
         }
-        result.targets = std::move(best);
         result.effective_ratio = high;
+    }
+
+    const auto caps = local_safe_caps(times, bounds, result.effective_ratio);
+    result.targets = project_targets(times, caps, result.effective_ratio);
+
+    // Only spend remaining time to round the ramp shoulders. Interpolation
+    // in seconds preserves the per-layer caps, and the log-time roughness
+    // check prevents spending extra time on a less uniform curve.
+    const double remaining = std::max(0.0, budget - added_time(result.targets));
+    if (config.smooth_radius > 1 && remaining > 1e-8) {
+        auto eased = ease_targets(times, result.targets, caps, bounds,
+            result.effective_ratio, config);
+        const double ease_cost = added_time(eased) - added_time(result.targets);
+        if (ease_cost > 1e-8) {
+            const double blend = std::min(1.0, remaining / ease_cost);
+            for (std::size_t i = 0; i < times.size(); ++i)
+                eased[i] = result.targets[i] + blend * (eased[i] - result.targets[i]);
+            if (log_roughness(eased) < log_roughness(result.targets) - 1e-9)
+                result.targets = std::move(eased);
+        }
     }
 
     result.scales.reserve(times.size());
@@ -513,13 +601,19 @@ std::string replace_feed(const std::string& code, double feed, double units)
     std::string output = std::regex_replace(input, feed_re, "");
     while (!output.empty() && std::isspace(static_cast<unsigned char>(output.back())) != 0)
         output.pop_back();
+    // One decimal of F is too coarse for tight time budgets repeated
+    // over thousands of layers (especially in G20 inch mode). Retain
+    // sub-millimeter precision while keeping integral restores readable.
     std::ostringstream formatted;
-    formatted << output << " F" << std::fixed;
-    formatted.precision(1);
-    formatted << feed / units;
+    formatted << std::fixed << std::setprecision(6) << feed / units;
+    std::string feed_text = formatted.str();
+    while (feed_text.size() > 1 && feed_text.back() == '0' &&
+        feed_text[feed_text.size() - 2] != '.')
+        feed_text.pop_back();
+    output += " F" + feed_text;
     if (trailing_cr)
-        formatted << '\r';
-    return formatted.str();
+        output += '\r';
+    return output;
 }
 
 struct RewriteResult {
@@ -645,11 +739,16 @@ RewriteResult rewrite_gcode(
         const bool has_feed_word = parsed.count('F') != 0;
         const bool need_write = std::abs(desired_feed - output_feed) > 0.05 ||
             (has_feed_word && std::abs(desired_feed - original_feed) > 0.05);
-        if (need_write)
+        if (need_write) {
             result.lines.push_back(replace_feed(code, desired_feed, units) + comment);
-        else
+            output_feed = desired_feed;
+        } else {
             result.lines.push_back(line);
-        output_feed = desired_feed;
+            // Modal feed is what was actually emitted, not an unwritten
+            // desired value. Otherwise tiny changes can accumulate.
+            if (has_feed_word)
+                output_feed = original_feed;
+        }
     }
     return result;
 }
@@ -768,6 +867,22 @@ bool LayerTimeSmooth::process(
     if (max_relative_jump(after.times) > max_relative_jump(before.times) + 1e-7)
         return finish(LayerTimeSmoothReport::Status::NoChange,
             "Smoothing would worsen the maximum adjacent-layer variation; G-code unchanged.");
+    // Validate the local transition promises after rounding actual F words.
+    // A single protected layer can make the requested global ratio
+    // unreachable; do not let the rewrite worsen other nearby transitions.
+    for (std::size_t i = 1; i < before.times.size(); ++i) {
+        const double original_ratio = std::max(before.times[i], before.times[i - 1]) /
+            std::min(before.times[i], before.times[i - 1]);
+        const double rewritten_ratio = std::max(after.times[i], after.times[i - 1]) /
+            std::min(after.times[i], after.times[i - 1]);
+        const double allowed = std::max(original_ratio, scales.effective_ratio);
+        if (rewritten_ratio > allowed + 1e-4 * allowed)
+            return finish(LayerTimeSmoothReport::Status::NoChange,
+                "A protected neighboring layer would have an excessive time transition; G-code unchanged.");
+    }
+    if (log_roughness(after.times) > log_roughness(before.times) + 1e-7)
+        return finish(LayerTimeSmoothReport::Status::NoChange,
+            "Smoothing would increase layer-time roughness; G-code unchanged.");
     result.layers = before.spans.size();
     result.changed_moves = rewritten.changed_moves;
     result.restored_moves = rewritten.restored_moves;
@@ -836,7 +951,7 @@ bool LayerTimeSmooth::process(
                 << (scales.effective_ratio - 1.0) * 100.0 << "%.";
     }
     if (result.max_jump_after > config.max_layer_variation_percent / 100.0 + 0.005)
-        message << " Some layers remain above target due to minimum-speed or slowdown limits.";
+        message << " Some layers remain above target due to the time budget, strength, profile or speed limits.";
     result.status = LayerTimeSmoothReport::Status::Processed;
     result.message = message.str();
 

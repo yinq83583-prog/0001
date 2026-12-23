@@ -37,6 +37,30 @@ static bool changed_with(const std::string& role, const LayerTimeSmoothConfig& c
     return changed;
 }
 
+// Generate one eligible move per physical layer with known ideal duration.
+// A selected index may be made immutable through outer-wall protection.
+static std::string duration_profile(const std::vector<double>& seconds, int protected_index = -1) {
+    std::string gcode = "G21\nG94\nG90\nM83\nG92 X0 Y0 Z0 E0\n";
+    double x = 0.0;
+    for (std::size_t i = 0; i < seconds.size(); ++i) {
+        x += seconds[i] * 60.0;
+        gcode += ";LAYER_CHANGE\n;TYPE:";
+        gcode += static_cast<int>(i) == protected_index ? "Outer wall\n" : "Inner wall\n";
+        gcode += "G1 X" + std::to_string(x) + " Y0 E1 F3600\n";
+    }
+    return gcode;
+}
+
+static double curvature_energy(const std::vector<double>& seconds) {
+    double score = 0.0;
+    for (std::size_t i = 2; i < seconds.size(); ++i) {
+        const double a = std::log(seconds[i - 1] / seconds[i - 2]);
+        const double b = std::log(seconds[i] / seconds[i - 1]);
+        score += (b - a) * (b - a);
+    }
+    return score;
+}
+
 int main() {
     LayerTimeSmoothReport report;
 
@@ -162,5 +186,66 @@ int main() {
     assert(report.layers == 2048);
     assert(report.max_jump_after <= report.max_jump_before);
     assert(report.time_after <= report.time_before * 1.50 + 0.01);
+
+    // A real bidirectional ramp: do not blur the required correction away
+    // at the short/long boundary or slow the long plateau unnecessarily.
+    const std::vector<double> plateau = {10,10,10,10,10,10,10,
+        20,20,20,20,20,20,10,10,10,10,10,10};
+    c = settings();
+    c.max_slowdown_percent = 70;
+    c.max_total_time_increase_percent = 15;
+    c.quality_speed = 0.5;
+    c.smooth_radius = 1;
+    auto primary = duration_profile(plateau);
+    LayerTimeSmoothReport primary_report;
+    assert(LayerTimeSmooth::process(primary, c, &primary_report));
+    c.smooth_radius = 5;
+    auto eased = duration_profile(plateau);
+    assert(LayerTimeSmooth::process(eased, c, &report));
+    assert(report.max_jump_after <= 0.25001);
+    assert(report.time_after <= report.time_before * 1.15 + 0.01);
+    assert(curvature_energy(report.time_after_per_layer) <
+        0.85 * curvature_energy(primary_report.time_after_per_layer));
+    for (std::size_t i = 7; i <= 12; ++i)
+        assert(std::abs(report.time_after_per_layer[i] - 20.0) < 1e-6);
+
+    // With a tight budget, prioritize local jumps rather than spending the
+    // available time on broad easing. The previous blur produced >90% jumps.
+    c.max_total_time_increase_percent = 5;
+    c.quality_speed = 1;
+    eased = duration_profile(plateau);
+    assert(LayerTimeSmooth::process(eased, c, &report));
+    assert(report.max_jump_after < 0.35);
+    assert(report.time_after <= report.time_before * 1.05 + 0.01);
+    c.smooth_radius = 1;
+    primary = duration_profile(plateau);
+    assert(LayerTimeSmooth::process(primary, c, &primary_report));
+    assert(report.max_jump_after <= primary_report.max_jump_after + 1e-6);
+
+    // No wasted time on an already uniform layer-time profile.
+    c.smooth_radius = 10;
+    auto uniform = duration_profile(std::vector<double>(50, 12.0));
+    const auto uniform_before = uniform;
+    assert(!LayerTimeSmooth::process(uniform, c, &report));
+    assert(uniform == uniform_before);
+
+    // The zero-strength center must remain unchanged and never induce new
+    // excessive local jumps around a pinned layer.
+    c.max_total_time_increase_percent = 20;
+    c.smooth_radius = 5;
+    c.manual_profile[31] = c.manual_profile[32] = 0;
+    const std::vector<double> pinned = {10,10,20,10,10,20,10,10,10,20,10,10,10};
+    auto constrained = duration_profile(pinned, 3);
+    assert(LayerTimeSmooth::process(constrained, c, &report));
+    assert(std::abs(report.time_after_per_layer[3] - pinned[3]) < 1e-6);
+    assert(std::abs(report.time_after_per_layer[6] - pinned[6]) < 1e-6);
+    for (std::size_t i = 1; i < pinned.size(); ++i) {
+        const double before_ratio = std::max(pinned[i], pinned[i - 1]) /
+            std::min(pinned[i], pinned[i - 1]);
+        const auto& after = report.time_after_per_layer;
+        const double after_ratio = std::max(after[i], after[i - 1]) /
+            std::min(after[i], after[i - 1]);
+        assert(after_ratio <= std::max(before_ratio, report.effective_layer_ratio) + 1e-5);
+    }
     std::cout << "Layer Time Smooth safety and feature tests passed\n";
 }

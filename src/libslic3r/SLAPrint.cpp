@@ -612,12 +612,12 @@ void SLAPrint::set_task(const TaskParams &params)
         }
     }
 
-    if (params.to_object_step != -1 || params.to_print_step != -1) {
-        // Limit the print steps.
-        size_t istep = (params.to_object_step != -1) ? 0 : size_t(params.to_print_step) + 1;
-        for (; istep < m_stepmask.size(); ++ istep)
-            m_stepmask[istep] = false;
-    }
+    // Each new task replaces the previous task's print-step mask. An export
+    // can supersede a support-only preview before finalize() has reset it.
+    const size_t print_steps = params.to_object_step != -1 ? 0 :
+        (params.to_print_step != -1 ? size_t(params.to_print_step) + 1 : m_stepmask.size());
+    for (size_t step = 0; step < m_stepmask.size(); ++step)
+        m_stepmask[step] = step < print_steps;
 }
 
 // Clean up after process() finished, either with success, error or if canceled.
@@ -699,6 +699,7 @@ void SLAPrint::set_printer(SLAArchive *arch)
 {
     invalidate_step(slapsRasterize);
     m_printer = arch;
+    if (m_printer) m_printer->apply(m_printer_config);
 }
 
 bool SLAPrint::invalidate_step(SLAPrintStep step)
@@ -860,7 +861,10 @@ bool SLAPrint::invalidate_state_by_config_options(const std::vector<t_config_opt
         "display_pixels_y",
         "display_mirror_x",
         "display_mirror_y",
-        "display_orientation"
+        "display_orientation",
+        "fast_tilt_time",
+        "slow_tilt_time",
+        "area_fill"
     };
 
     static std::unordered_set<std::string> steps_ignore = {
@@ -868,9 +872,7 @@ bool SLAPrint::invalidate_state_by_config_options(const std::vector<t_config_opt
         "printable_height",
         "printer_technology",
         "filename_format",
-        "fast_tilt_time",
-        "slow_tilt_time",
-        "area_fill",
+        "material_print_speed",
         "bottle_cost",
         "bottle_volume",
         "bottle_weight",
@@ -883,8 +885,8 @@ bool SLAPrint::invalidate_state_by_config_options(const std::vector<t_config_opt
 
     for (const t_config_option_key &opt_key : opt_keys) {
         if (steps_rasterize.find(opt_key) != steps_rasterize.end()) {
-            // These options only affect the final rasterization, or they are just notes without influence on the output,
-            // so there is nothing to invalidate.
+            // Display and exposure/tilt changes invalidate merged statistics
+            // and the final rasterization, without regenerating object supports.
             steps.emplace_back(slapsMergeSlicesAndEval);
         } else if (steps_ignore.find(opt_key) != steps_ignore.end()) {
             // These steps have no influence on the output. Just ignore them.

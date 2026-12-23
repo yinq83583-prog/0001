@@ -354,6 +354,7 @@ void BackgroundSlicingProcess::process_sla()
             if (sizes && !sizes->values.empty())
                 thumbnails = this->render_thumbnails(ThumbnailsParams{sizes->values, true, true, true, true, 0});
 
+            m_sla_archive.validate_export(*m_sla_print);
             Zipper zipper(export_path);
             m_sla_archive.export_print(zipper, *m_sla_print); // true, false, true, true); // renders also supports and pad
             for (const ThumbnailData& data : thumbnails)
@@ -361,11 +362,9 @@ void BackgroundSlicingProcess::process_sla()
                     write_thumbnail(zipper, data);
             zipper.finalize();
 
-            // m_print->set_status(100, (boost::format(_utf8(L("Masked SLA file exported to %1%"))) % export_path).str());
-            m_print->set_status(100, (boost::format(_utf8("Masked SLA file exported to %1%")) % export_path).str());
+            m_print->set_status(100, (boost::format(_utf8(L("Masked SLA file exported to %1%"))) % export_path).str());
         } else {
-            // m_print->set_status(100, _utf8(L("Slicing complete")));
-            m_print->set_status(100, _utf8("Slicing complete"));
+            m_print->set_status(100, _utf8(L("Slicing complete")));
         }
         this->set_step_done(bspsGCodeFinalize);
     }
@@ -1030,11 +1029,13 @@ void BackgroundSlicingProcess::prepare_upload()
         m_upload_job.upload_data.upload_path = m_sla_print->print_statistics().finalize_output_path(
             m_upload_job.upload_data.upload_path.string());
 
-        ThumbnailsList thumbnails = this->render_thumbnails(
-            ThumbnailsParams{current_print()->full_print_config().option<ConfigOptionPoints>("thumbnails")->values, true, true, true, true});
-        // true, false, true, true); // renders also supports and pad
+        ThumbnailsList thumbnails;
+        const auto *sizes = current_print()->full_print_config().option<ConfigOptionPoints>("thumbnails");
+        if (sizes && !sizes->values.empty())
+            thumbnails = this->render_thumbnails(ThumbnailsParams{sizes->values, true, true, true, true, 0});
+        m_sla_archive.validate_export(*m_sla_print);
         Zipper zipper{source_path.string()};
-        m_sla_archive.export_print(zipper, *m_sla_print, m_upload_job.upload_data.upload_path.string());
+        m_sla_archive.export_print(zipper, *m_sla_print, m_upload_job.upload_data.upload_path.stem().string());
         for (const ThumbnailData& data : thumbnails)
             if (data.is_valid())
                 write_thumbnail(zipper, data);

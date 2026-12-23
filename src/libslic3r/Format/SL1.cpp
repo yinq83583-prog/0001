@@ -31,6 +31,7 @@
 #include <sstream>
 
 #include "libslic3r/Exception.hpp"
+#include "libslic3r/I18N.hpp"
 #include "libslic3r/SlicesToTriangleMesh.hpp"
 #include "libslic3r/MarchingSquares.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -503,10 +504,18 @@ sla::RasterEncoder SL1Archive::get_encoder() const
     return sla::PNGRasterEncoder{};
 }
 
+void SL1Archive::validate_export(const SLAPrint &print) const
+{
+    if (!print.finished() || !has_complete_layers(print.print_layers().size()))
+        throw Slic3r::SlicingError(Slic3r::I18N::translate(
+            "SLA layer images are incomplete. Slice the entire plate before exporting."));
+}
+
 void SL1Archive::export_print(Zipper& zipper,
                               const SLAPrint &print,
                               const std::string &prjname)
 {
+    validate_export(print);
     std::string project =
         prjname.empty() ?
             boost::filesystem::path(zipper.get_filename()).stem().string() :

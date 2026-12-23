@@ -15,6 +15,12 @@
 #include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/SLAPrint.hpp"
+#include "libslic3r/Format/SL1.hpp"
+#include "libslic3r/PNGReadWrite.hpp"
+#include "libslic3r/miniz_extension.hpp"
+#include "test_utils.hpp"
+#include <miniz.h>
+#include <string>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ObjectID.hpp"
@@ -392,4 +398,146 @@ TEST_CASE("SLA printer preset transition has no FDM extruder variant options", "
     bundle.printers.select_preset(0);
     CHECK(bundle.printers.get_edited_preset().printer_technology() == ptFFF);
     CHECK(bundle.printers.get_edited_preset().config.option("extruder_type") != nullptr);
+}
+
+
+TEST_CASE("Native SLA automatic supports and LCD archive are consistent across reslicing", "[Model][SLA]")
+{
+    Model model;
+    auto *object = model.add_object();
+    object->add_volume(make_cube(20, 20, 10), ModelVolumeType::MODEL_PART, false);
+    object->add_instance()->set_offset(Vec3d(25., 25., 0.));
+
+    SLAFullPrintConfig options;
+    options.printer_technology.value = ptSLA;
+    options.supports_enable.value = true;
+    options.support_object_elevation.value = 5.;
+    options.support_points_density_relative.value = 100;
+    options.pad_enable.value = true;
+    options.pad_around_object.value = false;
+    options.hollowing_enable.value = false;
+    options.layer_height.value = 0.5;
+    options.initial_layer_height.value = 0.5;
+    options.display_width.value = 100.;
+    options.display_height.value = 80.;
+    options.display_pixels_x.value = 200;
+    options.display_pixels_y.value = 160;
+    options.display_orientation.value = sladoLandscape;
+    options.display_mirror_x.value = false;
+    options.display_mirror_y.value = false;
+    options.absolute_correction.value = 0.;
+    options.elefant_foot_compensation.value = 0.;
+
+    SL1Archive archive;
+    SLAPrint print;
+    print.set_printer(&archive);
+    auto apply = [&] {
+        print.apply(model, DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    };
+    auto process = [&](int object_step = -1) {
+        apply();
+        PrintBase::TaskParams task;
+        task.to_object_step = object_step;
+        print.set_task(task);
+        print.process();
+        print.finalize();
+        REQUIRE(print.objects().size() == 1);
+    };
+
+    // The support gizmo uses the partial object task. It must provide points
+    // without treating the plate as ready for printing.
+    process(slaposSupportPoints);
+    REQUIRE(print.is_step_done(slaposSupportPoints));
+    REQUIRE_FALSE(print.objects().front()->get_support_points().empty());
+    CHECK_FALSE(print.finished());
+    ScopedTemporaryFile premature(".sl1");
+    CHECK_THROWS_AS(archive.export_print(premature.string(), print), Slic3r::SlicingError);
+    CHECK_FALSE(boost::filesystem::exists(premature.path()));
+
+    // Automatic placement, support tree, pad, merged layers and rasterization
+    // must all complete using the same native SLAPrint entry point.
+    process();
+    REQUIRE(print.finished());
+    REQUIRE(print.is_step_done(slaposSupportTree));
+    REQUIRE_FALSE(print.objects().front()->support_mesh().empty());
+    REQUIRE_FALSE(print.objects().front()->pad_mesh().empty());
+    const auto &index = print.objects().front()->get_slice_index();
+    REQUIRE(std::any_of(index.begin(), index.end(), [](const auto &record) {
+        return !record.get_slice(soSupport).empty();
+    }));
+    REQUIRE_FALSE(print.print_layers().empty());
+
+    // Write an actual SL1 archive, check its metadata and every PNG's pixel
+    // dimensions, and ensure that at least one exposure pixel is nonzero.
+    auto check_archive = [&](int width, int height) {
+        ScopedTemporaryFile tmp(".sl1");
+        REQUIRE_NOTHROW(archive.export_print(tmp.string(), print, "lcd_test"));
+        struct Reader {
+            mz_zip_archive zip{};
+            ~Reader() { if (zip.m_pState) close_zip_reader(&zip); }
+        } reader;
+        REQUIRE(open_zip_reader(&reader.zip, tmp.string()));
+        const auto count = print.print_layers().size();
+        REQUIRE(mz_zip_reader_get_num_files(&reader.zip) == count + 2);
+        REQUIRE(mz_zip_reader_locate_file(&reader.zip, "config.ini", nullptr, 0) >= 0);
+        REQUIRE(mz_zip_reader_locate_file(&reader.zip, "prusaslicer.ini", nullptr, 0) >= 0);
+        size_t png_count = 0;
+        bool exposes_pixels = false;
+        for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&reader.zip); ++i) {
+            mz_zip_archive_file_stat stat{};
+            REQUIRE(mz_zip_reader_file_stat(&reader.zip, i, &stat));
+            const std::string name(stat.m_filename);
+            if (name.size() < 4 || name.substr(name.size() - 4) != ".png")
+                continue;
+            REQUIRE(stat.m_uncomp_size > 0);
+            std::vector<uint8_t> bytes(size_t(stat.m_uncomp_size), 0);
+            REQUIRE(mz_zip_reader_extract_to_mem(&reader.zip, i, bytes.data(), bytes.size(), 0));
+            png::ImageGreyscale img{};
+            REQUIRE(png::decode_png(png::ReadBuf{bytes.data(), bytes.size()}, img));
+            CHECK(img.cols == size_t(width));
+            CHECK(img.rows == size_t(height));
+            exposes_pixels = exposes_pixels || std::any_of(img.buf.begin(), img.buf.end(), [](uint8_t px) { return px > 0; });
+            ++png_count;
+        }
+        CHECK(png_count == count);
+        CHECK(exposes_pixels);
+    };
+    check_archive(200, 160);
+
+    // Changing a metadata-only printer bound must not discard a completed image stack.
+    options.printable_height.value += 10.;
+    options.material_print_speed.value = options.material_print_speed.value == slamsFast ? slamsSlow : slamsFast;
+    apply();
+    REQUIRE(print.finished());
+    REQUIRE(archive.has_complete_layers(print.print_layers().size()));
+    check_archive(200, 160);
+
+    // Changing actual LCD resolution must invalidate and regenerate the raster stack.
+    options.display_pixels_x.value = 240;
+    apply();
+    CHECK_FALSE(print.finished());
+    CHECK_THROWS_AS(archive.validate_export(print), Slic3r::SlicingError);
+    // Full slicing can replace a queued partial support task before finalize.
+    PrintBase::TaskParams partial;
+    partial.to_object_step = slaposSupportPoints;
+    print.set_task(partial);
+    print.set_task(PrintBase::TaskParams{});
+    print.process();
+    print.finalize();
+    REQUIRE(print.finished());
+    check_archive(240, 160);
+
+    // A manually cleared support set is intentional, not an auto-generation request.
+    object->clear_sla_support_points();
+    process(slaposSupportPoints);
+    CHECK(print.objects().front()->get_support_points().empty());
+    CHECK_FALSE(print.finished());
+
+    // Re-enter automatic mode and verify the support tree and export recover.
+    object->sla_points_status = sla::PointsStatus::NoPoints;
+    process();
+    REQUIRE(print.finished());
+    REQUIRE_FALSE(print.objects().front()->get_support_points().empty());
+    REQUIRE_FALSE(print.objects().front()->support_mesh().empty());
+    check_archive(240, 160);
 }

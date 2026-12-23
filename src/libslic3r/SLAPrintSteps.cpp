@@ -783,7 +783,7 @@ void SLAPrint::Steps::initialize_printer_input()
 
     size_t mx = 0;
     for(SLAPrintObject * o : m_print->m_objects) {
-        if(auto m = o->get_slice_index().size() > mx) mx = m;
+        mx = std::max(mx, o->get_slice_index().size());
     }
 
     printer_input.reserve(mx);
@@ -791,6 +791,8 @@ void SLAPrint::Steps::initialize_printer_input()
     auto eps = coord_t(SCALED_EPSILON);
 
     for(SLAPrintObject * o : m_print->m_objects) {
+        if (o->get_slice_index().empty())
+            throw Slic3r::SlicingError(L("SLA object has no printable layers."));
         coord_t gndlvl = o->get_slice_index().front().print_level() - ilhs;
 
         for(const SliceRecord& slicerecord : o->get_slice_index()) {
@@ -998,7 +1000,12 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
 // Rasterizing the model objects, and their supports
 void SLAPrint::Steps::rasterize()
 {
-    if(canceled() || !m_print->m_printer) return;
+    if (canceled()) return;
+    if (!m_print->m_printer || m_print->m_printer_input.empty() ||
+        std::none_of(m_print->m_printer_input.begin(), m_print->m_printer_input.end(), [](const auto &layer) {
+            return !layer.transformed_slices().empty();
+        }))
+        throw Slic3r::SlicingError(L("SLA rasterization requires a printer and printable layers."));
 
     // coefficient to map the rasterization state (0-99) to the allocated
     // portion (slot) of the process state
@@ -1045,6 +1052,9 @@ void SLAPrint::Steps::rasterize()
     // Print all the layers in parallel
     m_print->m_printer->draw_layers(m_print->m_printer_input.size(), lvlfn,
                                     [this]() { return canceled(); }, ex_tbb);
+    throw_if_canceled();
+    if (!m_print->m_printer->has_complete_layers(m_print->m_printer_input.size()))
+        throw Slic3r::SlicingError(L("SLA layer images are incomplete. Slice the entire plate before exporting."));
 }
 
 std::string SLAPrint::Steps::label(SLAPrintObjectStep step)

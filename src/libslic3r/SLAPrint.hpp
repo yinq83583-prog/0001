@@ -431,6 +431,9 @@ public:
         CancelFn cancelfn = []() { return false; },
         const EP & ep       = {})
     {
+        // Do not keep a previous job's encoded images after a canceled or
+        // incomplete pass. Every layer must come from this rasterization.
+        m_layers.clear();
         m_layers.resize(layer_num);
         execution::for_each(
             ep, size_t(0), m_layers.size(),
@@ -440,9 +443,19 @@ public:
                 sla::EncodedRaster &enc = m_layers[idx];
                 auto                rst = create_raster();
                 drawfn(*rst, idx);
+                if (cancelfn()) return;
                 enc = rst->encode(get_encoder());
             },
             execution::max_concurrency(ep));
+        if (cancelfn()) m_layers.clear();
+    }
+
+    bool has_complete_layers(size_t count) const
+    {
+        return count > 0 && m_layers.size() == count &&
+               std::all_of(m_layers.begin(), m_layers.end(), [](const auto &layer) {
+                   return layer.size() != 0;
+               });
     }
 };
 

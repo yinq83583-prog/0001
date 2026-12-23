@@ -40027,3 +40027,15 @@ msgstr "当前工艺设置页不可用。"
 #: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
 msgid "Failed to apply layer time smoothing settings:"
 msgstr "层时间平滑参数应用失败："
+
+msgid "SLA layer images are incomplete. Slice the entire plate before exporting."
+msgstr "SLA 曝光层图像不完整，请完成整盘切片后再导出。"
+
+msgid "SLA object has no printable layers."
+msgstr "SLA 模型没有可打印的层。"
+
+msgid "SLA rasterization requires a printer and printable layers."
+msgstr "SLA 曝光图像生成需要打印机配置及可打印层。"
+
+msgid "Masked SLA file exported to %1%"
+msgstr "SLA 曝光文件已导出到 %1%"

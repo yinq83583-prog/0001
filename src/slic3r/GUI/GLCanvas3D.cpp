@@ -2217,11 +2217,19 @@ ModelInstanceEPrintVolumeState GLCanvas3D::check_volumes_outside_state(ObjectFil
     }
     //assert(m_initialized);
 
-    ModelInstanceEPrintVolumeState state;
-    m_volumes.check_outside_state(m_bed.build_volume(), &state, object_results);
+    ModelInstanceEPrintVolumeState state = ModelInstancePVS_Inside;
+    // A geometry-only query (including SLA preview reload) passes nullptr.
+    // Resin has no FDM filament assignment or extruder-specific diagnostics.
+    const bool collect_fdm_details =
+        object_results != nullptr && current_printer_technology() == ptFFF;
+    m_volumes.check_outside_state(m_bed.build_volume(), &state,
+                                  collect_fdm_details ? object_results : nullptr);
 
-    construct_error_string(*object_results, get_object_clashed_text());
-    construct_extruder_unprintable_error(*object_results, get_left_extruder_unprintable_text(), get_right_extruder_unprintable_text());
+    if (collect_fdm_details) {
+        construct_error_string(*object_results, get_object_clashed_text());
+        construct_extruder_unprintable_error(*object_results,
+            get_left_extruder_unprintable_text(), get_right_extruder_unprintable_text());
+    }
     return state;
 }
 

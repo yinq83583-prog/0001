@@ -524,7 +524,7 @@ void ParamsPanel::rebuild_panels()
     refresh_tabs();
     free_sizers();
     create_layout();
-    if (previous && previous != m_current_tab) {
+    if (!m_current_tab || previous != m_current_tab) {
         if (m_tab_print || m_tab_filament)
             select_default_tab();
         else if (m_tab_printer)
@@ -573,7 +573,10 @@ void ParamsPanel::refresh_tabs()
             if (m_current_tab == panel) m_current_tab = nullptr;
         }
         m_tab_print_plate = m_tab_print_object = m_tab_print_part = m_tab_print_layer = nullptr;
-        if (m_mode_region) m_mode_region->Enable(false);
+        if (m_mode_region) {
+            m_mode_region->SetValue(false);
+            m_mode_region->Enable(false);
+        }
     } else if (m_top_panel) {
         if (m_mode_region) m_mode_region->Enable(true);
         m_tab_print_plate = wxGetApp().get_plate_tab();
@@ -605,7 +608,8 @@ void ParamsPanel::select_default_tab()
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": first time opened, set current tab to print");
     // BBS: open/close tab
     //m_current_tab = m_tab_print;
-    set_active_tab(m_tab_print ? m_tab_print : m_tab_filament);
+    wxPanel* tab = m_tab_print ? m_tab_print : (m_tab_filament ? m_tab_filament : m_tab_printer);
+    if (tab) set_active_tab(tab);
 }
 
 bool ParamsPanel::SettingsPagePrebuild::built() const
@@ -642,6 +646,11 @@ void ParamsPanel::set_active_tab(wxPanel* tab)
     Tab* cur_tab = dynamic_cast<Tab *> (tab);
 
     if (cur_tab == nullptr) {
+        // Printer/material dialogs do not have the Global/Objects switch.
+        if (!m_mode_region) {
+            select_default_tab();
+            return;
+        }
         if (!m_mode_region->GetValue()) {
             cur_tab = (Tab*) m_tab_print;
         } else if (m_tab_print_part && ((TabPrintModel*) m_tab_print_part)->has_model_config()) {
@@ -817,6 +826,12 @@ void ParamsPanel::switch_to_object_if_has_object_configs()
 
 void ParamsPanel::free_sizers()
 {
+    // The toolbar sizer belongs to the top panel, not m_top_sizer. Detach
+    // its controls before creating another sizer for the same windows.
+    if (m_top_panel && m_top_panel->GetSizer()) {
+        m_top_panel->GetSizer()->Clear(false);
+        m_top_panel->SetSizer(nullptr);
+    }
     if (m_top_sizer)
     {
         m_top_sizer->Clear(false);

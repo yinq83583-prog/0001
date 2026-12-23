@@ -21584,13 +21584,19 @@ void Plater::on_bed_type_change(BedType bed_type)
 
 bool Plater::update_filament_colors_in_full_config()
 {
+    if (wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return false;
     DynamicPrintConfig& project_config = wxGetApp().preset_bundle->project_config;
     const auto& full_config = wxGetApp().preset_bundle->full_config();
     ConfigOptionStrings* color_opt = project_config.option<ConfigOptionStrings>("filament_colour");
     const ConfigOptionStrings* type_opt = full_config.option<ConfigOptionStrings>("filament_type");
 
-    p->config->option<ConfigOptionStrings>("filament_colour")->values = color_opt->values;
-    p->config->option<ConfigOptionStrings>("filament_type")->values = type_opt->values;
+    auto *dst_color = p->config->option<ConfigOptionStrings>("filament_colour");
+    auto *dst_type = p->config->option<ConfigOptionStrings>("filament_type");
+    if (!color_opt || !type_opt || !dst_color || !dst_type)
+        return false;
+    dst_color->values = color_opt->values;
+    dst_type->values = type_opt->values;
     return true;
 }
 
@@ -21629,7 +21635,14 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
         new_nozzle_size = opt_new->values.size();
     }
 
+    const bool resin_preset = wxGetApp().preset_bundle &&
+        wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA;
     for (auto opt_key : diff_keys) {
+        // Deferred FDM filament events can arrive during a resin switch.
+        // Leave the FDM project values intact and do not refresh nozzle UI.
+        if (resin_preset && (opt_key == "filament_colour" || opt_key == "filament_type" ||
+                            opt_key == "filament_is_support" || opt_key == "extruder_colour"))
+            continue;
         if (opt_key == "filament_colour") {
             update_scheduled = true; // update should be scheduled (for update 3DScene) #2738
 

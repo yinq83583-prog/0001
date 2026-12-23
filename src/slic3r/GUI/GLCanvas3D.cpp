@@ -7362,6 +7362,8 @@ void GLCanvas3D::_load_layer_time_smooth_menu_settings()
 
 void GLCanvas3D::_render_layer_time_smooth_menu(float left, float right, float bottom, float top)
 {
+    if (current_printer_technology() != ptFFF || !m_main_toolbar.get_item("layer_time_smooth"))
+        return;
     (void)left; (void)right; (void)bottom;
     ImGuiWrapper* imgui = wxGetApp().imgui();
     const float canvas_w = float(get_canvas_size().get_width());
@@ -8472,7 +8474,13 @@ bool GLCanvas3D::_init_main_toolbar()
     };
     item.right.toggable = false;
     item.right.render_callback = GLToolbarItem::Default_Render_Callback;
-    item.visibility_callback = [this]()->bool { return current_printer_technology() == ptFFF; };
+    item.visibility_callback = [this]()->bool {
+        const bool visible = current_printer_technology() == ptFFF;
+        if (!visible && m_main_toolbar.is_item_visible("layer_time_smooth") &&
+            m_main_toolbar.is_item_pressed("layer_time_smooth"))
+            force_main_toolbar_left_action(get_main_toolbar_item_id("layer_time_smooth"));
+        return visible;
+    };
     item.enabling_callback = []()->bool { return wxGetApp().get_tab(Preset::TYPE_PRINT) != nullptr; };
     if (!m_main_toolbar.add_item(item))
         return false;

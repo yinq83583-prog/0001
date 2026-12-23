@@ -703,6 +703,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const bool was_visible = fallback && fallback->is_visible;
                 if (fallback)
                     fallback->is_visible = true;
+                BOOST_LOG_TRIVIAL(info) << "Workspace switch: select target printer technology " << int(target);
                 if (!printer_tab->select_preset(names[static_cast<std::size_t>(selected)])) {
                     if (fallback)
                         fallback->is_visible = was_visible;
@@ -710,12 +711,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 if (printers.get_edited_preset().printer_technology() != target)
                     return;
+                BOOST_LOG_TRIVIAL(info) << "Workspace switch: preset selected; apply configuration";
                 wxGetApp().preset_bundle->physical_printers.unselect_printer();
                 m_plater->on_config_change(wxGetApp().preset_bundle->full_config());
-                wxGetApp().obj_list()->update_object_list_by_printer_technology();
+                if (auto* object_list = wxGetApp().obj_list())
+                    object_list->update_object_list_by_printer_technology();
                 m_plater->update();
                 if (m_tabpanel)
                     m_tabpanel->SelectPageByName(TAB_ID_PREPARE);
+                BOOST_LOG_TRIVIAL(info) << "Workspace switch: complete";
             });
         };
         add_workspace(_L("FDM"), ptFFF);
@@ -4977,8 +4981,8 @@ void MainFrame::technology_changed()
         m_slice_btn->SetLabel(pt == ptSLA ? _L("Slice") :
             (m_slice_select == eSliceAll ? _L("Slice all") : _L("Slice plate")));
         m_print_btn->SetLabel(pt == ptSLA ? _L("Export SLA file") : print_select_type_label(static_cast<PrintSelectType>(m_print_select)));
-        m_slice_option_btn->Show(pt == ptFFF);
-        m_print_option_btn->Show(pt == ptFFF);
+        if (m_slice_option_btn) m_slice_option_btn->Show(pt == ptFFF);
+        if (m_print_option_btn) m_print_option_btn->Show(pt == ptFFF);
         m_slice_btn->Enable(get_enable_slice_status());
         m_print_btn->Enable(get_enable_print_status());
         Layout();
@@ -4986,7 +4990,7 @@ void MainFrame::technology_changed()
     // Rebind the existing parameter panels to the newly selected technology.
     if (m_param_panel)
         m_param_panel->rebuild_panels();
-    if (m_param_dialog)
+    if (m_param_dialog && m_param_dialog->panel())
         m_param_dialog->panel()->rebuild_panels();
 }
 

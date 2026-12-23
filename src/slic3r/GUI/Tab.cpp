@@ -682,8 +682,14 @@ void Tab::create_preset_tab()
 
 void Tab::parse_extruder_selection(int selection, int &extruder_id, NozzleVolumeType &nozzle_type)
 {
+    extruder_id = 0;
+    nozzle_type = NozzleVolumeType::nvtStandard;
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     int  extruder_nums  = m_preset_bundle->get_printer_extruder_count();
+    if (!nozzle_volumes || extruder_nums <= 0 || static_cast<size_t>(extruder_nums) > nozzle_volumes->values.size())
+        return;
 
     int current_index = 0;
 
@@ -741,6 +747,8 @@ int Tab::calculate_selection_index_for_extruder(int extruder_id, NozzleVolumeTyp
 
 int Tab::get_current_active_extruder()
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return 0;
     if (m_extruder_switch && m_extruder_switch->IsThisEnabled()) {
         int selection = m_extruder_switch->GetSelection();
         int extruder_id;
@@ -1204,14 +1212,16 @@ static void drop_unchanged_added_entries(std::vector<std::string> &options, cons
 
 void Tab::update_all_extruder_options_status()
 {
-    if (!m_extruder_switch && !m_variant_combo) {
-        return;
-    }
     m_all_extruder_options_status.clear();
+    if ((!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) || (!m_extruder_switch && !m_variant_combo))
+        return;
 
     int extruder_count = m_preset_bundle->get_printer_extruder_count();
     auto extruders = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnumsGeneric>("extruder_type");
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    if (!extruders || !nozzle_volumes || extruder_count <= 0 ||
+        static_cast<size_t>(extruder_count) > extruders->values.size())
+        return;
 
     std::set<int> all_config_indices;
     for (int extruder_id = 0; extruder_id < extruder_count; ++extruder_id) {
@@ -1265,7 +1275,7 @@ void Tab::update_all_extruder_options_status()
 
 void Tab::update_extruder_switch_colors()
 {
-    if (!m_extruder_switch && !m_variant_combo) {
+    if ((!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) || (!m_extruder_switch && !m_variant_combo)) {
         return;
     }
 
@@ -1299,6 +1309,8 @@ void Tab::update_extruder_switch_colors()
 
 void Tab::check_extruder_options_status(int index, bool &sys_extruder, bool &modified_extruder, const std::vector<PageShp>& pages_to_check)
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
     int config_index = index;
     int extruder_id  = index;
     if (m_type == Preset::TYPE_PRINT || m_type == Preset::TYPE_PRINTER || m_type == Preset::TYPE_MODEL) {
@@ -1306,6 +1318,8 @@ void Tab::check_extruder_options_status(int index, bool &sys_extruder, bool &mod
         parse_extruder_selection(index, extruder_id, nozzle_type);
 
         auto extruders = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnumsGeneric>("extruder_type");
+        if (!extruders || extruder_id < 0 || static_cast<size_t>(extruder_id) >= extruders->values.size())
+            return;
         auto variant_keys = extruder_variant_keys[m_type >= Preset::TYPE_COUNT ? Preset::TYPE_PRINT : m_type];
         config_index = m_config->get_index_for_extruder(
             extruder_id + 1,
@@ -8932,6 +8946,21 @@ void Tab::set_just_edit(bool just_edit)
 
 void Tab::update_extruder_variants(int extruder_id, bool reload)
 {
+    // The common preset-load path also runs for resin tabs. A resin preset
+    // deliberately contains no nozzle/extruder variant config. Do not resize
+    // the FDM project arrays or rebind the FDM controls while switching.
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) {
+        m_extruder_switch_variants = false;
+        if (m_extruder_switch) m_extruder_switch->Enable(false);
+        if (m_variant_combo) m_variant_combo->Enable(false);
+        if (m_extruder_sync) {
+            m_extruder_sync->Enable(false);
+            m_extruder_sync->Hide();
+        }
+        if (m_variant_sizer && m_main_sizer)
+            m_main_sizer->Show(m_variant_sizer, false);
+        return;
+    }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << extruder_id;
     if (m_extruder_switch) {
         auto    nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
@@ -9028,6 +9057,8 @@ static wxString short_nozzle_volume_name(const std::string &volume_name)
 std::vector<wxString> Tab::generate_extruder_options()
 {
     std::vector<wxString> options;
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return options;
     if (m_type == Preset::TYPE_FILAMENT) {
         auto variants = m_config->option<ConfigOptionStrings>("filament_extruder_variant");
         if (!variants)
@@ -9074,7 +9105,7 @@ std::vector<wxString> Tab::generate_extruder_options()
     auto nozzle_volumes_def = m_preset_bundle->project_config.def()->get("nozzle_volume_type");
     int  extruder_nums      = m_preset_bundle->get_printer_extruder_count();
 
-    if (!nozzle_volumes || extruder_nums <= 0) {
+    if (!nozzle_volumes || extruder_nums <= 0 || static_cast<size_t>(extruder_nums) > nozzle_volumes->values.size()) {
         return options;
     }
 
@@ -9129,7 +9160,7 @@ int TabPrinter::extruder_page_data_index(const std::string &field_id) const
 int TabPrinter::extruder_variant_index(int extruder)
 {
     const auto *extruders = m_config->option<ConfigOptionEnumsGeneric>("extruder_type");
-    const int   index     = extruder < int(extruders->size()) ?
+    const int   index     = (extruders && extruder >= 0 && extruder < int(extruders->size())) ?
                                 m_config->get_index_for_extruder(extruder + 1, "printer_extruder_id", ExtruderType(extruders->values[extruder]),
                                                                  get_actual_nozzle_volume_type(extruder), "printer_extruder_variant") :
                                 -1;
@@ -9176,10 +9207,12 @@ void TabPrinter::activate_option(const std::string &opt_key, const wxString &cat
 
 NozzleVolumeType Tab::get_actual_nozzle_volume_type(int extruder_id)
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return NozzleVolumeType::nvtStandard;
     int extruder_count = m_preset_bundle->get_printer_extruder_count();
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     if (extruder_count == 1) {
-        if (extruder_id < 0)
+        if (!nozzle_volumes || extruder_id < 0 || static_cast<size_t>(extruder_id) >= nozzle_volumes->values.size())
             return NozzleVolumeType::nvtStandard;
 
         return NozzleVolumeType(nozzle_volumes->values[extruder_id]);
@@ -9196,13 +9229,15 @@ NozzleVolumeType Tab::get_actual_nozzle_volume_type(int extruder_id)
 
 bool Tab::get_extruder_sync_enable_state(int extruder_id)
 {
+    if ((!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) || extruder_id < 0 || extruder_id > 1)
+        return false;
     Preset& printer_preset = m_preset_bundle->printers.get_edited_preset();
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     auto extruders = printer_preset.config.option<ConfigOptionEnumsGeneric>("extruder_type");
     // Orca: every rule below describes the two toolheads of a dual-nozzle printer as left/right.
     // A printer with any other extruder count has no single counterpart to copy to, so it gets no
     // sync button (a toolchanger would need a target to be chosen).
-    if (nozzle_volumes->values.size() != 2 || extruders->values.size() != 2) {
+    if (!nozzle_volumes || !extruders || nozzle_volumes->values.size() != 2 || extruders->values.size() != 2) {
         return false;
     }
 
@@ -9252,6 +9287,8 @@ bool Tab::get_extruder_sync_enable_state(int extruder_id)
 
 bool Tab::variant_switch_active() const
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return false;
     if (m_extruder_switch)
         return m_extruder_switch->IsThisEnabled();
     return m_variant_combo && m_variant_combo->IsThisEnabled();
@@ -9274,9 +9311,13 @@ void Tab::update_variant_sizer_visibility()
 
 void Tab::switch_excluder(int extruder_id, bool reload)
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
     Preset & printer_preset = m_preset_bundle->printers.get_edited_preset();
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     auto extruders      = printer_preset.config.option<ConfigOptionEnumsGeneric>("extruder_type");
+    if (!nozzle_volumes || nozzle_volumes->values.empty() || !extruders || extruders->values.empty())
+        return;
 
     // Orca: the printer tab re-targets its pages to the extruder selected on the switch. Resolved before
     // the range check below, which keeps the extruder_type read in get_index_for_extruder in range.
@@ -9306,6 +9347,8 @@ void Tab::switch_excluder(int extruder_id, bool reload)
     }
     auto get_index_for_extruder =
             [this, &extruders, variant_keys = extruder_variant_keys[m_type >= Preset::TYPE_COUNT ? Preset::TYPE_PRINT : m_type]](int extruder_id, int stride = 1) {
+        if (extruder_id < 0 || static_cast<size_t>(extruder_id) >= extruders->values.size())
+            return -1;
         return m_config->get_index_for_extruder(extruder_id + 1, variant_keys.first,
             ExtruderType(extruders->values[extruder_id]), get_actual_nozzle_volume_type(extruder_id), variant_keys.second, stride);
     };
@@ -9360,6 +9403,8 @@ void Tab::switch_excluder(int extruder_id, bool reload)
 
 void Tab::sync_excluder()
 {
+    if ((!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) || !m_active_page)
+        return;
     Preset & printer_preset = m_preset_bundle->printers.get_edited_preset();
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     auto extruders      = printer_preset.config.option<ConfigOptionEnumsGeneric>("extruder_type");

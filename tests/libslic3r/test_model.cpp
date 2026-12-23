@@ -16,6 +16,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/libslic3r.h"
@@ -367,4 +368,28 @@ TEST_CASE("Native SLA updates model slices when drain holes or hollowing change"
     process();
     CHECK(print.objects().front()->pad_mesh().empty());
     CHECK_FALSE(has_support_slices());
+}
+
+
+TEST_CASE("SLA printer preset transition has no FDM extruder variant options", "[Model][SLA]")
+{
+    PresetBundle bundle;
+    bundle.printers.select_preset(0);
+    REQUIRE(bundle.printers.get_edited_preset().printer_technology() == ptFFF);
+    REQUIRE(bundle.printers.get_edited_preset().config.option("extruder_type") != nullptr);
+
+    // This is the fallback resin preset used by the workspace selector.
+    // It is intentionally not populated with artificial FDM values.
+    bundle.printers.select_preset(1);
+    const auto &resin = bundle.printers.get_edited_preset();
+    REQUIRE(resin.printer_technology() == ptSLA);
+    CHECK(resin.config.option("extruder_type") == nullptr);
+    CHECK(resin.config.option("nozzle_diameter") == nullptr);
+    const auto resin_config = bundle.full_config();
+    CHECK(resin_config.opt_enum<PrinterTechnology>("printer_technology") == ptSLA);
+    CHECK(resin_config.option("hollowing_enable") != nullptr);
+
+    bundle.printers.select_preset(0);
+    CHECK(bundle.printers.get_edited_preset().printer_technology() == ptFFF);
+    CHECK(bundle.printers.get_edited_preset().config.option("extruder_type") != nullptr);
 }

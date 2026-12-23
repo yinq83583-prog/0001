@@ -166,6 +166,31 @@ InteriorPtr generate_interior(const TriangleMesh &   mesh,
     return interior;
 }
 
+std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_scene,
+                                                const Vec3d &scene_position,
+                                                const Vec3d &scene_outward_normal,
+                                                double diameter, double depth)
+{
+    if (!object_to_scene.matrix().allFinite() || !scene_position.allFinite() ||
+        !scene_outward_normal.allFinite() || scene_outward_normal.squaredNorm() < 1e-12 ||
+        std::abs(object_to_scene.linear().determinant()) < 1e-12 ||
+        !std::isfinite(diameter) || diameter < 0.5 || diameter > 30. ||
+        !std::isfinite(depth) || depth < 0.5 || depth > 100.)
+        return std::nullopt;
+
+    const Vec3d pos = object_to_scene.inverse() * scene_position;
+    // A surface normal is a covector: map world to local with A^T,
+    // not A^-1, even when the instance is nonuniformly scaled.
+    const Vec3d normal = -(object_to_scene.linear().transpose() * scene_outward_normal);
+    if (!pos.allFinite() || !normal.allFinite() || normal.squaredNorm() < 1e-12)
+        return std::nullopt;
+    const Vec3f local_pos = pos.cast<float>();
+    const Vec3f local_axis = normal.normalized().cast<float>();
+    if (!local_pos.allFinite() || !local_axis.allFinite())
+        return std::nullopt;
+    return DrainHole(local_pos, local_axis, float(diameter * 0.5), float(depth));
+}
+
 indexed_triangle_set DrainHole::to_mesh() const
 {
     auto r = double(radius);

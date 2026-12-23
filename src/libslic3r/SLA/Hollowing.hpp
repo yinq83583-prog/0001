@@ -8,6 +8,7 @@
 #include "libslic3r/ExPolygon.hpp"
 #include <functional>
 #include <memory>
+#include <optional>
 #include <libslic3r/TriangleMesh.hpp>
 #include <libslic3r/SLA/JobController.hpp>
 #include <utility>
@@ -72,6 +73,13 @@ struct DrainHole
 };
 
 using DrainHoles = std::vector<DrainHole>;
+
+// World-space raycast result to the object-local representation persisted in 3MF.
+// The hole axis points INTO the clicked surface. Diameter/depth are print mm.
+std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_scene,
+                                                const Vec3d &scene_position,
+                                                const Vec3d &scene_outward_normal,
+                                                double diameter, double depth);
 
 constexpr float HoleStickOutLength = 1.f;
 

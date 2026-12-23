@@ -3293,6 +3293,75 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
         }
     }
 
+    // Draw the actual saved drain-hole mouths (physical radius) and axes
+    // while the placement shortcut is held. Depth testing hides rear holes.
+    if (m_canvas_type == CanvasView3D && !m_design_canvas && m_model &&
+        current_printer_technology() == ptSLA && m_selection.is_from_single_object() &&
+        wxGetKeyState(WXK_CONTROL) && wxGetKeyState(WXK_SHIFT) && !wxGetKeyState(WXK_ALT)) {
+        const int idx = m_selection.get_object_idx();
+        if (idx >= 0 && size_t(idx) < m_model->objects.size()) {
+            const auto* object = m_model->objects[size_t(idx)];
+            GLModel::Geometry rings;
+            rings.format = { GLModel::Geometry::EPrimitiveType::Lines, GLModel::Geometry::EVertexLayout::P3 };
+            rings.color = ColorRGBA(0.95f, 0.68f, 0.12f, 1.f);
+            const auto clipping = get_raycaster_clipping_plane();
+            std::set<int> instances;
+            const int selected_instance = m_selection.get_instance_idx();
+            for (const auto* vol : m_volumes.volumes) {
+                if (!vol || !vol->is_active || vol->disabled || vol->is_modifier ||
+                    vol->object_idx() != idx || vol->volume_idx() < 0 ||
+                    (selected_instance >= 0 && selected_instance != vol->instance_idx()) ||
+                    !instances.insert(vol->instance_idx()).second)
+                    continue;
+                Transform3d transform = vol->get_instance_transformation().get_matrix();
+                transform.translation().z() += vol->get_sla_shift_z();
+                if (std::abs(transform.linear().determinant()) < 1e-12 || !transform.matrix().allFinite())
+                    continue;
+                const auto normal_matrix = transform.linear().inverse().transpose().eval();
+                for (const auto& hole : object->sla_drain_holes) {
+                    const Vec3d center = transform * hole.pos.cast<double>();
+                    const Vec3d n = normal_matrix * hole.normal.cast<double>();
+                    if (!center.allFinite() || !n.allFinite() || n.squaredNorm() < 1e-12 ||
+                        !std::isfinite(hole.radius) || hole.radius <= 0.f || clipping.is_point_clipped(center))
+                        continue;
+                    const Vec3d axis = n.normalized();
+                    const Vec3d u = axis.unitOrthogonal() * double(hole.radius);
+                    const Vec3d v = axis.cross(u);
+                    // Offset slightly to the visible side so coplanar rings
+                    // don't z-fight with the mesh surface.
+                    const Vec3d mouth = center - 0.08 * axis;
+                    auto line = [&](const Vec3d& a, const Vec3d& b) {
+                        const unsigned int id = static_cast<unsigned int>(rings.vertices_count());
+                        rings.add_vertex(Vec3f(a.cast<float>()));
+                        rings.add_vertex(Vec3f(b.cast<float>()));
+                        rings.add_line(id, id+1);
+                    };
+                    constexpr int segments = 24;
+                    for (int i=0; i<segments; ++i) {
+                        const double a = 6.283185307179586 * i / segments;
+                        const double b = 6.283185307179586 * (i+1) / segments;
+                        line(mouth + std::cos(a)*u + std::sin(a)*v,
+                             mouth + std::cos(b)*u + std::sin(b)*v);
+                    }
+                    line(mouth - 0.7*axis, mouth);
+                }
+            }
+            if (rings.vertices_count() > 0)
+                if (auto* shader = wxGetApp().get_shader("flat")) {
+                    const bool depth_enabled = ::glIsEnabled(GL_DEPTH_TEST);
+                    glsafe(::glEnable(GL_DEPTH_TEST));
+                    shader->start_using();
+                    shader->set_uniform("view_model_matrix", camera.get_view_matrix());
+                    shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+                    GLModel markers;
+                    markers.init_from(std::move(rings));
+                    markers.render();
+                    shader->stop_using();
+                    if (!depth_enabled) glsafe(::glDisable(GL_DEPTH_TEST));
+                }
+        }
+    }
+
     if (_is_fxaa_enabled()) {
         _render_fxaa_pass(static_cast<unsigned int>(cnv_size.get_width()), static_cast<unsigned int>(cnv_size.get_height()));
         m_frame_profiler.mark("fxaa");
@@ -5676,6 +5745,69 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         notify(remove_point ? _u8L("Support point removed. Rebuilding supports.") :
                moved_point ? _u8L("Support point moved. Rebuilding supports.") :
                              _u8L("Support point added. Rebuilding supports."), false);
+        return;
+    }
+
+    // Ctrl+Shift+click places a drain hole on the selected resin model.
+    // Keep this independent from the Ctrl+Alt support-point gesture.
+    if (evt.LeftDown() && evt.ControlDown() && evt.ShiftDown() && !evt.AltDown() &&
+        m_canvas_type == CanvasView3D && !m_design_canvas &&
+        current_printer_technology() == ptSLA && !mouse_in_layer_editing &&
+        !other_drag_active && m_gizmos.get_current() == nullptr) {
+        auto notify = [](const std::string& msg, bool warning) {
+            if (auto* manager = wxGetApp().notification_manager())
+                manager->push_notification(NotificationType::CustomNotification,
+                    warning ? NotificationManager::NotificationLevel::WarningNotificationLevel :
+                              NotificationManager::NotificationLevel::RegularNotificationLevel, msg);
+        };
+        m_mouse.ignore_left_up = true;
+        m_dirty = true;
+        auto* plater = wxGetApp().plater();
+        if (!plater || !m_model || !m_process || m_process->running() ||
+            plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+            !plater->get_ui_job_worker().is_idle()) {
+            notify(_u8L("Wait for resin processing before editing drain holes."), true);
+            return;
+        }
+        const int index = m_selection.get_object_idx();
+        if (!m_selection.is_from_single_object() || index < 0 ||
+            size_t(index) >= m_model->objects.size()) {
+            notify(_u8L("Select one model before editing drain holes."), true);
+            return;
+        }
+        const ClippingPlane clip = get_raycaster_clipping_plane();
+        const auto hit = m_scene_raycaster.hit(pos.cast<double>(), plater->get_camera(), &clip);
+        if (!hit.is_valid() || hit.type != SceneRaycaster::EType::Volume ||
+            hit.raycaster_id < 0 || size_t(hit.raycaster_id) >= m_volumes.volumes.size()) {
+            notify(_u8L("Click a visible surface of the selected model."), true);
+            return;
+        }
+        const GLVolume* volume = m_volumes.volumes[hit.raycaster_id];
+        if (!volume || !volume->is_active || volume->disabled || volume->is_modifier ||
+            volume->object_idx() != index || volume->volume_idx() < 0) {
+            notify(_u8L("Click a visible surface of the selected model."), true);
+            return;
+        }
+        auto* object = m_model->objects[size_t(index)];
+        Transform3d to_scene = volume->get_instance_transformation().get_matrix();
+        to_scene.translation().z() += volume->get_sla_shift_z();
+        const auto hole = sla::drain_hole_from_surface(to_scene, hit.position.cast<double>(),
+            hit.normal.cast<double>(), m_sla_drain_diameter, m_sla_drain_depth);
+        if (!hole) {
+            notify(_u8L("Drain hole dimensions or surface direction are invalid."), true);
+            return;
+        }
+        for (const auto& existing : object->sla_drain_holes) {
+            if ((to_scene * existing.pos.cast<double>() - to_scene * hole->pos.cast<double>()).squaredNorm() < 0.25) {
+                notify(_u8L("A drain hole already exists at this position."), true);
+                return;
+            }
+        }
+        plater->take_snapshot("Add SLA drain hole");
+        object->config.set_key_value("hollowing_enable", new ConfigOptionBool(true));
+        object->sla_drain_holes.push_back(*hole);
+        plater->reslice_SLA_hollowing(*object);
+        notify(_u8L("Drain hole added. Rebuilding hollowing, supports and pad."), false);
         return;
     }
 

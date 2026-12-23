@@ -40054,3 +40054,51 @@ msgstr "曝光层 %d / %d | %d x %d 像素"
 
 msgid "Exposure image unavailable; finish slicing first"
 msgstr "曝光图像暂不可用，请先完成切片"
+
+msgid "Drain holes"
+msgstr "排液孔"
+
+msgid "Set drain hole size, then Ctrl+Shift+click the model surface. Edit or delete existing holes here."
+msgstr "设置排液孔尺寸后，按住 Ctrl+Shift 点击模型表面。也可在此编辑或删除已有孔。"
+
+msgid "Select one model before editing drain holes."
+msgstr "请先选择一个模型再编辑排液孔。"
+
+msgid "Configure new drain holes"
+msgstr "设置新排液孔"
+
+msgid "Resize selected drain holes"
+msgstr "批量调整所选排液孔尺寸"
+
+msgid "Delete selected drain holes"
+msgstr "删除所选排液孔"
+
+msgid "Choose the drain hole operation"
+msgstr "选择排液孔操作"
+
+msgid "Select drain holes in model coordinates."
+msgstr "选择排液孔（模型坐标）。"
+
+msgid "Drain hole diameter in mm (0.5 - 30)"
+msgstr "排液孔直径（毫米，0.5–30）"
+
+msgid "Drain hole depth in mm (0.5 - 100)"
+msgstr "排液孔深度（毫米，0.5–100）"
+
+msgid "Drain hole dimensions or surface direction are invalid."
+msgstr "排液孔尺寸或表面方向无效。"
+
+msgid "Hold Ctrl+Shift and click a visible model surface to place each drain hole."
+msgstr "按住 Ctrl+Shift 并点击可见模型表面，逐个添加排液孔。"
+
+msgid "Wait for resin processing before editing drain holes."
+msgstr "请等待光固化模型处理完成后再编辑排液孔。"
+
+msgid "A drain hole already exists at this position."
+msgstr "此位置已存在排液孔。"
+
+msgid "Drain hole added. Rebuilding hollowing, supports and pad."
+msgstr "已添加排液孔，正在更新掏空、支撑和底筏。"
+
+msgid "Toggle resin pad"
+msgstr "切换底筏"

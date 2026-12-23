@@ -1240,16 +1240,20 @@ sla::DrainHoles SLAPrintObject::transformed_drainhole_points() const
     assert(m_model_object != nullptr);
     auto pts = m_model_object->sla_drain_holes;
     const Transform3f tr = trafo().cast<float>();
-    const Vec3f sc = m_model_object->instances.front()->get_scaling_factor().cast<float>();
+    // Use the normal matrix of the complete transform, rather than
+    // dividing world components by local scales after rotation.
+    // This also keeps the cylinder axis unit length for ray intersections.
+    if (!tr.matrix().allFinite() || std::abs(tr.linear().determinant()) < 1e-12f)
+        return {};
+    const auto normal_matrix = tr.linear().inverse().transpose().eval();
+    pts.erase(std::remove_if(pts.begin(), pts.end(), [&](const sla::DrainHole &hl) {
+        const Vec3f axis = normal_matrix * hl.normal;
+        return !hl.pos.allFinite() || !axis.allFinite() || axis.squaredNorm() < 1e-12f ||
+            !std::isfinite(hl.radius) || hl.radius <= 0.f || !std::isfinite(hl.height) || hl.height <= 0.f;
+    }), pts.end());
     for (sla::DrainHole &hl : pts) {
         hl.pos = tr * hl.pos;
-        hl.normal = tr * hl.normal - tr.translation();
-
-        // The normal scales as a covector (and we must also
-        // undo the damage already done).
-        hl.normal = Vec3f(hl.normal(0)/(sc(0)*sc(0)),
-                          hl.normal(1)/(sc(1)*sc(1)),
-                          hl.normal(2)/(sc(2)*sc(2)));
+        hl.normal = (normal_matrix * hl.normal).normalized();
 
         // Now shift the hole a bit above the object and make it deeper to
         // compensate for it. This is to avoid problems when the hole is placed

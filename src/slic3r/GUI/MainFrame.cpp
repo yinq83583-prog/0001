@@ -915,6 +915,123 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             object->sla_points_status = sla::PointsStatus::UserModified;
             m_plater->reslice_SLA_supports(*object);
         });
+        // Native resin drain-hole editor. The model stores all holes in local
+        // coordinates; the Ctrl+Shift gesture provides real surface picking.
+        auto* drains = new wxButton(workspace, wxID_ANY, _L("Drain holes"));
+        drains->SetToolTip(_L("Set drain hole size, then Ctrl+Shift+click the model surface. Edit or delete existing holes here."));
+        workspace_sizer->Add(drains, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        drains->Bind(wxEVT_UPDATE_UI, [this, drains, workspace, points_ready](wxUpdateUIEvent& evt) {
+            const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
+            if (drains->IsShown() != visible) { drains->Show(visible); workspace->Layout(); }
+            evt.Enable(points_ready());
+        });
+        drains->Bind(wxEVT_BUTTON, [this, points_ready](wxCommandEvent&) {
+            if (!points_ready()) return;
+            const int index = m_plater->get_selection().get_object_idx();
+            auto& objects = m_plater->model().objects;
+            if (!m_plater->get_selection().is_from_single_object() || index < 0 || size_t(index) >= objects.size()) {
+                wxMessageBox(_L("Select one model before editing drain holes."), _L("Drain holes"), wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+            const auto id = objects[size_t(index)]->id();
+            const auto original = objects[size_t(index)]->sla_drain_holes;
+            auto still_ready = [&]() {
+                return points_ready() && m_plater->get_selection().is_from_single_object() &&
+                    m_plater->get_selection().get_object_idx() == index && size_t(index) < objects.size() &&
+                    objects[size_t(index)]->id() == id && objects[size_t(index)]->sla_drain_holes == original;
+            };
+            wxArrayString actions;
+            actions.Add(_L("Configure new drain holes"));
+            if (!original.empty()) {
+                actions.Add(_L("Resize selected drain holes"));
+                actions.Add(_L("Delete selected drain holes"));
+            }
+            wxSingleChoiceDialog action(this, _L("Choose the drain hole operation"), _L("Drain holes"), actions);
+            if (action.ShowModal() != wxID_OK) return;
+            const int op = action.GetSelection();
+            std::vector<bool> selected(original.size(), false);
+            size_t first = 0;
+            if (op != 0) {
+                wxArrayString labels;
+                for (size_t i = 0; i < original.size(); ++i) {
+                    const auto& h = original[i];
+                    labels.Add(wxString::Format("%u: X %.2f  Y %.2f  Z %.2f  D %.2f  H %.2f mm",
+                        unsigned(i+1), double(h.pos.x()), double(h.pos.y()), double(h.pos.z()),
+                        double(h.radius*2), double(h.height)));
+                }
+                wxMultiChoiceDialog choose(this, _L("Select drain holes in model coordinates."), _L("Drain holes"), labels);
+                if (choose.ShowModal() != wxID_OK || choose.GetSelections().empty()) return;
+                const auto choices = choose.GetSelections();
+                first = size_t(choices[0]);
+                for (int i : choices) if (i >= 0 && size_t(i) < selected.size()) selected[size_t(i)] = true;
+            }
+            if (!still_ready()) return;
+            auto* canvas = m_plater->get_view3D_canvas3D();
+            if (!canvas) return;
+            double diameter = op == 1 ? original[first].radius*2 : canvas->sla_drain_diameter();
+            double depth = op == 1 ? original[first].height : canvas->sla_drain_depth();
+            if (op != 2) {
+                wxTextEntryDialog diameter_input(this, _L("Drain hole diameter in mm (0.5 - 30)"),
+                    _L("Drain holes"), wxString::Format("%.2f", diameter));
+                if (diameter_input.ShowModal() != wxID_OK) return;
+                wxTextEntryDialog depth_input(this, _L("Drain hole depth in mm (0.5 - 100)"),
+                    _L("Drain holes"), wxString::Format("%.2f", depth));
+                if (depth_input.ShowModal() != wxID_OK) return;
+                if (!diameter_input.GetValue().ToDouble(&diameter) || !std::isfinite(diameter) ||
+                    diameter < 0.5 || diameter > 30. || !depth_input.GetValue().ToDouble(&depth) ||
+                    !std::isfinite(depth) || depth < 0.5 || depth > 100.) {
+                    wxMessageBox(_L("Drain hole dimensions or surface direction are invalid."),
+                        _L("Drain holes"), wxOK | wxICON_WARNING, this);
+                    return;
+                }
+            }
+            if (!still_ready()) return;
+            if (op == 0) {
+                canvas->set_sla_drain_dimensions(diameter, depth);
+                wxMessageBox(_L("Hold Ctrl+Shift and click a visible model surface to place each drain hole."),
+                    _L("Drain holes"), wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+            sla::DrainHoles updated;
+            updated.reserve(original.size());
+            for (size_t i=0; i<original.size(); ++i) {
+                if (op == 2 && selected[i]) continue;
+                auto h = original[i];
+                if (op == 1 && selected[i]) { h.radius = float(diameter * 0.5); h.height = float(depth); h.failed = false; }
+                updated.push_back(h);
+            }
+            if (updated == original) return;
+            auto* object = objects[size_t(index)];
+            m_plater->take_snapshot(op == 2 ? "Delete SLA drain holes" : "Resize SLA drain holes");
+            object->sla_drain_holes = std::move(updated);
+            m_plater->reslice_SLA_hollowing(*object);
+        });
+
+        auto* pad = new wxButton(workspace, wxID_ANY, _L("Toggle resin pad"));
+        workspace_sizer->Add(pad, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        pad->Bind(wxEVT_UPDATE_UI, [this, pad, workspace, points_ready](wxUpdateUIEvent& evt) {
+            const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
+            if (pad->IsShown() != visible) { pad->Show(visible); workspace->Layout(); }
+            evt.Enable(points_ready());
+        });
+        pad->Bind(wxEVT_BUTTON, [this, points_ready](wxCommandEvent&) {
+            if (!points_ready()) return;
+            const int index = m_plater->get_selection().get_object_idx();
+            const auto& objects = m_plater->model().objects;
+            if (!m_plater->get_selection().is_from_single_object() || index < 0 || size_t(index) >= objects.size()) {
+                wxMessageBox(_L("Select one model in the 3D view first."), _L("Toggle resin pad"), wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+            auto* object = objects[size_t(index)];
+            const auto* local = object->config.get().option<ConfigOptionBool>("pad_enable");
+            const auto* bundle = wxGetApp().preset_bundle;
+            const auto* global = bundle ? bundle->sla_prints.get_edited_preset().config.option<ConfigOptionBool>("pad_enable") : nullptr;
+            const bool enabled = local ? local->value : (global && global->value);
+            m_plater->take_snapshot("Toggle SLA pad");
+            object->config.set_key_value("pad_enable", new ConfigOptionBool(!enabled));
+            m_plater->reslice_SLA_supports(*object);
+        });
+
         workspace_sizer->AddStretchSpacer();
         workspace->SetSizer(workspace_sizer);
         sizer->Add(workspace, 0, wxEXPAND);

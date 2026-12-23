@@ -16,6 +16,9 @@
 #include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/SLAPrint.hpp"
+#include "libslic3r/SLA/Hollowing.hpp"
+#include <Eigen/Geometry>
+#include <limits>
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -808,4 +811,53 @@ TEST_CASE("Returning to FFF repairs an empty or malformed purge layout", "[Model
         CHECK(matrix->values[3] == 0.);
         CHECK(bundle.full_config().opt_enum<PrinterTechnology>("printer_technology") == ptFFF);
     }
+}
+
+TEST_CASE("SLA drain placement uses inward normal and correct scaled coordinates", "[Model][SLA]")
+{
+    Transform3d instance = Transform3d::Identity();
+    instance.linear() = Eigen::AngleAxisd(0.6, Vec3d::UnitY()).toRotationMatrix() *
+                        Vec3d(2., 0.75, 1.4).asDiagonal();
+    instance.translation() = Vec3d(20., 15., 3.);
+    const Vec3d local_point(5., 6., 7.);
+    const Vec3d local_outward = Vec3d(1., 1., 1.).normalized();
+    const Vec3d world_point = instance * local_point;
+    const Vec3d world_outward = (instance.linear().inverse().transpose() * local_outward).normalized();
+    const auto hole = sla::drain_hole_from_surface(instance, world_point, world_outward, 4., 8.);
+    REQUIRE(hole.has_value());
+    CHECK(hole->pos.cast<double>().isApprox(local_point, 1e-5));
+    CHECK(hole->normal.cast<double>().isApprox(-local_outward, 1e-5));
+    CHECK(hole->radius == Catch::Approx(2.));
+    CHECK(hole->height == Catch::Approx(8.));
+    CHECK_FALSE(sla::drain_hole_from_surface(instance, world_point, Vec3d::Zero(), 4., 8.));
+    CHECK_FALSE(sla::drain_hole_from_surface(instance, world_point, world_outward, -1., 8.));
+    CHECK_FALSE(sla::drain_hole_from_surface(instance, world_point, world_outward, 4., 101.));
+    CHECK_FALSE(sla::drain_hole_from_surface(instance, world_point, world_outward,
+        std::numeric_limits<double>::quiet_NaN(), 8.));
+    Transform3d singular = Transform3d::Identity();
+    singular.linear()(0, 0) = 0.;
+    CHECK_FALSE(sla::drain_hole_from_surface(singular, world_point, world_outward, 4., 8.));
+
+    Model model;
+    auto* object = model.add_object();
+    object->add_volume(make_cube(20, 20, 20), ModelVolumeType::MODEL_PART, false);
+    auto* inst = object->add_instance();
+    inst->set_scaling_factor(Vec3d(2., 0.75, 1.4));
+    inst->set_rotation(Vec3d(0., 0.6, 0.));
+    object->sla_drain_holes.push_back(*hole);
+    SLAFullPrintConfig opts;
+    opts.printer_technology.value = ptSLA;
+    SLAPrint print;
+    print.apply(model, DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(opts)));
+    REQUIRE(print.objects().size() == 1);
+    const auto* printed = print.objects().front();
+    const auto transformed = printed->transformed_drainhole_points();
+    REQUIRE(transformed.size() == 1);
+    const Vec3d expected_axis = (printed->trafo().linear().inverse().transpose() *
+                                hole->normal.cast<double>()).normalized();
+    CHECK(transformed[0].normal.cast<double>().isApprox(expected_axis, 1e-5));
+    CHECK(transformed[0].normal.norm() == Catch::Approx(1.0));
+    CHECK((transformed[0].pos.cast<double>() + expected_axis * sla::HoleStickOutLength)
+          .isApprox(printed->trafo() * hole->pos.cast<double>(), 1e-5));
+    CHECK(transformed[0].height == Catch::Approx(8. + sla::HoleStickOutLength));
 }

@@ -664,6 +664,8 @@ private:
         Vec3f position;
         float radius;
     };
+    double m_sla_drain_diameter{4.0};
+    double m_sla_drain_depth{8.0};
     std::optional<SLAPendingPointMove> m_sla_pending_point_move;
     std::optional<Vec2d> m_sla_point_drag_origin;
     std::optional<Vec3d> m_sla_point_drag_preview;
@@ -1030,6 +1032,12 @@ public:
     const bool get_dark_mode_status() { return m_is_dark; }
     void set_as_dirty() { m_dirty = true; }
     void trace_next_workspace_frame() { m_workspace_frame_trace_pending = true; set_as_dirty(); }
+    double sla_drain_diameter() const { return m_sla_drain_diameter; }
+    double sla_drain_depth() const { return m_sla_drain_depth; }
+    void set_sla_drain_dimensions(double diameter, double depth) {
+        m_sla_drain_diameter = diameter;
+        m_sla_drain_depth = depth;
+    }
     // True while any GLCanvas3D is inside _render_frame(). The other surfaces that share the app's one
     // GL context (the UV editor canvas) check this before making themselves current: a frame interrupted
     // by another surface finishes drawing into that surface and then presents a window the context no

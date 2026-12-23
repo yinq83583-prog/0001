@@ -39886,3 +39886,144 @@ msgstr ""
 #~ "%1%\n"
 #~ "\n"
 #~ "如果仍要保存，这些预设将不会保留这些设置的插件引用。在其他计算机上，Orca Slicer 将无法确定要提供哪些插件，这些设置也可能无法正常工作。"
+
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Layer Time Smooth"
+msgstr "层时间平滑"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Enable layer time smoothing"
+msgstr "启用层时间平滑"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjacent-layer time change (%)"
+msgstr "相邻层时间变化上限（%）"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Maximum slowdown (%)"
+msgstr "最大降速幅度（%）"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Minimum extrusion speed (mm/s)"
+msgstr "最低挤出速度（mm/s）"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Maximum total time increase (%)"
+msgstr "总打印时长最大增幅（%）"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Smoothing radius (layers)"
+msgstr "平滑半径（层）"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Smoothing strength"
+msgstr "平滑强度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Preserve outer walls"
+msgstr "保护外墙速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust inner walls"
+msgstr "调整内墙速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust infill"
+msgstr "调整填充速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust top surfaces"
+msgstr "调整顶面速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Advanced feature protection"
+msgstr "高级区域保护"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust supports"
+msgstr "调整支撑速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust bridges"
+msgstr "调整桥接速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust gap fill"
+msgstr "调整间隙填充速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Enforce minimum speed"
+msgstr "启用最低速度保护"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Write per-layer time report"
+msgstr "写入逐层时间报告"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Re-slice to refresh G-code and Preview."
+msgstr "点击应用后重新切片，以更新 G-code 和预览。"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Layer time smoothing"
+msgstr "层时间平滑"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Smooth layer time transitions"
+msgstr "启用层时间平滑"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Smooth large print-time differences between adjacent layers by adjusting eligible extrusion feedrates in exported G-code."
+msgstr "通过调整导出 G-code 中允许变化的挤出速度，减小相邻层打印时间差异。"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Maximum adjacent layer time change"
+msgstr "相邻层时间变化上限"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Target maximum print-time difference between adjacent layers before smoothing is applied."
+msgstr "目标相邻层打印时间变化百分比，实际结果受速度保护和耗时限制影响。"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Maximum slowdown"
+msgstr "最大降速幅度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Minimum extrusion speed"
+msgstr "最低挤出速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Maximum total time increase"
+msgstr "总打印时长最大增幅"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Smoothing radius"
+msgstr "平滑半径"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust support"
+msgstr "调整支撑速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Write layer-time report to G-code"
+msgstr "将层时间报告写入 G-code"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Manual layer smoothing profile"
+msgstr "手动层平滑曲线"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "64 normalized values from the bottom to the top of the model. 1 keeps full smoothing strength; 0 disables smoothing at that height."
+msgstr "从模型底部至顶部的 64 个归一化数值。1 表示使用完整平滑强度，0 表示在该高度关闭平滑。"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "The process preset is unavailable."
+msgstr "当前工艺预设不可用。"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "The process settings tab is unavailable."
+msgstr "当前工艺设置页不可用。"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Failed to apply layer time smoothing settings:"
+msgstr "层时间平滑参数应用失败："

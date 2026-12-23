@@ -428,7 +428,26 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "filament_notes",
         "process_notes",
         "printer_notes",
-        "use_3mf"
+        "use_3mf",
+        // Layer Time Smooth is a post-generation feedrate pass. Reuse existing
+        // sliced geometry when only its process-preset values change.
+        "layer_time_smooth",
+        "layer_time_smooth_max_variation",
+        "layer_time_smooth_max_slowdown",
+        "layer_time_smooth_min_speed",
+        "layer_time_smooth_max_time_increase",
+        "layer_time_smooth_smoothing_radius",
+        "layer_time_smooth_quality_speed",
+        "layer_time_smooth_preserve_outer_walls",
+        "layer_time_smooth_adjust_inner_walls",
+        "layer_time_smooth_adjust_infill",
+        "layer_time_smooth_adjust_top_surface",
+        "layer_time_smooth_adjust_support",
+        "layer_time_smooth_adjust_bridges",
+        "layer_time_smooth_adjust_gap_fill",
+        "layer_time_smooth_keep_min_speed",
+        "layer_time_smooth_write_layer_report",
+        "layer_time_smooth_manual_profile"
     };
 
     static std::unordered_set<std::string> steps_ignore;

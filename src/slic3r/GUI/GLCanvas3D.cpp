@@ -7329,7 +7329,7 @@ void GLCanvas3D::_load_layer_time_smooth_menu_settings()
     Tab* tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
     const DynamicPrintConfig* cfg = tab != nullptr ? tab->get_config() : nullptr;
     if (cfg == nullptr) {
-        m_layer_time_smooth_error = "The process preset is unavailable.";
+        m_layer_time_smooth_error = _u8L("The process preset is unavailable.");
         return;
     }
     LayerTimeSmoothToolbarSettings& ui = m_layer_time_smooth_settings;
@@ -7417,7 +7417,7 @@ void GLCanvas3D::_render_layer_time_smooth_menu(float left, float right, float b
     if (imgui->button(_L("Apply"))) {
         Tab* tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
         if (tab == nullptr) {
-            m_layer_time_smooth_error = "The process settings tab is unavailable.";
+            m_layer_time_smooth_error = _u8L("The process settings tab is unavailable.");
         } else {
             const auto number = [](float value) { return std::to_string(value); };
             const auto boolean = [](bool value) { return value ? std::string("1") : std::string("0"); };
@@ -7443,7 +7443,7 @@ void GLCanvas3D::_render_layer_time_smooth_menu(float left, float right, float b
                 m_layer_time_smooth_error.clear();
                 _load_layer_time_smooth_menu_settings();
             } catch (const std::exception& error) {
-                m_layer_time_smooth_error = error.what();
+                m_layer_time_smooth_error = _u8L("Failed to apply layer time smoothing settings:") + std::string(" ") + error.what();
             }
         }
     }

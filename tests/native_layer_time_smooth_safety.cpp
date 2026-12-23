@@ -121,5 +121,46 @@ int main() {
     assert(windows.find("\r\r\n") == std::string::npos);
     assert(windows.find("; LAYER_TIME_SMOOTH_V5_PROCESSED=1\r\n") != std::string::npos);
 
+
+    // Severe (>10x) variation and a small budget still admit a useful
+    // slowdown. Previously a fixed ratio-search ceiling skipped the file.
+    c = settings();
+    c.max_total_time_increase_percent = 0.5;
+    std::string extreme =
+        "G21\nG94\nG90\nM83\nG92 X0 Y0 Z0 E0\n"
+        ";LAYER_CHANGE\n;TYPE:Inner wall\nG1 X60 Y0 E2 F3600\n"
+        ";LAYER_CHANGE\n;TYPE:Inner wall\nG1 X12060 Y0 E2 F3600\n"
+        ";LAYER_CHANGE\n;TYPE:Inner wall\nG1 X12120 Y0 E2 F3600\n";
+    assert(LayerTimeSmooth::process(extreme, c, &report));
+    assert(report.max_jump_after < report.max_jump_before);
+    assert(report.time_after <= report.time_before * 1.005 + 0.01);
+
+    // Layer-scale solving must honor distinct speed floors in one layer.
+    c = settings();
+    c.min_speed_mm_s = 20;
+    std::string varied =
+        "G21\nG94\nG90\nM83\nG92 X0 Y0 Z0 E0\n"
+        ";LAYER_CHANGE\n;TYPE:Inner wall\nG1 X10 Y0 E1 F1200\nG1 X70 Y0 E1 F3600\nG1 X130 Y0 E1 F6000\n"
+        ";LAYER_CHANGE\n;TYPE:Inner wall\nG1 X730 Y0 E4 F3600\n"
+        ";LAYER_CHANGE\n;TYPE:Inner wall\nG1 X790 Y0 E1 F3600\n";
+    assert(LayerTimeSmooth::process(varied, c, &report));
+    assert(varied.find("G1 X10 Y0 E1 F1200") != std::string::npos);
+    assert(report.max_jump_after <= report.max_jump_before);
+    assert(report.time_after <= report.time_before * 1.50 + 0.01);
+
+    // Bidirectional propagation across a long chain must not require
+    // repeated full-length relaxation passes.
+    c = settings();
+    c.max_layer_variation_percent = 0;
+    std::string long_chain = "G21\nG94\nG90\nM83\nG92 X0 Y0 Z0 E0\n";
+    for (int i = 0; i < 2048; ++i) {
+        long_chain += ";LAYER_CHANGE\n;TYPE:Inner wall\nG1 X";
+        long_chain += std::to_string((i + 1) * 60 + (i >= 1024 ? 600 : 0));
+        long_chain += " Y0 E1 F3600\n";
+    }
+    assert(LayerTimeSmooth::process(long_chain, c, &report));
+    assert(report.layers == 2048);
+    assert(report.max_jump_after <= report.max_jump_before);
+    assert(report.time_after <= report.time_before * 1.50 + 0.01);
     std::cout << "Layer Time Smooth safety and feature tests passed\n";
 }

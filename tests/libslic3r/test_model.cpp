@@ -300,7 +300,9 @@ TEST_CASE("Native SLA updates model slices when drain holes or hollowing change"
     options.elefant_foot_compensation.value = 0.;
     SLAPrint print;
     auto process = [&] {
-        print.apply(model, DynamicPrintConfig(options));
+        // SLAFullPrintConfig has four StaticPrintConfig base subobjects.
+        // The virtual key/option accessors on this base still expose the full preset.
+        print.apply(model, DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
         PrintBase::TaskParams task;
         task.to_object_step = slaposSliceSupports;
         print.set_task(task);
@@ -308,12 +310,12 @@ TEST_CASE("Native SLA updates model slices when drain holes or hollowing change"
         print.finalize();
         REQUIRE(print.objects().size() == 1);
         REQUIRE(print.is_step_done(slaposObjectSlice));
-        REQUIRE_FALSE(print.objects().front()->get_model_slices().empty());
+        REQUIRE_FALSE(print.objects().front()->get_slice_index().empty());
     };
     auto area_sum = [&] {
         double area = 0.;
-        for (const auto &layer : print.objects().front()->get_model_slices())
-            for (const auto &polygon : layer)
+        for (const auto &layer : print.objects().front()->get_slice_index())
+            for (const auto &polygon : layer.get_slice(soModel))
                 area += polygon.area();
         return area;
     };
@@ -354,9 +356,15 @@ TEST_CASE("Native SLA updates model slices when drain holes or hollowing change"
     process();
     REQUIRE(print.is_step_done(slaposPad));
     CHECK_FALSE(print.objects().front()->pad_mesh().empty());
-    REQUIRE_FALSE(print.objects().front()->get_support_slices().empty());
+    const auto has_support_slices = [&] {
+        const auto &index = print.objects().front()->get_slice_index();
+        return std::any_of(index.begin(), index.end(), [](const auto &record) {
+            return !record.get_slice(soSupport).empty();
+        });
+    };
+    REQUIRE(has_support_slices());
     options.pad_enable.value = false;
     process();
     CHECK(print.objects().front()->pad_mesh().empty());
-    CHECK(print.objects().front()->get_support_slices().empty());
+    CHECK_FALSE(has_support_slices());
 }

@@ -332,6 +332,10 @@ std::vector<double> gaussian_smooth(const std::vector<double>& values, int radiu
         return values;
     const double sigma = std::max(0.65, static_cast<double>(radius) / 2.0);
     const int half = std::max(1, static_cast<int>(std::ceil(static_cast<double>(radius) * 1.5)));
+    // Gaussian weights depend only on the layer offset, not on the layer.
+    std::vector<double> weights(static_cast<std::size_t>(half + 1));
+    for (int d = 0; d <= half; ++d)
+        weights[static_cast<std::size_t>(d)] = std::exp(-double(d * d) / (2.0 * sigma * sigma));
     std::vector<double> result(values.size(), 0.0);
     for (std::size_t i = 0; i < values.size(); ++i) {
         double total = 0.0;
@@ -339,8 +343,7 @@ std::vector<double> gaussian_smooth(const std::vector<double>& values, int radiu
         const int begin = std::max(0, static_cast<int>(i) - half);
         const int end = std::min(static_cast<int>(values.size()) - 1, static_cast<int>(i) + half);
         for (int j = begin; j <= end; ++j) {
-            const double delta = static_cast<double>(j) - static_cast<double>(i);
-            const double weight = std::exp(-(delta * delta) / (2.0 * sigma * sigma));
+            const double weight = weights[static_cast<std::size_t>(std::abs(j - static_cast<int>(i)))];
             total += values[static_cast<std::size_t>(j)] * weight;
             weight_sum += weight;
         }
@@ -373,33 +376,15 @@ std::pair<std::vector<double>, std::vector<double>> project_targets(
             caps.push_back(layer.fixed + layer.max_adjustable_time);
     }
 
+    // Each source layer influences its neighbors through a chain of caps
+    // and divisions by ratio >= 1. A reversal cannot increase that
+    // contribution. One monotone sweep in each direction therefore reaches
+    // the same fixed point as repeated relaxation, in O(layer count).
     std::vector<double> target = times;
-    const std::size_t max_passes = std::max<std::size_t>(4, times.size() * 2);
-    for (std::size_t pass = 0; pass < max_passes; ++pass) {
-        bool changed = false;
-        for (std::size_t i = 0; i + 1 < target.size(); ++i) {
-            const double need = target[i + 1] / ratio;
-            if (target[i] + 1e-7 < need) {
-                const double value = std::min(caps[i], need);
-                if (value > target[i] + 1e-7) {
-                    target[i] = value;
-                    changed = true;
-                }
-            }
-        }
-        for (std::size_t i = target.size() - 1; i > 0; --i) {
-            const double need = target[i - 1] / ratio;
-            if (target[i] + 1e-7 < need) {
-                const double value = std::min(caps[i], need);
-                if (value > target[i] + 1e-7) {
-                    target[i] = value;
-                    changed = true;
-                }
-            }
-        }
-        if (!changed)
-            break;
-    }
+    for (std::size_t i = 1; i < target.size(); ++i)
+        target[i] = std::max(target[i], std::min(caps[i], target[i - 1] / ratio));
+    for (std::size_t i = target.size(); i > 1; --i)
+        target[i - 2] = std::max(target[i - 2], std::min(caps[i - 2], target[i - 1] / ratio));
     return {target, caps};
 }
 
@@ -446,11 +431,15 @@ ScaleResult compute_layer_scales(
 
     if (extra > budget + 1e-6) {
         double low = ratio;
-        double high = std::max(ratio, 10.0);
-        std::vector<double> best;
-        bool have_best = false;
+        // The baseline's worst adjacent ratio is always feasible (zero
+        // added time). A fixed upper bound of 10 incorrectly discarded
+        // useful smoothing on layers differing by more than 10x.
+        double high = ratio;
+        for (std::size_t i = 1; i < times.size(); ++i)
+            high = std::max(high, std::max(times[i], times[i - 1]) / std::min(times[i], times[i - 1]));
+        std::vector<double> best = times;
         for (int iteration = 0; iteration < 36; ++iteration) {
-            const double mid = (low + high) / 2.0;
+            const double mid = std::exp((std::log(low) + std::log(high)) / 2.0);
             const auto trial_projected = project_targets(times, stats, mid);
             const std::vector<double> trial = shape_targets(times, trial_projected.first, trial_projected.second, config);
             double increase = 0.0;
@@ -459,18 +448,12 @@ ScaleResult compute_layer_scales(
             if (increase <= budget) {
                 best = trial;
                 high = mid;
-                have_best = true;
             } else {
                 low = mid;
             }
         }
-        if (have_best) {
-            result.targets = std::move(best);
-            result.effective_ratio = high;
-        } else {
-            result.targets = times;
-            result.effective_ratio = std::numeric_limits<double>::infinity();
-        }
+        result.targets = std::move(best);
+        result.effective_ratio = high;
     }
 
     result.scales.reserve(times.size());
@@ -483,30 +466,41 @@ ScaleResult compute_layer_scales(
         }
 
         const double desired_time = std::max(target - layer.fixed, layer.adjustable);
-        double min_floor = 1.0;
-        double max_time = 0.0;
-        for (const auto& item : layer.eligible_floors) {
-            min_floor = std::min(min_floor, item.second);
-            max_time += item.first / item.second;
-        }
-        if (desired_time >= max_time - 1e-8) {
-            result.scales.push_back(min_floor);
+        // The duration function is piecewise B/s + C where s is the
+        // layer scale. Sort speed floors once and solve the exact interval
+        // rather than scanning every extrusion move in 40 iterations.
+        if (desired_time >= layer.max_adjustable_time - 1e-8) {
+            const auto least_floor = std::min_element(layer.eligible_floors.begin(),
+                layer.eligible_floors.end(), [](const auto& x, const auto& y) {
+                    return x.second < y.second;
+                });
+            result.scales.push_back(least_floor->second);
             continue;
         }
 
-        double low = min_floor;
-        double high = 1.0;
-        for (int iteration = 0; iteration < 40; ++iteration) {
-            const double mid = (low + high) / 2.0;
-            double estimate = 0.0;
-            for (const auto& item : layer.eligible_floors)
-                estimate += item.first / std::max(mid, item.second);
-            if (estimate > desired_time)
-                low = mid;
-            else
-                high = mid;
+        auto floors = layer.eligible_floors;
+        std::sort(floors.begin(), floors.end(), [](const auto& x, const auto& y) {
+            return x.second > y.second;
+        });
+        double active = layer.adjustable;
+        double saturated = 0.0;
+        double previous = 1.0;
+        double scale = floors.back().second;
+        for (std::size_t j = 0; j < floors.size();) {
+            const double floor = floors[j].second;
+            const double boundary_time = saturated + active / floor;
+            if (desired_time <= boundary_time + 1e-10 && desired_time > saturated) {
+                scale = clampv(active / (desired_time - saturated), floor, previous);
+                break;
+            }
+            do {
+                saturated += floors[j].first / floor;
+                active -= floors[j].first;
+                ++j;
+            } while (j < floors.size() && floors[j].second == floor);
+            previous = floor;
         }
-        result.scales.push_back((low + high) / 2.0);
+        result.scales.push_back(scale);
     }
     return result;
 }
@@ -768,6 +762,12 @@ bool LayerTimeSmooth::process(
         total_after > budget_limit + std::max(0.01, total_before * 1e-6))
         return finish(LayerTimeSmoothReport::Status::Failed,
             "Rewritten feedrates failed the layer-count or total-time budget check; G-code unchanged.");
+    // Do not accept a rewrite that increases the worst adjacent-layer jump.
+    // This can occur when feature protections leave a neighboring layer
+    // with no adjustment capacity, or due to feedrate quantization.
+    if (max_relative_jump(after.times) > max_relative_jump(before.times) + 1e-7)
+        return finish(LayerTimeSmoothReport::Status::NoChange,
+            "Smoothing would worsen the maximum adjacent-layer variation; G-code unchanged.");
     result.layers = before.spans.size();
     result.changed_moves = rewritten.changed_moves;
     result.restored_moves = rewritten.restored_moves;

@@ -182,6 +182,24 @@ SupportContainmentReport assess_support_containment(const IndexedMesh& model,
     const SupportPoints& contacts, const indexed_triangle_set& support,
     double allowed_penetration_mm, size_t query_limit = 250000);
 
+// Clearance screening from the actual generated tree's straight members,
+// before they are merged into a mesh. It is a capsule/axis proximity
+// approximation, not a solid overlap measurement or proof of failure.
+enum class SupportMemberKind { Pillar, Bridge, Crossbridge, TaperedBridge };
+struct SupportMember {
+    Vec3d start, end;
+    double start_radius = 0., end_radius = 0.;
+    SupportMemberKind kind = SupportMemberKind::Pillar;
+};
+struct SupportMemberClearanceReport {
+    size_t members = 0, valid_members = 0, invalid_members = 0;
+    size_t pillars = 0, bridges = 0, crossbridges = 0, tapered_bridges = 0;
+    size_t candidate_pairs = 0, body_proximity_pairs = 0, end_region_pairs = 0;
+    bool evaluated = false, limited = false;
+};
+SupportMemberClearanceReport assess_support_member_clearance(
+    const std::vector<SupportMember>& members, size_t pair_limit = 500000);
+
 // Geometric review of true surface pairs and both mesh vertex sets.
 // No geometric check proves print strength or reliable solid containment
 // for a non-manifold or inconsistently wound input mesh.
@@ -193,6 +211,7 @@ struct SupportQualityReport {
     std::vector<size_t> suspect_contact_indices;
     SupportMeshIntersectionReport mesh_intersections;
     SupportContainmentReport containment;
+    SupportMemberClearanceReport member_clearance;
 };
 
 SupportQualityReport assess_support_quality(const IndexedMesh &mesh, const SupportPoints &points,

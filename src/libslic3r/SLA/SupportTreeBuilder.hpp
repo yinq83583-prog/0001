@@ -236,6 +236,8 @@ class SupportTreeBuilder: public SupportTree {
     std::vector<Anchor>     m_anchors;
 
     Pad m_pad;
+    std::vector<SupportMember> m_completed_members;
+    bool m_member_metadata_ready = false;
     
     using Mutex = ccr::SpinningMutex;
     
@@ -441,6 +443,7 @@ public:
     const indexed_triangle_set & merge_and_cleanup();
     
     // Implement SupportTree interface:
+    SupportMemberClearanceReport member_clearance_report() const override;
 
     const indexed_triangle_set &add_pad(const ExPolygons &modelbase,
                                         const PadConfig & pcfg) override;

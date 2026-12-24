@@ -1167,6 +1167,24 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 _L("Model vertices reviewed"));
             if (containment.reverse_unavailable)
                 message += "\n" + _L("Reverse containment index unavailable or too large; model-in-support check incomplete.") + "\n";
+            const auto& members = report.member_clearance;
+            if (members.evaluated) {
+                message += "\n" + _L("Support member clearance screening") + "\n";
+                row(_L("Generated straight support members"),members.members);
+                row(_L("Valid straight support members"),members.valid_members);
+                row(_L("Invalid straight support members"),members.invalid_members);
+                row(_L("Pillars"),members.pillars);
+                row(_L("Bridges"),members.bridges);
+                row(_L("Crossbridges"),members.crossbridges);
+                row(_L("Tapered bridges"),members.tapered_bridges);
+                row(_L("Member sweep pairs checked"),members.candidate_pairs);
+                row(_L("Suspected body proximity pairs"),members.body_proximity_pairs);
+                row(_L("End-region or tapered envelope pairs"),members.end_region_pairs);
+                if (members.limited)
+                    message += _L("Member clearance work limit reached; scan incomplete.") + "\n";
+                message += _L("Axis/radius screening excludes tips, junction spheres and bases; end contacts may be intentional. Not a solid collision or strength test.") + "\n";
+            } else if (printed->is_step_done(slaposSupportTree) && !printed->support_mesh().empty())
+                message += "\n" + _L("Generated support member metadata unavailable.") + "\n";
             message += _L("Maximum tip-to-surface distance") + wxString::Format(": %.3f mm\n", report.worst_surface_distance_mm);
             if (!report.suspect_contact_indices.empty()) {
                 message += "\n" + _L("Review support contact numbers") + ": ";
@@ -1189,6 +1207,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 intersections.outside_tip_pairs || intersections.limited || intersections.invalid_faces ||
                 containment.reverse_unavailable || containment_warning(containment.support_in_model) ||
                 containment_warning(containment.model_in_support) ||
+                members.body_proximity_pairs || members.invalid_members || members.limited ||
+                (!members.evaluated && printed->is_step_done(slaposSupportTree) && !printed->support_mesh().empty()) ||
                 report.overlap_scan_limited || !printed->is_step_done(slaposSupportTree) || printed->support_mesh().empty();
             wxDialog dialog(this, wxID_ANY, _L("Support quality check"), wxDefaultPosition,
                 FromDIP(wxSize(600,480)), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);

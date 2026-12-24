@@ -588,6 +588,101 @@ SupportContainmentReport assess_support_containment(const IndexedMesh& model,
     return result;
 }
 
+namespace {
+
+// Squared distance between two finite segments. Endpoint projections cover
+// parallel, collinear and endpoint cases; the interior stationary point
+// covers nonparallel crossings. Degenerate segments are handled as points.
+double member_segment_distance_sq(const Vec3d& a, const Vec3d& b,
+    const Vec3d& c, const Vec3d& d)
+{
+    auto point_segment = [](const Vec3d& p, const Vec3d& x, const Vec3d& y) {
+        const Vec3d v = y-x;
+        const double vv = v.squaredNorm();
+        const double t = vv > 0. ? std::clamp((p-x).dot(v)/vv,0.,1.) : 0.;
+        return (p-x-t*v).squaredNorm();
+    };
+    double best = std::min({point_segment(a,c,d),point_segment(b,c,d),
+                            point_segment(c,a,b),point_segment(d,a,b)});
+    const Vec3d u=b-a, v=d-c, w=a-c;
+    const double uu=u.squaredNorm(), vv=v.squaredNorm(), uv=u.dot(v);
+    const double uw=u.dot(w), vw=v.dot(w);
+    const double det=u.cross(v).squaredNorm();
+    if (det > 1e-14*uu*vv && uu > 0. && vv > 0.) {
+        const double s=(uv*vw-vv*uw)/det, t=(uu*vw-uv*uw)/det;
+        if (s >= 0. && s <= 1. && t >= 0. && t <= 1.)
+            best=std::min(best,(w+s*u-t*v).squaredNorm());
+    }
+    return best;
+}
+
+} // namespace
+
+SupportMemberClearanceReport assess_support_member_clearance(
+    const std::vector<SupportMember>& members, size_t pair_limit)
+{
+    SupportMemberClearanceReport out;
+    out.evaluated = true;
+    out.members = members.size();
+    if (members.size() > 250000) { out.limited=true; return out; }
+    struct Bounds { size_t index; Vec3d lo, hi; double length, max_r, min_r; };
+    std::vector<Bounds> bounds;
+    bounds.reserve(members.size());
+    for (size_t i=0; i<members.size(); ++i) {
+        const auto& m=members[i];
+        switch(m.kind) {
+            case SupportMemberKind::Pillar: ++out.pillars; break;
+            case SupportMemberKind::Bridge: ++out.bridges; break;
+            case SupportMemberKind::Crossbridge: ++out.crossbridges; break;
+            case SupportMemberKind::TaperedBridge: ++out.tapered_bridges; break;
+        }
+        const double len=(m.end-m.start).norm();
+        if (!m.start.allFinite() || !m.end.allFinite() || !std::isfinite(len) || len<=1e-9 ||
+            !std::isfinite(m.start_radius) || !std::isfinite(m.end_radius) ||
+            m.start_radius<=0. || m.end_radius<=0.) { ++out.invalid_members; continue; }
+        const double r=std::max(m.start_radius,m.end_radius);
+        const Vec3d lo=(m.start.cwiseMin(m.end).array()-r).matrix();
+        const Vec3d hi=(m.start.cwiseMax(m.end).array()+r).matrix();
+        if (!lo.allFinite() || !hi.allFinite()) { ++out.invalid_members; continue; }
+        bounds.push_back({i,lo,hi,len,r,std::min(m.start_radius,m.end_radius)});
+    }
+    out.valid_members=bounds.size();
+    std::sort(bounds.begin(),bounds.end(),[](const Bounds& a,const Bounds& b){
+        return a.lo.x() < b.lo.x() || (a.lo.x()==b.lo.x() && a.index<b.index);
+    });
+    for (size_t i=0;i<bounds.size();++i) {
+        const auto& a=bounds[i];
+        const auto& ma=members[a.index];
+        for (size_t j=i+1;j<bounds.size() && bounds[j].lo.x()<=a.hi.x();++j) {
+            if (out.candidate_pairs>=pair_limit) { out.limited=true; return out; }
+            ++out.candidate_pairs; // includes rejected yz spans: cap real sweep work
+            const auto& b=bounds[j];
+            if (a.hi.y()<b.lo.y() || b.hi.y()<a.lo.y() ||
+                a.hi.z()<b.lo.z() || b.hi.z()<a.lo.z()) continue;
+            const auto& mb=members[b.index];
+            const double envelope=a.max_r+b.max_r;
+            if (member_segment_distance_sq(ma.start,ma.end,mb.start,mb.end) >= envelope*envelope)
+                continue;
+            // Only classify a potential body overlap when the clearance
+            // remains low after trimming BOTH members by a full joint
+            // envelope. Short or taper-only pairs remain end/envelope
+            // candidates, not asserted collisions.
+            const double radius=a.min_r+b.min_r;
+            if (a.length>2*envelope && b.length>2*envelope) {
+                const Vec3d da=(ma.end-ma.start)*(envelope/a.length);
+                const Vec3d db=(mb.end-mb.start)*(envelope/b.length);
+                if (member_segment_distance_sq(ma.start+da,ma.end-da,
+                    mb.start+db,mb.end-db)<radius*radius) {
+                    ++out.body_proximity_pairs;
+                    continue;
+                }
+            }
+            ++out.end_region_pairs;
+        }
+    }
+    return out;
+}
+
 SupportQualityReport assess_support_quality(const IndexedMesh &mesh, const SupportPoints &points,
     const std::vector<Vec3f> &support_vertices, double allowed_penetration_mm)
 {

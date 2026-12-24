@@ -148,6 +148,8 @@ public:
 
     virtual ~SupportTree() = default;
 
+    virtual SupportMemberClearanceReport member_clearance_report() const { return {}; }
+
     virtual const indexed_triangle_set &retrieve_mesh(MeshType meshtype) const = 0;
 
     /// Adding the "pad" under the supports.

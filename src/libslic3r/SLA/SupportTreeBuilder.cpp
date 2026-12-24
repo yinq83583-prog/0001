@@ -79,6 +79,8 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_bridges{std::move(o.m_bridges)}
     , m_crossbridges{std::move(o.m_crossbridges)}
     , m_pad{std::move(o.m_pad)}
+    , m_completed_members{std::move(o.m_completed_members)}
+    , m_member_metadata_ready{o.m_member_metadata_ready}
     , m_meshcache{std::move(o.m_meshcache)}
     , m_meshcache_valid{o.m_meshcache_valid}
     , m_model_height{o.m_model_height}
@@ -92,6 +94,8 @@ SupportTreeBuilder::SupportTreeBuilder(const SupportTreeBuilder &o)
     , m_bridges{o.m_bridges}
     , m_crossbridges{o.m_crossbridges}
     , m_pad{o.m_pad}
+    , m_completed_members{o.m_completed_members}
+    , m_member_metadata_ready{o.m_member_metadata_ready}
     , m_meshcache{o.m_meshcache}
     , m_meshcache_valid{o.m_meshcache_valid}
     , m_model_height{o.m_model_height}
@@ -106,6 +110,8 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_bridges = std::move(o.m_bridges);
     m_crossbridges = std::move(o.m_crossbridges);
     m_pad = std::move(o.m_pad);
+    m_completed_members = std::move(o.m_completed_members);
+    m_member_metadata_ready = o.m_member_metadata_ready;
     m_meshcache = std::move(o.m_meshcache);
     m_meshcache_valid = o.m_meshcache_valid;
     m_model_height = o.m_model_height;
@@ -121,6 +127,8 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_bridges = o.m_bridges;
     m_crossbridges = o.m_crossbridges;
     m_pad = o.m_pad;
+    m_completed_members = o.m_completed_members;
+    m_member_metadata_ready = o.m_member_metadata_ready;
     m_meshcache = o.m_meshcache;
     m_meshcache_valid = o.m_meshcache_valid;
     m_model_height = o.m_model_height;
@@ -220,6 +228,23 @@ const indexed_triangle_set &SupportTreeBuilder::merge_and_cleanup()
     // in case the mesh is not generated, it should be...
     auto &ret = merged_mesh(); 
     
+    // Capture straight-member descriptors while their identities still
+    // exist. Avoid trying to infer branches from the vertex-welded mesh.
+    m_member_metadata_ready = m_meshcache_valid && !ctl().stopcondition();
+    m_completed_members.clear();
+    if (m_member_metadata_ready) {
+        m_completed_members.reserve(m_pillars.size()+m_bridges.size()+m_crossbridges.size()+m_diffbridges.size());
+        for (const auto& member : m_pillars)
+            m_completed_members.push_back({member.startpoint(),member.endpoint(),
+                member.height > EPSILON ? member.r : 0.,member.r,SupportMemberKind::Pillar});
+        for (const auto& member : m_bridges)
+            m_completed_members.push_back({member.startp,member.endp,member.r,member.r,SupportMemberKind::Bridge});
+        for (const auto& member : m_crossbridges)
+            m_completed_members.push_back({member.startp,member.endp,member.r,member.r,SupportMemberKind::Crossbridge});
+        for (const auto& member : m_diffbridges)
+            m_completed_members.push_back({member.startp,member.endp,member.r,member.end_r,SupportMemberKind::TaperedBridge});
+    }
+
     // Doing clear() does not garantee to release the memory.
     m_heads = {};
     m_head_indices = {};
@@ -228,6 +253,12 @@ const indexed_triangle_set &SupportTreeBuilder::merge_and_cleanup()
     m_bridges = {};
     
     return ret;
+}
+
+SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
+{
+    if (!m_member_metadata_ready) return {};
+    return assess_support_member_clearance(m_completed_members);
 }
 
 const indexed_triangle_set &SupportTreeBuilder::retrieve_mesh(MeshType meshtype) const

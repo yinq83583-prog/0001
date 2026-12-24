@@ -1516,6 +1516,8 @@ sla::SupportQualityReport SLAPrintObject::support_quality() const
             m_supportdata->emesh, m_supportdata->pts, support_mesh().its, penetration);
         report.containment = sla::assess_support_containment(
             m_supportdata->emesh, m_supportdata->pts, support_mesh().its, penetration);
+        if (m_supportdata->support_tree_ptr)
+            report.member_clearance = m_supportdata->support_tree_ptr->member_clearance_report();
     }
     return report;
 }

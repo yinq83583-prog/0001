@@ -40453,3 +40453,45 @@ msgstr "反向包含索引不可用或过大，模型进入支撑的检查尚不
 
 msgid "Ray-sign checks require consistently oriented closed meshes; ambiguous results and print strength need review."
 msgstr "射线方向检查要求法向一致的封闭网格；不确定结果和打印强度仍需核验。"
+
+msgid "Support member clearance screening"
+msgstr "支撑构件净距风险筛查"
+
+msgid "Generated straight support members"
+msgstr "实际生成直线构件数"
+
+msgid "Valid straight support members"
+msgstr "有效直线构件数"
+
+msgid "Invalid straight support members"
+msgstr "无效直线构件数"
+
+msgid "Pillars"
+msgstr "支撑柱"
+
+msgid "Bridges"
+msgstr "连接杆"
+
+msgid "Crossbridges"
+msgstr "交叉加强杆"
+
+msgid "Tapered bridges"
+msgstr "变径连接杆"
+
+msgid "Member sweep pairs checked"
+msgstr "已检查构件候选对"
+
+msgid "Suspected body proximity pairs"
+msgstr "疑似构件杆身过近对"
+
+msgid "End-region or tapered envelope pairs"
+msgstr "端部或变径包络邻近对"
+
+msgid "Member clearance work limit reached; scan incomplete."
+msgstr "构件净距检查达到工作上限，统计不完整。"
+
+msgid "Axis/radius screening excludes tips, junction spheres and bases; end contacts may be intentional. Not a solid collision or strength test."
+msgstr "轴线与半径筛查不包括尖端、连接球和底座；端部接触可能属于正常连接。本检查不是实体碰撞或强度验证。"
+
+msgid "Generated support member metadata unavailable."
+msgstr "生成支撑的构件数据不可用。"

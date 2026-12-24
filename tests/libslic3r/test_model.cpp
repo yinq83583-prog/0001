@@ -19,6 +19,7 @@
 #include "libslic3r/SLA/Hollowing.hpp"
 #include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/SLA/SupportBrush.hpp"
+#include "libslic3r/SLA/SupportTreeBuilder.hpp"
 #include <Eigen/Geometry>
 #include <limits>
 #include <cstdio>
@@ -1277,4 +1278,59 @@ TEST_CASE("SLA dual mesh containment detects nested solids without a surface cro
     CHECK(limited.support_in_model.limited);
     CHECK(limited.support_in_model.reviewed < small.its.vertices.size());
     CHECK(limited.support_in_model.geometric_queries == 1);
+}
+
+
+TEST_CASE("SLA generated support members retain distinct bodies and joint envelopes", "[Model][SLA]")
+{
+    using sla::SupportMember;
+    using sla::SupportMemberKind;
+    const SupportMember pillar{Vec3d(0,0,0),Vec3d(0,0,20),0.5,0.5,SupportMemberKind::Pillar};
+    const SupportMember crossing{Vec3d(-10,0,10),Vec3d(10,0,10),0.5,0.5,SupportMemberKind::Bridge};
+    const SupportMember endpoint{Vec3d(0,0,20),Vec3d(10,0,20),0.5,0.5,SupportMemberKind::Crossbridge};
+    const SupportMember parallel{Vec3d(0.75,0,1),Vec3d(0.75,0,19),0.5,0.5,SupportMemberKind::Pillar};
+    const SupportMember far{Vec3d(5,5,0),Vec3d(5,5,20),0.5,0.5,SupportMemberKind::Pillar};
+    const SupportMember taper{Vec3d(1.1,0,0),Vec3d(1.1,0,20),1.,0.2,SupportMemberKind::TaperedBridge};
+    const auto cross=sla::assess_support_member_clearance({pillar,crossing});
+    CHECK(cross.evaluated);
+    CHECK(cross.valid_members==2);
+    CHECK(cross.pillars==1);
+    CHECK(cross.bridges==1);
+    CHECK(cross.body_proximity_pairs==1);
+    CHECK(cross.end_region_pairs==0);
+    const auto joint=sla::assess_support_member_clearance({pillar,endpoint});
+    CHECK(joint.crossbridges==1);
+    CHECK(joint.body_proximity_pairs==0);
+    CHECK(joint.end_region_pairs==1);
+    const auto near_parallel=sla::assess_support_member_clearance({pillar,parallel});
+    CHECK(near_parallel.body_proximity_pairs==1);
+    const auto distant=sla::assess_support_member_clearance({pillar,far});
+    CHECK(distant.candidate_pairs==0);
+    CHECK(distant.body_proximity_pairs==0);
+    const auto tapered=sla::assess_support_member_clearance({pillar,taper});
+    CHECK(tapered.tapered_bridges==1);
+    CHECK(tapered.body_proximity_pairs==0);
+    CHECK(tapered.end_region_pairs==1);
+    const auto bounded=sla::assess_support_member_clearance({pillar,crossing,parallel},1);
+    CHECK(bounded.limited);
+    CHECK(bounded.candidate_pairs==1);
+    auto invalid=pillar;
+    invalid.end=invalid.start;
+    const auto bad=sla::assess_support_member_clearance({pillar,invalid});
+    CHECK(bad.invalid_members==1);
+    CHECK(bad.valid_members==1);
+
+    // Use the native builder and force its real mesh-merge/metadata cleanup.
+    sla::SupportTreeBuilder builder;
+    builder.add_pillar(Vec3d(0,0,0),20.,0.5);
+    builder.add_bridge(crossing.start,crossing.end,0.5);
+    CHECK_FALSE(builder.member_clearance_report().evaluated);
+    REQUIRE_FALSE(builder.merge_and_cleanup().indices.empty());
+    const auto retained=builder.member_clearance_report();
+    CHECK(retained.evaluated);
+    CHECK(retained.members==2);
+    CHECK(retained.body_proximity_pairs==1);
+    CHECK(retained.end_region_pairs==0);
+    const sla::SupportTreeBuilder copied(builder);
+    CHECK(copied.member_clearance_report().body_proximity_pairs==1);
 }

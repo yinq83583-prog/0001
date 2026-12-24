@@ -1462,9 +1462,16 @@ void GUI_App::post_init()
                                 containment.model_in_support.vertices == 0)
                                 throw std::runtime_error("Real generated support mesh was not reviewed in both containment directions");
                             const auto expected_model_vertices = containment.model_in_support.vertices;
+                            const auto& member_report = quality_report.member_clearance;
+                            if (!member_report.evaluated || member_report.limited ||
+                                member_report.members == 0 || member_report.valid_members == 0 ||
+                                member_report.valid_members + member_report.invalid_members != member_report.members ||
+                                member_report.pillars == 0)
+                                throw std::runtime_error("Generated support tree metadata was not clearance-scanned");
+                            const auto expected_members = member_report.members;
                             timer->Stop();
                             auto checked = std::make_shared<bool>(false);
-                            CallAfter([checked, expected_faces, expected_support_vertices, expected_model_vertices] {
+                            CallAfter([checked, expected_faces, expected_support_vertices, expected_model_vertices, expected_members] {
                                 auto* dialog = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
                                 if (!dialog) return;
                                 auto* details = dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-support-quality-report",dialog));
@@ -1475,7 +1482,11 @@ void GUI_App::post_init()
                                         wxString::Format(": %llu", static_cast<unsigned long long>(expected_support_vertices));
                                     const wxString model_marker = _L("Model vertices reviewed") +
                                         wxString::Format(": %llu", static_cast<unsigned long long>(expected_model_vertices));
-                                    *checked = details->GetValue().Contains(marker) &&
+                                    const wxString member_marker = _L("Generated straight support members") +
+                                        wxString::Format(": %llu", static_cast<unsigned long long>(expected_members));
+                                    *checked = details->GetValue().Contains(member_marker) &&
+                                        details->GetValue().Contains(_L("Suspected body proximity pairs")) &&
+                                        details->GetValue().Contains(marker) &&
                                         details->GetValue().Contains(_L("Pairs outside the tip contact envelope")) &&
                                         details->GetValue().Contains(support_marker) && details->GetValue().Contains(model_marker);
                                 }
@@ -1488,6 +1499,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA support triangle quality dialog reviewed faces=" << expected_faces;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA dual containment dialog reviewed support vertices="
                                 << expected_support_vertices << ", model vertices=" << expected_model_vertices;
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA member clearance dialog reviewed members=" << expected_members;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();
                             return;

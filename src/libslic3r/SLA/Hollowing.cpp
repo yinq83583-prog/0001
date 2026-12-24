@@ -339,6 +339,42 @@ std::optional<DrainHoles> reorient_drain_holes(const TriangleMesh& local_mesh,
     return result;
 }
 
+std::optional<DrainHoles> edit_drain_hole_profiles(const TriangleMesh& local_mesh,
+    const Transform3d& object_to_scene,const DrainHoles& original,
+    const std::vector<bool>& selected,double entry_diameter,double inner_diameter,double depth)
+{
+    if(original.size()!=selected.size() || std::none_of(selected.begin(),selected.end(),[](bool v){return v;}) ||
+        !object_to_scene.matrix().allFinite() || std::abs(object_to_scene.linear().determinant())<1e-12 ||
+        !std::isfinite(entry_diameter) || entry_diameter<.5 || entry_diameter>30. ||
+        !std::isfinite(inner_diameter) || inner_diameter<0. || inner_diameter>entry_diameter ||
+        (inner_diameter>0. && inner_diameter<.5) ||
+        !std::isfinite(depth) || depth<.5 || depth>100. ||
+        (inner_diameter>0. && (entry_diameter-inner_diameter)*.5>depth))
+        return std::nullopt;
+    const bool tapered=inner_diameter>0. && inner_diameter<entry_diameter;
+    // Validate original anchors and calculate actual normals with the same
+    // physical transform/winding correction as the existing reorientation.
+    const auto normal_holes=reorient_drain_holes(local_mesh,object_to_scene,original,selected,0.,0.);
+    if(!normal_holes)return std::nullopt;
+    DrainHoles result=original;
+    for(size_t i=0;i<original.size();++i) {
+        if(!selected[i])continue;
+        auto& h=result[i];
+        const Vec3d old_axis=object_to_scene.linear()*h.normal.cast<double>();
+        const Vec3d expected_axis=object_to_scene.linear()*(*normal_holes)[i].normal.cast<double>();
+        if(!old_axis.allFinite() || !expected_axis.allFinite() ||
+            old_axis.squaredNorm()<1e-12 || expected_axis.squaredNorm()<1e-12 ||
+            (tapered && old_axis.normalized().dot(expected_axis.normalized())<.99999))
+            return std::nullopt;
+        h.radius=float(entry_diameter*.5);
+        h.end_radius=tapered?float(inner_diameter*.5):0.f;
+        h.height=float(depth);
+        h.failed=false;
+        if(!h.valid_taper())return std::nullopt;
+    }
+    return result;
+}
+
 double drain_hole_entry_extension(const IndexedMesh& surface,const DrainHole& hole)
 {
     if (!hole.pos.allFinite() || !hole.normal.allFinite() || hole.normal.squaredNorm()<1e-12f ||

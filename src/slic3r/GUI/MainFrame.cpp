@@ -1010,13 +1010,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             int op=0;
             size_t first=0;
             double reorient_angle=canvas->sla_drain_tilt(),reorient_bearing=canvas->sla_drain_azimuth();
+            double profile_entry=0.,profile_inner=0.,profile_depth=0.;
             std::vector<bool> selected(original.size(),false);
             if (!original.empty()) {
                 // Keep action, hole selection and orientation in one native
                 // modal. This avoids nested platform-native choice dialogs
                 // and gives the user an immediate editable batch selection.
                 wxDialog action(this,wxID_ANY,_L("Drain holes"),wxDefaultPosition,
-                    FromDIP(wxSize(560,410)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                    FromDIP(wxSize(600,550)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 action.SetName("entropy-sla-drain-action");
                 auto* layout=new wxBoxSizer(wxVERTICAL);
                 wxArrayString actions;
@@ -1024,6 +1025,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 actions.Add(_L("Resize selected drain holes"));
                 actions.Add(_L("Delete selected drain holes"));
                 actions.Add(_L("Reorient selected drain holes"));
+                actions.Add(_L("Replace selected hole profiles"));
                 layout->Add(new wxStaticText(&action,wxID_ANY,_L("Choose the drain hole operation")),0,wxALL,FromDIP(8));
                 auto* operation=new wxChoice(&action,wxID_ANY,wxDefaultPosition,wxDefaultSize,actions);
                 operation->SetName("entropy-sla-drain-operation");
@@ -1051,17 +1053,29 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 };
                 auto* tilt=field(_L("Tilt from inward normal (0 - 60 degrees)"),"entropy-sla-reorient-tilt",reorient_angle);
                 auto* az=field(_L("Azimuth (0 - 360 degrees)"),"entropy-sla-reorient-azimuth",reorient_bearing);
+                auto* profile_dia=field(_L("Drain hole diameter in mm (0.5 - 30)"),"entropy-sla-profile-entry",original.front().radius*2.);
+                auto* profile_end=field(_L("Inner diameter (0 = cylindrical)"),"entropy-sla-profile-inner",original.front().end_radius*2.);
+                auto* profile_dep=field(_L("Drain hole depth in mm (0.5 - 100)"),"entropy-sla-profile-depth",original.front().height);
                 layout->Add(fields,0,wxEXPAND|wxALL,FromDIP(8));
                 auto* hint=new wxStaticText(&action,wxID_ANY,_L("Each selected hole uses its original surface normal; azimuth follows projected scene X. Positions and dimensions stay unchanged. Object-level changes affect all copies."));
                 hint->Wrap(FromDIP(510));
                 layout->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+                auto* profile_hint=new wxStaticText(&action,wxID_ANY,_L("Profile replacement sets the same manual entry, inner diameter and depth for all checked holes, preserving anchors and axes. Tapers require a normal hole. Zero inner diameter restores a cylinder. Recheck through holes after changing their depth."));
+                profile_hint->Wrap(FromDIP(550));
+                layout->Add(profile_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
                 layout->Add(action.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
                 action.SetSizer(layout);
-                auto refresh=[operation,holes,tilt,az,&action] {
+                auto refresh=[operation,holes,tilt,az,profile_dia,profile_end,profile_dep,hint,profile_hint,&action] {
                     const int mode=operation->GetSelection();
                     holes->Enable(mode>0);
                     tilt->Enable(mode==3);
                     az->Enable(mode==3);
+                    profile_dia->Enable(mode==4);
+                    profile_end->Enable(mode==4);
+                    profile_dep->Enable(mode==4);
+                    hint->Show(mode!=4);
+                    profile_hint->Show(mode==4);
+                    action.Layout();
                     bool any=false;
                     for (unsigned i=0;i<holes->GetCount();++i) any|=holes->IsChecked(i);
                     if (auto* ok=action.FindWindow(wxID_OK)) ok->Enable(mode==0 || (mode>0 && any));
@@ -1073,7 +1087,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 BOOST_LOG_TRIVIAL(info) << "SLA drain edit: opened combined operation dialog, holes=" << original.size();
                 if (action.ShowModal()!=wxID_OK || !still_ready()) return;
                 op=operation->GetSelection();
-                if (op<0 || op>3) return;
+                if (op<0 || op>4) return;
                 if (op>0) {
                     bool any=false;
                     for (size_t i=0;i<original.size();++i) if (holes->IsChecked(unsigned(i))) {
@@ -1085,6 +1099,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if (op==3 && (!tilt->GetValue().ToDouble(&reorient_angle) || !az->GetValue().ToDouble(&reorient_bearing) ||
                     !std::isfinite(reorient_angle) || reorient_angle<0. || reorient_angle>60. ||
                     !std::isfinite(reorient_bearing) || reorient_bearing<0. || reorient_bearing>360.)) {
+                    wxMessageBox(_L("Drain hole dimensions or surface direction are invalid."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
+                    return;
+                }
+                if(op==4 && (!profile_dia->GetValue().ToDouble(&profile_entry) ||
+                    !profile_end->GetValue().ToDouble(&profile_inner) ||
+                    !profile_dep->GetValue().ToDouble(&profile_depth))) {
                     wxMessageBox(_L("Drain hole dimensions or surface direction are invalid."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
                     return;
                 }
@@ -1155,7 +1175,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 canvas->set_sla_drain_through(through->GetValue());
                 return;
             }
-            if (op==3) {
+            if (op==3 || op==4) {
                 const auto* object=objects[size_t(index)];
                 if (instance<0 || size_t(instance)>=object->instances.size() ||
                     m_plater->get_selection().get_instance_idx()!=instance) {
@@ -1170,17 +1190,22 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 {
                     wxBusyCursor busy;
                     const auto mesh=current->raw_mesh();
-                    updated=sla::reorient_drain_holes(mesh,current->instances[size_t(instance)]->get_matrix(),
-                        original,selected,reorient_angle,reorient_bearing);
+                    if(op==4)
+                        updated=sla::edit_drain_hole_profiles(mesh,current->instances[size_t(instance)]->get_matrix(),
+                            original,selected,profile_entry,profile_inner,profile_depth);
+                    else
+                        updated=sla::reorient_drain_holes(mesh,current->instances[size_t(instance)]->get_matrix(),
+                            original,selected,reorient_angle,reorient_bearing);
                 }
                 if (!updated) {
                     BOOST_LOG_TRIVIAL(info) << "SLA drain edit: original surface reorientation rejected";
-                    wxMessageBox(_L("Selected hole anchors or source mesh could not be verified. No holes were changed."),
+                    wxMessageBox(op==4?_L("Invalid hole profile, anchor or axis. No holes were changed. Tapered profiles require normal holes, inner diameter 0.5 mm or greater, and slope at most 45 degrees."):
+                        _L("Selected hole anchors or source mesh could not be verified. No holes were changed."),
                         _L("Drain holes"),wxOK|wxICON_WARNING,this);
                     return;
                 }
                 if (*updated==original) return;
-                m_plater->take_snapshot("Reorient SLA drain holes");
+                m_plater->take_snapshot(op==4?"Replace SLA drain hole profiles":"Reorient SLA drain holes");
                 current->sla_drain_holes=std::move(*updated);
                 m_plater->reslice_SLA_hollowing(*current);
                 return;

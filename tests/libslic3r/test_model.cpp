@@ -2336,3 +2336,90 @@ TEST_CASE("SLA matching tapered plugs use the actual insertion-length profile", 
         CHECK(actual==Catch::Approx(expected).margin(.06));
     }
 }
+
+
+TEST_CASE("SLA explicit hole profile edit preserves anchors and axes atomically", "[Model][SLA]")
+{
+    const auto mesh=make_cube(20,20,20);
+    const auto pose=Transform3d::Identity();
+    const auto a=sla::drain_hole_from_surface(pose,Vec3d(6,6,20),Vec3d::UnitZ(),4.,4.,0.,0.);
+    const auto b=sla::drain_hole_from_surface(pose,Vec3d(14,14,20),Vec3d::UnitZ(),4.,4.,25.,60.);
+    REQUIRE(a.has_value());REQUIRE(b.has_value());
+    const sla::DrainHoles original{*a,*b};
+    const auto edit=sla::edit_drain_hole_profiles(mesh,pose,original,{true,false},6.,2.,8.);
+    REQUIRE(edit.has_value());REQUIRE(edit->size()==2);
+    const auto& taper=edit->front();
+    CHECK(taper.pos==a->pos);CHECK(taper.normal==a->normal);
+    CHECK(taper.radius==Catch::Approx(3.));CHECK(taper.end_radius==Catch::Approx(1.));
+    CHECK(taper.height==Catch::Approx(8.));CHECK(edit->back()==*b);
+    CHECK(original.front()==*a);
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{true,true},6.,2.,8.).has_value()); // oblique selected
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{true,false},6.,.4,8.).has_value());
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{true,false},6.,2.,1.).has_value());
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{true,false},6.,8.,8.).has_value());
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{false,false},6.,2.,8.).has_value());
+    auto off_surface=original;off_surface.front().pos.z()=16.f;
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,off_surface,{true,false},6.,2.,8.).has_value());
+    const auto cylinder=sla::edit_drain_hole_profiles(mesh,pose,*edit,{true,true},5.,0.,5.);
+    REQUIRE(cylinder.has_value());
+    for(size_t i=0;i<cylinder->size();++i) {
+        CHECK((*cylinder)[i].pos==original[i].pos);
+        CHECK((*cylinder)[i].normal==original[i].normal);
+        CHECK((*cylinder)[i].radius==Catch::Approx(2.5));
+        CHECK((*cylinder)[i].end_radius==0.f);
+        CHECK((*cylinder)[i].height==Catch::Approx(5.));
+    }
+    const auto closed=taper.to_mesh();
+    REQUIRE(its_num_open_edges(closed)==0);
+    const double polygon_scale=16.*std::sin(2.*PI/32.);
+    CHECK(its_volume(closed)==Catch::Approx(polygon_scale*8./3.*13.).margin(.002));
+
+    // Check the actual normal in a nonuniform mirrored physical instance.
+    Transform3d mirrored=Transform3d::Identity();
+    mirrored.linear()=Vec3d(-1.4,.7,1.2).asDiagonal();
+    mirrored.translation()=Vec3d(40,5,2);
+    const auto normal=sla::drain_hole_from_surface(mirrored,mirrored*Vec3d(6,6,20),Vec3d::UnitZ(),4.,4.,0.,0.);
+    REQUIRE(normal.has_value());
+    const auto mirrored_edit=sla::edit_drain_hole_profiles(mesh,mirrored,{*normal},{true},6.,2.,8.);
+    REQUIRE(mirrored_edit.has_value());
+    CHECK(mirrored_edit->front().pos==normal->pos);
+    CHECK(mirrored_edit->front().normal==normal->normal);
+    CHECK(mirrored_edit->front().end_radius==Catch::Approx(1.));
+
+    // Exercise the real native model geometry after editing, not just the
+    // annotation. Each layer of the edited bore must follow its true profile.
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(mesh,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    object->sla_drain_holes={taper};
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+    REQUIRE(print.exposure_stack_ready());REQUIRE(print.objects().size()==1);
+    const auto* po=print.objects().front();
+    const auto cutters=po->transformed_drainhole_points();
+    REQUIRE(cutters.size()==1);
+    CHECK(cutters.front().radius==Catch::Approx(3.25));CHECK(cutters.front().height==Catch::Approx(9.));
+    CHECK(cutters.front().end_radius==Catch::Approx(1.));
+    const auto anchor=po->trafo()*taper.pos.cast<double>();
+    size_t checked=0;
+    for(const auto& rec:po->get_slice_index()) {
+        const double depth=anchor.z()-rec.slice_level();
+        if(depth<.1 || depth>7.9)continue;
+        const auto& section=rec.get_slice(soModel);
+        REQUIRE(section.size()==1);REQUIRE(section.front().holes.size()==1);
+        const double r=3.-depth/4.;
+        CHECK(std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR==
+            Catch::Approx(polygon_scale*r*r).margin(.12));
+        ++checked;
+    }
+    CHECK(checked==16);
+}

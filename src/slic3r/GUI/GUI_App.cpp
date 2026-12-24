@@ -2258,7 +2258,86 @@ void GUI_App::post_init()
                             if(!object || object->sla_drain_holes!=*original_drain_edit ||
                                 size_t(plater_->get_partplate_list().get_plate_count())!=*repair_before || plater_->model().objects.size()!=1)
                                 throw std::runtime_error("One undo did not remove only matching taper plug plate");
+                            plater_->select_all();
+                            const auto* printed=plater_->sla_print().get_print_object_by_model_object_id(object->id());
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
+                            if(button)button->UpdateWindowUI();
+                            if(!printed || !printed->is_step_done(slaposObjectSlice) || !button || !button->IsEnabled())return;
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo removed matching SLA taper plug plate and preserved tapered hole";
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            timer->Stop();
+                            auto configured=std::make_shared<bool>(false);
+                            CallAfter([configured]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-action"));
+                                if(!dialog)return;
+                                auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-drain-operation",dialog));
+                                auto* list=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-drain-select",dialog));
+                                auto* entry=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-profile-entry",dialog));
+                                auto* inner=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-profile-inner",dialog));
+                                auto* depth=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-profile-depth",dialog));
+                                auto* ok=dialog->FindWindow(wxID_OK);
+                                if(op && list && list->GetCount()==1 && entry && inner && depth && ok &&
+                                    !entry->IsEnabled() && !inner->IsEnabled() && !depth->IsEnabled()) {
+                                    op->SetSelection(4);
+                                    wxCommandEvent change(wxEVT_CHOICE,op->GetId());change.SetEventObject(op);change.SetInt(4);
+                                    op->GetEventHandler()->ProcessEvent(change);
+                                    if(entry->IsEnabled() && inner->IsEnabled() && depth->IsEnabled() && !ok->IsEnabled()) {
+                                        list->Check(0,true);
+                                        wxCommandEvent check(wxEVT_CHECKLISTBOX,list->GetId());check.SetEventObject(list);check.SetInt(0);
+                                        list->GetEventHandler()->ProcessEvent(check);
+                                        entry->SetValue("5");inner->SetValue("1.5");depth->SetValue("5");
+                                        *configured=ok->IsEnabled();
+                                    }
+                                }
+                                dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                            object=find_object();
+                            if(!*configured || !object || object->sla_drain_holes.size()!=1)
+                                throw std::runtime_error("Actual SLA profile replacement dialog unavailable");
+                            const auto& before=original_drain_edit->front();
+                            const auto& after=object->sla_drain_holes.front();
+                            if(after.pos!=before.pos || after.normal!=before.normal || std::abs(after.radius-2.5f)>1e-5 ||
+                                std::abs(after.end_radius-.75f)>1e-5 || std::abs(after.height-5.f)>1e-5)
+                                throw std::runtime_error("Actual SLA profile replacement moved the anchor or failed dimensions");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA hole profile replaced, entry=5, end=1.5, depth=5";
+                            *repair_stage=32;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==32) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposObjectSlice) ||
+                                printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp)return;
+                            const auto cutters=printed->transformed_drainhole_points();
+                            if(cutters.size()!=1 || object->sla_drain_holes.size()!=1 ||
+                                printed->model_object()->sla_drain_holes!=object->sla_drain_holes ||
+                                std::abs(cutters.front().radius-2.85f)>1e-4 || std::abs(cutters.front().end_radius-.75f)>1e-4 ||
+                                std::abs(cutters.front().height-6.f)>1e-4)
+                                throw std::runtime_error("Actual edited SLA cutter geometry not resliced");
+                            const auto anchor=printed->trafo()*object->sla_drain_holes.front().pos.cast<double>();
+                            size_t checked=0;
+                            for(const auto& rec:printed->get_slice_index()) {
+                                const double depth=anchor.z()-rec.slice_level();
+                                if(depth<.1 || depth>.8)continue;
+                                const auto& section=rec.get_slice(soModel);
+                                if(section.size()!=1 || section.front().holes.size()!=1)
+                                    throw std::runtime_error("Actual edited SLA hole entry slice missing bore");
+                                const double r=2.5-depth*.35;
+                                const double area=std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR;
+                                if(std::abs(area-16.*r*r*std::sin(2.*PI/32.))>.4)
+                                    throw std::runtime_error("Actual edited SLA entry slice radius differs from profile");
+                                ++checked;
+                            }
+                            if(!checked)throw std::runtime_error("No actual edited SLA entry layer checked");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: native SLA edited hole profile resliced, layers="<<checked;
+                            if(!plater_->can_undo())throw std::runtime_error("SLA profile replacement is not undoable");
+                            *repair_stage=33;plater_->undo();return;
+                        }
+                        if(*repair_stage==33) {
+                            auto* object=find_object();
+                            if(!object || object->sla_drain_holes!=*original_drain_edit)
+                                throw std::runtime_error("One undo failed to restore exact original taper profile");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original SLA hole profile";
                             if(!plater_->can_undo())throw std::runtime_error("Tapered hole not undoable");
                             *repair_stage=29;plater_->undo();return;
                         }

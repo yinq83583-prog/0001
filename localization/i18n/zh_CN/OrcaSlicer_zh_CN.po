@@ -40768,3 +40768,15 @@ msgstr "匹配锥孔形状（宽底、窄尖）"
 
 msgid "The tip uses the radius at the selected insertion length. Unchecked: smallest-bore cylindrical trial plugs. Ordinary holes remain cylindrical."
 msgstr "尖端按所选插入长度处的实际孔径计算。未勾选时锥孔采用最小孔径圆柱试配销；普通孔保持圆柱形。"
+
+
+msgid "Replace selected hole profiles"
+msgstr "替换所选孔型"
+
+
+msgid "Profile replacement sets the same manual entry, inner diameter and depth for all checked holes, preserving anchors and axes. Tapers require a normal hole. Zero inner diameter restores a cylinder. Recheck through holes after changing their depth."
+msgstr "为所有勾选孔统一设置手动入口直径、内端直径与深度，保留原锚点和轴线。锥孔必须沿表面法向，内端直径为 0 时恢复圆柱。修改贯穿孔深度后请重新检查切片。"
+
+
+msgid "Invalid hole profile, anchor or axis. No holes were changed. Tapered profiles require normal holes, inner diameter 0.5 mm or greater, and slope at most 45 degrees."
+msgstr "孔型、锚点或轴线无效，未修改任何孔。锥孔必须沿表面法向，内端直径至少 0.5 mm，锥度不超过 45°。"

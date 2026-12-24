@@ -1119,7 +1119,7 @@ TEST_CASE("SLA lasso contour and concave region sampling are bounded and distinc
     CHECK_FALSE(filled.coarsened);
     for (const auto& p : filled.positions) {
         CHECK(sla::support_brush_region_contains(lasso,p));
-        CHECK_FALSE(p.x() >= 20. && p.y() >= 20.);
+        CHECK_FALSE((p.x() >= 20. && p.y() >= 20.));
     }
     const auto boundary = sla::support_brush_region_samples(lasso,true);
     REQUIRE(boundary.positions.size() > 20);

@@ -19219,7 +19219,9 @@ bool Plater::render_sla_island_preview()
     auto* canvas = p->preview->get_canvas3d();
     if (!canvas) return false;
     canvas->enable_render(true);
-    canvas->render(true);
+    // render(true) initializes the GL context only, returning before the
+    // actual scene pass. This regression hook must exercise the draw path.
+    canvas->render(false);
     return canvas->sla_island_overlay_rendered();
 }
 bool Plater::is_preview_loaded() const { return p->is_preview_loaded(); }

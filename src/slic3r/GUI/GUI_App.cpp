@@ -1363,10 +1363,14 @@ void GUI_App::post_init()
                         islands.checked_layers == 0 || !plater_->focus_sla_preview_layer(islands.checked_layers/2))
                         throw std::runtime_error("SLA island report or layer jump unavailable");
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: native island report and layer jump completed, layers=" << islands.checked_layers;
-                    if (islands.affected_layer_indices.empty() ||
-                        !plater_->show_sla_island_layers(islands.affected_layer_indices, 0.01,
-                                                        islands.affected_layer_indices.front()) ||
-                        !plater_->render_sla_island_preview())
+                    if (islands.affected_layer_indices.empty())
+                        throw std::runtime_error("Smoke fixture did not produce a disconnected resin region");
+                    BOOST_LOG_TRIVIAL(info) << "Workspace smoke: disconnected fixture layers=" <<
+                        islands.affected_layer_indices.size() << ", regions=" << islands.disconnected_regions;
+                    if (!plater_->show_sla_island_layers(islands.affected_layer_indices, 0.01,
+                                                         islands.affected_layer_indices.front()))
+                        throw std::runtime_error("Native island report could not focus affected layer");
+                    if (!plater_->render_sla_island_preview())
                         throw std::runtime_error("Native red island geometry was not rendered");
                     auto* next_island = wxWindow::FindWindowByName("entropy-sla-next-island", mainframe);
                     auto* prev_island = wxWindow::FindWindowByName("entropy-sla-previous-island", mainframe);
@@ -1377,6 +1381,11 @@ void GUI_App::post_init()
                     next_island->GetEventHandler()->ProcessEvent(next_click);
                     if (!plater_->render_sla_island_preview())
                         throw std::runtime_error("Native red island navigation did not render");
+                    wxCommandEvent prev_click(wxEVT_BUTTON, prev_island->GetId());
+                    prev_click.SetEventObject(prev_island);
+                    prev_island->GetEventHandler()->ProcessEvent(prev_click);
+                    if (!plater_->render_sla_island_preview())
+                        throw std::runtime_error("Previous-island navigation did not render");
                     if (!plater_->focus_sla_preview_layer(0) || plater_->render_sla_island_preview())
                         throw std::runtime_error("Red island marker remained on a non-island layer");
                     next_island->GetEventHandler()->ProcessEvent(next_click);

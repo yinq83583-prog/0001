@@ -480,6 +480,114 @@ SupportMeshIntersectionReport assess_support_mesh_intersections(
     return r;
 }
 
+
+SupportContainmentReport assess_support_containment(const IndexedMesh& model,
+    const SupportPoints& contacts, const indexed_triangle_set& support,
+    double allowed_penetration_mm, size_t query_limit)
+{
+    SupportContainmentReport result;
+    result.support_in_model.vertices = support.vertices.size();
+    result.model_in_support.vertices = model.vertices().size();
+    if (model.indices().empty() || model.vertices().empty() ||
+        support.indices.empty() || support.vertices.empty()) return result;
+    if (!std::isfinite(allowed_penetration_mm) || allowed_penetration_mm < 0.)
+        allowed_penetration_mm = 0.;
+
+    // A point has an intended-contact envelope only when it is locally
+    // near a valid tip and no deeper than its configured penetration plus
+    // tip radius. A large tip somewhere else cannot hide a collision here.
+    struct Tip { Vec3d pos; double radius, depth; };
+    using Cell = std::array<int64_t,3>;
+    std::vector<Tip> tips;
+    double pitch = 0.1;
+    for (const auto& p : contacts) {
+        if (!p.pos.allFinite() || p.pos.cwiseAbs().maxCoeff() > 1e7f ||
+            !std::isfinite(p.head_front_radius) || p.head_front_radius <= 0.f ||
+            p.head_front_radius > 100.f) continue;
+        const double r = allowed_penetration_mm + 2.*double(p.head_front_radius) + .2;
+        if (!std::isfinite(r) || r > 1e6) continue;
+        tips.push_back({p.pos.cast<double>(),r,allowed_penetration_mm+double(p.head_front_radius)+.2});
+        pitch = std::max(pitch,r);
+    }
+    auto cell_of = [&](const Vec3d& p) {
+        Cell c{};
+        for (int d=0; d<3; ++d) c[d] = int64_t(std::floor(p[d]/pitch));
+        return c;
+    };
+    std::map<Cell,std::vector<size_t>> grid;
+    for (size_t i=0; i<tips.size(); ++i) grid[cell_of(tips[i].pos)].push_back(i);
+    auto near_tip = [&](const Vec3d& p,double depth) {
+        const Cell c = cell_of(p);
+        for (int dx=-1; dx<=1; ++dx) for (int dy=-1; dy<=1; ++dy) for (int dz=-1; dz<=1; ++dz) {
+            const auto it = grid.find({c[0]+dx,c[1]+dy,c[2]+dz});
+            if (it == grid.end()) continue;
+            for (size_t i : it->second) {
+                const auto& tip = tips[i];
+                if (depth <= tip.depth && (p-tip.pos).squaredNorm() <= tip.radius*tip.radius)
+                    return true;
+            }
+        }
+        return false;
+    };
+
+    const Vec3d a = Vec3d(1.,0.371,0.593).normalized();
+    const Vec3d b = Vec3d(-0.283,1.,0.419).normalized();
+    constexpr double surface_epsilon_mm = 1e-4;
+    auto scan = [&](const std::vector<Vec3f>& source, const IndexedMesh& target,
+                    SupportContainmentDirection& out) {
+        Eigen::AlignedBox<double,3> bounds;
+        bounds.setEmpty();
+        for (const auto& v : target.vertices())
+            if (v.allFinite()) bounds.extend(v.cast<double>());
+        if (bounds.isEmpty()) return;
+        out.evaluated = true;
+        // Exhaustively walk the vertex list. A bounding-box rejection is
+        // exact for containment, and avoids expensive queries outside it.
+        // Only actual KD/BVH/geometric queries consume the budget.
+        for (const auto& v : source) {
+            const Vec3d p = v.cast<double>();
+            if (!p.allFinite() || p.cwiseAbs().maxCoeff() > 1e7) {
+                ++out.invalid; ++out.reviewed; continue;
+            }
+            if (!bounds.contains(p)) { ++out.reviewed; continue; }
+            if (out.geometric_queries >= query_limit) { out.limited = true; break; }
+            ++out.geometric_queries; ++out.reviewed;
+            const double sq = target.squared_distance(p);
+            if (!std::isfinite(sq) || sq < 0.) { ++out.invalid; continue; }
+            if (sq <= surface_epsilon_mm*surface_epsilon_mm) continue;
+            const auto ha = target.query_ray_hit(p,a), hb = target.query_ray_hit(p,b);
+            const bool ia = ha.is_inside(), ib = hb.is_inside();
+            if (ia != ib) { ++out.ambiguous; continue; }
+            if (!(ia && ib)) continue;
+            const double depth = std::sqrt(sq);
+            if (near_tip(p,depth)) ++out.near_tip;
+            else {
+                ++out.outside_tip;
+                out.max_suspect_depth_mm = std::max(out.max_suspect_depth_mm,depth);
+            }
+        }
+    };
+
+    scan(support.vertices, model, result.support_in_model);
+    // Build the reverse index only for a finite, valid support mesh. Retain
+    // a bounded allocation limit and explicitly mark unavailable, never
+    // presenting an omitted reverse check as a completed clean result.
+    constexpr size_t reverse_face_limit = 1000000;
+    if (support.indices.size() > reverse_face_limit || support.vertices.size() > reverse_face_limit ||
+        std::any_of(support.vertices.begin(),support.vertices.end(),
+            [](const Vec3f& v){ return !v.allFinite() || v.cwiseAbs().maxCoeff() > 1e7f; }) ||
+        std::any_of(support.indices.begin(),support.indices.end(),[&](const Vec3i32& f){
+            return (f.array() < 0).any() || size_t(f.maxCoeff()) >= support.vertices.size();
+        })) {
+        result.reverse_unavailable = true;
+        result.model_in_support.limited = true;
+        return result;
+    }
+    const IndexedMesh support_index(support);
+    scan(model.vertices(),support_index,result.model_in_support);
+    return result;
+}
+
 SupportQualityReport assess_support_quality(const IndexedMesh &mesh, const SupportPoints &points,
     const std::vector<Vec3f> &support_vertices, double allowed_penetration_mm)
 {

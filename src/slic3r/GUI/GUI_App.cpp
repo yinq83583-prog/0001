@@ -1448,20 +1448,36 @@ void GUI_App::post_init()
                             if (quality) quality->UpdateWindowUI();
                             if (!quality || !quality->IsEnabled()) throw std::runtime_error("Support quality button unavailable");
                             const auto expected_faces = printed->support_mesh().its.indices.size();
-                            const auto expected = printed->support_quality().mesh_intersections;
+                            const auto quality_report = printed->support_quality();
+                            const auto& expected = quality_report.mesh_intersections;
                             if (!expected.evaluated || expected.limited || expected.reviewed_faces != expected_faces)
                                 throw std::runtime_error("Real generated support mesh was not completely surface-scanned");
+                            const auto& containment = quality_report.containment;
+                            const auto expected_support_vertices = printed->support_mesh().its.vertices.size();
+                            if (containment.reverse_unavailable || !containment.support_in_model.evaluated ||
+                                containment.support_in_model.limited || !containment.model_in_support.evaluated ||
+                                containment.model_in_support.limited ||
+                                containment.support_in_model.reviewed != expected_support_vertices ||
+                                containment.model_in_support.reviewed != containment.model_in_support.vertices ||
+                                containment.model_in_support.vertices == 0)
+                                throw std::runtime_error("Real generated support mesh was not reviewed in both containment directions");
+                            const auto expected_model_vertices = containment.model_in_support.vertices;
                             timer->Stop();
                             auto checked = std::make_shared<bool>(false);
-                            CallAfter([checked, expected_faces] {
+                            CallAfter([checked, expected_faces, expected_support_vertices, expected_model_vertices] {
                                 auto* dialog = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
                                 if (!dialog) return;
                                 auto* details = dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-support-quality-report",dialog));
                                 if (details) {
                                     const wxString marker = _L("Support triangles reviewed") +
                                         wxString::Format(": %llu", static_cast<unsigned long long>(expected_faces));
+                                    const wxString support_marker = _L("Support vertices reviewed") +
+                                        wxString::Format(": %llu", static_cast<unsigned long long>(expected_support_vertices));
+                                    const wxString model_marker = _L("Model vertices reviewed") +
+                                        wxString::Format(": %llu", static_cast<unsigned long long>(expected_model_vertices));
                                     *checked = details->GetValue().Contains(marker) &&
-                                        details->GetValue().Contains(_L("Pairs outside the tip contact envelope"));
+                                        details->GetValue().Contains(_L("Pairs outside the tip contact envelope")) &&
+                                        details->GetValue().Contains(support_marker) && details->GetValue().Contains(model_marker);
                                 }
                                 dialog->EndModal(wxID_OK);
                             });
@@ -1470,6 +1486,8 @@ void GUI_App::post_init()
                             quality->GetEventHandler()->ProcessEvent(click);
                             if (!*checked) throw std::runtime_error("Real support quality dialog did not present triangle scan results");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA support triangle quality dialog reviewed faces=" << expected_faces;
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA dual containment dialog reviewed support vertices="
+                                << expected_support_vertices << ", model vertices=" << expected_model_vertices;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();
                             return;

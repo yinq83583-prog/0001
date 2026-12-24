@@ -165,9 +165,26 @@ SupportMeshIntersectionReport assess_support_mesh_intersections(
     const indexed_triangle_set& support, double allowed_penetration_mm,
     size_t pair_limit = 2000000);
 
-// Geometric review using the same indexed mesh as native support generation.
-// Vertex penetration remains bounded; surface intersection is a separate
-// scan, not a proof of watertight solid containment.
+// Two-direction vertex containment screening complements triangle-surface
+// intersection. Closed, consistently oriented meshes are assumed for ray
+// sign; disagreement is counted rather than treated as safe.
+struct SupportContainmentDirection {
+    size_t vertices = 0, reviewed = 0, geometric_queries = 0;
+    size_t near_tip = 0, outside_tip = 0, ambiguous = 0, invalid = 0;
+    double max_suspect_depth_mm = 0.;
+    bool evaluated = false, limited = false;
+};
+struct SupportContainmentReport {
+    SupportContainmentDirection support_in_model, model_in_support;
+    bool reverse_unavailable = false;
+};
+SupportContainmentReport assess_support_containment(const IndexedMesh& model,
+    const SupportPoints& contacts, const indexed_triangle_set& support,
+    double allowed_penetration_mm, size_t query_limit = 250000);
+
+// Geometric review of true surface pairs and both mesh vertex sets.
+// No geometric check proves print strength or reliable solid containment
+// for a non-manifold or inconsistently wound input mesh.
 struct SupportQualityReport {
     size_t contacts = 0, invalid_contacts = 0, detached_contacts = 0, deep_contacts = 0;
     size_t overlapping_pairs = 0, sampled_vertices = 0, suspected_penetrating_vertices = 0;
@@ -175,6 +192,7 @@ struct SupportQualityReport {
     double worst_surface_distance_mm = 0.;
     std::vector<size_t> suspect_contact_indices;
     SupportMeshIntersectionReport mesh_intersections;
+    SupportContainmentReport containment;
 };
 
 SupportQualityReport assess_support_quality(const IndexedMesh &mesh, const SupportPoints &points,

@@ -1145,6 +1145,28 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     message += _L("Triangle scan reached its work limit; counts are incomplete.") + "\n";
                 message += _L("Surface-pair counts are not collision volumes; review pairs outside contact envelopes.") + "\n";
             }
+            const auto& containment = report.containment;
+            auto containment_rows = [&](const wxString& heading, const sla::SupportContainmentDirection& d,
+                const wxString& count_label) {
+                if (!d.evaluated) return;
+                message += "\n" + heading + "\n";
+                row(_L("Vertices in source mesh"), d.vertices);
+                row(count_label, d.reviewed);
+                row(_L("Containment geometry queries"), d.geometric_queries);
+                row(_L("Inside vertices within local tip envelope"), d.near_tip);
+                row(_L("Suspected inside vertices outside local tip envelope"), d.outside_tip);
+                row(_L("Conflicting ray-sign results"), d.ambiguous);
+                row(_L("Invalid vertices or distance queries"), d.invalid);
+                message += _L("Maximum suspected containment depth") +
+                    wxString::Format(": %.3f mm\n", d.max_suspect_depth_mm);
+                if (d.limited) message += _L("Containment query limit reached; scan incomplete.") + "\n";
+            };
+            containment_rows(_L("Support vertices inside model"),containment.support_in_model,
+                _L("Support vertices reviewed"));
+            containment_rows(_L("Model vertices inside support mesh"),containment.model_in_support,
+                _L("Model vertices reviewed"));
+            if (containment.reverse_unavailable)
+                message += "\n" + _L("Reverse containment index unavailable or too large; model-in-support check incomplete.") + "\n";
             message += _L("Maximum tip-to-surface distance") + wxString::Format(": %.3f mm\n", report.worst_surface_distance_mm);
             if (!report.suspect_contact_indices.empty()) {
                 message += "\n" + _L("Review support contact numbers") + ": ";
@@ -1158,10 +1180,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 message += "\n" + _L("No completed support tree is available for mesh sampling.") + "\n";
             if (report.contacts == 0)
                 message += "\n" + _L("No support contacts are present. Review unsupported regions.") + "\n";
-            message += "\n" + _L("Surface intersection and sampled depth checks do not prove solid containment or printing strength.");
+            message += "\n" + _L("Ray-sign checks require consistently oriented closed meshes; ambiguous results and print strength need review.");
+            const auto containment_warning = [](const sla::SupportContainmentDirection& d) {
+                return d.outside_tip || d.ambiguous || d.invalid || d.limited;
+            };
             const bool warning = report.contacts == 0 || report.invalid_contacts || report.detached_contacts ||
                 report.deep_contacts || report.overlapping_pairs || report.suspected_penetrating_vertices ||
                 intersections.outside_tip_pairs || intersections.limited || intersections.invalid_faces ||
+                containment.reverse_unavailable || containment_warning(containment.support_in_model) ||
+                containment_warning(containment.model_in_support) ||
                 report.overlap_scan_limited || !printed->is_step_done(slaposSupportTree) || printed->support_mesh().empty();
             wxDialog dialog(this, wxID_ANY, _L("Support quality check"), wxDefaultPosition,
                 FromDIP(wxSize(600,480)), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);

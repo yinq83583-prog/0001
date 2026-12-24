@@ -1227,3 +1227,54 @@ TEST_CASE("SLA native triangle intersection scan separates contact envelopes and
     CHECK(coplanar.intersection_pairs == 1);
     CHECK(coplanar.outside_tip_pairs == 1);
 }
+
+
+TEST_CASE("SLA dual mesh containment detects nested solids without a surface crossing", "[Model][SLA]")
+{
+    const TriangleMesh large = make_cube(20,20,20);
+    auto small = make_cube(4,4,4);
+    small.translate(5.f,5.f,5.f);
+    const sla::IndexedMesh outer(large), inner(small);
+
+    // The small support is wholly contained by the model and therefore has
+    // no triangle pair crossing its outer surface.
+    const auto surface = sla::assess_support_mesh_intersections(outer,{},small.its,0.);
+    CHECK(surface.intersection_pairs == 0);
+    const auto forward = sla::assess_support_containment(outer,{},small.its,0.);
+    CHECK(forward.support_in_model.evaluated);
+    CHECK_FALSE(forward.support_in_model.limited);
+    CHECK(forward.support_in_model.reviewed == small.its.vertices.size());
+    CHECK(forward.support_in_model.outside_tip == small.its.vertices.size());
+    CHECK(forward.support_in_model.max_suspect_depth_mm == Catch::Approx(9.));
+    CHECK(forward.model_in_support.evaluated);
+    CHECK(forward.model_in_support.reviewed == large.its.vertices.size());
+    CHECK(forward.model_in_support.outside_tip == 0);
+
+    // Swapping meshes finds the inverse containment without inventing
+    // surface intersections or treating all distant support tips as safe.
+    const auto reverse = sla::assess_support_containment(inner,{},large.its,0.);
+    CHECK_FALSE(reverse.reverse_unavailable);
+    CHECK(reverse.support_in_model.outside_tip == 0);
+    CHECK(reverse.model_in_support.outside_tip == small.its.vertices.size());
+    CHECK(reverse.model_in_support.reviewed == small.its.vertices.size());
+
+    auto tip_part = make_cube(0.1,0.1,0.1);
+    tip_part.translate(0.1f,5.f,5.f);
+    sla::SupportPoints contact;
+    contact.emplace_back(Vec3f(0.f,5.f,5.f),0.4f,false);
+    const auto tip = sla::assess_support_containment(outer,contact,tip_part.its,0.5);
+    CHECK(tip.support_in_model.near_tip == tip_part.its.vertices.size());
+    CHECK(tip.support_in_model.outside_tip == 0);
+    auto far = make_cube(1,1,1);
+    far.translate(40.f,40.f,40.f);
+    const auto disjoint = sla::assess_support_containment(outer,{},far.its,0.);
+    CHECK(disjoint.support_in_model.reviewed == far.its.vertices.size());
+    CHECK(disjoint.support_in_model.geometric_queries == 0);
+    CHECK(disjoint.model_in_support.geometric_queries == 0);
+    CHECK(disjoint.support_in_model.outside_tip == 0);
+    CHECK(disjoint.model_in_support.outside_tip == 0);
+    const auto limited = sla::assess_support_containment(outer,{},small.its,0.,1);
+    CHECK(limited.support_in_model.limited);
+    CHECK(limited.support_in_model.reviewed < small.its.vertices.size());
+    CHECK(limited.support_in_model.geometric_queries == 1);
+}

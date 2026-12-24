@@ -40411,3 +40411,45 @@ msgstr "请检查支撑几何"
 
 msgid "No flagged support geometry in this scan"
 msgstr "本次检查未发现标记的支撑几何问题"
+
+msgid "Vertices in source mesh"
+msgstr "源网格顶点总数"
+
+msgid "Containment geometry queries"
+msgstr "实体包含检查次数"
+
+msgid "Inside vertices within local tip envelope"
+msgstr "尖端局部接触范围内的内部顶点"
+
+msgid "Suspected inside vertices outside local tip envelope"
+msgstr "尖端局部接触范围外的疑似内部顶点"
+
+msgid "Conflicting ray-sign results"
+msgstr "射线方向结果冲突"
+
+msgid "Invalid vertices or distance queries"
+msgstr "无效顶点或距离检查"
+
+msgid "Maximum suspected containment depth"
+msgstr "最大疑似包含深度"
+
+msgid "Containment query limit reached; scan incomplete."
+msgstr "包含检查达到工作上限，当前扫描不完整。"
+
+msgid "Support vertices inside model"
+msgstr "支撑顶点进入模型的检查"
+
+msgid "Support vertices reviewed"
+msgstr "已检查支撑顶点"
+
+msgid "Model vertices inside support mesh"
+msgstr "模型顶点进入支撑网格的检查"
+
+msgid "Model vertices reviewed"
+msgstr "已检查模型顶点"
+
+msgid "Reverse containment index unavailable or too large; model-in-support check incomplete."
+msgstr "反向包含索引不可用或过大，模型进入支撑的检查尚不完整。"
+
+msgid "Ray-sign checks require consistently oriented closed meshes; ambiguous results and print strength need review."
+msgstr "射线方向检查要求法向一致的封闭网格；不确定结果和打印强度仍需核验。"

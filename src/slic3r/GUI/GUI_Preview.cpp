@@ -467,6 +467,15 @@ void Preview::load_print_as_sla()
     m_loaded_print = (!IsShown() || m_sla_layers.empty()) ? nullptr : print;
 }
 
+bool Preview::focus_sla_layer(size_t layer)
+{
+    if (!m_sla_preview_active || !m_sla_exposure_ready || !m_sla_layer_slider ||
+        layer >= m_sla_layers.size()) return false;
+    m_sla_layer_slider->SetValue(static_cast<int>(layer));
+    update_sla_layer_section();
+    return true;
+}
+
 void Preview::update_sla_layer_section()
 {
     if (!m_sla_preview_active || !m_canvas)

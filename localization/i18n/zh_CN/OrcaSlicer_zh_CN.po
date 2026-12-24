@@ -40162,3 +40162,47 @@ msgstr "曝光层 ZIP 已导出，包含原始曝光 PNG 与层高明细，不�
 
 msgid "The completed exposure stack is not PNG encoded."
 msgstr "已完成的曝光层数据不是 PNG 编码。"
+
+
+msgid "Island detection"
+msgstr "孤岛检测"
+
+
+msgid "Minimum island area in square millimeters (0 - 1000)"
+msgstr "最小孤岛面积（平方毫米，0 - 1000）"
+
+
+msgid "Enter a valid island area from 0 to 1000."
+msgstr "请输入 0 至 1000 之间的有效孤岛面积。"
+
+
+msgid "Layers checked"
+msgstr "已检测层数"
+
+
+msgid "Layers with islands"
+msgstr "存在孤岛的层数"
+
+
+msgid "Disconnected regions"
+msgstr "未连接区域数"
+
+
+msgid "Total disconnected area"
+msgstr "未连接区域总面积"
+
+
+msgid "Checks model, supports and pad together. Weak but connected regions may still fail in printing."
+msgstr "同时检查模型、支撑和底筏。连接薄弱的区域仍可能打印失败。"
+
+
+msgid "Showing the first 100 regions; totals include all detected regions."
+msgstr "显示前 100 处区域，统计包含全部检出的孤岛。"
+
+
+msgid "Select a region to jump to its exposure layer (XY is the bounding box center)."
+msgstr "选择区域可跳转至对应曝光层（XY 为包围盒中心）。"
+
+
+msgid "Layer %llu | Z %.3f mm | X %.2f Y %.2f | Area %.4f mm²"
+msgstr "第 %llu 层 | Z %.3f mm | X %.2f Y %.2f | 面积 %.4f mm²"

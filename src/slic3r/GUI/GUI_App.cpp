@@ -1348,6 +1348,14 @@ void GUI_App::post_init()
                     return;
                 }
                 try {
+                    auto* island_button = wxWindow::FindWindowByName("entropy-sla-island-check", mainframe);
+                    if (island_button) island_button->UpdateWindowUI();
+                    const auto islands = plater_->sla_print().island_report();
+                    if (!island_button || !island_button->IsEnabled() ||
+                        islands.checked_layers != plater_->sla_print().print_layers().size() ||
+                        islands.checked_layers == 0 || !plater_->focus_sla_preview_layer(islands.checked_layers/2))
+                        throw std::runtime_error("SLA island report or layer jump unavailable");
+                    BOOST_LOG_TRIVIAL(info) << "Workspace smoke: native island report and layer jump completed, layers=" << islands.checked_layers;
                     wxString model_path;
                     if (!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL", &model_path))
                         throw std::runtime_error("Missing smoke model path");

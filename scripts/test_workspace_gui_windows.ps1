@@ -106,6 +106,7 @@ try {
             }
             if ($log -notmatch 'Workspace smoke: SLA STL imported, objects=[1-9]' -or
                 $log -notmatch 'PASS four GUI transitions with two plates and SLA STL import and LCD export' -or
+                $log -notmatch 'Workspace smoke: native island report and layer jump completed, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: LCD exposure ZIP completed, layers=[1-9]') { throw 'Actual SLA import, slicing, preview and LCD export regression was not completed' }
             if ($proc.HasExited) { throw "GUI exited after workspace switch: $($proc.ExitCode)" }
             Write-Host 'Workspace GUI smoke: PASS (four original button callbacks, with event-loop intervals)'

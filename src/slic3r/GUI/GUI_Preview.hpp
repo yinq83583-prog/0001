@@ -170,6 +170,7 @@ public:
     void sys_color_changed();
 
     //BBS: add m_loaded_print logic
+    bool focus_sla_layer(size_t layer);
     bool is_loaded() const { return (m_loaded_print != nullptr); }
     //BBS
     void on_tick_changed(CustomGCode::Type type);

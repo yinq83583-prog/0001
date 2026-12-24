@@ -9,6 +9,8 @@
 #include "PrintBase.hpp"
 #include "SLA/SupportPoint.hpp"
 #include "ExPolygon.hpp"
+#include "ClipperUtils.hpp"
+#include "BoundingBox.hpp"
 #include "SLA/Hollowing.hpp"
 #include "SLAPrintSteps.hpp"
 
@@ -726,6 +728,80 @@ sla::EncodedRaster SLAPrint::exposure_layer(size_t index) const
 bool SLAPrint::exposure_stack_ready() const
 {
     return finished() && m_printer && m_printer->has_complete_layers(m_printer_input.size());
+}
+
+std::vector<SLAIslandRegion> find_sla_layer_islands(const ExPolygons &section,
+    const ExPolygons &below, double min_area_mm2)
+{
+    if (!std::isfinite(min_area_mm2) || min_area_mm2 < 0.)
+        throw SlicingError("Invalid SLA island area threshold.");
+    std::vector<SLAIslandRegion> result;
+    // Cull the vast majority of support tips before invoking the exact
+    // polygon intersection; do not compare contour vertices alone.
+    std::vector<std::pair<BoundingBox, size_t>> candidates;
+    candidates.reserve(below.size());
+    for (size_t j = 0; j < below.size(); ++j)
+        if (!below[j].contour.points.empty())
+            candidates.emplace_back(below[j].contour.bounding_box(), j);
+    std::sort(candidates.begin(), candidates.end(), [](const auto &a, const auto &b) {
+        return a.first.min.x() < b.first.min.x();
+    });
+    const double area_scale = SCALING_FACTOR * SCALING_FACTOR;
+    for (const ExPolygon &region : section) {
+        if (region.contour.points.empty()) continue;
+        const double area = region.area() * area_scale;
+        if (area <= 0. || area < min_area_mm2) continue;
+        const BoundingBox bounds = region.contour.bounding_box();
+        bool connected = false;
+        for (const auto &candidate : candidates) {
+            if (candidate.first.min.x() > bounds.max.x()) break;
+            if (!bounds.overlap(candidate.first)) continue;
+            const ExPolygons overlap = intersection_ex(region, below[candidate.second]);
+            if (std::any_of(overlap.begin(), overlap.end(),
+                            [](const ExPolygon &p) { return p.area() > 0.; })) {
+                connected = true;
+                break;
+            }
+        }
+        if (!connected) {
+            const Point center = bounds.center();
+            result.push_back({area, unscaled<double>(center.x()), unscaled<double>(center.y())});
+        }
+    }
+    return result;
+}
+
+SLAIslandReport SLAPrint::island_report(double min_area_mm2) const
+{
+    if (!std::isfinite(min_area_mm2) || min_area_mm2 < 0.)
+        throw SlicingError("Invalid SLA island area threshold.");
+    if (!exposure_stack_ready())
+        throw SlicingError(L("SLA layer images are incomplete. Slice the entire plate before exporting."));
+    SLAIslandReport report;
+    const ExPolygons empty;
+    for (size_t i = 0; i < m_printer_input.size(); ++i) {
+        const auto &layer = m_printer_input[i];
+        if (layer.slices().empty()) continue;
+        const double top = unscaled<double>(layer.level());
+        const double thickness = layer.slices().front().get().layer_height();
+        const double bottom = top - thickness;
+        ++report.checked_layers;
+        // The platform supports the first exposure only. A genuinely empty
+        // intervening layer must not be bridged by comparing across the gap.
+        if (i == 0 && bottom <= 1e-5) continue;
+        const bool contiguous = i > 0 &&
+            std::abs(unscaled<double>(m_printer_input[i-1].level()) - bottom) <= 1e-5;
+        const auto regions = find_sla_layer_islands(layer.transformed_slices(),
+            contiguous ? m_printer_input[i-1].transformed_slices() : empty, min_area_mm2);
+        if (!regions.empty()) ++report.affected_layers;
+        report.disconnected_regions += regions.size();
+        for (const auto &region : regions) {
+            report.disconnected_area_mm2 += region.area_mm2;
+            if (report.findings.size() < 100)
+                report.findings.push_back({i, top - thickness * 0.5, region});
+        }
+    }
+    return report;
 }
 
 void SLAPrint::export_exposure_stack(Zipper &zipper) const

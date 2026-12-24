@@ -8629,13 +8629,15 @@ void Plater::priv::select_view_3D(const std::string& name, bool no_slice)
     else if (name == "Preview") {
         BOOST_LOG_TRIVIAL(info) << "select preview";
         //BBS update extruder params and speed table before slicing
-        const Slic3r::DynamicPrintConfig& config = wxGetApp().preset_bundle->full_config();
-        auto& print = q->get_partplate_list().get_current_fff_print();
-        auto print_config = print.config();
-        int numExtruders = wxGetApp().preset_bundle->filament_presets.size();
+        if (q->printer_technology() == ptFFF) {
+            const Slic3r::DynamicPrintConfig& config = wxGetApp().preset_bundle->full_config();
+            auto& print = q->get_partplate_list().get_current_fff_print();
+            auto print_config = print.config();
+            int numExtruders = wxGetApp().preset_bundle->filament_presets.size();
 
-        Model::setExtruderParams(config, numExtruders);
-        Model::setPrintSpeedTable(config, print_config);
+            Model::setExtruderParams(config, numExtruders);
+            Model::setPrintSpeedTable(config, print_config);
+        }
         set_current_panel(preview, no_slice);
     }
     else if (name == "Assemble") {
@@ -19194,6 +19196,15 @@ void Plater::reload_paint_after_background_process_apply() {
 }
 
 bool Plater::is_preview_shown() const { return p->is_preview_shown(); }
+bool Plater::focus_sla_preview_layer(size_t layer)
+{
+    if (printer_technology() != ptSLA || background_process().running() ||
+        is_background_process_update_scheduled() || !sla_print().exposure_stack_ready() ||
+        layer >= sla_print().print_layers().size()) return false;
+    if (!is_preview_shown())
+        wxGetApp().mainframe->select_tab(TAB_ID_PREVIEW);
+    return is_preview_shown() && p->preview->focus_sla_layer(layer);
+}
 bool Plater::is_preview_loaded() const { return p->is_preview_loaded(); }
 bool Plater::is_view3D_shown() const { return p->is_view3D_shown(); }
 

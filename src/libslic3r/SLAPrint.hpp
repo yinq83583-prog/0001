@@ -62,6 +62,30 @@ using _SLAPrintObjectBase =
 
 enum SliceOrigin { soSupport, soModel };
 
+// Geometry from completed merged model, support and pad sections (mm).
+struct SLAIslandRegion {
+    double area_mm2 = 0.;
+    double center_x_mm = 0.;
+    double center_y_mm = 0.;
+};
+struct SLAIslandFinding {
+    size_t layer = 0; // zero-based, same index as the exposure preview
+    double z_mm = 0.;
+    SLAIslandRegion region;
+};
+struct SLAIslandReport {
+    size_t checked_layers = 0;
+    size_t affected_layers = 0;
+    size_t disconnected_regions = 0;
+    double disconnected_area_mm2 = 0.;
+    std::vector<SLAIslandFinding> findings; // bounded display list, totals are complete
+};
+
+// Exact positive-area polygon overlap with the preceding section; holes
+// remain holes. A tiny connection may still be physically too weak.
+std::vector<SLAIslandRegion> find_sla_layer_islands(const ExPolygons &section,
+    const ExPolygons &below, double min_area_mm2 = 0.01);
+
 class SLAPrintObject : public _SLAPrintObjectBase
 {
 private: // Prevents erroneous use by other classes.
@@ -590,6 +614,7 @@ public:
     bool exposure_stack_ready() const;
     // Exact printer raster images for analysis, not a standalone firmware job.
     void export_exposure_stack(Zipper &zipper) const;
+    SLAIslandReport island_report(double min_area_mm2 = 0.01) const;
 
     void set_printer(SLAArchive *archiver);
 

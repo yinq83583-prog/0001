@@ -473,6 +473,7 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
     CHECK(print.exposure_layer_heights().empty());
     CHECK(print.exposure_layer(0).size() == 0);
     CHECK_FALSE(print.exposure_stack_ready());
+    CHECK_THROWS_AS(print.island_report(), SlicingError);
     ScopedTemporaryFile premature(".sl1");
     CHECK_THROWS_AS(archive.export_print(premature.string(), print), Slic3r::SlicingError);
     CHECK_FALSE(boost::filesystem::exists(premature.path()));
@@ -489,6 +490,12 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
         return !record.get_slice(soSupport).empty();
     }));
     REQUIRE_FALSE(print.print_layers().empty());
+    const auto islands = print.island_report();
+    CHECK(islands.checked_layers == print.print_layers().size());
+    CHECK(islands.findings.size() <= islands.disconnected_regions);
+    CHECK(std::all_of(islands.findings.begin(), islands.findings.end(), [&](const auto &f) {
+        return f.layer < print.print_layers().size() && f.region.area_mm2 >= 0.01;
+    }));
 
     // Write an actual SL1 archive, check its metadata and every PNG's pixel
     // dimensions, and ensure that at least one exposure pixel is nonzero.
@@ -930,4 +937,34 @@ TEST_CASE("SLA support quality detects detached, deep and overlapping contacts",
     const auto limited = sla::assess_support_quality(mesh, dense, {}, 0.5);
     CHECK(limited.overlap_scan_limited);
     CHECK(limited.overlapping_pairs == 2000000);
+}
+
+
+TEST_CASE("Native SLA islands distinguish positive overlap, holes, touch and unsupported layers", "[Model][SLA]")
+{
+    auto rect = [](double x, double y, double w, double h) {
+        return ExPolygon{Point(scaled(x),scaled(y)), Point(scaled(x+w),scaled(y)),
+                         Point(scaled(x+w),scaled(y+h)), Point(scaled(x),scaled(y+h))};
+    };
+    const ExPolygon supported = rect(0, 0, 10, 10);
+    const ExPolygon overlap = rect(9, 2, 2, 2);
+    const ExPolygon edge_only = rect(10, 4, 3, 2);
+    const ExPolygon separate = rect(20, 20, 2, 2);
+    const auto report = find_sla_layer_islands({overlap, edge_only, separate}, {supported}, 0.);
+    REQUIRE(report.size() == 2);
+    CHECK(report[0].area_mm2 == Catch::Approx(6.));
+    CHECK(report[1].area_mm2 == Catch::Approx(4.));
+    CHECK(report[1].center_x_mm == Catch::Approx(21.));
+    CHECK(report[1].center_y_mm == Catch::Approx(21.));
+    CHECK(find_sla_layer_islands({separate}, {supported}, 4.1).empty());
+    // A region inside a hole in the layer below has no material beneath it.
+    ExPolygon ring = rect(0,0,10,10);
+    Polygon hole = rect(2,2,6,6).contour;
+    hole.reverse();
+    ring.holes.push_back(hole);
+    CHECK(find_sla_layer_islands({rect(3,3,1,1)}, {ring}, 0.).size() == 1);
+    CHECK(find_sla_layer_islands({rect(1,1,2,2)}, {ring}, 0.).empty());
+    CHECK(find_sla_layer_islands({separate}, {}, 0.).size() == 1);
+    CHECK(find_sla_layer_islands({}, {supported}, 0.).empty());
+    CHECK_THROWS_AS(find_sla_layer_islands({separate}, {}, -1.), SlicingError);
 }

@@ -1135,6 +1135,63 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 _L("Export exposure PNGs"), wxOK | wxICON_INFORMATION, this);
         });
 
+        // The original desktop software checks detached regions against the
+        // preceding layer including supports. Use the actual native merged
+        // layers, not a second mesh slicer or the selected object's raw shell.
+        auto* islands = new wxButton(workspace, wxID_ANY, _L("Island detection"));
+        islands->SetName("entropy-sla-island-check");
+        workspace_sizer->Add(islands, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        islands->Bind(wxEVT_UPDATE_UI, [this, islands, workspace, exposure_ready](wxUpdateUIEvent& evt) {
+            const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
+            if (islands->IsShown() != visible) { islands->Show(visible); workspace->Layout(); }
+            evt.Enable(exposure_ready());
+        });
+        islands->Bind(wxEVT_BUTTON, [this, exposure_ready](wxCommandEvent&) {
+            if (!exposure_ready()) return;
+            const int plate = m_plater->get_partplate_list().get_curr_plate_index();
+            wxTextEntryDialog threshold(this, _L("Minimum island area in square millimeters (0 - 1000)"),
+                _L("Island detection"), "0.01");
+            if (threshold.ShowModal() != wxID_OK || !exposure_ready() ||
+                plate != m_plater->get_partplate_list().get_curr_plate_index()) return;
+            double min_area = 0.;
+            if (!threshold.GetValue().ToDouble(&min_area) || !std::isfinite(min_area) ||
+                min_area < 0. || min_area > 1000.) {
+                wxMessageBox(_L("Enter a valid island area from 0 to 1000."), _L("Island detection"), wxOK | wxICON_WARNING, this);
+                return;
+            }
+            SLAIslandReport report;
+            try {
+                wxBusyCursor busy;
+                report = m_plater->sla_print().island_report(min_area);
+            } catch (const std::exception &e) {
+                wxMessageBox(from_u8(e.what()), _L("Island detection"), wxOK | wxICON_ERROR, this);
+                return;
+            }
+            wxString summary = _L("Layers checked") + wxString::Format(": %llu\n", static_cast<unsigned long long>(report.checked_layers)) +
+                _L("Layers with islands") + wxString::Format(": %llu\n", static_cast<unsigned long long>(report.affected_layers)) +
+                _L("Disconnected regions") + wxString::Format(": %llu\n", static_cast<unsigned long long>(report.disconnected_regions)) +
+                _L("Total disconnected area") + wxString::Format(": %.3f mm²\n", report.disconnected_area_mm2) +
+                _L("Checks model, supports and pad together. Weak but connected regions may still fail in printing.");
+            if (report.findings.empty()) {
+                wxMessageBox(summary, _L("Island detection"), wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+            if (report.disconnected_regions > report.findings.size())
+                summary += "\n" + _L("Showing the first 100 regions; totals include all detected regions.");
+            summary += "\n" + _L("Select a region to jump to its exposure layer (XY is the bounding box center).");
+            wxArrayString choices;
+            for (const auto &finding : report.findings)
+                choices.Add(wxString::Format(_L("Layer %llu | Z %.3f mm | X %.2f Y %.2f | Area %.4f mm²"),
+                    static_cast<unsigned long long>(finding.layer + 1), finding.z_mm,
+                    finding.region.center_x_mm, finding.region.center_y_mm, finding.region.area_mm2));
+            wxSingleChoiceDialog choose(this, summary, _L("Island detection"), choices);
+            if (choose.ShowModal() != wxID_OK || !exposure_ready() ||
+                plate != m_plater->get_partplate_list().get_curr_plate_index()) return;
+            const int idx = choose.GetSelection();
+            if (idx >= 0 && size_t(idx) < report.findings.size())
+                m_plater->focus_sla_preview_layer(report.findings[size_t(idx)].layer);
+        });
+
         workspace_sizer->AddStretchSpacer();
         workspace->SetSizer(workspace_sizer);
         sizer->Add(workspace, 0, wxEXPAND);

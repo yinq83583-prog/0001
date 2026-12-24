@@ -177,6 +177,7 @@ try {
                 $log -notmatch 'Workspace smoke: native SLA tapered cutter and entry slices verified, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA matching tapered plug plate created, base=[1-9].*, tip=[1-9]' -or
                 $log -notmatch 'Workspace smoke: one undo removed matching SLA taper plug plate and preserved tapered hole' -or
+                $log -notmatch 'Workspace smoke: restored original SLA taper baseline sliced after undo' -or
                 $log -notmatch 'Workspace smoke: real SLA hole profile replaced, entry=5, end=1.5, depth=5' -or
                 $log -notmatch 'Workspace smoke: native SLA edited hole profile resliced, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: one undo restored original SLA hole profile' -or
@@ -200,6 +201,8 @@ try {
 } finally {
     $diagnostic = Read-WorkspaceLog
     if ($diagnostic) {
+        Write-Host '--- GUI stage markers ---'
+        ($diagnostic -split "\r?\n" | Where-Object { $_ -match 'Workspace smoke:' } | Select-Object -Last 20) | ForEach-Object { Write-Host $_ }
         Write-Host '--- GUI log tail ---'
         ($diagnostic -split "\r?\n" | Select-Object -Last 100) | ForEach-Object { Write-Host $_ }
     }

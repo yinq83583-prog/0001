@@ -2258,12 +2258,33 @@ void GUI_App::post_init()
                             if(!object || object->sla_drain_holes!=*original_drain_edit ||
                                 size_t(plater_->get_partplate_list().get_plate_count())!=*repair_before || plater_->model().objects.size()!=1)
                                 throw std::runtime_error("One undo did not remove only matching taper plug plate");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo removed matching SLA taper plug plate and preserved tapered hole";
+                            // Undo restores model annotations and invalidates the
+                            // print cache. With background slicing disabled in the
+                            // smoke fixture, waiting for a completed slice cannot
+                            // make progress. Explicitly request the real baseline
+                            // slice once, before comparing the edited geometry.
                             plater_->select_all();
-                            const auto* printed=plater_->sla_print().get_print_object_by_model_object_id(object->id());
+                            *repair_stage=34;
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: reslicing restored source before SLA profile replacement";
+                            plater_->reslice_SLA_until_step(slaposObjectSlice,*object);
+                            return;
+                        }
+                        if(*repair_stage==34) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || object->sla_drain_holes!=*original_drain_edit)
+                                throw std::runtime_error("Restored source changed before profile replacement");
+                            if(!printed || !printed->is_step_done(slaposObjectSlice))return;
+                            const auto baseline=printed->transformed_drainhole_points();
+                            if(baseline.size()!=1 || std::abs(baseline.front().radius-2.25f)>1e-4 ||
+                                std::abs(baseline.front().end_radius-1.f)>1e-4 || std::abs(baseline.front().height-5.f)>1e-4)
+                                throw std::runtime_error("Restored source did not reslice its original tapered profile");
+                            plater_->select_all();
                             auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
                             if(button)button->UpdateWindowUI();
-                            if(!printed || !printed->is_step_done(slaposObjectSlice) || !button || !button->IsEnabled())return;
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo removed matching SLA taper plug plate and preserved tapered hole";
+                            if(!button || !button->IsEnabled())return;
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: restored original SLA taper baseline sliced after undo";
                             *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
                             timer->Stop();
                             auto configured=std::make_shared<bool>(false);

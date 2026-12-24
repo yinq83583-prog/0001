@@ -683,6 +683,97 @@ SupportMemberClearanceReport assess_support_member_clearance(
     return out;
 }
 
+WallThicknessReport assess_wall_thickness(const indexed_triangle_set& mesh,
+    double threshold_mm, size_t sample_limit)
+{
+    WallThicknessReport out;
+    out.threshold_mm=threshold_mm;
+    out.faces=mesh.indices.size();
+    if (!std::isfinite(threshold_mm) || threshold_mm<=0. || mesh.indices.empty() || mesh.vertices.empty()) {
+        out.geometry_unavailable=true;
+        return out;
+    }
+    // An invalid index/non-finite coordinate must not enter the BVH.
+    // Large meshes are explicitly unavailable rather than silently simplified.
+    if (mesh.indices.size()>1000000 || mesh.vertices.size()>1000000) {
+        out.geometry_unavailable=true; out.limited=true; return out;
+    }
+    for (const auto& v : mesh.vertices)
+        if (!v.allFinite()) ++out.invalid_vertices;
+    for (const auto& f : mesh.indices)
+        for (int k=0;k<3;++k)
+            if (f[k]<0 || size_t(f[k])>=mesh.vertices.size()) ++out.invalid_indices;
+    if (out.invalid_indices || out.invalid_vertices) {
+        out.geometry_unavailable=true;
+        return out;
+    }
+
+    out.evaluated=true;
+    const size_t possible=mesh.indices.size()*4;
+    const size_t n=std::min({possible,sample_limit,size_t(40000)});
+    out.limited=n<possible;
+    if (!n) return out;
+    const IndexedMesh index(mesh);
+    const std::array<Vec3d,4> weights{Vec3d(1./3.,1./3.,1./3.),Vec3d(.6,.2,.2),
+        Vec3d(.2,.6,.2),Vec3d(.2,.2,.6)};
+    // Four interior barycentric positions per face, deterministically
+    // stratified across the full face index range when limited.
+    struct Measurement { size_t face; Vec3d p; double thickness; bool valid; };
+    std::vector<Measurement> results(n);
+    ccr::for_each(size_t(0),n,[&](size_t i) {
+        const size_t sample=size_t((uint64_t(i)*uint64_t(possible))/uint64_t(n));
+        const size_t face=sample/4;
+        auto& result=results[i];
+        result.face=face;
+        result.valid=false;
+        const auto& f=mesh.indices[face];
+        const Vec3d a=mesh.vertices[f[0]].cast<double>(), b=mesh.vertices[f[1]].cast<double>(),
+                    c=mesh.vertices[f[2]].cast<double>();
+        Vec3d normal=(b-a).cross(c-a);
+        const double norm=normal.norm();
+        if (!std::isfinite(norm) || norm<=1e-12) return;
+        const Vec3d dir=-normal/norm;
+        const Vec3d& w=weights[sample%4];
+        const Vec3d p=w.x()*a+w.y()*b+w.z()*c;
+        const double eps=std::max(1e-6,4.*std::numeric_limits<float>::epsilon()*
+            std::max(1.,p.cwiseAbs().maxCoeff()));
+        // Distances below numerical resolution remain unknown, never safe.
+        if (eps>threshold_mm*0.01) return;
+        const auto forward=index.query_ray_hit(p+eps*dir,dir);
+        if (!forward.is_hit() || forward.face()==int(face) || !std::isfinite(forward.distance()) ||
+            forward.distance()<=eps || !forward.normal().allFinite() || forward.normal().dot(dir)<=0.1) return;
+        const Vec3d q=forward.position();
+        const auto reverse=index.query_ray_hit(q-eps*dir,-dir);
+        if (!reverse.is_hit() || reverse.face()==forward.face() || !std::isfinite(reverse.distance()) ||
+            reverse.distance()<=eps || !reverse.normal().allFinite() || reverse.normal().dot(-dir)<=0.1 ||
+            (reverse.position()-p).norm()>std::max(1e-4,eps*8.)) return;
+        result.p=p;
+        result.thickness=forward.distance()+eps;
+        result.valid=std::isfinite(result.thickness);
+    });
+    size_t last_face=mesh.indices.size();
+    out.samples=n;
+    for (const auto& r:results) {
+        if (r.face!=last_face) { ++out.sampled_faces; last_face=r.face; }
+        if (!r.valid) { ++out.uncertain; continue; }
+        if (!out.measured || r.thickness<out.min_measured_mm) out.min_measured_mm=r.thickness;
+        ++out.measured;
+        if (r.thickness>=threshold_mm) continue;
+        ++out.thin;
+        // Keep at most 100 smallest risk samples for inspection.
+        WallThicknessFinding finding{r.face,r.p,r.thickness};
+        if (out.findings.size()<100) out.findings.push_back(finding);
+        else {
+            auto worst=std::max_element(out.findings.begin(),out.findings.end(),
+                [](const auto& x,const auto& y){ return x.thickness_mm<y.thickness_mm; });
+            if (finding.thickness_mm<worst->thickness_mm) *worst=finding;
+        }
+    }
+    std::stable_sort(out.findings.begin(),out.findings.end(),
+        [](const auto& a,const auto& b){ return a.thickness_mm<b.thickness_mm; });
+    return out;
+}
+
 SupportQualityReport assess_support_quality(const IndexedMesh &mesh, const SupportPoints &points,
     const std::vector<Vec3f> &support_vertices, double allowed_penetration_mm)
 {

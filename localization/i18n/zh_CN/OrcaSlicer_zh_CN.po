@@ -40540,3 +40540,63 @@ msgstr "打印报告 ZIP 已导出。"
 
 msgid "Invalid SLA print statistics. Reslice the plate."
 msgstr "SLA 打印统计无效，请重新切片整盘。"
+
+msgid "SLA wall thickness"
+msgstr "SLA 壁厚分析"
+
+msgid "Thin wall threshold (mm)"
+msgstr "薄壁阈值（mm）"
+
+msgid "Check wall thickness"
+msgstr "检查壁厚"
+
+msgid "Enter a wall thickness threshold from 0.05 to 20 mm."
+msgstr "请输入 0.05 至 20 mm 的壁厚阈值。"
+
+msgid "Wait for native SLA processing to finish and check again."
+msgstr "请等待 SLA 原生处理完成后重新检查。"
+
+msgid "Process the selected SLA model before checking walls."
+msgstr "检查壁厚前请处理选中的 SLA 模型。"
+
+msgid "Model triangle faces"
+msgstr "模型三角面数"
+
+msgid "Wall faces sampled"
+msgstr "壁厚已采样面数"
+
+msgid "Wall samples attempted"
+msgstr "壁厚尝试采样数"
+
+msgid "Wall samples measured"
+msgstr "有效壁厚测量数"
+
+msgid "Uncertain wall samples"
+msgstr "不确定壁厚样本"
+
+msgid "Thin wall risk samples"
+msgstr "薄壁风险样本数"
+
+msgid "Smallest measured normal chord"
+msgstr "最小已测法线厚度"
+
+msgid "Invalid mesh indices"
+msgstr "无效网格索引数"
+
+msgid "Invalid mesh vertices"
+msgstr "无效网格顶点数"
+
+msgid "Wall mesh unavailable. Complete hollowing and drilling or repair the mesh; no solid fallback is assumed."
+msgstr "壁厚网格不可用，请完成掏空、打孔或修复网格；不会将实体外壳当成空心结果。"
+
+msgid "Wall scan reached its size or sample limit; unsampled regions are not verified."
+msgstr "壁厚分析达到网格或采样上限，未采样区域尚未验证。"
+
+msgid "Smallest risk samples (SLA object mesh coordinates, not plate positions)"
+msgstr "最薄风险样本（SLA 对象网格坐标，非平台坐标）"
+
+msgid "Normal-direction reciprocal ray samples are a screening tool, not a global minimum thickness or strength proof. Open and inconsistent geometry may be uncertain."
+msgstr "法线双向射线采样用于风险筛查，并非全局最小壁厚或强度证明。开放或法线不一致的网格可能无法判定。"
+
+msgid "Face | X Y Z (mm) | t (mm)"
+msgstr "面 | X Y Z（mm） | 厚度（mm）"

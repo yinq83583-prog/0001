@@ -513,6 +513,10 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
         CHECK(report.layers.size()==print.print_layers().size());
         CHECK(report.model_volume_mm3>0.);
         CHECK(report.support_pad_volume_mm3>0.);
+        const auto wall=print.objects().front()->wall_thickness_report(1.);
+        CHECK(wall.evaluated);
+        CHECK(wall.measured>0);
+        CHECK(wall.measured+wall.uncertain==wall.samples);
         CHECK(report.disconnected_regions==islands.disconnected_regions);
         CHECK(report.affected_layers==islands.affected_layers);
         CHECK(report.disconnected_area_mm2==Catch::Approx(islands.disconnected_area_mm2));
@@ -1514,4 +1518,57 @@ TEST_CASE("SLA native print report keeps exposure and tilt times in physical lay
         CHECK(number==i+1);
         CHECK(time==Catch::Approx(report.layers[i].cycle_seconds).margin(1e-6));
     }
+}
+
+
+TEST_CASE("SLA wall screening measures thin solid and hollow material with reciprocal rays", "[Model][SLA]")
+{
+    auto slab=make_cube(10,10,0.4);
+    const auto thin=sla::assess_wall_thickness(slab.its,1.);
+    REQUIRE(thin.evaluated);
+    CHECK_FALSE(thin.limited);
+    CHECK(thin.samples==slab.its.indices.size()*4);
+    CHECK(thin.sampled_faces==slab.its.indices.size());
+    CHECK(thin.measured==thin.samples);
+    CHECK(thin.thin>0);
+    CHECK(thin.thin<thin.measured);
+    CHECK(thin.min_measured_mm==Catch::Approx(0.4).margin(1e-4));
+    REQUIRE_FALSE(thin.findings.empty());
+    CHECK(thin.findings.front().thickness_mm==Catch::Approx(0.4).margin(1e-4));
+    const auto thick_mesh=make_cube(5,5,5);
+    const auto thick=sla::assess_wall_thickness(thick_mesh.its,1.);
+    CHECK(thick.samples==thick.measured);
+    CHECK(thick.thin==0);
+    CHECK(thick.min_measured_mm==Catch::Approx(5.).margin(1e-4));
+
+    // The cavity faces point toward the air; reciprocal rays must measure
+    // resin thickness, not the interior void or whole outer dimension.
+    auto shell=make_cube(10,10,10);
+    auto cavity=make_cube(9.2,9.2,9.2);
+    cavity.translate(0.4f,0.4f,0.4f);
+    for (auto& f:cavity.its.indices) std::swap(f[1],f[2]);
+    its_merge(shell.its,cavity.its);
+    const auto hollow=sla::assess_wall_thickness(shell.its,1.);
+    REQUIRE(hollow.evaluated);
+    CHECK(hollow.measured==hollow.samples);
+    CHECK(hollow.thin==hollow.measured);
+    CHECK(hollow.min_measured_mm==Catch::Approx(0.4).margin(1e-4));
+
+    const auto limited=sla::assess_wall_thickness(shell.its,1.,7);
+    CHECK(limited.limited);
+    CHECK(limited.samples==7);
+    CHECK(limited.measured+limited.uncertain==7);
+    CHECK(limited.sampled_faces<shell.its.indices.size());
+    indexed_triangle_set open;
+    open.vertices={Vec3f(0,0,0),Vec3f(10,0,0),Vec3f(0,10,0)};
+    open.indices.emplace_back(0,1,2);
+    const auto ambiguous=sla::assess_wall_thickness(open,1.);
+    CHECK(ambiguous.evaluated);
+    CHECK(ambiguous.measured==0);
+    CHECK(ambiguous.uncertain==4);
+    open.indices.emplace_back(0,1,3);
+    const auto invalid=sla::assess_wall_thickness(open,1.);
+    CHECK(invalid.geometry_unavailable);
+    CHECK_FALSE(invalid.evaluated);
+    CHECK(invalid.invalid_indices==1);
 }

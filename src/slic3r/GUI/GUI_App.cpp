@@ -1500,6 +1500,42 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA dual containment dialog reviewed support vertices="
                                 << expected_support_vertices << ", model vertices=" << expected_model_vertices;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA member clearance dialog reviewed members=" << expected_members;
+                            // Inspect real selected model wall samples and
+                            // exercise the threshold control on the same native dialog.
+                            const auto wall=printed->wall_thickness_report(2.);
+                            if (!wall.evaluated || wall.limited || !wall.samples || !wall.measured ||
+                                wall.measured+wall.uncertain!=wall.samples)
+                                throw std::runtime_error("Actual SLA wall geometry could not be sampled");
+                            auto* wall_button=wxWindow::FindWindowByName("entropy-sla-wall-thickness",mainframe);
+                            if (wall_button) wall_button->UpdateWindowUI();
+                            if (!wall_button || !wall_button->IsEnabled())
+                                throw std::runtime_error("SLA wall thickness button unavailable");
+                            auto wall_checked=std::make_shared<bool>(false);
+                            CallAfter([wall_checked,measured=wall.measured,samples=wall.samples] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));
+                                if (!dialog) return;
+                                auto* threshold=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-wall-threshold",dialog));
+                                auto* scan=wxWindow::FindWindowByName("entropy-sla-wall-scan",dialog);
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-wall-detail",dialog));
+                                if (threshold && scan && detail) {
+                                    threshold->SetValue("2.0");
+                                    wxCommandEvent event(wxEVT_BUTTON,scan->GetId());
+                                    event.SetEventObject(scan);
+                                    scan->GetEventHandler()->ProcessEvent(event);
+                                    const auto value=detail->GetValue();
+                                    *wall_checked=value.Contains(_L("Thin wall threshold (mm)")+": 2.000") &&
+                                        value.Contains(_L("Wall samples measured")+wxString::Format(": %llu",static_cast<unsigned long long>(measured))) &&
+                                        value.Contains(_L("Wall samples attempted")+wxString::Format(": %llu",static_cast<unsigned long long>(samples))) &&
+                                        value.Contains(_L("Smallest measured normal chord"));
+                                }
+                                dialog->EndModal(wxID_OK);
+                            });
+                            wxCommandEvent wall_click(wxEVT_BUTTON,wall_button->GetId());
+                            wall_click.SetEventObject(wall_button);
+                            wall_button->GetEventHandler()->ProcessEvent(wall_click);
+                            if (!*wall_checked) throw std::runtime_error("Actual SLA wall report threshold recalculation failed");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA wall thickness dialog recalculated samples=" << wall.samples
+                                << ", measured=" << wall.measured;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();
                             return;

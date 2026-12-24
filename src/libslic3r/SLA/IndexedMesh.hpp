@@ -200,6 +200,24 @@ struct SupportMemberClearanceReport {
 SupportMemberClearanceReport assess_support_member_clearance(
     const std::vector<SupportMember>& members, size_t pair_limit = 500000);
 
+// A sampled normal-direction chord through the actual model material.
+// Requiring a reciprocal exit rejects ambiguous/open geometry rather than
+// claiming exact global minimum wall thickness.
+struct WallThicknessFinding {
+    size_t face = 0;
+    Vec3d point = Vec3d::Zero();
+    double thickness_mm = 0.;
+};
+struct WallThicknessReport {
+    size_t faces = 0, sampled_faces = 0, samples = 0, measured = 0, uncertain = 0, thin = 0;
+    size_t invalid_indices = 0, invalid_vertices = 0;
+    double threshold_mm = 0., min_measured_mm = 0.;
+    bool evaluated = false, limited = false, geometry_unavailable = false;
+    std::vector<WallThicknessFinding> findings; // bounded list of smallest measured chords
+};
+WallThicknessReport assess_wall_thickness(const indexed_triangle_set& mesh,
+    double threshold_mm, size_t sample_limit = 40000);
+
 // Geometric review of true surface pairs and both mesh vertex sets.
 // No geometric check proves print strength or reliable solid containment
 // for a non-manifold or inconsistently wound input mesh.

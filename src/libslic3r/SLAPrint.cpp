@@ -1597,6 +1597,20 @@ const std::vector<sla::SupportPoint>& SLAPrintObject::get_support_points() const
     return m_supportdata? m_supportdata->pts : EMPTY_SUPPORT_POINTS;
 }
 
+sla::WallThicknessReport SLAPrintObject::wall_thickness_report(double threshold_mm, size_t sample_limit) const
+{
+    // Do not analyze a solid fallback when the drilled 3D preview failed.
+    // Its actual sliced layers may still contain cavities/holes.
+    if (!is_step_done(slaposDrillHoles) ||
+        (m_hollowing_data && m_hollowing_data->hollow_mesh_with_holes_trimmed.empty())) {
+        sla::WallThicknessReport out;
+        out.threshold_mm=threshold_mm;
+        out.geometry_unavailable=true;
+        return out;
+    }
+    return sla::assess_wall_thickness(get_mesh_to_print().its,threshold_mm,sample_limit);
+}
+
 sla::SupportQualityReport SLAPrintObject::support_quality() const
 {
     if (!m_supportdata || !is_step_done(slaposSupportPoints))

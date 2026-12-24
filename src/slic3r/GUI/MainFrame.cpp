@@ -1226,6 +1226,99 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             dialog.ShowModal();
         });
 
+        // Thickness screening uses the actual selected model's native
+        // transformed/drilled 3D mesh and does not require supports enabled.
+        auto* walls=new wxButton(workspace,wxID_ANY,_L("SLA wall thickness"));
+        walls->SetName("entropy-sla-wall-thickness");
+        workspace_sizer->Add(walls,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        walls->Bind(wxEVT_UPDATE_UI,[this,walls,workspace,points_ready](wxUpdateUIEvent& evt) {
+            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
+            if (walls->IsShown()!=visible) { walls->Show(visible); workspace->Layout(); }
+            evt.Enable(points_ready());
+        });
+        walls->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&) {
+            if (!points_ready()) return;
+            const int index=m_plater->get_selection().get_object_idx();
+            const auto& objects=m_plater->model().objects;
+            if (!m_plater->get_selection().is_from_single_object() || index<0 || size_t(index)>=objects.size()) {
+                wxMessageBox(_L("Select one model in the 3D view first."),_L("SLA wall thickness"),wxOK|wxICON_INFORMATION,this);
+                return;
+            }
+            const auto object_id=objects[size_t(index)]->id();
+            wxDialog dialog(this,wxID_ANY,_L("SLA wall thickness"),wxDefaultPosition,
+                FromDIP(wxSize(640,500)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-wall-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* controls=new wxBoxSizer(wxHORIZONTAL);
+            controls->Add(new wxStaticText(&dialog,wxID_ANY,_L("Thin wall threshold (mm)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            auto* threshold=new wxTextCtrl(&dialog,wxID_ANY,"1.0",wxDefaultPosition,FromDIP(wxSize(80,-1)));
+            threshold->SetName("entropy-sla-wall-threshold");
+            controls->Add(threshold,0,wxALL,FromDIP(4));
+            auto* scan=new wxButton(&dialog,wxID_ANY,_L("Check wall thickness"));
+            scan->SetName("entropy-sla-wall-scan");
+            controls->Add(scan,0,wxALL,FromDIP(4));
+            layout->Add(controls,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,
+                wxTE_MULTILINE|wxTE_READONLY|wxTE_DONTWRAP);
+            detail->SetName("entropy-sla-wall-detail");
+            layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
+            layout->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(4));
+            auto run=[this,object_id,threshold,detail]() {
+                double mm=0.;
+                if (!threshold->GetValue().ToDouble(&mm) || !std::isfinite(mm) || mm<0.05 || mm>20.) {
+                    detail->SetValue(_L("Enter a wall thickness threshold from 0.05 to 20 mm."));
+                    return;
+                }
+                if (!m_plater || m_plater->printer_technology()!=ptSLA ||
+                    m_plater->background_process().running() || m_plater->is_export_gcode_scheduled() ||
+                    m_plater->is_background_process_update_scheduled() || !m_plater->get_ui_job_worker().is_idle()) {
+                    detail->SetValue(_L("Wait for native SLA processing to finish and check again."));
+                    return;
+                }
+                const auto* po=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
+                if (!po) { detail->SetValue(_L("Process the selected SLA model before checking walls.")); return; }
+                sla::WallThicknessReport report;
+                try {
+                    wxBusyCursor busy;
+                    report=po->wall_thickness_report(mm);
+                } catch (const std::exception& e) {
+                    detail->SetValue(from_u8(e.what())); return;
+                }
+                wxString message=_L("Thin wall threshold (mm)")+wxString::Format(": %.3f\n",mm);
+                auto count=[&](const wxString& label,size_t n) {
+                    message+=label+wxString::Format(": %llu\n",static_cast<unsigned long long>(n));
+                };
+                count(_L("Model triangle faces"),report.faces);
+                count(_L("Wall faces sampled"),report.sampled_faces);
+                count(_L("Wall samples attempted"),report.samples);
+                count(_L("Wall samples measured"),report.measured);
+                count(_L("Uncertain wall samples"),report.uncertain);
+                count(_L("Thin wall risk samples"),report.thin);
+                if (report.measured)
+                    message+=_L("Smallest measured normal chord")+wxString::Format(": %.4f mm\n",report.min_measured_mm);
+                count(_L("Invalid mesh indices"),report.invalid_indices);
+                count(_L("Invalid mesh vertices"),report.invalid_vertices);
+                if (report.geometry_unavailable)
+                    message+="\n"+_L("Wall mesh unavailable. Complete hollowing and drilling or repair the mesh; no solid fallback is assumed.")+"\n";
+                if (report.limited)
+                    message+="\n"+_L("Wall scan reached its size or sample limit; unsampled regions are not verified.")+"\n";
+                if (!report.findings.empty()) {
+                    message+="\n"+_L("Smallest risk samples (SLA object mesh coordinates, not plate positions)")+"\n";
+                    message+=_L("Face | X Y Z (mm) | t (mm)")+"\n";
+                    for (const auto& f:report.findings)
+                        message+=wxString::Format("%llu | %.3f %.3f %.3f | %.4f\n",
+                            static_cast<unsigned long long>(f.face+1),f.point.x(),f.point.y(),f.point.z(),f.thickness_mm);
+                }
+                message+="\n"+_L("Normal-direction reciprocal ray samples are a screening tool, not a global minimum thickness or strength proof. Open and inconsistent geometry may be uncertain.");
+                detail->SetValue(message);
+            };
+            scan->Bind(wxEVT_BUTTON,[run](wxCommandEvent&){run();});
+            dialog.SetSizer(layout);
+            run();
+            dialog.CentreOnParent();
+            dialog.ShowModal();
+        });
+
         // Export the exact native LCD raster stack. A temporary sibling ZIP
         // ensures a write failure never replaces a previously exported file.
         auto* exposure = new wxButton(workspace, wxID_ANY, _L("Export exposure PNGs"));

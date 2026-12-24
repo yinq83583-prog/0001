@@ -199,6 +199,7 @@ public:
     const std::vector<sla::SupportPoint>& get_support_points() const;
     // Caller must be idle; reuses the support-generation AABB cache.
     sla::SupportQualityReport support_quality() const;
+    sla::WallThicknessReport wall_thickness_report(double threshold_mm, size_t sample_limit = 40000) const;
 
     // The public Slice record structure. It corresponds to one printable layer.
     class SliceRecord {

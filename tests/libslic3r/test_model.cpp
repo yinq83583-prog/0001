@@ -1035,7 +1035,7 @@ TEST_CASE("Native SLA island repair proposes real contacts and preserves manual 
     TriangleMesh floating = make_cube(6, 6, 3);
     floating.translate(12.f, 0.f, 4.f);
     mesh.merge(floating);
-    object->add_volume(mesh, ModelVolumeType::MODEL_PART, false);
+    object->add_volume(mesh, false); // copy model part; keep mesh for surface checks
     object->add_instance()->set_offset(Vec3d(25., 25., 0.));
     const sla::SupportPoint existing(Vec3f(4.f,4.f,0.f), 0.4f, false);
     object->replace_sla_support_points({existing});

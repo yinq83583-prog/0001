@@ -2095,14 +2095,15 @@ TEST_CASE("SLA drain plug layout uses real physical sizes and closed independent
     print.finalize();
     REQUIRE(print.exposure_stack_ready());
     REQUIRE(print.objects().size()==1);
-    const auto& slices=print.objects().front()->get_model_slices();
+    const auto& slices=print.objects().front()->get_slice_index();
     REQUIRE(slices.size()==6);
     for(size_t i=0;i<slices.size();++i) {
-        REQUIRE(slices[i].size()==(i<4?2:1));
+        const auto& section=slices[i].get_slice(soModel);
+        REQUIRE(section.size()==(i<4?2:1));
         double expected=0.,actual=0.;
         for(const auto& e:layout->entries) if ((double(i)+.5)*.5<e.length_mm)
             expected+=16.*e.radius_mm*e.radius_mm*std::sin(2.*PI/32.);
-        for(const auto& s:slices[i]) actual+=s.area()*SCALING_FACTOR*SCALING_FACTOR;
+        for(const auto& s:section) actual+=s.area()*SCALING_FACTOR*SCALING_FACTOR;
         CHECK(actual==Catch::Approx(expected).margin(.05));
     }
 }

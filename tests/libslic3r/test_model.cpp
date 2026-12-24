@@ -1361,7 +1361,7 @@ TEST_CASE("SLA native print report keeps exposure and tilt times in physical lay
     object->add_volume(make_cube(20,20,4),ModelVolumeType::MODEL_PART,false);
     auto upper=make_cube(10,10,4);
     upper.translate(5.f,5.f,4.f);
-    object->add_volume(upper,ModelVolumeType::MODEL_PART,false);
+    object->add_volume(std::move(upper),ModelVolumeType::MODEL_PART,false);
     object->add_instance()->set_offset(Vec3d(25.,25.,0.));
     SLAFullPrintConfig options;
     options.printer_technology.value=ptSLA;

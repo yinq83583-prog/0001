@@ -8,6 +8,7 @@
 #include "catch2/generators/catch_generators_range.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/SLA/SupportBrush.hpp"
+#include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
@@ -2746,6 +2747,16 @@ TEST_CASE("SLA brush strokes preserve local contacts and manual radii across nat
     model = after;
     REQUIRE(model.objects.front()->sla_support_points == stroke);
 
+    // The BBS importer recenters single-volume objects and compensates each
+    // instance translation (including mirrored/scaled copies). Save the exact
+    // physical positions in both instance frames before the export, so the
+    // test detects drift rather than requiring an arbitrary unchanged origin.
+    std::vector<std::vector<Vec3d>> world_contacts;
+    for (const auto* instance : model.objects.front()->instances) {
+        world_contacts.emplace_back();
+        for (const auto& point : stroke)
+            world_contacts.back().emplace_back(instance->get_matrix() * point.pos.cast<double>());
+    }
     // Actual app-native BBS 3MF export/import, not a mock serialization.
     model.set_backup_path((temporary_dir.path() / "source_backup").string());
     const std::string path = (temporary_dir.path() / "support-brush.3mf").string();
@@ -2777,9 +2788,19 @@ TEST_CASE("SLA brush strokes preserve local contacts and manual radii across nat
     CHECK(saved->instances[1]->get_matrix().linear().determinant() < 0.);
     CHECK(saved->sla_points_status == sla::PointsStatus::UserModified);
     REQUIRE(saved->sla_support_points.size() == stroke.size());
+    const TriangleMesh saved_mesh = saved->raw_mesh();
+    const sla::IndexedMesh saved_surface(saved_mesh);
     for (size_t i = 0; i < stroke.size(); ++i) {
-        CHECK(saved->sla_support_points[i].pos.isApprox(stroke[i].pos, 1e-5f));
-        CHECK(saved->sla_support_points[i].head_front_radius == Catch::Approx(stroke[i].head_front_radius));
-        CHECK(saved->sla_support_points[i].is_new_island == stroke[i].is_new_island);
+        const auto& point = saved->sla_support_points[i];
+        // Annotated tip must still be on the reopened actual model surface.
+        CHECK(saved_surface.squared_distance(point.pos.cast<double>()) < 1e-8);
+        for (size_t instance = 0; instance < saved->instances.size(); ++instance) {
+            const Vec3d actual = saved->instances[instance]->get_matrix() * point.pos.cast<double>();
+            INFO("instance " << instance << " contact " << i << " expected " << world_contacts[instance][i].transpose()
+                << " actual " << actual.transpose());
+            CHECK((actual - world_contacts[instance][i]).norm() < 1e-4);
+        }
+        CHECK(point.head_front_radius == Catch::Approx(stroke[i].head_front_radius));
+        CHECK(point.is_new_island == stroke[i].is_new_island);
     }
 }

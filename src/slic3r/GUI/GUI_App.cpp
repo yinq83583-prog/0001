@@ -256,6 +256,7 @@
 #include "libslic3r/Semver.hpp"
 #include "slic3r/GUI/ActionRegistry.hpp"
 #include "slic3r/GUI/Camera.hpp"
+#include "CameraUtils.hpp"
 #include "slic3r/GUI/ConfigWizard.hpp"
 #include "slic3r/GUI/ConfigWizardTypes.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
@@ -1260,12 +1261,17 @@ void GUI_App::post_init()
         auto two_plates = std::make_shared<bool>(false);
         auto model_wait_ticks = std::make_shared<int>(0);
         auto raster_ready_ticks = std::make_shared<int>(0);
+        auto repair_stage = std::make_shared<int>(0);
+        auto repair_stamp = std::make_shared<size_t>(0);
+        auto repair_before = std::make_shared<size_t>(0);
+        auto repair_points = std::make_shared<sla::SupportPoints>();
+        auto repair_object_id = std::make_shared<size_t>(0);
         if (*expected != ptSLA) {
             BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL expected SLA at first GUI initialization";
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, repair_points, repair_object_id](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -1291,6 +1297,159 @@ void GUI_App::post_init()
                 if (!*two_plates) {
                     BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL two-plate fixture not exercised";
                     timer->Stop();
+                    return;
+                }
+                if (*repair_stage > 0) {
+                    try {
+                        if (plater_->background_process().running() || plater_->is_background_process_update_scheduled()) return;
+                        auto find_object = [&]() -> ModelObject* {
+                            for (auto* object : plater_->model().objects)
+                                if (object->id().id == *repair_object_id) return object;
+                            return nullptr;
+                        };
+                        if (*repair_stage == 3) {
+                            auto* object = find_object();
+                            if (!object || object->sla_support_points != *repair_points ||
+                                object->sla_points_status != sla::PointsStatus::UserModified)
+                                throw std::runtime_error("Undo did not restore the original SLA contacts and radii");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: support repair undo restored original contacts";
+                            mainframe->select_tab(TAB_ID_PREPARE);
+                            plater_->select_view_3D("3D");
+                            plater_->select_all();
+                            plater_->reslice_SLA_supports(*object);
+                            *repair_stage = 4;
+                            return;
+                        }
+                        if (*repair_stage == 4) {
+                            auto* object = find_object();
+                            auto* view = plater_->get_view3D_canvas3D();
+                            const auto* po = object ? plater_->sla_print().get_print_object_by_model_object_id(object->id()) : nullptr;
+                            if (!object || !view || !po || !po->is_step_done(slaposSupportPoints)) return;
+                            if (!plater_->is_view3D_shown()) throw std::runtime_error("Brush Prepare view not visible");
+                            auto* brush = wxWindow::FindWindowByName("entropy-sla-support-brush", mainframe);
+                            if (brush) brush->UpdateWindowUI();
+                            if (!brush || !brush->IsEnabled()) throw std::runtime_error("Support brush control unavailable");
+                            plater_->select_all();
+                            view->select_view("top");
+                            view->zoom_to_selection();
+                            view->enable_render(true);
+                            view->render(false);
+                            const GLVolume* volume = nullptr;
+                            for (const auto* v : view->get_volumes().volumes)
+                                if (v && v->object_idx() == 0 && v->instance_idx() == 0 &&
+                                    v->volume_idx() >= 0 && v->is_active && !v->disabled && !v->is_modifier) { volume = v; break; }
+                            if (!volume) throw std::runtime_error("Brush fixture has no visible model volume");
+                            Transform3d scene = volume->get_instance_transformation().get_matrix();
+                            scene.translation().z() += volume->get_sla_shift_z();
+                            const TriangleMesh mesh = object->raw_mesh();
+                            double largest = 0.;
+                            std::vector<Vec3d> samples;
+                            for (const auto& face : mesh.its.indices) {
+                                const Vec3d a = mesh.its.vertices[face[0]].cast<double>();
+                                const Vec3d b = mesh.its.vertices[face[1]].cast<double>();
+                                const Vec3d c = mesh.its.vertices[face[2]].cast<double>();
+                                const double area = (b-a).cross(c-a).z();
+                                if (area > largest) {
+                                    largest = area;
+                                    samples = {scene*(0.48*a+0.26*b+0.26*c), scene*(0.25*a+0.49*b+0.26*c)};
+                                }
+                            }
+                            if (samples.size() != 2) throw std::runtime_error("No top-facing surface for real viewport brush stroke");
+                            const auto screen = CameraUtils::project(plater_->get_camera(), samples);
+                            if (screen.size() != 2) throw std::runtime_error("Could not project the brush fixture");
+                            view->configure_sla_support_brush(1, 1.0, 0.9);
+                            auto send_mouse = [&](wxEventType type, const Point& position, bool down) {
+                                wxMouseEvent mouse(type);
+                                mouse.SetEventObject(view->get_wxglcanvas());
+                                mouse.SetX(int(position.x())); mouse.SetY(int(position.y()));
+                                mouse.SetControlDown(true); mouse.SetAltDown(true);
+                                mouse.SetLeftDown(down);
+                                view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(mouse);
+                            };
+                            send_mouse(wxEVT_LEFT_DOWN, screen[0], true);
+                            send_mouse(wxEVT_MOTION, screen[1], true);
+                            if (object->sla_support_points != *repair_points)
+                                throw std::runtime_error("Brush committed before mouse release");
+                            send_mouse(wxEVT_LEFT_UP, screen[1], false);
+                            if (object->sla_support_points.size() < repair_points->size() + 2 ||
+                                !std::equal(repair_points->begin(), repair_points->end(), object->sla_support_points.begin()) ||
+                                std::abs(object->sla_support_points.back().head_front_radius - 0.45f) > 1e-5f)
+                                throw std::runtime_error("Real brush stroke did not add contacts or preserve existing diameters");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA brush mouse stroke applied, points=" << object->sla_support_points.size();
+                            view->configure_sla_support_brush(0, 1., 0.9);
+                            *repair_stage = 5;
+                            return;
+                        }
+                        if (*repair_stage == 5) {
+                            if (!plater_->can_undo()) throw std::runtime_error("Support brush stroke not undoable");
+                            *repair_stage = 6;
+                            plater_->undo();
+                            return;
+                        }
+                        if (*repair_stage == 6) {
+                            auto* object = find_object();
+                            if (!object || object->sla_support_points != *repair_points)
+                                throw std::runtime_error("Brush did not restore all original contacts with one undo");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original brush contact set";
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
+                            timer->Stop();
+                            return;
+                        }
+                        auto& print = plater_->sla_print();
+                        if (!print.exposure_stack_ready() ||
+                            print.step_state_with_timestamp(slapsRasterize).timestamp == *repair_stamp) return;
+                        if (*repair_stage == 1) {
+                            const auto plan = print.island_support_plan();
+                            auto* object = find_object();
+                            if (!object || object->sla_support_points != *repair_points ||
+                                plan.added_points == 0 || plan.edits.empty())
+                                throw std::runtime_error("Supports-enabled GUI fixture did not produce repairable islands");
+                            *repair_before = print.island_report().disconnected_regions;
+                            *repair_stamp = print.step_state_with_timestamp(slapsRasterize).timestamp;
+                            auto* button = wxWindow::FindWindowByName("entropy-sla-island-repair", mainframe);
+                            if (button) button->UpdateWindowUI();
+                            if (!button || !button->IsEnabled()) throw std::runtime_error("Positive island repair button unavailable");
+                            // The real modal dialog receives a real Yes button
+                            // event on the nested event loop. Stop the outer
+                            // timer so the smoke step cannot recursively enter.
+                            timer->Stop();
+                            auto confirmed = std::make_shared<bool>(false);
+                            CallAfter([confirmed] {
+                                auto* dialog = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-island-repair-confirm"));
+                                if (!dialog) return;
+                                auto* yes = dialog->FindWindow(wxID_YES);
+                                if (!yes) { dialog->EndModal(wxID_NO); return; }
+                                wxCommandEvent click(wxEVT_BUTTON, wxID_YES);
+                                click.SetEventObject(yes);
+                                *confirmed = yes->GetEventHandler()->ProcessEvent(click);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON, button->GetId());
+                            click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            if (!*confirmed) throw std::runtime_error("Island repair confirmation was not exercised");
+                            object = find_object();
+                            if (!object || object->sla_support_points.size() <= repair_points->size())
+                                throw std::runtime_error("Confirmed island repair did not add model contacts");
+                            *repair_stage = 2;
+                            timer->Start(1800);
+                            return;
+                        }
+                        if (*repair_stage == 2) {
+                            auto* object = find_object();
+                            if (!object || object->sla_support_points.size() <= repair_points->size() ||
+                                !std::equal(repair_points->begin(), repair_points->end(), object->sla_support_points.begin()) ||
+                                print.island_report().disconnected_regions >= *repair_before)
+                                throw std::runtime_error("Confirmed island repair did not reduce islands and preserve original tips");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: positive island repair clicked, confirmed and resliced";
+                            if (!plater_->can_undo()) throw std::runtime_error("Island repair is not undoable");
+                            *repair_stage = 3;
+                            plater_->undo();
+                            return;
+                        }
+                    } catch (const std::exception& e) {
+                        BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL positive island repair: " << e.what();
+                        timer->Stop();
+                    }
                     return;
                 }
                 // Both recent Windows logs reach SLA successfully, then stop
@@ -1434,8 +1593,40 @@ void GUI_App::post_init()
                     timer->Stop();
                     return;
                 }
-                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
-                timer->Stop();
+                // Second phase: preserve the disabled-support smoke above.
+                // Turn supports on for the existing, genuinely disconnected
+                // mesh and deliberately place just one real base contact.
+                try {
+                    auto& objects = plater_->model().objects;
+                    if (objects.size() != 1) throw std::runtime_error("Expected one imported model for brush/repair fixture");
+                    auto* object = objects.front();
+                    const TriangleMesh mesh = object->raw_mesh();
+                    const double floor_z = mesh.bounding_box().min.z();
+                    std::optional<Vec3f> base_contact;
+                    for (const auto& face : mesh.its.indices) {
+                        const auto& a = mesh.its.vertices[face[0]];
+                        const auto& b = mesh.its.vertices[face[1]];
+                        const auto& c = mesh.its.vertices[face[2]];
+                        if (std::abs(a.z()-floor_z) < 1e-5 && std::abs(b.z()-floor_z) < 1e-5 &&
+                            std::abs(c.z()-floor_z) < 1e-5) {
+                            base_contact = (a+b+c)/3.f; break;
+                        }
+                    }
+                    if (!base_contact) throw std::runtime_error("No real base surface for manual support fixture");
+                    object->config.set_key_value("supports_enable", new ConfigOptionBool(true));
+                    object->config.set_key_value("support_object_elevation", new ConfigOptionFloat(5.));
+                    object->config.set_key_value("support_head_front_diameter", new ConfigOptionFloat(0.8));
+                    *repair_points = {sla::SupportPoint(*base_contact, 0.4f, false)};
+                    object->replace_sla_support_points(*repair_points);
+                    *repair_object_id = object->id().id;
+                    *repair_stamp = plater_->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
+                    *repair_stage = 1;
+                    plater_->reslice();
+                    BOOST_LOG_TRIVIAL(info) << "Workspace smoke: supports-enabled positive repair fixture";
+                } catch (const std::exception& e) {
+                    BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL prepare positive island repair: " << e.what();
+                    timer->Stop();
+                }
                 return;
             }
             if (*count == 0)

@@ -679,6 +679,27 @@ private:
     };
     std::optional<SLAPointBox> m_sla_point_box;
     void edit_sla_points_in_box(const SLAPointBox& box);
+    // Stroke edits are temporary until mouse-up; no background work per sample.
+    struct SLASupportBrushStroke {
+        size_t object_id;
+        int instance_idx;
+        size_t support_stamp;
+        sla::PointsStatus original_status;
+        sla::SupportPoints original, working;
+        Vec2d last_screen;
+        Transform3d to_print;
+        int mode;
+        double distance, tip_radius;
+    };
+    int m_sla_brush_mode{0}; // 0 off, 1 paint, 2 erase
+    double m_sla_brush_distance{2.0};
+    double m_sla_brush_tip_radius{0.4};
+    std::optional<SLASupportBrushStroke> m_sla_brush_stroke;
+    bool start_sla_support_brush(const Vec2d& screen);
+    bool sample_sla_support_brush(const Vec2d& screen);
+    void move_sla_support_brush(const Vec2d& screen);
+    void finish_sla_support_brush(bool commit);
+
 
     // Orca: Gesture pans have their own lifecycle and stable world-space anchor.
     std::optional<Vec3d> m_gesture_pan_anchor;
@@ -1036,6 +1057,10 @@ public:
     const bool get_dark_mode_status() { return m_is_dark; }
     void set_as_dirty() { m_dirty = true; }
     void trace_next_workspace_frame() { m_workspace_frame_trace_pending = true; set_as_dirty(); }
+    int sla_support_brush_mode() const { return m_sla_brush_mode; }
+    double sla_support_brush_distance() const { return m_sla_brush_distance; }
+    double sla_support_brush_tip_diameter() const { return 2. * m_sla_brush_tip_radius; }
+    void configure_sla_support_brush(int mode, double distance, double diameter);
     double sla_drain_diameter() const { return m_sla_drain_diameter; }
     double sla_drain_depth() const { return m_sla_drain_depth; }
     void set_sla_drain_dimensions(double diameter, double depth) {

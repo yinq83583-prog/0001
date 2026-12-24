@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "catch2/generators/catch_generators_range.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/SLA/SupportBrush.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
@@ -2693,5 +2694,92 @@ SCENARIO("a rendered no-light thumbnail does not suppress the plate thumbnail", 
                 REQUIRE_FALSE(got.empty());
             }
         }
+    }
+}
+
+
+TEST_CASE("SLA brush strokes preserve local contacts and manual radii across native 3MF", "[3mf][SLA]")
+{
+    ScopedSlic3rTemporaryDir temporary_dir("entropy_sla_brush");
+    Model model;
+    auto* object = model.add_object();
+    object->add_volume(make_cube(10.,10.,10.), ModelVolumeType::MODEL_PART, false);
+    object->add_instance()->set_offset(Vec3d(20.,20.,0.));
+    auto* duplicate = object->add_instance();
+    Transform3d pose = Transform3d::Identity();
+    pose.linear() = Eigen::AngleAxisd(0.4, Vec3d::UnitZ()).toRotationMatrix() *
+        Vec3d(-2., 1., 1.).asDiagonal();
+    pose.translation() = Vec3d(60.,30.,0.);
+    duplicate->set_transformation(Geometry::Transformation(pose));
+    const sla::SupportPoint first(Vec3f(1.f,1.f,0.f), 0.35f, true);
+    const sla::SupportPoint second(Vec3f(8.f,8.f,0.f), 0.7f, false);
+    object->replace_sla_support_points({first, second});
+    const Model before(model);
+    auto stroke = object->sla_support_points;
+    // Using a scaled/mirrored duplicate must measure spacing in print mm,
+    // while all points continue to be stored in shared model coordinates.
+    REQUIRE(sla::support_brush_add(stroke, Vec3d(3.,1.,0.), pose, 3., 0.45));
+    CHECK_FALSE(sla::support_brush_add(stroke, Vec3d(3.5,1.,0.), pose, 3., 0.45));
+    REQUIRE(sla::support_brush_add(stroke, Vec3d(5.,1.,0.), pose, 3., 0.55));
+    CHECK(object->sla_support_points.size() == 2); // no mutation until commit
+    REQUIRE(stroke.size() == 4);
+    CHECK(stroke.front() == first);
+    CHECK(stroke[1] == second);
+    // Visibility is supplied by the real viewport pick. Simulate one hidden
+    // tip and ensure it is retained even though it lies in the erase radius.
+    auto erased = sla::support_brush_erase(stroke, Vec3d(3.,1.,0.), pose, 4.1,
+        [&](const sla::SupportPoint& p) { return p != first && p.pos.x() < 4.f; });
+    CHECK(erased == 1);
+    REQUIRE(stroke.size() == 3);
+    CHECK(stroke.front() == first);
+    CHECK(stroke[1] == second);
+    CHECK(stroke[2].head_front_radius == Catch::Approx(0.55f));
+    auto guard = stroke;
+    CHECK(sla::support_brush_erase(guard, Vec3d(3.,1.,0.), pose, 100.,
+        [](const sla::SupportPoint&) { return true; }) == 2);
+    REQUIRE(guard.size() == 1);
+    object->replace_sla_support_points(stroke);
+    const Model after(model);
+    model = before;
+    REQUIRE(model.objects.front()->sla_support_points.size() == 2);
+    CHECK(model.objects.front()->sla_support_points.front() == first);
+    model = after;
+    REQUIRE(model.objects.front()->sla_support_points == stroke);
+
+    // Actual app-native BBS 3MF export/import, not a mock serialization.
+    model.set_backup_path((temporary_dir.path() / "source_backup").string());
+    const std::string path = (temporary_dir.path() / "support-brush.3mf").string();
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("printer_technology", new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    StoreParams sp;
+    sp.path = path.c_str();
+    sp.model = &model;
+    sp.config = &config;
+    sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(sp));
+    Model reopened;
+    reopened.set_backup_path((temporary_dir.path() / "reopened_backup").string());
+    DynamicPrintConfig dst_config;
+    ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;
+    std::vector<Preset*> presets;
+    ScopeGuard cleanup([&] {
+        release_PlateData_list(plates);
+        for (auto* preset : presets) delete preset;
+    });
+    bool is_bbl = false, is_orca = false;
+    Semver version;
+    REQUIRE(load_bbs_3mf(path.c_str(), &dst_config, &ctxt, &reopened, &plates,
+        &presets, &is_bbl, &is_orca, &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size() == 1);
+    const auto* saved = reopened.objects.front();
+    REQUIRE(saved->instances.size() == 2);
+    CHECK(saved->instances[1]->get_matrix().linear().determinant() < 0.);
+    CHECK(saved->sla_points_status == sla::PointsStatus::UserModified);
+    REQUIRE(saved->sla_support_points.size() == stroke.size());
+    for (size_t i = 0; i < stroke.size(); ++i) {
+        CHECK(saved->sla_support_points[i].pos.isApprox(stroke[i].pos, 1e-5f));
+        CHECK(saved->sla_support_points[i].head_front_radius == Catch::Approx(stroke[i].head_front_radius));
+        CHECK(saved->sla_support_points[i].is_new_island == stroke[i].is_new_island);
     }
 }

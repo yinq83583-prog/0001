@@ -2,6 +2,8 @@
 
 #include <wx/event.h>
 #include <wx/button.h>
+#include <wx/dialog.h>
+#include <wx/stattext.h>
 #include <wx/choicdlg.h>
 #include <wx/textdlg.h>
 #include <cmath>
@@ -916,6 +918,58 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             object->sla_points_status = sla::PointsStatus::UserModified;
             m_plater->reslice_SLA_supports(*object);
         });
+        auto* brush = new wxButton(workspace, wxID_ANY, _L("Support brush"));
+        brush->SetName("entropy-sla-support-brush");
+        brush->SetToolTip(_L("Configure the paint or erase brush, then hold Ctrl+Alt and drag on a selected resin model. Release to apply one undoable stroke; Esc cancels."));
+        workspace_sizer->Add(brush, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        brush->Bind(wxEVT_UPDATE_UI, [this, brush, workspace, points_ready](wxUpdateUIEvent& evt) {
+            const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
+            if (brush->IsShown() != visible) { brush->Show(visible); workspace->Layout(); }
+            evt.Enable(points_ready());
+            if (visible) {
+                const auto* canvas = m_plater->get_view3D_canvas3D();
+                const int mode = canvas ? canvas->sla_support_brush_mode() : 0;
+                const wxString label = mode == 1 ? _L("Support brush: paint") :
+                    mode == 2 ? _L("Support brush: erase") : _L("Support brush");
+                if (brush->GetLabel() != label) { brush->SetLabel(label); workspace->Layout(); }
+            }
+        });
+        brush->Bind(wxEVT_BUTTON, [this, points_ready](wxCommandEvent&) {
+            if (!points_ready()) return;
+            auto* canvas = m_plater->get_view3D_canvas3D();
+            if (!canvas) return;
+            wxArrayString modes;
+            modes.Add(_L("Disable support brush"));
+            modes.Add(_L("Paint support points"));
+            modes.Add(_L("Erase visible support points"));
+            wxSingleChoiceDialog select(this, _L("Choose a support brush mode. Hold Ctrl+Alt and drag on the selected instance."), _L("Support brush"), modes);
+            select.SetSelection(canvas->sla_support_brush_mode());
+            if (select.ShowModal() != wxID_OK || !points_ready() ||
+                canvas != m_plater->get_view3D_canvas3D()) return;
+            const int mode = select.GetSelection();
+            if (mode == 0) { canvas->configure_sla_support_brush(0, canvas->sla_support_brush_distance(), canvas->sla_support_brush_tip_diameter()); return; }
+            if (mode < 1 || mode > 2) return;
+            double distance = 0., diameter = canvas->sla_support_brush_tip_diameter();
+            wxTextEntryDialog amount(this, mode == 1 ? _L("Minimum point spacing (0.2 - 30 mm)") :
+                _L("Erase brush radius (0.2 - 30 mm)"), _L("Support brush"),
+                wxString::Format("%.2f", canvas->sla_support_brush_distance()));
+            if (amount.ShowModal() != wxID_OK) return;
+            if (!amount.GetValue().ToDouble(&distance) || !std::isfinite(distance) || distance < 0.2 || distance > 30.) {
+                wxMessageBox(_L("Enter a valid distance from 0.2 to 30 mm."), _L("Support brush"), wxOK | wxICON_WARNING, this);
+                return;
+            }
+            if (mode == 1) {
+                wxTextEntryDialog tip(this, _L("Support tip diameter in mm (0.05 - 5.0)"), _L("Support brush"), wxString::Format("%.3f", diameter));
+                if (tip.ShowModal() != wxID_OK) return;
+                if (!tip.GetValue().ToDouble(&diameter) || !std::isfinite(diameter) || diameter < 0.05 || diameter > 5.) {
+                    wxMessageBox(_L("Enter a valid diameter between 0.05 and 5.0 mm."), _L("Support tip diameter"), wxOK | wxICON_WARNING, this);
+                    return;
+                }
+            }
+            if (!points_ready() || canvas != m_plater->get_view3D_canvas3D()) return;
+            canvas->configure_sla_support_brush(mode, distance, diameter);
+        });
+
         // Native resin drain-hole editor. The model stores all holes in local
         // coordinates; the Ctrl+Shift gesture provides real surface picking.
         auto* drains = new wxButton(workspace, wxID_ANY, _L("Drain holes"));
@@ -1224,7 +1278,25 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }
             message += "\n" + _L("Existing contacts will be retained. Affected automatic contacts become editable manual contacts; instances of the same model share contacts.") +
                 "\n\n" + _L("Add these contacts and reslice the current plate? Check the island report again after slicing; a proposed contact does not guarantee a stable support.");
-            if (wxMessageBox(message, _L("Add island supports"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES ||
+            wxDialog confirm(this, wxID_ANY, _L("Add island supports"), wxDefaultPosition,
+                wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+            confirm.SetName("entropy-sla-island-repair-confirm");
+            auto* content = new wxBoxSizer(wxVERTICAL);
+            auto* summary = new wxStaticText(&confirm, wxID_ANY, message);
+            summary->Wrap(FromDIP(510));
+            content->Add(summary, 1, wxEXPAND | wxALL, FromDIP(16));
+            auto* buttons = new wxBoxSizer(wxHORIZONTAL);
+            buttons->AddStretchSpacer();
+            auto* yes = new wxButton(&confirm, wxID_YES, _L("Add island supports"));
+            auto* no = new wxButton(&confirm, wxID_NO, _L("Cancel"));
+            yes->Bind(wxEVT_BUTTON, [&confirm](wxCommandEvent&) { confirm.EndModal(wxID_YES); });
+            no->Bind(wxEVT_BUTTON, [&confirm](wxCommandEvent&) { confirm.EndModal(wxID_NO); });
+            buttons->Add(yes, 0, wxALL, FromDIP(4));
+            buttons->Add(no, 0, wxALL, FromDIP(4));
+            no->SetDefault();
+            content->Add(buttons, 0, wxEXPAND | wxALL, FromDIP(8));
+            confirm.SetSizerAndFit(content);
+            if (confirm.ShowModal() != wxID_YES ||
                 !exposure_ready() || plate != m_plater->get_partplate_list().get_curr_plate_index() ||
                 &m_plater->sla_print() != print || print->step_state_with_timestamp(slapsRasterize).timestamp != stamp)
                 return;

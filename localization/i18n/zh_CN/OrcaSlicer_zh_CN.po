@@ -40300,3 +40300,42 @@ msgstr "保留已有支撑点；受影响模型的自动支撑点将转为可编
 
 msgid "Add these contacts and reslice the current plate? Check the island report again after slicing; a proposed contact does not guarantee a stable support."
 msgstr "是否添加这些接触点并重新切片当前打印盘？切片后请重新检查孤岛；新接触点并不代表支撑已经稳定。"
+
+msgid "Support brush"
+msgstr "支撑画笔"
+
+msgid "Support brush: paint"
+msgstr "支撑画笔：添加"
+
+msgid "Support brush: erase"
+msgstr "支撑画笔：擦除"
+
+msgid "Configure the paint or erase brush, then hold Ctrl+Alt and drag on a selected resin model. Release to apply one undoable stroke; Esc cancels."
+msgstr "配置添加或擦除画笔，然后按住 Ctrl+Alt 在所选树脂模型上拖动。松开后一次性应用，可撤销；Esc 取消。"
+
+msgid "Disable support brush"
+msgstr "关闭支撑画笔"
+
+msgid "Paint support points"
+msgstr "绘制支撑点"
+
+msgid "Erase visible support points"
+msgstr "擦除可见支撑点"
+
+msgid "Choose a support brush mode. Hold Ctrl+Alt and drag on the selected instance."
+msgstr "选择支撑画笔模式。按住 Ctrl+Alt 在选中的实例上拖动。"
+
+msgid "Minimum point spacing (0.2 - 30 mm)"
+msgstr "最小布点间距（0.2 - 30 mm）"
+
+msgid "Erase brush radius (0.2 - 30 mm)"
+msgstr "擦除画笔半径（0.2 - 30 mm）"
+
+msgid "Enter a valid distance from 0.2 to 30 mm."
+msgstr "请输入 0.2 至 30 mm 的有效距离。"
+
+msgid "Support brush stroke applied. Rebuilding supports once."
+msgstr "画笔修改已应用，正在一次性重建支撑。"
+
+msgid "Select one model instance and generate supports before using the support brush."
+msgstr "请先选择单个模型实例并生成支撑，然后使用支撑画笔。"

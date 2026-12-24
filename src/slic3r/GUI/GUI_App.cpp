@@ -1307,6 +1307,13 @@ void GUI_App::post_init()
                                 if (object->id().id == *repair_object_id) return object;
                             return nullptr;
                         };
+                        if (*repair_stage == 20) {
+                            if (!plater_->is_view3D_shown()) return;
+                            if (!plater_->can_undo()) throw std::runtime_error("Island repair is not undoable in Prepare");
+                            *repair_stage = 3;
+                            plater_->undo();
+                            return;
+                        }
                         if (*repair_stage == 3) {
                             auto* object = find_object();
                             if (!object || object->sla_support_points != *repair_points ||
@@ -1441,9 +1448,12 @@ void GUI_App::post_init()
                                 print.island_report().disconnected_regions >= *repair_before)
                                 throw std::runtime_error("Confirmed island repair did not reduce islands and preserve original tips");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: positive island repair clicked, confirmed and resliced";
-                            if (!plater_->can_undo()) throw std::runtime_error("Island repair is not undoable");
-                            *repair_stage = 3;
-                            plater_->undo();
+                            // Undo is intentionally disabled in the Preview tab.
+                            // Return to Prepare as a user would, and let the
+                            // layout and any scheduled processing settle.
+                            mainframe->select_tab(TAB_ID_PREPARE);
+                            plater_->select_view_3D("3D");
+                            *repair_stage = 20;
                             return;
                         }
                     } catch (const std::exception& e) {

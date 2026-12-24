@@ -2698,7 +2698,7 @@ SCENARIO("a rendered no-light thumbnail does not suppress the plate thumbnail", 
 }
 
 
-TEST_CASE("SLA brush strokes preserve local contacts and manual radii across native 3MF", "[3mf][SLA]")
+TEST_CASE("SLA brush strokes preserve local contacts and manual radii across native 3MF", "[3mf][Model][SLA]")
 {
     ScopedSlic3rTemporaryDir temporary_dir("entropy_sla_brush");
     Model model;

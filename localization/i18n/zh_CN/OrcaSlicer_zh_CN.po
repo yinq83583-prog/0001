@@ -40600,3 +40600,57 @@ msgstr "法线双向射线采样用于风险筛查，并非全局最小壁厚或
 
 msgid "Face | X Y Z (mm) | t (mm)"
 msgstr "面 | X Y Z（mm） | 厚度（mm）"
+
+msgid "SLA wall / cavity"
+msgstr "SLA 壁厚 / 空腔"
+
+msgid "SLA wall and cavity analysis"
+msgstr "SLA 壁厚与空腔分析"
+
+msgid "Cavity risk check"
+msgstr "空腔风险检查"
+
+msgid "Slice the selected SLA model before cavity analysis."
+msgstr "请先对选中的 SLA 模型切片，再检查空腔。"
+
+msgid "Model-only slice cavity connectivity"
+msgstr "仅模型切片空腔连通性"
+
+msgid "Model layers"
+msgstr "模型层数"
+
+msgid "Cavity layers checked"
+msgstr "空腔已检查层数"
+
+msgid "Interior void sections"
+msgstr "内部空腔截面数"
+
+msgid "Adjacent section pair checks"
+msgstr "相邻截面候选检查数"
+
+msgid "Interior sections connected to exterior"
+msgstr "与外界连通的内部截面"
+
+msgid "Enclosed cavity components"
+msgstr "封闭空腔数量"
+
+msgid "Estimated enclosed void volume"
+msgstr "估计封闭空腔体积"
+
+msgid "Largest enclosed components (SLA object coordinates)"
+msgstr "最大封闭空腔（SLA 对象坐标）"
+
+msgid "Volume (mL) | Z bottom - top (mm) | peak area (mm²) | peak XY box center (mm)"
+msgstr "体积（mL） | Z 底-顶（mm） | 最大截面积（mm²） | 该层包围盒中心 XY（mm）"
+
+msgid "Cavity classification incomplete; no enclosed count is asserted."
+msgstr "空腔分析尚未完成，不报告封闭空腔数量。"
+
+msgid "Cavity analysis reached its geometry or pair limit."
+msgstr "空腔检查达到几何或候选对限制。"
+
+msgid "Model slices are unavailable, invalid or separated by a height gap."
+msgstr "模型切片不可用、无效或层高存在间隙。"
+
+msgid "Positive-area connections in sampled model slices do not prove drainage, suction safety or actual print success. Supports and pad are excluded."
+msgstr "采样模型切片间的正面积连通不证明排液顺畅、吸附力安全或打印成功；分析不含支撑和底筏。"

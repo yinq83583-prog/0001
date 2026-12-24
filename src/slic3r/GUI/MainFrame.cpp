@@ -1228,7 +1228,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         // Thickness screening uses the actual selected model's native
         // transformed/drilled 3D mesh and does not require supports enabled.
-        auto* walls=new wxButton(workspace,wxID_ANY,_L("SLA wall thickness"));
+        auto* walls=new wxButton(workspace,wxID_ANY,_L("SLA wall / cavity"));
         walls->SetName("entropy-sla-wall-thickness");
         workspace_sizer->Add(walls,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         walls->Bind(wxEVT_UPDATE_UI,[this,walls,workspace,points_ready](wxUpdateUIEvent& evt) {
@@ -1245,7 +1245,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return;
             }
             const auto object_id=objects[size_t(index)]->id();
-            wxDialog dialog(this,wxID_ANY,_L("SLA wall thickness"),wxDefaultPosition,
+            wxDialog dialog(this,wxID_ANY,_L("SLA wall and cavity analysis"),wxDefaultPosition,
                 FromDIP(wxSize(640,500)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-wall-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
@@ -1257,6 +1257,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* scan=new wxButton(&dialog,wxID_ANY,_L("Check wall thickness"));
             scan->SetName("entropy-sla-wall-scan");
             controls->Add(scan,0,wxALL,FromDIP(4));
+            auto* cavities=new wxButton(&dialog,wxID_ANY,_L("Cavity risk check"));
+            cavities->SetName("entropy-sla-cavity-scan");
+            controls->Add(cavities,0,wxALL,FromDIP(4));
             layout->Add(controls,0,wxEXPAND|wxALL,FromDIP(4));
             auto* detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,
                 wxTE_MULTILINE|wxTE_READONLY|wxTE_DONTWRAP);
@@ -1313,6 +1316,49 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 detail->SetValue(message);
             };
             scan->Bind(wxEVT_BUTTON,[run](wxCommandEvent&){run();});
+            cavities->Bind(wxEVT_BUTTON,[this,object_id,detail](wxCommandEvent&) {
+                if (!m_plater || m_plater->printer_technology()!=ptSLA ||
+                    m_plater->background_process().running() || m_plater->is_export_gcode_scheduled() ||
+                    m_plater->is_background_process_update_scheduled() || !m_plater->get_ui_job_worker().is_idle()) {
+                    detail->SetValue(_L("Wait for native SLA processing to finish and check again."));
+                    return;
+                }
+                const auto* po=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
+                if (!po) { detail->SetValue(_L("Slice the selected SLA model before cavity analysis.")); return; }
+                SLACavityReport report;
+                try {
+                    wxBusyCursor busy;
+                    report=po->cavity_report();
+                } catch (const std::exception& e) {
+                    detail->SetValue(from_u8(e.what())); return;
+                }
+                wxString message=_L("Model-only slice cavity connectivity")+"\n";
+                auto count=[&](const wxString& label,size_t n) {
+                    message+=label+wxString::Format(": %llu\n",static_cast<unsigned long long>(n));
+                };
+                count(_L("Model layers"),report.layers);
+                count(_L("Cavity layers checked"),report.checked_layers);
+                count(_L("Interior void sections"),report.inner_void_sections);
+                count(_L("Adjacent section pair checks"),report.pair_checks);
+                if (report.evaluated) {
+                    count(_L("Interior sections connected to exterior"),report.exterior_connected_inner_sections);
+                    count(_L("Enclosed cavity components"),report.enclosed_components);
+                    message+=_L("Estimated enclosed void volume")+wxString::Format(": %.4f mL\n",report.enclosed_volume_mm3/1000.);
+                    if (!report.findings.empty()) {
+                        message+="\n"+_L("Largest enclosed components (SLA object coordinates)")+"\n";
+                        message+=_L("Volume (mL) | Z bottom - top (mm) | peak area (mm²) | peak XY box center (mm)")+"\n";
+                        for (const auto& f:report.findings)
+                            message+=wxString::Format("%.4f | %.3f - %.3f | %.3f | %.3f %.3f\n",
+                                f.volume_mm3/1000.,f.bottom_z_mm,f.top_z_mm,f.peak_area_mm2,f.peak_x_mm,f.peak_y_mm);
+                    }
+                } else {
+                    message+="\n"+_L("Cavity classification incomplete; no enclosed count is asserted.")+"\n";
+                    if (report.limited) message+=_L("Cavity analysis reached its geometry or pair limit.")+"\n";
+                    if (report.invalid_layers) message+=_L("Model slices are unavailable, invalid or separated by a height gap.")+"\n";
+                }
+                message+="\n"+_L("Positive-area connections in sampled model slices do not prove drainage, suction safety or actual print success. Supports and pad are excluded.");
+                detail->SetValue(message);
+            });
             dialog.SetSizer(layout);
             run();
             dialog.CentreOnParent();

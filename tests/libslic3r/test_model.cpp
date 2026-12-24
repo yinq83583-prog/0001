@@ -6,6 +6,7 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Point.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -1571,4 +1572,111 @@ TEST_CASE("SLA wall screening measures thin solid and hollow material with recip
     CHECK(invalid.geometry_unavailable);
     CHECK_FALSE(invalid.evaluated);
     CHECK(invalid.invalid_indices==1);
+}
+
+
+TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and exterior passages", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+            Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    const ExPolygon outer=rect(0,0,10,10);
+    ExPolygon ring=outer;
+    Polygon hole=rect(2,2,6,6).contour;
+    hole.reverse();
+    ring.holes.push_back(hole);
+    const ExPolygons solid{outer}, hollow{ring};
+    const auto side=diff_ex(outer,ExPolygons{rect(2,2,6,6),rect(7,4,4,2)});
+    auto scan=[](const std::vector<const ExPolygons*>& sections,size_t limit=500000){
+        std::vector<SLACavityLayerView> layers;
+        for(size_t i=0;i<sections.size();++i) layers.push_back({sections[i],double(i)+0.5,1.});
+        return analyze_sla_cavities(layers,limit);
+    };
+    const auto closed=scan({&solid,&hollow,&hollow,&solid});
+    REQUIRE(closed.evaluated);
+    CHECK(closed.checked_layers==4);
+    CHECK(closed.enclosed_components==1);
+    CHECK(closed.inner_void_sections==2);
+    CHECK(closed.exterior_connected_inner_sections==0);
+    CHECK(closed.enclosed_volume_mm3==Catch::Approx(72.));
+    REQUIRE(closed.findings.size()==1);
+    CHECK(closed.findings.front().bottom_z_mm==Catch::Approx(1.));
+    CHECK(closed.findings.front().top_z_mm==Catch::Approx(3.));
+    CHECK(closed.findings.front().peak_area_mm2==Catch::Approx(36.));
+    const auto top=scan({&solid,&hollow,&hollow,&hollow});
+    REQUIRE(top.evaluated);
+    CHECK(top.enclosed_components==0);
+    CHECK(top.exterior_connected_inner_sections==3);
+    const auto vent=scan({&solid,&hollow,&side,&hollow,&solid});
+    REQUIRE(vent.evaluated);
+    CHECK(vent.enclosed_components==0);
+    CHECK(vent.exterior_connected_inner_sections==2);
+    const ExPolygons empty;
+    const auto gap=scan({&solid,&hollow,&empty,&hollow,&solid});
+    REQUIRE(gap.evaluated);
+    CHECK(gap.enclosed_components==0);
+    CHECK(gap.exterior_connected_inner_sections==2);
+
+    ExPolygon two=outer;
+    auto h1=rect(1,1,3,3).contour, h2=rect(6,6,2,2).contour;
+    h1.reverse(); h2.reverse();
+    two.holes={h1,h2};
+    const ExPolygons split{two};
+    const auto multiple=scan({&solid,&split,&solid});
+    REQUIRE(multiple.evaluated);
+    CHECK(multiple.enclosed_components==2);
+    CHECK(multiple.enclosed_volume_mm3==Catch::Approx(13.));
+    REQUIRE(multiple.findings.size()==2);
+    CHECK(multiple.findings.front().volume_mm3==Catch::Approx(9.));
+    const auto limited=scan({&solid,&hollow,&solid},1);
+    CHECK(limited.limited);
+    CHECK_FALSE(limited.evaluated);
+    CHECK(limited.enclosed_components==0);
+    const std::vector<SLACavityLayerView> missing{{&solid,.5,1.},{&hollow,2.5,1.}};
+    const auto invalid=analyze_sla_cavities(missing);
+    CHECK(invalid.invalid_layers);
+    CHECK_FALSE(invalid.evaluated);
+
+    // A real sliced closed shell, not synthetic layer data. Inner cavity
+    // normals are reversed so the native material sections contain a void.
+    Model model;
+    auto* object=model.add_object();
+    auto shell=make_cube(10,10,10);
+    auto inside=make_cube(6,6,6);
+    inside.translate(2.f,2.f,2.f);
+    for(auto& f:inside.its.indices) std::swap(f[1],f[2]);
+    its_merge(shell.its,inside.its);
+    object->add_volume(std::move(shell),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;
+    options.pad_enable.value=false;
+    options.hollowing_enable.value=false;
+    options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;
+    options.display_width.value=100.;
+    options.display_height.value=80.;
+    options.display_pixels_x.value=200;
+    options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;
+    options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;
+    SLAPrint print;
+    print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});
+    print.process();
+    print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    REQUIRE(print.objects().size()==1);
+    const auto actual=print.objects().front()->cavity_report();
+    REQUIRE(actual.evaluated);
+    CHECK(actual.checked_layers==actual.layers);
+    CHECK(actual.enclosed_components==1);
+    CHECK(actual.enclosed_volume_mm3==Catch::Approx(216.).margin(.05));
+    REQUIRE(actual.findings.size()==1);
+    CHECK(actual.findings.front().sections==12);
 }

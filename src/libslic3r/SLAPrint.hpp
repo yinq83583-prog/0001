@@ -105,6 +105,28 @@ struct SLAPrintReport {
     void export_zip(Zipper& zipper) const;
 };
 
+// Void connectivity on actual model-only SLA cross sections. Positive
+// area connectivity in adjacent printed layers is a discretized risk
+// check, not a guarantee of resin flow or pressure relief.
+struct SLACavityLayerView {
+    const ExPolygons* model = nullptr;
+    double z_mm = 0., thickness_mm = 0.;
+};
+struct SLACavityFinding {
+    double volume_mm3 = 0., bottom_z_mm = 0., top_z_mm = 0.;
+    double peak_area_mm2 = 0., peak_x_mm = 0., peak_y_mm = 0.;
+    size_t sections = 0;
+};
+struct SLACavityReport {
+    size_t layers = 0, checked_layers = 0, void_sections = 0, inner_void_sections = 0;
+    size_t pair_checks = 0, exterior_connected_inner_sections = 0, enclosed_components = 0;
+    double enclosed_volume_mm3 = 0.;
+    bool evaluated = false, limited = false, invalid_layers = false;
+    std::vector<SLACavityFinding> findings; // largest 100 enclosed components
+};
+SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,
+    size_t pair_limit = 500000);
+
 // A read-only proposal for a completed exposure stack. Each edit appends real
 // surface contacts while retaining existing points (in model object coordinates).
 struct SLAIslandSupportEdit {
@@ -200,6 +222,7 @@ public:
     // Caller must be idle; reuses the support-generation AABB cache.
     sla::SupportQualityReport support_quality() const;
     sla::WallThicknessReport wall_thickness_report(double threshold_mm, size_t sample_limit = 40000) const;
+    SLACavityReport cavity_report(size_t pair_limit = 500000) const;
 
     // The public Slice record structure. It corresponds to one printable layer.
     class SliceRecord {

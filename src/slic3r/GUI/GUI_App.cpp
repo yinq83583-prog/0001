@@ -1510,8 +1510,13 @@ void GUI_App::post_init()
                             if (wall_button) wall_button->UpdateWindowUI();
                             if (!wall_button || !wall_button->IsEnabled())
                                 throw std::runtime_error("SLA wall thickness button unavailable");
+                            const auto cavity=printed->cavity_report();
+                            if (!cavity.evaluated || cavity.limited || cavity.layers==0 || cavity.checked_layers!=cavity.layers)
+                                throw std::runtime_error("Actual model-only cavity analysis did not complete");
                             auto wall_checked=std::make_shared<bool>(false);
-                            CallAfter([wall_checked,measured=wall.measured,samples=wall.samples] {
+                            auto cavity_checked=std::make_shared<bool>(false);
+                            CallAfter([wall_checked,cavity_checked,measured=wall.measured,samples=wall.samples,
+                                       cavity_layers=cavity.layers,enclosed=cavity.enclosed_components] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));
                                 if (!dialog) return;
                                 auto* threshold=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-wall-threshold",dialog));
@@ -1527,6 +1532,18 @@ void GUI_App::post_init()
                                         value.Contains(_L("Wall samples measured")+wxString::Format(": %llu",static_cast<unsigned long long>(measured))) &&
                                         value.Contains(_L("Wall samples attempted")+wxString::Format(": %llu",static_cast<unsigned long long>(samples))) &&
                                         value.Contains(_L("Smallest measured normal chord"));
+                                    auto* cavity_button=wxWindow::FindWindowByName("entropy-sla-cavity-scan",dialog);
+                                    if (cavity_button) {
+                                        wxCommandEvent event(wxEVT_BUTTON,cavity_button->GetId());
+                                        event.SetEventObject(cavity_button);
+                                        cavity_button->GetEventHandler()->ProcessEvent(event);
+                                        const auto cavity_text=detail->GetValue();
+                                        *cavity_checked=cavity_text.Contains(_L("Cavity layers checked")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(cavity_layers))) &&
+                                            cavity_text.Contains(_L("Enclosed cavity components")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(enclosed))) &&
+                                            cavity_text.Contains(_L("Estimated enclosed void volume"));
+                                    }
                                 }
                                 dialog->EndModal(wxID_OK);
                             });
@@ -1534,6 +1551,8 @@ void GUI_App::post_init()
                             wall_click.SetEventObject(wall_button);
                             wall_button->GetEventHandler()->ProcessEvent(wall_click);
                             if (!*wall_checked) throw std::runtime_error("Actual SLA wall report threshold recalculation failed");
+                            if (!*cavity_checked) throw std::runtime_error("Actual SLA cavity report button did not present model-only results");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA cavity dialog reviewed layers=" << cavity.layers << ", enclosed=" << cavity.enclosed_components;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA wall thickness dialog recalculated samples=" << wall.samples
                                 << ", measured=" << wall.measured;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";

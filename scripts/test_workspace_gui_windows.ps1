@@ -154,6 +154,7 @@ try {
                 $log -notmatch 'Workspace smoke: real SLA member clearance dialog reviewed members=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA print report dialog and ZIP completed, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA wall thickness dialog recalculated samples=[1-9].*, measured=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA cavity dialog reviewed layers=[1-9].*, enclosed=[0-9]' -or
                 $log -notmatch 'Workspace smoke: actual sliced SLA project backup completed' -or
                 $log -notmatch 'Workspace smoke: LCD exposure ZIP completed, layers=[1-9]') { throw 'Actual SLA import, slicing, preview and LCD export regression was not completed' }
             if ($proc.HasExited) { throw "GUI exited after workspace switch: $($proc.ExitCode)" }

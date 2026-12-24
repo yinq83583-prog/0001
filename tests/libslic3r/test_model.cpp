@@ -1607,10 +1607,15 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(closed.findings.front().bottom_z_mm==Catch::Approx(1.));
     CHECK(closed.findings.front().top_z_mm==Catch::Approx(3.));
     CHECK(closed.findings.front().peak_area_mm2==Catch::Approx(36.));
+    CHECK(closed.outline_sections==1);
+    CHECK_FALSE(closed.outlines_limited);
+    CHECK(closed.findings.front().peak_z_mm==Catch::Approx(1.5));
+    CHECK(closed.findings.front().peak_section.area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.));
     const auto top=scan({&solid,&hollow,&hollow,&hollow});
     REQUIRE(top.evaluated);
     CHECK(top.enclosed_components==0);
     CHECK(top.exterior_connected_inner_sections==3);
+    CHECK(top.outline_sections==0);
     const auto vent=scan({&solid,&hollow,&side,&hollow,&solid});
     REQUIRE(vent.evaluated);
     CHECK(vent.enclosed_components==0);
@@ -1682,6 +1687,50 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(actual.enclosed_volume_mm3==Catch::Approx(216.).margin(.05));
     REQUIRE(actual.findings.size()==1);
     CHECK(actual.findings.front().sections==12);
+    CHECK(actual.outline_sections==1);
+    const auto& peak=actual.findings.front();
+    CHECK(peak.peak_section.area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.).margin(.05));
+    CHECK(peak.peak_z_mm>peak.bottom_z_mm);
+    CHECK(peak.peak_z_mm<peak.top_z_mm);
+}
+
+TEST_CASE("SLA enclosed cavity peak outlines preserve islands and display limits", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+            Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    auto outer=rect(0,0,10,10),ring=outer;
+    auto void_ring=rect(2,2,6,6).contour; void_ring.reverse(); ring.holes.push_back(void_ring);
+    // A solid island inside the void makes its box centre invalid as a risk point.
+    const ExPolygons solid{outer},hollow{ring,rect(4,4,2,2)};
+    const std::vector<SLACavityLayerView> layers{{&solid,.5,1.},{&hollow,1.5,1.},{&solid,2.5,1.}};
+    const auto report=analyze_sla_cavities(layers);
+    REQUIRE(report.evaluated);
+    REQUIRE(report.findings.size()==1);
+    REQUIRE(report.outline_sections==1);
+    const auto& peak=report.findings.front().peak_section;
+    CHECK(peak.area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(32.));
+    REQUIRE(peak.holes.size()==1);
+    CHECK_FALSE(peak.contains(Point(scaled(5.),scaled(5.)),false));
+    CHECK(peak.contains(Point(scaled(3.),scaled(3.)),false));
+    // 101 disconnected voids: classify all, show whole contours for the largest 100.
+    ExPolygon board=rect(0,0,40,40),perforated=board;
+    for (size_t i=0;i<101;++i) {
+        auto hole=rect(1.+3.*double(i%12),1.+3.*double(i/12),1.,1.).contour;
+        hole.reverse(); perforated.holes.push_back(std::move(hole));
+    }
+    const ExPolygons full{board},many{perforated};
+    const auto bounded=analyze_sla_cavities({{&full,.5,1.},{&many,1.5,1.},{&full,2.5,1.}});
+    REQUIRE(bounded.evaluated);
+    CHECK(bounded.enclosed_components==101);
+    CHECK(bounded.outlines_limited);
+    REQUIRE(bounded.outline_sections==100);
+    REQUIRE(bounded.findings.size()==100);
+    for (const auto& f:bounded.findings) {
+        CHECK(f.peak_section.contour.points.size()==4);
+        CHECK(f.peak_section.area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(1.));
+    }
 }
 
 

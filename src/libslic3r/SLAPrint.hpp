@@ -116,6 +116,9 @@ struct SLACavityFinding {
     double volume_mm3 = 0., bottom_z_mm = 0., top_z_mm = 0.;
     double peak_area_mm2 = 0., peak_x_mm = 0., peak_y_mm = 0.;
     size_t sections = 0;
+    // Actual peak void cross-section, including any material islands.
+    double peak_z_mm = 0.;
+    ExPolygon peak_section;
 };
 struct SLACavityReport {
     size_t layers = 0, checked_layers = 0, void_sections = 0, inner_void_sections = 0;
@@ -123,6 +126,8 @@ struct SLACavityReport {
     double enclosed_volume_mm3 = 0.;
     bool evaluated = false, limited = false, invalid_layers = false;
     std::vector<SLACavityFinding> findings; // largest 100 enclosed components
+    size_t outline_sections = 0;
+    bool outlines_limited = false; // whole peak outlines omitted, never truncated
 };
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,
     size_t pair_limit = 500000);

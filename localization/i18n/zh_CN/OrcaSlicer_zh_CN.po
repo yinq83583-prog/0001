@@ -40696,3 +40696,15 @@ msgstr "红色：低于阈值一半；橙色：低于阈值。最多2000个真�
 
 msgid "Available 3D risk markers"
 msgstr "可显示的三维风险标记数"
+
+msgid "Show enclosed cavity outlines in 3D (X-ray)"
+msgstr "三维显示封闭空腔轮廓（透视）"
+
+msgid "Magenta: actual largest cross-section outline of each enclosed cavity. Up to 100 components; not a filled volume or drainage proof. Geometry changes clear old outlines."
+msgstr "紫红色：各封闭空腔真实最大截面轮廓；最多100个空腔，不代表填充体积或排液证明。几何变化自动清除旧轮廓。"
+
+msgid "Available cavity peak outlines"
+msgstr "可显示的空腔最大截面轮廓数"
+
+msgid "Some cavity outlines were omitted by the display limit; the cavity count is unchanged."
+msgstr "受显示限额影响，部分空腔轮廓已省略，空腔统计总数不变。"

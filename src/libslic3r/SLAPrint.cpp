@@ -992,8 +992,10 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
                 const Point center=bb.center();
                 node.section={area*layer.thickness_mm,layer.z_mm-layer.thickness_mm*0.5,
                     layer.z_mm+layer.thickness_mm*0.5,area,unscaled<double>(center.x()),unscaled<double>(center.y()),1};
+                node.section.peak_z_mm=layer.z_mm;
+                node.section.peak_section=poly;
             }
-            nodes.push_back(node);
+            nodes.push_back(std::move(node));
             current.push_back({id,bb,std::move(poly)});
         }
         // Positive-area overlap across contiguous Z layers forms a path;
@@ -1026,6 +1028,7 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
         a.sections+=b.sections;
         if (b.peak_area_mm2>a.peak_area_mm2) {
             a.peak_area_mm2=b.peak_area_mm2; a.peak_x_mm=b.peak_x_mm; a.peak_y_mm=b.peak_y_mm;
+            a.peak_z_mm=b.peak_z_mm; a.peak_section=b.peak_section;
         }
     }
     for (const auto& group:groups) {
@@ -1042,6 +1045,18 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
     }
     std::stable_sort(report.findings.begin(),report.findings.end(),
         [](const auto& a,const auto& b){return a.volume_mm3>b.volume_mm3;});
+    // Bound display geometry without changing the connectivity result or
+    // drawing partial rings. Largest enclosed components retain priority.
+    size_t vertices=0;
+    report.outlines_limited=report.enclosed_components>report.findings.size();
+    for (auto& finding:report.findings) {
+        size_t count=finding.peak_section.contour.points.size();
+        for (const auto& h:finding.peak_section.holes) count+=h.points.size();
+        if (count<3 || count>100000-vertices) {
+            finding.peak_section=ExPolygon{};
+            report.outlines_limited=true;
+        } else { vertices+=count; ++report.outline_sections; }
+    }
     report.evaluated=true;
     return report;
 }

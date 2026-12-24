@@ -190,6 +190,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/InstanceLock.hpp"
 #include "libslic3r/Thread.hpp"
@@ -1927,6 +1928,104 @@ void GUI_App::post_init()
                             if (!object || !object->sla_drain_holes.empty())
                                 throw std::runtime_error("One undo did not restore through-hole starting state");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original automatic drain holes";
+                            // After all preceding real GUI operations, replace the
+                            // test-only mesh by a closed 10 mm shell with a 6 mm void.
+                            // Use real native slicing and the normal analysis dialog.
+                            if (object->volumes.size()!=1 || object->instances.size()!=1)
+                                throw std::runtime_error("Unexpected cavity GUI fixture model");
+                            auto shell=make_cube(10,10,10);
+                            auto inside=make_cube(6,6,6);
+                            inside.translate(2.f,2.f,2.f);
+                            for (auto& face:inside.its.indices) std::swap(face[1],face[2]);
+                            its_merge(shell.its,inside.its);
+                            object->sla_support_points.clear();
+                            object->sla_points_status=sla::PointsStatus::NoPoints;
+                            object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+                            auto* volume=object->volumes.front();
+                            volume->set_mesh(std::move(shell));
+                            volume->set_new_unique_id();
+                            volume->calculate_convex_hull();
+                            volume->invalidate_convex_hull_2d();
+                            object->invalidate_bounding_box();
+                            *repair_stage=24;
+                            plater_->changed_mesh(0);
+                            plater_->reslice_SLA_until_step(slaposObjectSlice,*object);
+                            return;
+                        }
+                        if (*repair_stage==24) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if (!object || !printed || !printed->is_step_done(slaposObjectSlice)) return;
+                            const auto cavity=printed->cavity_report();
+                            if (!cavity.evaluated || cavity.enclosed_components!=1 || cavity.outline_sections!=1 ||
+                                cavity.findings.empty() || cavity.findings.front().peak_section.contour.points.size()<3 ||
+                                cavity.enclosed_volume_mm3<180. || cavity.enclosed_volume_mm3>250.)
+                                throw std::runtime_error("Actual cavity GUI shell did not produce the enclosed native section");
+                            plater_->select_all();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-wall-thickness",mainframe);
+                            if (button) button->UpdateWindowUI();
+                            if (!button || !button->IsEnabled())
+                                throw std::runtime_error("Real cavity analysis button unavailable");
+                            timer->Stop();
+                            auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked,count=cavity.outline_sections] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));
+                                if (!dialog) return;
+                                auto* show=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-cavity-outlines",dialog));
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-wall-detail",dialog));
+                                if (show && show->IsEnabled() && detail) {
+                                    show->SetValue(true);
+                                    wxCommandEvent event(wxEVT_CHECKBOX,show->GetId());
+                                    event.SetEventObject(show); event.SetInt(1);
+                                    show->GetEventHandler()->ProcessEvent(event);
+                                    *checked=detail->GetValue().Contains(_L("Enclosed cavity components")+": 1") &&
+                                        detail->GetValue().Contains(_L("Available cavity peak outlines")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(count)));
+                                }
+                                dialog->EndModal(wxID_OK);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());
+                            click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            auto* view=plater_->get_view3D_canvas3D();
+                            if (!*checked || !view) throw std::runtime_error("Real cavity outline checkbox did not receive native peak geometry");
+                            view->enable_render(true); view->render(true);
+                            if (view->sla_cavity_rendered_count()!=cavity.outline_sections)
+                                throw std::runtime_error("Actual GL cavity outline pass did not render the enclosed section");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real enclosed SLA cavity outlines presented, sections=" << view->sla_cavity_rendered_count();
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            // Replace by a real solid (no void) and process again;
+                            // old outlines must not remain after changing geometry.
+                            auto* volume=object->volumes.front();
+                            volume->set_mesh(make_cube(10,10,10));
+                            volume->set_new_unique_id();
+                            volume->calculate_convex_hull();
+                            volume->invalidate_convex_hull_2d();
+                            object->invalidate_bounding_box();
+                            *repair_stage=25;
+                            plater_->changed_mesh(0);
+                            plater_->reslice_SLA_until_step(slaposObjectSlice,*object);
+                            timer->Start(1800);
+                            return;
+                        }
+                        if (*repair_stage==25) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if (!object || !printed || !printed->is_step_done(slaposObjectSlice) ||
+                                printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp) return;
+                            const auto cavity=printed->cavity_report();
+                            if (!cavity.evaluated || cavity.enclosed_components || cavity.outline_sections)
+                                throw std::runtime_error("Real solid replacement did not remove the cavity");
+                            auto* view=plater_->get_view3D_canvas3D();
+                            if (!view) throw std::runtime_error("Cavity viewport unavailable after reslice");
+                            plater_->select_all();
+                            view->enable_render(true); view->render(true);
+                            if (view->sla_cavity_rendered_count() ||
+                                view->has_sla_cavity_outlines(object->id().id,object->instances.front()->id().id))
+                                throw std::runtime_error("Stale cavity outlines survived an actual geometry reslice");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: stale SLA cavity outlines cleared after geometry reslice";
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();
                             return;

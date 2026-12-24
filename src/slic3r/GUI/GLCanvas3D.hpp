@@ -807,6 +807,12 @@ private:
     size_t m_sla_wall_object_id{0},m_sla_wall_instance_id{0},m_sla_wall_stamp{0},m_sla_wall_rendered{0};
     double m_sla_wall_threshold{1.};
     bool m_sla_wall_dirty{false};
+    // Exact peak cross-section boundaries of enclosed cavity components.
+    Pointf3s m_sla_cavity_lines;
+    GLModel m_sla_cavity_model;
+    size_t m_sla_cavity_object_id{0},m_sla_cavity_instance_id{0},m_sla_cavity_stamp{0};
+    size_t m_sla_cavity_sections{0},m_sla_cavity_rendered{0};
+    bool m_sla_cavity_dirty{false};
     std::string m_sidebar_field;
     // when true renders an extra frame by not resetting m_dirty to false
     // see request_extra_frame()
@@ -1167,6 +1173,12 @@ public:
     }
     double sla_wall_risk_threshold() const { return m_sla_wall_threshold; }
     size_t sla_wall_risk_rendered_count() const { return m_sla_wall_rendered; }
+    void set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines);
+    void clear_sla_cavity_outlines();
+    bool has_sla_cavity_outlines(size_t object_id,size_t instance_id) const {
+        return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_cavity_lines.empty();
+    }
+    size_t sla_cavity_rendered_count() const { return m_sla_cavity_rendered; }
 
     bool                                get_use_clipping_planes() const { return m_use_clipping_planes; }
     const std::array<ClippingPlane, 2> &get_clipping_planes() const { return m_clipping_planes; };
@@ -1721,6 +1733,7 @@ private:
     void _render_sla_slices();
     void _render_sla_island_overlay();
     void _render_sla_wall_risk_points();
+    void _render_sla_cavity_outlines();
     void _render_selection_sidebar_hints() { m_selection.render_sidebar_hints(m_sidebar_field, m_gizmos.get_uniform_scaling()); }
     //BBS: GUI refactor: adjust main toolbar position
     bool _render_orient_menu(float left, float right, float bottom, float top);

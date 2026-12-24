@@ -40357,3 +40357,15 @@ msgstr "选择支撑画笔模式。按住 Ctrl+Alt 在选定实例上拖动；�
 
 msgid "Large region: screen sampling was coarsened. Zoom in for more precise support placement."
 msgstr "选区过大，已适当减少屏幕采样；放大视图可获得更精确的布点。"
+
+msgid "Support brush: plane"
+msgstr "支撑画笔：平面"
+
+msgid "Fill connected visible coplanar surface"
+msgstr "可见共面区域智能布点"
+
+msgid "Choose a support brush mode. Hold Ctrl+Alt and drag on the selected instance. For outline or region, draw a closed lasso. For plane, click a visible facet."
+msgstr "选择支撑画笔模式。按住 Ctrl+Alt 在选定实例上拖动；轮廓或区域模式绘制自由闭合选区；平面模式单击可见面。"
+
+msgid "Large plane: screen sampling was coarsened. Zoom in for more precise support placement."
+msgstr "平面过大，已适当减少屏幕采样；放大视图可获得更精确的支撑布点。"

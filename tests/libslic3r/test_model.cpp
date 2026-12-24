@@ -1145,3 +1145,34 @@ TEST_CASE("SLA lasso contour and concave region sampling are bounded and distinc
     CHECK(sla::support_brush_region_samples({{0.,0.},{1.,0.},{0.,1.}},false).positions.empty());
     CHECK(sla::support_brush_region_samples(lasso,false,0).positions.empty());
 }
+
+
+TEST_CASE("SLA visible plane support sampling respects angular and depth tolerances", "[Model][SLA]")
+{
+    const Vec3d origin(1.,2.,3.), normal(0.,0.,1.);
+    CHECK(sla::support_brush_same_plane(origin,normal,Vec3d(20.,30.,3.03),normal));
+    CHECK_FALSE(sla::support_brush_same_plane(origin,normal,Vec3d(20.,30.,3.2),normal));
+    CHECK_FALSE(sla::support_brush_same_plane(origin,normal,origin,Vec3d(0.2,0.,1.)));
+    CHECK_FALSE(sla::support_brush_same_plane(origin,normal,origin,-normal));
+    CHECK_FALSE(sla::support_brush_same_plane(origin,Vec3d::Zero(),origin,normal));
+    // Simulated visible hit predicate: two coplanar patches separated by an
+    // occluded band. Start on the left; four-neighbor flood cannot jump to
+    // the disconnected right patch, even though both satisfy the same plane.
+    const auto points = sla::support_brush_plane_samples(Vec2d(10.,10.),Vec2d(100.,70.),
+        [](const Vec2d& p) { return (p.x() < 30. || p.x() > 60.) && p.y() < 40.; });
+    REQUIRE(points.positions.size() > 5);
+    for (const auto& p : points.positions) {
+        CHECK(p.x() < 30.);
+        CHECK(p.y() < 40.);
+    }
+    const auto rejected = sla::support_brush_plane_samples(Vec2d(50.,20.),Vec2d(100.,70.),
+        [](const Vec2d&) { return false; });
+    CHECK(rejected.positions.empty());
+    size_t raycasts = 0;
+    const auto bounded = sla::support_brush_plane_samples(Vec2d(500.,500.),Vec2d(10000.,10000.),
+        [&](const Vec2d&) { ++raycasts; return true; }, 128);
+    REQUIRE_FALSE(bounded.positions.empty());
+    CHECK(bounded.coarsened);
+    CHECK(raycasts <= 128);
+    CHECK(bounded.positions.size() == raycasts);
+}

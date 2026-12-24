@@ -931,7 +931,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const int mode = canvas ? canvas->sla_support_brush_mode() : 0;
                 const wxString label = mode == 1 ? _L("Support brush: paint") :
                     mode == 2 ? _L("Support brush: erase") : mode == 3 ? _L("Support brush: outline") :
-                    mode == 4 ? _L("Support brush: region") : _L("Support brush");
+                    mode == 4 ? _L("Support brush: region") : mode == 5 ? _L("Support brush: plane") : _L("Support brush");
                 if (brush->GetLabel() != label) { brush->SetLabel(label); workspace->Layout(); }
             }
         });
@@ -945,13 +945,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             modes.Add(_L("Erase visible support points"));
             modes.Add(_L("Place supports along lasso outline"));
             modes.Add(_L("Fill lasso region with supports"));
-            wxSingleChoiceDialog select(this, _L("Choose a support brush mode. Hold Ctrl+Alt and drag on the selected instance. For outline or region, draw a closed lasso."), _L("Support brush"), modes);
+            modes.Add(_L("Fill connected visible coplanar surface"));
+            wxSingleChoiceDialog select(this, _L("Choose a support brush mode. Hold Ctrl+Alt and drag on the selected instance. For outline or region, draw a closed lasso. For plane, click a visible facet."), _L("Support brush"), modes);
             select.SetSelection(canvas->sla_support_brush_mode());
             if (select.ShowModal() != wxID_OK || !points_ready() ||
                 canvas != m_plater->get_view3D_canvas3D()) return;
             const int mode = select.GetSelection();
             if (mode == 0) { canvas->configure_sla_support_brush(0, canvas->sla_support_brush_distance(), canvas->sla_support_brush_tip_diameter()); return; }
-            if (mode < 1 || mode > 4) return;
+            if (mode < 1 || mode > 5) return;
             double distance = 0., diameter = canvas->sla_support_brush_tip_diameter();
             wxTextEntryDialog amount(this, mode != 2 ? _L("Minimum point spacing (0.2 - 30 mm)") :
                 _L("Erase brush radius (0.2 - 30 mm)"), _L("Support brush"),

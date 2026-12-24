@@ -1863,7 +1863,7 @@ void GLCanvas3D::cancel_sla_point_drag()
 void GLCanvas3D::configure_sla_support_brush(int mode, double distance, double diameter)
 {
     cancel_sla_point_drag();
-    m_sla_brush_mode = std::clamp(mode, 0, 4);
+    m_sla_brush_mode = std::clamp(mode, 0, 5);
     if (std::isfinite(distance)) m_sla_brush_distance = std::clamp(distance, 0.2, 30.);
     if (std::isfinite(diameter)) m_sla_brush_tip_radius = 0.5 * std::clamp(diameter, 0.05, 5.);
     m_dirty = true;
@@ -1928,8 +1928,9 @@ bool GLCanvas3D::sample_sla_support_brush(const Vec2d& screen)
         !po->trafo().matrix().isApprox(stroke.to_print.matrix())) return false;
     const auto clip = get_raycaster_clipping_plane();
     const auto& camera = plater->get_camera();
+    const auto hit_mode = stroke.mode == 5 ? SceneRaycaster::EHitMode::VolumesOnly : SceneRaycaster::EHitMode::Picking;
     auto pick = [&](const Vec2d& at, bool allow_support) -> const GLVolume* {
-        const auto hit = m_scene_raycaster.hit(at, camera, &clip);
+        const auto hit = m_scene_raycaster.hit(at, camera, &clip, hit_mode);
         if (!hit.is_valid() || hit.type != SceneRaycaster::EType::Volume || hit.raycaster_id < 0 ||
             size_t(hit.raycaster_id) >= m_volumes.volumes.size()) return nullptr;
         const auto* vol = m_volumes.volumes[hit.raycaster_id];
@@ -1940,7 +1941,7 @@ bool GLCanvas3D::sample_sla_support_brush(const Vec2d& screen)
     };
     const auto* volume = pick(screen, stroke.mode == 2);
     if (!volume) return false;
-    const auto hit = m_scene_raycaster.hit(screen, camera, &clip);
+    const auto hit = m_scene_raycaster.hit(screen, camera, &clip, hit_mode);
     Transform3d instance = volume->get_instance_transformation().get_matrix();
     instance.translation().z() += volume->get_sla_shift_z();
     if (!instance.matrix().allFinite() || std::abs(instance.linear().determinant()) < 1e-12) return false;
@@ -1971,6 +1972,10 @@ bool GLCanvas3D::sample_sla_support_brush(const Vec2d& screen)
 void GLCanvas3D::move_sla_support_brush(const Vec2d& screen)
 {
     if (!m_sla_brush_stroke) return;
+    if (m_sla_brush_stroke->mode == 5) {
+        m_sla_brush_stroke->last_screen = screen;
+        return;
+    }
     if (m_sla_brush_stroke->mode >= 3) {
         const auto dim = get_canvas_size();
         if (!screen.allFinite() || screen.x() < 0. || screen.y() < 0. ||
@@ -1994,10 +1999,54 @@ void GLCanvas3D::move_sla_support_brush(const Vec2d& screen)
     m_dirty = true;
 }
 
+void GLCanvas3D::fill_sla_support_plane()
+{
+    if (!m_sla_brush_stroke || m_sla_brush_stroke->mode != 5 ||
+        m_sla_brush_stroke->outline.empty()) return;
+    auto& stroke = *m_sla_brush_stroke;
+    // Plane mode is deliberately a click, not a lasso stroke.
+    const Vec2d seed = stroke.outline.front();
+    if ((stroke.last_screen - seed).squaredNorm() > 36.) return;
+    auto* plater = wxGetApp().plater();
+    if (!plater || !m_model || !m_process || m_process->running() ||
+        current_printer_technology() != ptSLA || !m_selection.is_from_single_object() ||
+        plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+        !plater->get_ui_job_worker().is_idle()) return;
+    const int idx = m_selection.get_object_idx();
+    if (idx < 0 || size_t(idx) >= m_model->objects.size() ||
+        m_model->objects[size_t(idx)]->id().id != stroke.object_id) return;
+    const auto& camera = plater->get_camera();
+    const auto clip = get_raycaster_clipping_plane();
+    auto is_model_hit = [&](const SceneRaycaster::HitResult& hit) {
+        if (!hit.is_valid() || hit.type != SceneRaycaster::EType::Volume || hit.raycaster_id < 0 ||
+            size_t(hit.raycaster_id) >= m_volumes.volumes.size()) return false;
+        const auto* vol = m_volumes.volumes[hit.raycaster_id];
+        return vol && vol->is_active && !vol->disabled && !vol->is_modifier &&
+            vol->volume_idx() >= 0 && vol->object_idx() == idx && vol->instance_idx() == stroke.instance_idx;
+    };
+    const auto selected = m_scene_raycaster.hit(seed, camera, &clip, SceneRaycaster::EHitMode::VolumesOnly);
+    if (!is_model_hit(selected)) return;
+    const Vec3d origin = selected.position.cast<double>(), normal = selected.normal.cast<double>();
+    const auto dim = get_canvas_size();
+    const auto samples = sla::support_brush_plane_samples(seed,
+        Vec2d(double(dim.get_width()), double(dim.get_height())), [&](const Vec2d& at) {
+            const auto hit = m_scene_raycaster.hit(at, camera, &clip, SceneRaycaster::EHitMode::VolumesOnly);
+            return is_model_hit(hit) && sla::support_brush_same_plane(origin, normal,
+                hit.position.cast<double>(), hit.normal.cast<double>());
+        });
+    for (const auto& at : samples.positions) sample_sla_support_brush(at);
+    if (samples.coarsened)
+        if (auto* notifications = wxGetApp().notification_manager())
+            notifications->push_notification(NotificationType::CustomNotification,
+                NotificationManager::NotificationLevel::WarningNotificationLevel,
+                _u8L("Large plane: screen sampling was coarsened. Zoom in for more precise support placement."));
+}
+
 void GLCanvas3D::finish_sla_support_brush(bool commit)
 {
     if (!m_sla_brush_stroke) return;
-    if (commit && m_sla_brush_stroke->mode >= 3) {
+    if (commit && m_sla_brush_stroke->mode == 5) fill_sla_support_plane();
+    else if (commit && m_sla_brush_stroke->mode >= 3) {
         const auto samples = sla::support_brush_region_samples(
             m_sla_brush_stroke->outline, m_sla_brush_stroke->mode == 3);
         for (const auto& screen : samples.positions) sample_sla_support_brush(screen);
@@ -2036,7 +2085,8 @@ void GLCanvas3D::finish_sla_support_brush(bool commit)
     if (stroke.original_status == sla::PointsStatus::UserModified && object->sla_support_points != stroke.original)
         return;
     plater->take_snapshot(stroke.mode == 2 ? "Erase SLA support points" :
-        stroke.mode == 3 ? "Place SLA outline support points" : stroke.mode == 4 ? "Fill SLA region support points" : "Paint SLA support points");
+        stroke.mode == 3 ? "Place SLA outline support points" : stroke.mode == 4 ? "Fill SLA region support points" :
+        stroke.mode == 5 ? "Fill SLA coplanar support points" : "Paint SLA support points");
     object->replace_sla_support_points(std::move(stroke.working));
     plater->reslice_SLA_supports(*object);
     if (auto* notifications = wxGetApp().notification_manager())

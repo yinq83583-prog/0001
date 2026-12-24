@@ -692,7 +692,7 @@ private:
         double distance, tip_radius;
         std::vector<Vec2d> outline; // viewport lasso modes: recorded until release
     };
-    int m_sla_brush_mode{0}; // 0 off, 1 paint, 2 erase, 3 outline, 4 region
+    int m_sla_brush_mode{0}; // 0 off, 1 paint, 2 erase, 3 outline, 4 region, 5 coplanar
     double m_sla_brush_distance{2.0};
     double m_sla_brush_tip_radius{0.4};
     std::optional<SLASupportBrushStroke> m_sla_brush_stroke;
@@ -700,6 +700,7 @@ private:
     bool sample_sla_support_brush(const Vec2d& screen);
     void move_sla_support_brush(const Vec2d& screen);
     void finish_sla_support_brush(bool commit);
+    void fill_sla_support_plane();
 
 
     // Orca: Gesture pans have their own lifecycle and stable world-space anchor.

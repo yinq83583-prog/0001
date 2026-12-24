@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
+#include <set>
 #include "SupportPoint.hpp"
 #include "libslic3r/Geometry.hpp"
 
@@ -126,6 +128,60 @@ inline SupportBrushRegionSamples support_brush_region_samples(
             const Vec2d p(lo.x()+(double(x)+0.5)*dx, lo.y()+(double(y)+0.5)*dy);
             if (support_brush_region_contains(path,p)) result.positions.push_back(p);
         }
+    return result;
+}
+
+
+// A plane is selected by a real visible facet hit, not by a global Z value.
+// Test both distance to its world-space plane and angular agreement to avoid
+// jumping onto a nearby parallel surface or a tilted adjacent face.
+inline bool support_brush_same_plane(const Vec3d& origin, const Vec3d& seed_normal,
+    const Vec3d& hit, const Vec3d& hit_normal, double tolerance_mm = 0.05,
+    double min_normal_dot = 0.996194698) // cos(5 degrees)
+{
+    if (!origin.allFinite() || !seed_normal.allFinite() || !hit.allFinite() ||
+        !hit_normal.allFinite() || seed_normal.squaredNorm() < 1e-12 ||
+        hit_normal.squaredNorm() < 1e-12 || !(tolerance_mm >= 0.) ||
+        !std::isfinite(tolerance_mm)) return false;
+    const Vec3d normal = seed_normal.normalized();
+    return std::abs(normal.dot(hit-origin)) <= tolerance_mm &&
+        normal.dot(hit_normal.normalized()) >= min_normal_dot;
+}
+
+// Flood only the connected visible screen-space patch reached from the picked
+// face. The callback must perform an actual scene raycast, verifying the same
+// selected model instance and coplanarity. It is never called outside bounds.
+template<class Accept>
+SupportBrushRegionSamples support_brush_plane_samples(const Vec2d& seed, const Vec2d& viewport,
+    Accept&& accept, size_t budget = 4096)
+{
+    SupportBrushRegionSamples result;
+    if (!seed.allFinite() || !viewport.allFinite() || viewport.minCoeff() < 1. ||
+        viewport.maxCoeff() > 100000. || budget < 5 || seed.x() < 0. || seed.y() < 0. ||
+        seed.x() >= viewport.x() || seed.y() >= viewport.y()) return result;
+    double pitch = 5.;
+    // Upper-bound grid cells before flood traversal, still use a hard raycast
+    // budget including rejected (boundary or occluded) cells.
+    auto cells = [&] { return (std::ceil(viewport.x()/pitch)+1.)*(std::ceil(viewport.y()/pitch)+1.); };
+    while (cells() > double(budget)) { pitch *= 1.2; result.coarsened = true; }
+    using Cell = std::pair<int,int>;
+    std::deque<Cell> queue{{0,0}};
+    std::set<Cell> visited{{0,0}};
+    size_t attempts = 0;
+    constexpr int offsets[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
+    while (!queue.empty() && attempts < budget) {
+        const auto cell = queue.front(); queue.pop_front();
+        const Vec2d p = seed + pitch*Vec2d(double(cell.first),double(cell.second));
+        if (p.x() < 0. || p.y() < 0. || p.x() >= viewport.x() || p.y() >= viewport.y()) continue;
+        ++attempts;
+        if (!accept(p)) continue;
+        result.positions.push_back(p);
+        for (const auto& d : offsets) {
+            const Cell neighbor{cell.first+d[0],cell.second+d[1]};
+            if (visited.insert(neighbor).second) queue.push_back(neighbor);
+        }
+    }
+    if (!queue.empty()) result.coarsened = true;
     return result;
 }
 

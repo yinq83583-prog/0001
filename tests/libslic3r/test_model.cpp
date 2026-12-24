@@ -1680,7 +1680,7 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     print.finalize();
     REQUIRE(print.exposure_stack_ready());
     REQUIRE(print.objects().size()==1);
-    const auto actual=print.objects().front()->cavity_report();
+    const auto actual=print.objects().front()->cavity_report(500000,true);
     REQUIRE(actual.evaluated);
     CHECK(actual.checked_layers==actual.layers);
     CHECK(actual.enclosed_components==1);
@@ -1692,6 +1692,15 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(peak.peak_section.area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.).margin(.05));
     CHECK(peak.peak_z_mm>peak.bottom_z_mm);
     CHECK(peak.peak_z_mm<peak.top_z_mm);
+    REQUIRE(actual.volume_components==1);
+    REQUIRE_FALSE(actual.volumes_limited);
+    REQUIRE(peak.volume_triangles.size()==actual.volume_triangle_count*3);
+    double volume=0.;
+    for(size_t j=0;j+2<peak.volume_triangles.size();j+=3) {
+        const auto& a=peak.volume_triangles[j]; const auto& b=peak.volume_triangles[j+1]; const auto& c=peak.volume_triangles[j+2];
+        volume+=a.dot(b.cross(c))/6.;
+    }
+    CHECK(volume==Catch::Approx(actual.enclosed_volume_mm3).margin(.05));
 }
 
 TEST_CASE("SLA enclosed cavity peak outlines preserve islands and display limits", "[Model][SLA]")
@@ -2106,4 +2115,71 @@ TEST_CASE("SLA drain plug layout uses real physical sizes and closed independent
         for(const auto& s:section) actual+=s.area()*SCALING_FACTOR*SCALING_FACTOR;
         CHECK(actual==Catch::Approx(expected).margin(.05));
     }
+}
+
+
+TEST_CASE("SLA complete cavity surfaces preserve split merge slabs and interior material islands", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+            Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    const auto outer=rect(0,0,10,10);
+    auto ring=outer,split=outer;
+    auto h=rect(2,2,6,6).contour;h.reverse();ring.holes={h};
+    auto left=rect(2,2,2.5,6).contour,right=rect(5.5,2,2.5,6).contour;
+    left.reverse();right.reverse();split.holes={left,right};
+    const ExPolygons solid{outer},joined{ring},separate{split},island{ring,rect(4,4,2,2)};
+    auto scan=[](const std::vector<const ExPolygons*>& sections,bool volume=true) {
+        std::vector<SLACavityLayerView> layers;
+        for(size_t i=0;i<sections.size();++i) layers.push_back({sections[i],double(i)+.5,1.});
+        return analyze_sla_cavities(layers,500000,volume);
+    };
+    auto signed_volume=[](const Pointf3s& tris){
+        double v=0.;
+        for(size_t j=0;j+2<tris.size();j+=3)v+=tris[j].dot(tris[j+1].cross(tris[j+2]))/6.;
+        return v;
+    };
+    const auto result=scan({&solid,&joined,&separate,&joined,&solid});
+    REQUIRE(result.evaluated);
+    REQUIRE(result.enclosed_components==1);
+    REQUIRE(result.volume_components==1);
+    REQUIRE_FALSE(result.volumes_limited);
+    REQUIRE(result.findings.size()==1);
+    const auto& tris=result.findings.front().volume_triangles;
+    REQUIRE(tris.size()==result.volume_triangle_count*3);
+    CHECK(result.enclosed_volume_mm3==Catch::Approx(102.));
+    CHECK(signed_volume(tris)==Catch::Approx(102.).margin(.01));
+    // Joining to two voids removes only the shared footprint from exposed
+    // horizontal caps. The actual intervening 1x6 mm strip remains a face.
+    double split_cap=0.;
+    for(size_t j=0;j+2<tris.size();j+=3) {
+        const auto& a=tris[j];const auto& b=tris[j+1];const auto& c=tris[j+2];
+        if(std::abs(a.z()-2.)<1e-6 && std::abs(b.z()-2.)<1e-6 && std::abs(c.z()-2.)<1e-6)
+            split_cap+=.5*(b-a).cross(c-a).norm();
+    }
+    CHECK(split_cap==Catch::Approx(6.).margin(.01));
+    const auto island_report=scan({&solid,&island,&solid});
+    REQUIRE(island_report.volume_components==1);
+    CHECK(signed_volume(island_report.findings.front().volume_triangles)==Catch::Approx(32.).margin(.01));
+    const auto open=scan({&solid,&joined,&joined});
+    REQUIRE(open.evaluated);
+    CHECK(open.volume_components==0);
+    const auto disabled=scan({&solid,&joined,&solid},false);
+    REQUIRE(disabled.evaluated);
+    CHECK(disabled.enclosed_components==1);
+    CHECK(disabled.volume_components==0);
+    CHECK(disabled.findings.front().volume_triangles.empty());
+    ExPolygon board=rect(0,0,40,40),perforated=board;
+    for(size_t i=0;i<101;++i) {
+        auto hole=rect(1.+3.*double(i%12),1.+3.*double(i/12),1.,1.).contour;
+        hole.reverse();perforated.holes.push_back(std::move(hole));
+    }
+    const ExPolygons full{board},many{perforated};
+    const auto limited=scan({&full,&many,&full});
+    REQUIRE(limited.evaluated);
+    CHECK(limited.enclosed_components==101);
+    CHECK(limited.volume_components==100);
+    CHECK(limited.volumes_limited);
+    for(const auto& f:limited.findings) CHECK(signed_volume(f.volume_triangles)==Catch::Approx(1.).margin(.001));
 }

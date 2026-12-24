@@ -1446,7 +1446,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const size_t instance_id=one_instance?objects[size_t(index)]->instances[size_t(instance)]->id().id:0;
             auto* view=m_plater->get_view3D_canvas3D();
             wxDialog dialog(this,wxID_ANY,_L("SLA wall and cavity analysis"),wxDefaultPosition,
-                FromDIP(wxSize(680,540)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                FromDIP(wxSize(680,620)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-wall-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
             auto* controls=new wxBoxSizer(wxHORIZONTAL);
@@ -1478,6 +1478,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* cavity_legend=new wxStaticText(&dialog,wxID_ANY,_L("Magenta: actual largest cross-section outline of each enclosed cavity. Up to 100 components; not a filled volume or drainage proof. Geometry changes clear old outlines."));
             cavity_legend->Wrap(FromDIP(640));
             layout->Add(cavity_legend,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto* show_volume=new wxCheckBox(&dialog,wxID_ANY,_L("Show complete enclosed cavity volumes (X-ray)"));
+            show_volume->SetName("entropy-sla-cavity-volumes");
+            show_volume->Enable(one_instance && view);
+            show_volume->SetValue(one_instance && view && view->has_sla_cavity_volumes(object_id.id,instance_id));
+            layout->Add(show_volume,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto* volume_legend=new wxStaticText(&dialog,wxID_ANY,_L("Translucent violet: actual complete enclosed slice-stack boundary, within the display budget. Missing components are not marked safe. Not a fluid simulation."));
+            volume_legend->Wrap(FromDIP(640));
+            layout->Add(volume_legend,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,
                 wxTE_MULTILINE|wxTE_READONLY|wxTE_DONTWRAP);
             detail->SetName("entropy-sla-wall-detail");
@@ -1554,7 +1562,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if (show->GetValue()) run();
                 else if (m_plater) if (auto* canvas=m_plater->get_view3D_canvas3D()) canvas->clear_sla_wall_risk_points();
             });
-            auto scan_cavities=[this,object_id,instance_id,show_cavity,detail]() {
+            auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,detail]() {
                 auto* canvas=m_plater?m_plater->get_view3D_canvas3D():nullptr;
                 if (canvas) canvas->clear_sla_cavity_outlines();
                 if (!m_plater || m_plater->printer_technology()!=ptSLA ||
@@ -1568,7 +1576,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 SLACavityReport report;
                 try {
                     wxBusyCursor busy;
-                    report=po->cavity_report();
+                    report=po->cavity_report(500000,show_volume->GetValue());
                 } catch (const std::exception& e) {
                     detail->SetValue(from_u8(e.what())); return;
                 }
@@ -1585,14 +1593,20 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     count(_L("Enclosed cavity components"),report.enclosed_components);
                     count(_L("Available cavity peak outlines"),report.outline_sections);
                     if (report.outlines_limited) message+=_L("Some cavity outlines were omitted by the display limit; the cavity count is unchanged.")+"\n";
-                    if (show_cavity->GetValue() && canvas && instance_id && report.outline_sections) {
+                    if (show_volume->GetValue()) {
+                        count(_L("Available complete cavity volume meshes"),report.volume_components);
+                        count(_L("Cavity volume display triangles"),report.volume_triangle_count);
+                        if(report.volumes_limited)message+=_L("Some entire cavity volumes were omitted by the geometry budget; the cavity count is unchanged.")+"\n";
+                    }
+                    if (canvas && instance_id && ((show_cavity->GetValue() && report.outline_sections) ||
+                        (show_volume->GetValue() && report.volume_components))) {
                         const auto& selection=m_plater->get_selection();
                         const auto& current=m_plater->model().objects;
                         const int oi=selection.get_object_idx(),ii=selection.get_instance_idx();
                         if (selection.is_from_single_instance() && oi>=0 && ii>=0 && size_t(oi)<current.size() &&
                             current[size_t(oi)]->id()==object_id && size_t(ii)<current[size_t(oi)]->instances.size() &&
                             current[size_t(oi)]->instances[size_t(ii)]->id().id==instance_id) {
-                            Pointf3s lines;
+                            Pointf3s lines,volume_triangles;
                             for (const auto& finding:report.findings) {
                                 auto append=[&](const Polygon& ring) {
                                     for (size_t j=0;j<ring.points.size();++j) {
@@ -1602,11 +1616,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                         lines.emplace_back(unscaled<double>(b.x()),unscaled<double>(b.y()),finding.peak_z_mm);
                                     }
                                 };
-                                append(finding.peak_section.contour);
-                                for (const auto& ring:finding.peak_section.holes) append(ring);
+                                if(show_cavity->GetValue()) {
+                                    append(finding.peak_section.contour);
+                                    for (const auto& ring:finding.peak_section.holes) append(ring);
+                                }
+                                if(show_volume->GetValue())volume_triangles.insert(volume_triangles.end(),
+                                    finding.volume_triangles.begin(),finding.volume_triangles.end());
                             }
                             canvas->set_sla_cavity_outlines(object_id.id,instance_id,
-                                po->step_state_with_timestamp(slaposObjectSlice).timestamp,report.outline_sections,std::move(lines));
+                                po->step_state_with_timestamp(slaposObjectSlice).timestamp,
+                                show_cavity->GetValue()?report.outline_sections:0,std::move(lines),
+                                show_volume->GetValue()?report.volume_components:0,std::move(volume_triangles));
                         }
                     }
                     message+=_L("Estimated enclosed void volume")+wxString::Format(": %.4f mL\n",report.enclosed_volume_mm3/1000.);
@@ -1626,10 +1646,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 detail->SetValue(message);
             };
             cavities->Bind(wxEVT_BUTTON,[scan_cavities](wxCommandEvent&){scan_cavities();});
-            show_cavity->Bind(wxEVT_CHECKBOX,[this,scan_cavities,show_cavity](wxCommandEvent&) {
-                if (show_cavity->GetValue()) scan_cavities();
-                else if (m_plater) if (auto* canvas=m_plater->get_view3D_canvas3D()) canvas->clear_sla_cavity_outlines();
-            });
+            show_cavity->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
+            show_volume->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             dialog.SetSizer(layout);
             run();
             dialog.CentreOnParent();

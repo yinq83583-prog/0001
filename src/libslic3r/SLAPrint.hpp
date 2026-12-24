@@ -119,6 +119,9 @@ struct SLACavityFinding {
     // Actual peak void cross-section, including any material islands.
     double peak_z_mm = 0.;
     ExPolygon peak_section;
+    // Bounded triangle soup of the complete discretized void boundary.
+    // Empty means not requested or omitted as a whole by a display limit.
+    Pointf3s volume_triangles;
 };
 struct SLACavityReport {
     size_t layers = 0, checked_layers = 0, void_sections = 0, inner_void_sections = 0;
@@ -128,9 +131,11 @@ struct SLACavityReport {
     std::vector<SLACavityFinding> findings; // largest 100 enclosed components
     size_t outline_sections = 0;
     bool outlines_limited = false; // whole peak outlines omitted, never truncated
+    size_t volume_components = 0, volume_triangle_count = 0;
+    bool volumes_limited = false;
 };
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,
-    size_t pair_limit = 500000);
+    size_t pair_limit = 500000, bool include_volume = false);
 
 // A read-only proposal for a completed exposure stack. Each edit appends real
 // surface contacts while retaining existing points (in model object coordinates).
@@ -227,7 +232,7 @@ public:
     // Caller must be idle; reuses the support-generation AABB cache.
     sla::SupportQualityReport support_quality() const;
     sla::WallThicknessReport wall_thickness_report(double threshold_mm, size_t sample_limit = 40000) const;
-    SLACavityReport cavity_report(size_t pair_limit = 500000) const;
+    SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false) const;
 
     // The public Slice record structure. It corresponds to one printable layer.
     class SliceRecord {

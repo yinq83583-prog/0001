@@ -810,6 +810,9 @@ private:
     // Exact peak cross-section boundaries of enclosed cavity components.
     Pointf3s m_sla_cavity_lines;
     GLModel m_sla_cavity_model;
+    Pointf3s m_sla_cavity_volume_triangles;
+    GLModel m_sla_cavity_volume_model;
+    size_t m_sla_cavity_volume_components{0},m_sla_cavity_volume_rendered{0};
     size_t m_sla_cavity_object_id{0},m_sla_cavity_instance_id{0},m_sla_cavity_stamp{0};
     size_t m_sla_cavity_sections{0},m_sla_cavity_rendered{0};
     bool m_sla_cavity_dirty{false};
@@ -1173,12 +1176,17 @@ public:
     }
     double sla_wall_risk_threshold() const { return m_sla_wall_threshold; }
     size_t sla_wall_risk_rendered_count() const { return m_sla_wall_rendered; }
-    void set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines);
+    void set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines,
+        size_t volume_components=0,Pointf3s volume_triangles={});
     void clear_sla_cavity_outlines();
     bool has_sla_cavity_outlines(size_t object_id,size_t instance_id) const {
         return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_cavity_lines.empty();
     }
     size_t sla_cavity_rendered_count() const { return m_sla_cavity_rendered; }
+    size_t sla_cavity_volume_rendered_count() const { return m_sla_cavity_volume_rendered; }
+    bool has_sla_cavity_volumes(size_t object_id,size_t instance_id) const {
+        return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_cavity_volume_triangles.empty();
+    }
 
     bool                                get_use_clipping_planes() const { return m_use_clipping_planes; }
     const std::array<ClippingPlane, 2> &get_clipping_planes() const { return m_clipping_planes; };

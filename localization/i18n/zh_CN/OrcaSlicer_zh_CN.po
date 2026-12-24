@@ -40729,3 +40729,18 @@ msgstr "孔销最大长度（0.2–20 mm）"
 
 msgid "No plug plate created. Check selected hole sizes, clearance, length, printable area and plate limit."
 msgstr "未生成孔销平台。请检查选中孔的尺寸、间隙、长度、可打印区域及平台数量限制。"
+
+msgid "Show complete enclosed cavity volumes (X-ray)"
+msgstr "三维显示完整封闭空腔体积（透视）"
+
+msgid "Translucent violet: actual complete enclosed slice-stack boundary, within the display budget. Missing components are not marked safe. Not a fluid simulation."
+msgstr "半透明紫色：实际封闭空腔逐层截面形成的完整边界（受显示限额限制）。未显示区域不代表安全；非流体仿真。"
+
+msgid "Available complete cavity volume meshes"
+msgstr "可显示的完整空腔体积网格数"
+
+msgid "Cavity volume display triangles"
+msgstr "空腔体积显示三角面数"
+
+msgid "Some entire cavity volumes were omitted by the geometry budget; the cavity count is unchanged."
+msgstr "受几何计算限额影响，部分完整空腔体积已省略，空腔统计总数不变。"

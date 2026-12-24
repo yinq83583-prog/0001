@@ -907,7 +907,7 @@ void SLAPrintReport::export_zip(Zipper& zipper) const
               "This report is not a printer job or a guarantee of successful printing.\n";
 }
 
-SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit)
+SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume)
 {
     SLACavityReport report;
     report.layers=layers.size();
@@ -1013,13 +1013,14 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
         prev=std::move(current);
     }
 
-    struct Component { bool exterior=false; SLACavityFinding finding; };
+    struct Component { bool exterior=false; SLACavityFinding finding; std::vector<size_t> section_nodes; };
     std::vector<Component> groups(nodes.size());
     for(size_t i=0;i<nodes.size();++i) {
         auto& group=groups[root(i)];
         const auto& node=nodes[i];
         group.exterior|=node.exterior;
         if (!node.inner) continue;
+        if (include_volume) group.section_nodes.push_back(i);
         auto& a=group.finding;
         const auto& b=node.section;
         a.volume_mm3+=b.volume_mm3;
@@ -1031,20 +1032,119 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
             a.peak_z_mm=b.peak_z_mm; a.peak_section=b.peak_section;
         }
     }
+    std::vector<const Component*> enclosed;
     for (const auto& group:groups) {
         if (!group.finding.sections) continue;
         if (group.exterior) { report.exterior_connected_inner_sections+=group.finding.sections; continue; }
         ++report.enclosed_components;
         report.enclosed_volume_mm3+=group.finding.volume_mm3;
-        if (report.findings.size()<100) report.findings.push_back(group.finding);
-        else {
-            auto small=std::min_element(report.findings.begin(),report.findings.end(),
-                [](const auto& a,const auto& b){return a.volume_mm3<b.volume_mm3;});
-            if (group.finding.volume_mm3>small->volume_mm3) *small=group.finding;
+        enclosed.push_back(&group);
+    }
+    std::stable_sort(enclosed.begin(),enclosed.end(),
+        [](const auto* a,const auto* b){return a->finding.volume_mm3>b->finding.volume_mm3;});
+    if (enclosed.size()>100) enclosed.resize(100);
+    report.findings.reserve(enclosed.size());
+    for (const auto* group:enclosed) report.findings.push_back(group->finding);
+
+    // Optional complete discretized void surfaces. Use the actual cross
+    // sections, never interpolate a box or fill a peak contour through Z.
+    // Side walls extrude each printed slab; exact exposed cap differences
+    // remove faces shared by adjacent sections, including branch/merge cases.
+    if (include_volume) {
+        constexpr size_t max_triangles=150000,max_work_vertices=100000,max_layer_vertices=10000;
+        size_t work=0;
+        report.volumes_limited=report.enclosed_components>enclosed.size();
+        for (size_t group_id=0;group_id<enclosed.size();++group_id) {
+            const auto& group=*enclosed[group_id];
+            struct Slab { double low=0.,high=0.; ExPolygons polys; size_t vertices=0; };
+            std::vector<Slab> slabs;
+            size_t verts=0;
+            bool valid=true;
+            for (const size_t id:group.section_nodes) {
+                const auto& s=nodes[id].section;
+                const auto& poly=s.peak_section;
+                size_t n=poly.contour.points.size();
+                for (const auto& h:poly.holes) n+=h.points.size();
+                if (n>max_work_vertices-verts) {valid=false;break;}
+                verts+=n;
+                if (slabs.empty() || std::abs(slabs.back().low-s.bottom_z_mm)>1e-8)
+                    slabs.push_back({s.bottom_z_mm,s.top_z_mm,{},0});
+                slabs.back().vertices+=n;
+                if (slabs.back().vertices>max_layer_vertices) {valid=false;break;}
+                slabs.back().polys.push_back(poly);
+            }
+            if (!valid || slabs.empty() || verts>max_work_vertices-work ||
+                verts*2>max_triangles-report.volume_triangle_count) {
+                report.volumes_limited=true; continue;
+            }
+            work+=verts;
+            // Existing connectivity allows only a tiny numeric difference at
+            // slab boundaries. Use a shared plane to avoid display seams.
+            for(size_t i=1;i<slabs.size();++i) {
+                if (std::abs(slabs[i-1].high-slabs[i].low)>1e-4) {valid=false;break;}
+                const double shared=.5*(slabs[i-1].high+slabs[i].low);
+                slabs[i-1].high=slabs[i].low=shared;
+            }
+            Pointf3s triangles;
+            const size_t remaining=max_triangles-report.volume_triangle_count;
+            auto add=[&](const Vec3d& a,const Vec3d& b,const Vec3d& c) {
+                if (triangles.size()/3>=remaining || !a.allFinite() || !b.allFinite() || !c.allFinite()) {
+                    valid=false;return;
+                }
+                triangles.push_back(a);triangles.push_back(b);triangles.push_back(c);
+            };
+            auto side=[&](const Polygon& ring,double low,double high,bool hole) {
+                const bool reverse=ring.is_clockwise()!=hole;
+                for (size_t j=0;valid && j<ring.points.size();++j) {
+                    const size_t k=(j+1)%ring.points.size();
+                    const auto& a=ring.points[reverse?k:j]; const auto& b=ring.points[reverse?j:k];
+                    const Vec3d p(unscaled<double>(a.x()),unscaled<double>(a.y()),low);
+                    const Vec3d q(unscaled<double>(b.x()),unscaled<double>(b.y()),low);
+                    Vec3d r=q,t=p; r.z()=t.z()=high;
+                    add(p,q,r);add(p,r,t);
+                }
+            };
+            auto cap=[&](const ExPolygons& exposed,double z,bool top) {
+                for(const auto& poly:exposed) {
+                    size_t n=poly.contour.points.size();
+                    for(const auto& h:poly.holes)n+=h.points.size();
+                    if(n>max_layer_vertices || n>max_work_vertices-work) {valid=false;return;}
+                    work+=n;
+                    const auto points=triangulate_expolygon_2d(poly);
+                    if(points.empty() || points.size()%3) {valid=false;return;}
+                    double represented_area=0.;
+                    for(size_t j=0;valid && j+2<points.size();j+=3) {
+                        const auto& a=points[j]; const auto& b=points[j+1]; const auto& c=points[j+2];
+                        const double cross=(b.x()-a.x())*(c.y()-a.y())-(b.y()-a.y())*(c.x()-a.x());
+                        if (std::abs(cross)<1e-15) continue;
+                        represented_area+=.5*std::abs(cross);
+                        Vec3d p(a.x(),a.y(),z),q(b.x(),b.y(),z),r(c.x(),c.y(),z);
+                        if ((cross>0.)!=top) std::swap(q,r);
+                        add(p,q,r);
+                    }
+                    const double expected_area=poly.area()*area_scale;
+                    if (!valid || std::abs(represented_area-expected_area)>std::max(1e-6,expected_area*1e-5)) {valid=false;return;}
+                }
+            };
+            for(size_t i=0;valid && i<slabs.size();++i) {
+                const auto& slab=slabs[i];
+                for(const auto& poly:slab.polys) {
+                    side(poly.contour,slab.low,slab.high,false);
+                    for(const auto& h:poly.holes)side(h,slab.low,slab.high,true);
+                }
+                if(!valid)break;
+                const auto bottom=i==0?slab.polys:diff_ex(slab.polys,slabs[i-1].polys);
+                cap(bottom,slab.low,false);
+                if(!valid)break;
+                const auto top=i+1==slabs.size()?slab.polys:diff_ex(slab.polys,slabs[i+1].polys);
+                cap(top,slab.high,true);
+            }
+            if(!valid || triangles.empty()) {report.volumes_limited=true;continue;}
+            report.volume_triangle_count+=triangles.size()/3;
+            ++report.volume_components;
+            report.findings[group_id].volume_triangles=std::move(triangles);
         }
     }
-    std::stable_sort(report.findings.begin(),report.findings.end(),
-        [](const auto& a,const auto& b){return a.volume_mm3>b.volume_mm3;});
     // Bound display geometry without changing the connectivity result or
     // drawing partial rings. Largest enclosed components retain priority.
     size_t vertices=0;
@@ -1751,7 +1851,7 @@ const std::vector<sla::SupportPoint>& SLAPrintObject::get_support_points() const
     return m_supportdata? m_supportdata->pts : EMPTY_SUPPORT_POINTS;
 }
 
-SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit) const
+SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_volume) const
 {
     // Use the native model sections after actual hollow/drain subtraction
     // and printer corrections, not the preview mesh or support/raft areas.
@@ -1767,7 +1867,7 @@ SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit) const
         layers.push_back({&m_model_slices[id],record.slice_level(),record.layer_height()});
     }
     if (layers.size()!=m_model_slices.size()) { SLACavityReport report; report.invalid_layers=true; return report; }
-    return analyze_sla_cavities(layers,pair_limit);
+    return analyze_sla_cavities(layers,pair_limit,include_volume);
 }
 
 sla::WallThicknessReport SLAPrintObject::wall_thickness_report(double threshold_mm, size_t sample_limit) const

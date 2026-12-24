@@ -9929,7 +9929,7 @@ bool GLCanvas3D::_is_scene_cache_enabled() const
 bool GLCanvas3D::_is_scene_cacheable() const
 {
     if (!_is_scene_cache_enabled() || m_sla_wall_dirty || !m_sla_wall_points[0].empty() || !m_sla_wall_points[1].empty() ||
-        m_sla_cavity_dirty || !m_sla_cavity_lines.empty())
+        m_sla_cavity_dirty || !m_sla_cavity_lines.empty() || !m_sla_cavity_volume_triangles.empty())
         return false;
 
 #ifdef SLIC3R_CAD
@@ -13261,9 +13261,12 @@ void GLCanvas3D::_render_sla_wall_risk_points()
     }
 }
 
-void GLCanvas3D::set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines)
+void GLCanvas3D::set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines,
+    size_t volume_components,Pointf3s volume_triangles)
 {
-    if (!sections || lines.empty() || lines.size()%2 || lines.size()>200000) {
+    if ((!sections && !volume_components) || lines.size()%2 || lines.size()>200000 ||
+        volume_triangles.size()%3 || volume_triangles.size()>450000 ||
+        (sections>0)!=!lines.empty() || (volume_components>0)!=!volume_triangles.empty()) {
         clear_sla_cavity_outlines(); return;
     }
     m_sla_cavity_object_id=object_id;
@@ -13271,16 +13274,20 @@ void GLCanvas3D::set_sla_cavity_outlines(size_t object_id,size_t instance_id,siz
     m_sla_cavity_stamp=stamp;
     m_sla_cavity_sections=sections;
     m_sla_cavity_lines=std::move(lines);
+    m_sla_cavity_volume_components=volume_components;
+    m_sla_cavity_volume_triangles=std::move(volume_triangles);
     m_sla_cavity_dirty=true;
-    m_sla_cavity_rendered=0;
+    m_sla_cavity_rendered=m_sla_cavity_volume_rendered=0;
     m_scene_cache.invalidate();
     set_as_dirty();
 }
 
 void GLCanvas3D::clear_sla_cavity_outlines()
 {
-    if (m_sla_cavity_lines.empty() && !m_sla_cavity_dirty) return;
+    if (m_sla_cavity_lines.empty() && m_sla_cavity_volume_triangles.empty() && !m_sla_cavity_dirty) return;
     m_sla_cavity_lines.clear();
+    m_sla_cavity_volume_triangles.clear();
+    m_sla_cavity_volume_components=m_sla_cavity_volume_rendered=0;
     m_sla_cavity_object_id=m_sla_cavity_instance_id=m_sla_cavity_stamp=m_sla_cavity_sections=m_sla_cavity_rendered=0;
     m_sla_cavity_dirty=true;
     m_scene_cache.invalidate();
@@ -13289,9 +13296,10 @@ void GLCanvas3D::clear_sla_cavity_outlines()
 
 void GLCanvas3D::_render_sla_cavity_outlines()
 {
-    m_sla_cavity_rendered=0;
+    m_sla_cavity_rendered=m_sla_cavity_volume_rendered=0;
     if (m_sla_cavity_dirty) {
         m_sla_cavity_model.reset();
+        m_sla_cavity_volume_model.reset();
         m_sla_cavity_dirty=false;
         if (!m_sla_cavity_lines.empty()) {
             GLModel::Geometry data;
@@ -13307,8 +13315,21 @@ void GLCanvas3D::_render_sla_cavity_outlines()
             }
             if (!data.is_empty()) m_sla_cavity_model.init_from(std::move(data));
         }
+        if (!m_sla_cavity_volume_triangles.empty()) {
+            GLModel::Geometry data;
+            data.format={GLModel::Geometry::EPrimitiveType::Triangles,GLModel::Geometry::EVertexLayout::P3};
+            data.color=ColorRGBA(.82f,.15f,1.f,.32f);
+            data.reserve_vertices(m_sla_cavity_volume_triangles.size());
+            data.reserve_indices(m_sla_cavity_volume_triangles.size());
+            for(size_t i=0;i+2<m_sla_cavity_volume_triangles.size();i+=3) {
+                const unsigned int idx=static_cast<unsigned int>(data.vertices_count());
+                for(size_t j=0;j<3;++j)data.add_vertex(Vec3f(m_sla_cavity_volume_triangles[i+j].cast<float>()));
+                data.add_triangle(idx,idx+1,idx+2);
+            }
+            if(!data.is_empty())m_sla_cavity_volume_model.init_from(std::move(data));
+        }
     }
-    if (m_sla_cavity_lines.empty()) return;
+    if (m_sla_cavity_lines.empty() && m_sla_cavity_volume_triangles.empty()) return;
     if (m_canvas_type!=CanvasView3D || m_design_canvas || current_printer_technology()!=ptSLA ||
         !m_model || !m_selection.is_from_single_instance()) {clear_sla_cavity_outlines(); return;}
     const int idx=m_selection.get_object_idx(),instance=m_selection.get_instance_idx();
@@ -13340,6 +13361,22 @@ void GLCanvas3D::_render_sla_cavity_outlines()
         shader->start_using();
         shader->set_uniform("view_model_matrix",camera.get_view_matrix()*to_scene);
         shader->set_uniform("projection_matrix",camera.get_projection_matrix());
+        if (m_sla_cavity_volume_model.is_initialized()) {
+            const bool blend=::glIsEnabled(GL_BLEND),cull=::glIsEnabled(GL_CULL_FACE);
+            GLint src_rgb=0,dst_rgb=0,src_alpha=0,dst_alpha=0;
+            glsafe(::glGetIntegerv(GL_BLEND_SRC_RGB,&src_rgb));
+            glsafe(::glGetIntegerv(GL_BLEND_DST_RGB,&dst_rgb));
+            glsafe(::glGetIntegerv(GL_BLEND_SRC_ALPHA,&src_alpha));
+            glsafe(::glGetIntegerv(GL_BLEND_DST_ALPHA,&dst_alpha));
+            glsafe(::glEnable(GL_BLEND));
+            glsafe(::glDisable(GL_CULL_FACE));
+            glsafe(::glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA));
+            m_sla_cavity_volume_model.render();
+            m_sla_cavity_volume_rendered=m_sla_cavity_volume_components;
+            glsafe(::glBlendFuncSeparate(src_rgb,dst_rgb,src_alpha,dst_alpha));
+            if(!blend)glsafe(::glDisable(GL_BLEND));
+            if(cull)glsafe(::glEnable(GL_CULL_FACE));
+        }
         if (m_sla_cavity_model.is_initialized()) {
             m_sla_cavity_model.render();
             m_sla_cavity_rendered=m_sla_cavity_sections;

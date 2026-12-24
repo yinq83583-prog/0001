@@ -1176,3 +1176,54 @@ TEST_CASE("SLA visible plane support sampling respects angular and depth toleran
     CHECK(raycasts <= 128);
     CHECK(bounded.positions.size() == raycasts);
 }
+
+
+TEST_CASE("SLA native triangle intersection scan separates contact envelopes and real surface intersections", "[Model][SLA]")
+{
+    const TriangleMesh cube = make_cube(20,20,20);
+    const sla::IndexedMesh model(cube);
+    sla::SupportPoints contacts;
+    contacts.emplace_back(Vec3f(0.f,5.f,5.f), 0.4f, false);
+    indexed_triangle_set support;
+    auto add_triangle = [&](const Vec3f& a,const Vec3f& b,const Vec3f& c) {
+        const int i = int(support.vertices.size());
+        support.vertices.insert(support.vertices.end(),{a,b,c});
+        support.indices.emplace_back(i,i+1,i+2);
+    };
+    // Intended pinhead surface intersection close to its assigned contact.
+    add_triangle(Vec3f(-0.2f,5.f,5.f),Vec3f(0.2f,5.f,5.f),Vec3f(0.f,5.2f,5.f));
+    // Crosses the model far from the contact; no whole support vertex has
+    // to be deeply inside for the actual triangle-surface intersection to count.
+    add_triangle(Vec3f(-1.f,10.f,10.f),Vec3f(1.f,10.f,10.f),Vec3f(-1.f,11.f,10.f));
+    add_triangle(Vec3f(-2.f,2.f,2.f),Vec3f(-1.f,3.f,2.f),Vec3f(-1.f,2.f,3.f));
+    const auto report = sla::assess_support_mesh_intersections(model,contacts,support,0.5);
+    CHECK(report.evaluated);
+    CHECK_FALSE(report.limited);
+    CHECK(report.support_faces == 3);
+    CHECK(report.reviewed_faces == 3);
+    CHECK(report.invalid_faces == 0);
+    CHECK(report.near_tip_pairs > 0);
+    CHECK(report.outside_tip_pairs > 0);
+    CHECK(report.intersection_pairs == report.near_tip_pairs + report.outside_tip_pairs);
+    const auto limited = sla::assess_support_mesh_intersections(model,contacts,support,0.5,1);
+    CHECK(limited.limited);
+    CHECK(limited.candidate_pairs == 1);
+    CHECK(limited.reviewed_faces < 3);
+
+    // Coplanar AABBs overlap, although the triangles are strictly disjoint.
+    // The second support triangle intersects the model triangle.
+    indexed_triangle_set plane;
+    plane.vertices = {Vec3f(0,0,0),Vec3f(2,0,0),Vec3f(0,2,0)};
+    plane.indices.emplace_back(0,1,2);
+    const sla::IndexedMesh flat(plane);
+    indexed_triangle_set planar_support;
+    planar_support.vertices = {Vec3f(1.2f,1.2f,0),Vec3f(2,1.2f,0),Vec3f(1.2f,2,0),
+        Vec3f(0.5f,0.5f,0),Vec3f(1.f,0.5f,0),Vec3f(0.5f,1.f,0)};
+    planar_support.indices.emplace_back(0,1,2);
+    planar_support.indices.emplace_back(3,4,5);
+    const auto coplanar = sla::assess_support_mesh_intersections(flat,{},planar_support,0.);
+    CHECK(coplanar.candidate_pairs == 2);
+    CHECK(coplanar.reviewed_faces == 2);
+    CHECK(coplanar.intersection_pairs == 1);
+    CHECK(coplanar.outside_tip_pairs == 1);
+}

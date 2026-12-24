@@ -145,16 +145,36 @@ public:
     Vec3d normal_by_face_id(int face_id) const;
 
     const indexed_triangle_set * get_triangle_mesh() const { return m_tm; }
+    // Visit every triangle whose bounding box overlaps this query, using the
+    // already-built native mesh BVH. A false visitor return stops traversal.
+    void visit_intersecting_faces(const Vec3f& lo, const Vec3f& hi,
+        const std::function<bool(size_t)>& visitor) const;
 };
 
+// Exact triangle surface intersection review within geometric tolerance.
+// Pairs are not unique collision volumes. Near-tip pairs are classified
+// only when the entire support triangle lies within one contact envelope.
+struct SupportMeshIntersectionReport {
+    size_t support_faces = 0, reviewed_faces = 0, invalid_faces = 0;
+    size_t candidate_pairs = 0, intersection_pairs = 0;
+    size_t near_tip_pairs = 0, outside_tip_pairs = 0;
+    bool evaluated = false, limited = false;
+};
+SupportMeshIntersectionReport assess_support_mesh_intersections(
+    const IndexedMesh& model, const SupportPoints& contacts,
+    const indexed_triangle_set& support, double allowed_penetration_mm,
+    size_t pair_limit = 2000000);
+
 // Geometric review using the same indexed mesh as native support generation.
-// Penetration is a bounded sample, not a full collision guarantee.
+// Vertex penetration remains bounded; surface intersection is a separate
+// scan, not a proof of watertight solid containment.
 struct SupportQualityReport {
     size_t contacts = 0, invalid_contacts = 0, detached_contacts = 0, deep_contacts = 0;
     size_t overlapping_pairs = 0, sampled_vertices = 0, suspected_penetrating_vertices = 0;
     bool overlap_scan_limited = false;
     double worst_surface_distance_mm = 0.;
     std::vector<size_t> suspect_contact_indices;
+    SupportMeshIntersectionReport mesh_intersections;
 };
 
 SupportQualityReport assess_support_quality(const IndexedMesh &mesh, const SupportPoints &points,

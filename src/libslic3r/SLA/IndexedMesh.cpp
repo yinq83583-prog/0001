@@ -50,6 +50,14 @@ public:
             its.vertices, its.indices);
     }
 
+    void visit_intersecting_faces(const Vec3f& lo, const Vec3f& hi,
+                                  const std::function<bool(size_t)>& visitor) const
+    {
+        const Eigen::AlignedBox<float,3> box(lo, hi);
+        AABBTreeIndirect::traverse(m_tree, AABBTreeIndirect::intersecting(box),
+            [&](const auto& node) { return visitor(node.idx); });
+    }
+
     void intersect_ray(const indexed_triangle_set &its,
                        const Vec3d &               s,
                        const Vec3d &               dir,
@@ -331,6 +339,146 @@ double IndexedMesh::squared_distance(const Vec3d &p, int& i, Vec3d& c) const {
     return sqdst;
 }
 
+
+
+void IndexedMesh::visit_intersecting_faces(const Vec3f& lo, const Vec3f& hi,
+    const std::function<bool(size_t)>& visitor) const
+{
+    if (m_aabb && lo.allFinite() && hi.allFinite() && (lo.array() <= hi.array()).all())
+        m_aabb->visit_intersecting_faces(lo, hi, visitor);
+}
+
+namespace {
+using CollisionTriangle = std::array<Vec3d,3>;
+
+bool collision_triangle(const std::vector<Vec3f>& vertices, const Vec3i32& face, CollisionTriangle& t)
+{
+    for (int i=0; i<3; ++i) {
+        if (face[i] < 0 || size_t(face[i]) >= vertices.size()) return false;
+        t[i] = vertices[size_t(face[i])].cast<double>();
+        if (!t[i].allFinite()) return false;
+    }
+    return (t[1]-t[0]).cross(t[2]-t[0]).squaredNorm() > 1e-24;
+}
+
+// Separating-axis test of two closed triangles. Their face normals and all
+// edge cross-products suffice in noncoplanar cases; in-plane edge normals
+// also cover coplanar disjoint triangles whose AABBs overlap.
+bool collision_triangles_intersect(const CollisionTriangle& a, const CollisionTriangle& b)
+{
+    constexpr double eps = 1e-6;
+    const std::array<Vec3d,3> ea{a[1]-a[0], a[2]-a[1], a[0]-a[2]};
+    const std::array<Vec3d,3> eb{b[1]-b[0], b[2]-b[1], b[0]-b[2]};
+    const Vec3d na = ea[0].cross(ea[1]), nb = eb[0].cross(eb[1]);
+    auto separated = [&](const Vec3d& axis) {
+        const double length = axis.norm();
+        if (!(length > 1e-12) || !std::isfinite(length)) return false;
+        const Vec3d n = axis / length;
+        // Relative origin limits precision loss at large world coordinates.
+        double amin = 0., amax = 0.;
+        double bmin = (b[0]-a[0]).dot(n), bmax = bmin;
+        for (int k=1; k<3; ++k) {
+            const double p = (a[k]-a[0]).dot(n), q = (b[k]-a[0]).dot(n);
+            amin = std::min(amin,p); amax = std::max(amax,p);
+            bmin = std::min(bmin,q); bmax = std::max(bmax,q);
+        }
+        return amax < bmin - eps || bmax < amin - eps;
+    };
+    if (separated(na) || separated(nb)) return false;
+    for (const Vec3d& e : ea) {
+        if (separated(e.cross(na))) return false;
+        for (const Vec3d& f : eb)
+            if (separated(e.cross(f))) return false;
+    }
+    for (const Vec3d& f : eb)
+        if (separated(f.cross(nb))) return false;
+    return true;
+}
+} // namespace
+
+SupportMeshIntersectionReport assess_support_mesh_intersections(
+    const IndexedMesh& model, const SupportPoints& contacts,
+    const indexed_triangle_set& support, double allowed_penetration_mm, size_t pair_limit)
+{
+    SupportMeshIntersectionReport r;
+    r.support_faces = support.indices.size();
+    if (model.indices().empty() || model.vertices().empty() || support.indices.empty()) return r;
+    r.evaluated = true;
+    if (!std::isfinite(allowed_penetration_mm) || allowed_penetration_mm < 0.)
+        allowed_penetration_mm = 0.;
+    // Local intended-contact neighborhoods. A convex spherical envelope
+    // can contain an entire support triangle iff it contains every vertex.
+    struct Tip { Vec3d pos; double radius; };
+    std::vector<Tip> tips;
+    double cell_size = 0.1;
+    for (const auto& p : contacts) {
+        if (!p.pos.allFinite() || p.pos.cwiseAbs().maxCoeff() > 1e7f ||
+            !std::isfinite(p.head_front_radius) || p.head_front_radius <= 0.f ||
+            p.head_front_radius > 100.f) continue;
+        const double envelope = allowed_penetration_mm + 2.*double(p.head_front_radius) + 0.2;
+        if (!std::isfinite(envelope) || envelope > 1e6) continue;
+        tips.push_back({p.pos.cast<double>(), envelope});
+        cell_size = std::max(cell_size,envelope);
+    }
+    using Cell = std::array<int64_t,3>;
+    auto cell_of = [&](const Vec3d& pos) {
+        Cell c{};
+        for (int d=0; d<3; ++d) c[d] = int64_t(std::floor(pos[d]/cell_size));
+        return c;
+    };
+    std::map<Cell,std::vector<size_t>> grid;
+    for (size_t i=0; i<tips.size(); ++i) grid[cell_of(tips[i].pos)].push_back(i);
+    auto near_tip = [&](const CollisionTriangle& t) {
+        // If all vertices fit the same envelope, its center must be in a
+        // neighboring cell of the first vertex. Do not suppress merely
+        // because one tip vertex, or a broad-phase box, is near a contact.
+        const Cell c = cell_of(t[0]);
+        for (int dx=-1; dx<=1; ++dx) for (int dy=-1; dy<=1; ++dy) for (int dz=-1; dz<=1; ++dz) {
+            const auto it = grid.find({c[0]+dx,c[1]+dy,c[2]+dz});
+            if (it == grid.end()) continue;
+            for (size_t i : it->second) {
+                const auto& tip = tips[i];
+                const double rr = tip.radius*tip.radius;
+                if (std::all_of(t.begin(),t.end(),[&](const Vec3d& p){ return (p-tip.pos).squaredNorm() <= rr; }))
+                    return true;
+            }
+        }
+        return false;
+    };
+    // Every valid support triangle is queried against the existing model
+    // BVH. The budget limits actual candidate work, not vertex subsampling.
+    for (const auto& face : support.indices) {
+        CollisionTriangle t;
+        if (!collision_triangle(support.vertices,face,t) ||
+            t[0].cwiseAbs().maxCoeff() > 1e7 || t[1].cwiseAbs().maxCoeff() > 1e7 ||
+            t[2].cwiseAbs().maxCoeff() > 1e7) { ++r.invalid_faces; continue; }
+        Vec3f lo = t[0].cast<float>(), hi = lo;
+        for (int k=1; k<3; ++k) {
+            const Vec3f p = t[k].cast<float>();
+            lo = lo.cwiseMin(p); hi = hi.cwiseMax(p);
+        }
+        lo.array() -= 1e-6f; hi.array() += 1e-6f;
+        bool classified = false, inside_tip = false;
+        model.visit_intersecting_faces(lo,hi,[&](size_t i) {
+            if (r.candidate_pairs >= pair_limit) { r.limited = true; return false; }
+            ++r.candidate_pairs;
+            if (i >= model.indices().size()) { ++r.invalid_faces; return true; }
+            CollisionTriangle m;
+            if (!collision_triangle(model.vertices(),model.indices(i),m)) {
+                ++r.invalid_faces; return true;
+            }
+            if (!collision_triangles_intersect(t,m)) return true;
+            ++r.intersection_pairs;
+            if (!classified) { inside_tip = near_tip(t); classified = true; }
+            if (inside_tip) ++r.near_tip_pairs;
+            else ++r.outside_tip_pairs;
+            return true;
+        });
+        if (r.limited) break;
+        ++r.reviewed_faces;
+    }
+    return r;
+}
 
 SupportQualityReport assess_support_quality(const IndexedMesh &mesh, const SupportPoints &points,
     const std::vector<Vec3f> &support_vertices, double allowed_penetration_mm)

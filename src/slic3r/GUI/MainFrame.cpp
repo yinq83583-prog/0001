@@ -3,6 +3,7 @@
 #include <wx/event.h>
 #include <wx/button.h>
 #include <wx/dialog.h>
+#include <wx/textctrl.h>
 #include <wx/stattext.h>
 #include <wx/choicdlg.h>
 #include <wx/textdlg.h>
@@ -1092,7 +1093,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         });
 
         auto* quality = new wxButton(workspace, wxID_ANY, _L("Support quality check"));
-        quality->SetToolTip(_L("Check contact distance, tip overlap and suspected deep model penetration."));
+        quality->SetName("entropy-sla-support-quality");
+        quality->SetToolTip(_L("Check support contacts and model/support triangle surface intersections."));
         workspace_sizer->Add(quality, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         quality->Bind(wxEVT_UPDATE_UI, [this, quality, workspace, points_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
@@ -1129,6 +1131,20 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             row(_L("Overlapping contact pairs"), report.overlapping_pairs);
             row(_L("Support mesh samples"), report.sampled_vertices);
             row(_L("Suspected deep support mesh samples"), report.suspected_penetrating_vertices);
+            const auto& intersections = report.mesh_intersections;
+            if (intersections.evaluated) {
+                message += "\n" + _L("Model/support surface intersection scan") + "\n";
+                row(_L("Support triangles"), intersections.support_faces);
+                row(_L("Support triangles reviewed"), intersections.reviewed_faces);
+                row(_L("Triangle candidate pairs checked"), intersections.candidate_pairs);
+                row(_L("Intersecting triangle pairs"), intersections.intersection_pairs);
+                row(_L("Pairs wholly within a tip contact envelope"), intersections.near_tip_pairs);
+                row(_L("Pairs outside the tip contact envelope"), intersections.outside_tip_pairs);
+                row(_L("Invalid triangle encounters"), intersections.invalid_faces);
+                if (intersections.limited)
+                    message += _L("Triangle scan reached its work limit; counts are incomplete.") + "\n";
+                message += _L("Surface-pair counts are not collision volumes; review pairs outside contact envelopes.") + "\n";
+            }
             message += _L("Maximum tip-to-surface distance") + wxString::Format(": %.3f mm\n", report.worst_surface_distance_mm);
             if (!report.suspect_contact_indices.empty()) {
                 message += "\n" + _L("Review support contact numbers") + ": ";
@@ -1142,11 +1158,25 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 message += "\n" + _L("No completed support tree is available for mesh sampling.") + "\n";
             if (report.contacts == 0)
                 message += "\n" + _L("No support contacts are present. Review unsupported regions.") + "\n";
-            message += "\n" + _L("Geometric screening only. Mesh sampling does not prove that every support is collision-free.");
+            message += "\n" + _L("Surface intersection and sampled depth checks do not prove solid containment or printing strength.");
             const bool warning = report.contacts == 0 || report.invalid_contacts || report.detached_contacts ||
                 report.deep_contacts || report.overlapping_pairs || report.suspected_penetrating_vertices ||
+                intersections.outside_tip_pairs || intersections.limited || intersections.invalid_faces ||
                 report.overlap_scan_limited || !printed->is_step_done(slaposSupportTree) || printed->support_mesh().empty();
-            wxMessageBox(message, _L("Support quality check"), wxOK | (warning ? wxICON_WARNING : wxICON_INFORMATION), this);
+            wxDialog dialog(this, wxID_ANY, _L("Support quality check"), wxDefaultPosition,
+                FromDIP(wxSize(600,480)), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-support-quality-dialog");
+            auto* layout = new wxBoxSizer(wxVERTICAL);
+            layout->Add(new wxStaticText(&dialog, wxID_ANY, warning ? _L("Review support geometry") :
+                _L("No flagged support geometry in this scan")), 0, wxALL, FromDIP(8));
+            auto* details = new wxTextCtrl(&dialog, wxID_ANY, message, wxDefaultPosition, wxDefaultSize,
+                wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
+            details->SetName("entropy-sla-support-quality-report");
+            layout->Add(details, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
+            layout->Add(dialog.CreateButtonSizer(wxOK), 0, wxEXPAND | wxALL, FromDIP(8));
+            dialog.SetSizer(layout);
+            dialog.CentreOnParent();
+            dialog.ShowModal();
         });
 
         // Export the exact native LCD raster stack. A temporary sibling ZIP

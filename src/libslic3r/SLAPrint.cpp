@@ -1508,8 +1508,13 @@ sla::SupportQualityReport SLAPrintObject::support_quality() const
         return {};
     static const std::vector<Vec3f> empty;
     const auto& vertices = is_step_done(slaposSupportTree) ? support_mesh().its.vertices : empty;
-    return sla::assess_support_quality(m_supportdata->emesh, m_supportdata->pts,
-        vertices, m_config.support_head_penetration.getFloat());
+    const double penetration = m_config.support_head_penetration.getFloat();
+    auto report = sla::assess_support_quality(m_supportdata->emesh, m_supportdata->pts,
+        vertices, penetration);
+    if (is_step_done(slaposSupportTree) && !support_mesh().empty())
+        report.mesh_intersections = sla::assess_support_mesh_intersections(
+            m_supportdata->emesh, m_supportdata->pts, support_mesh().its, penetration);
+    return report;
 }
 
 const std::vector<ExPolygons> &SLAPrintObject::get_support_slices() const

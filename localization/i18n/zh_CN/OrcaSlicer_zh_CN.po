@@ -40369,3 +40369,45 @@ msgstr "选择支撑画笔模式。按住 Ctrl+Alt 在选定实例上拖动；�
 
 msgid "Large plane: screen sampling was coarsened. Zoom in for more precise support placement."
 msgstr "平面过大，已适当减少屏幕采样；放大视图可获得更精确的支撑布点。"
+
+msgid "Check support contacts and model/support triangle surface intersections."
+msgstr "检查支撑接触点及模型与支撑三角面相交情况。"
+
+msgid "Model/support surface intersection scan"
+msgstr "模型与支撑表面相交检查"
+
+msgid "Support triangles"
+msgstr "支撑三角面总数"
+
+msgid "Support triangles reviewed"
+msgstr "已检查支撑三角面"
+
+msgid "Triangle candidate pairs checked"
+msgstr "已检查候选三角面对"
+
+msgid "Intersecting triangle pairs"
+msgstr "相交三角面对"
+
+msgid "Pairs wholly within a tip contact envelope"
+msgstr "完全位于尖端接触范围内的相交对"
+
+msgid "Pairs outside the tip contact envelope"
+msgstr "超出尖端接触范围的相交对"
+
+msgid "Invalid triangle encounters"
+msgstr "无效三角面检查次数"
+
+msgid "Triangle scan reached its work limit; counts are incomplete."
+msgstr "三角面检查达到工作上限，当前统计不完整。"
+
+msgid "Surface-pair counts are not collision volumes; review pairs outside contact envelopes."
+msgstr "相交面对数量并非碰撞体积，请检查超出接触范围的相交对。"
+
+msgid "Surface intersection and sampled depth checks do not prove solid containment or printing strength."
+msgstr "表面相交和抽样深度检查不能证明实体无穿透或打印强度。"
+
+msgid "Review support geometry"
+msgstr "请检查支撑几何"
+
+msgid "No flagged support geometry in this scan"
+msgstr "本次检查未发现标记的支撑几何问题"

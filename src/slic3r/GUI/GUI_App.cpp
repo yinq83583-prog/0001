@@ -1433,11 +1433,43 @@ void GUI_App::post_init()
                                 BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original coplanar contact set";
                             else
                                 BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original lasso contact set, phase=" << *repair_stage;
-                            if (*repair_stage < 15) {
-                                ++*repair_stage;
-                                plater_->reslice_SLA_supports(*object);
-                                return;
-                            }
+                            ++*repair_stage;
+                            plater_->reslice_SLA_supports(*object);
+                            return;
+                        }
+                        if (*repair_stage == 16) {
+                            auto* object = find_object();
+                            const auto* printed = object ? plater_->sla_print().get_print_object_by_model_object_id(object->id()) : nullptr;
+                            if (!object || !printed || !printed->is_step_done(slaposSupportTree)) return;
+                            if (printed->support_mesh().empty())
+                                throw std::runtime_error("Support intersection fixture has no generated support triangles");
+                            plater_->select_all();
+                            auto* quality = wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                            if (quality) quality->UpdateWindowUI();
+                            if (!quality || !quality->IsEnabled()) throw std::runtime_error("Support quality button unavailable");
+                            const auto expected_faces = printed->support_mesh().its.indices.size();
+                            const auto expected = printed->support_quality().mesh_intersections;
+                            if (!expected.evaluated || expected.limited || expected.reviewed_faces != expected_faces)
+                                throw std::runtime_error("Real generated support mesh was not completely surface-scanned");
+                            timer->Stop();
+                            auto checked = std::make_shared<bool>(false);
+                            CallAfter([checked, expected_faces] {
+                                auto* dialog = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                if (!dialog) return;
+                                auto* details = dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-support-quality-report",dialog));
+                                if (details) {
+                                    const wxString marker = _L("Support triangles reviewed") +
+                                        wxString::Format(": %llu", static_cast<unsigned long long>(expected_faces));
+                                    *checked = details->GetValue().Contains(marker) &&
+                                        details->GetValue().Contains(_L("Pairs outside the tip contact envelope"));
+                                }
+                                dialog->EndModal(wxID_OK);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON, quality->GetId());
+                            click.SetEventObject(quality);
+                            quality->GetEventHandler()->ProcessEvent(click);
+                            if (!*checked) throw std::runtime_error("Real support quality dialog did not present triangle scan results");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA support triangle quality dialog reviewed faces=" << expected_faces;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();
                             return;

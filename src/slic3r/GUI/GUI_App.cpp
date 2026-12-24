@@ -12,6 +12,8 @@
 #include "libslic3r/Zipper.hpp"
 #include <stdexcept>
 #include <wx/choicdlg.h>
+#include <wx/choice.h>
+#include <wx/checklst.h>
 #include "BBLTopbar.hpp"
 #include "Shortcuts.hpp"
 #include "DeviceCore/DevConfigUtil.h"
@@ -1643,9 +1645,9 @@ void GUI_App::post_init()
                             if (holes.size()!=1 || holes.front().height<=5.f+sla::HoleStickOutLength+0.1f)
                                 throw std::runtime_error("Real native tilted cutter did not extend outside entry plane");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: tilted SLA drain model resliced with extended cutter";
-                            // Exercise the existing-hole batch action with actual
-                            // nested modal controls. The original angled hole is
-                            // retained for a separate undo verification.
+                            // Exercise the real combined action, check list and
+                            // orientation controls in one wxDialog. Keep the
+                            // original angled hole for undo verification.
                             *original_drain_edit=object->sla_drain_holes;
                             plater_->select_all();
                             auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
@@ -1654,37 +1656,52 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Existing drain hole action unavailable");
                             timer->Stop();
                             auto chosen=std::make_shared<bool>(false);
-                            CallAfter([this,chosen] {
-                                auto* action=dynamic_cast<wxSingleChoiceDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-action"));
-                                if (!action) return;
-                                action->SetSelection(3);
-                                CallAfter([this,chosen] {
-                                    auto* select=dynamic_cast<wxMultiChoiceDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-select"));
-                                    if (!select) return;
-                                    wxArrayInt selected;
-                                    selected.Add(0);
-                                    select->SetSelections(selected);
-                                    CallAfter([chosen] {
-                                        auto* config=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-reorient"));
-                                        if (!config) return;
-                                        auto* tilt=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-reorient-tilt",config));
-                                        auto* az=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-reorient-azimuth",config));
-                                        if (tilt&&az) {
-                                            tilt->SetValue("0"); az->SetValue("0"); *chosen=true;
-                                        }
-                                        config->EndModal(*chosen?wxID_OK:wxID_CANCEL);
-                                    });
-                                    if (auto* ok=select->FindWindow(wxID_OK)) {
-                                        wxCommandEvent accept(wxEVT_BUTTON,wxID_OK);
-                                        accept.SetEventObject(ok);
-                                        ok->GetEventHandler()->ProcessEvent(accept);
-                                    } else select->EndModal(wxID_CANCEL);
-                                });
-                                if (auto* ok=action->FindWindow(wxID_OK)) {
-                                    wxCommandEvent accept(wxEVT_BUTTON,wxID_OK);
-                                    accept.SetEventObject(ok);
-                                    ok->GetEventHandler()->ProcessEvent(accept);
-                                } else action->EndModal(wxID_CANCEL);
+                            CallAfter([chosen] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-action"));
+                                if (!dialog) {
+                                    BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL combined SLA drain dialog not found";
+                                    return;
+                                }
+                                auto* operation=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-drain-operation",dialog));
+                                auto* select=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-drain-select",dialog));
+                                auto* tilt=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-reorient-tilt",dialog));
+                                auto* az=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-reorient-azimuth",dialog));
+                                auto* ok=dialog->FindWindow(wxID_OK);
+                                if (!operation || !select || !tilt || !az || !ok || select->GetCount()!=1 ||
+                                    tilt->IsEnabled() || az->IsEnabled() || select->IsEnabled()) {
+                                    BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL combined SLA drain dialog controls invalid";
+                                    dialog->EndModal(wxID_CANCEL);
+                                    return;
+                                }
+                                operation->SetSelection(3);
+                                wxCommandEvent change(wxEVT_CHOICE,operation->GetId());
+                                change.SetEventObject(operation);
+                                change.SetInt(3);
+                                operation->GetEventHandler()->ProcessEvent(change);
+                                if (!tilt->IsEnabled() || !az->IsEnabled() || !select->IsEnabled() || ok->IsEnabled()) {
+                                    BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL reorientation action did not enable expected controls";
+                                    dialog->EndModal(wxID_CANCEL);
+                                    return;
+                                }
+                                select->Check(0,true);
+                                wxCommandEvent check(wxEVT_CHECKLISTBOX,select->GetId());
+                                check.SetEventObject(select);
+                                check.SetInt(0);
+                                select->GetEventHandler()->ProcessEvent(check);
+                                tilt->SetValue("0"); az->SetValue("0");
+                                if (!ok->IsEnabled()) {
+                                    BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL selecting a drain hole did not enable apply";
+                                    dialog->EndModal(wxID_CANCEL);
+                                    return;
+                                }
+                                wxCommandEvent accept(wxEVT_BUTTON,wxID_OK);
+                                accept.SetEventObject(ok);
+                                ok->GetEventHandler()->ProcessEvent(accept);
+                                *chosen=dialog->GetReturnCode()==wxID_OK;
+                                if (!*chosen) {
+                                    BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL combined dialog did not accept real OK event";
+                                    if (dialog->IsModal()) dialog->EndModal(wxID_CANCEL);
+                                } else BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real combined SLA drain edit dialog exercised";
                             });
                             wxCommandEvent click(wxEVT_BUTTON,button->GetId());
                             click.SetEventObject(button);

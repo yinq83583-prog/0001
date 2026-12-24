@@ -157,6 +157,7 @@ try {
                 $log -notmatch 'Workspace smoke: real SLA cavity dialog reviewed layers=[1-9].*, enclosed=[0-9]' -or
                 $log -notmatch 'Workspace smoke: real tilted SLA drain hole placed, angle=30' -or
                 $log -notmatch 'Workspace smoke: tilted SLA drain model resliced with extended cutter' -or
+                $log -notmatch 'Workspace smoke: real combined SLA drain edit dialog exercised' -or
                 $log -notmatch 'Workspace smoke: real selected SLA drain hole reoriented, angle=0' -or
                 $log -notmatch 'Workspace smoke: reoriented SLA drain hole resliced with normal cutter' -or
                 $log -notmatch 'Workspace smoke: one undo restored pre-reorientation drain direction' -or

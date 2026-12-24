@@ -1269,13 +1269,16 @@ void GUI_App::post_init()
         auto repair_before = std::make_shared<size_t>(0);
         auto repair_points = std::make_shared<sla::SupportPoints>();
         auto original_drain_edit = std::make_shared<sla::DrainHoles>();
+        // The actual STL fixture is a tetrahedron, not a box. Retain the
+        // selected original facet's local normal as independent ground truth.
+        auto drain_surface_outward=std::make_shared<Vec3d>(Vec3d::Zero());
         auto repair_object_id = std::make_shared<size_t>(0);
         if (*expected != ptSLA) {
             BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL expected SLA at first GUI initialization";
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, repair_points, repair_object_id, original_drain_edit](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, repair_points, repair_object_id, original_drain_edit, drain_surface_outward](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -1613,6 +1616,7 @@ void GUI_App::post_init()
                                     largest=normal.z();
                                     world_point=scene*((a+b+c)/3.);
                                     world_outward=(scene.linear().inverse().transpose()*normal).normalized();
+                                    *drain_surface_outward=normal.normalized();
                                 }
                             }
                             if (largest<=0.) throw std::runtime_error("No top-facing drain surface");
@@ -1714,6 +1718,10 @@ void GUI_App::post_init()
                             const auto& edit=object->sla_drain_holes.front();
                             if (old.pos!=edit.pos || old.radius!=edit.radius || old.height!=edit.height)
                                 throw std::runtime_error("Reorientation moved the anchor or changed dimensions");
+                            // Zero tilt on the sloped tetrahedron must follow
+                            // the original facet's inward axis, not global -Z.
+                            if (!edit.normal.cast<double>().isApprox(-*drain_surface_outward,1e-5))
+                                throw std::runtime_error("Existing-hole edit did not follow the selected original facet normal");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real selected SLA drain hole reoriented, angle=0";
                             *repair_stage=19;
                             timer->Start(1800);
@@ -1724,8 +1732,20 @@ void GUI_App::post_init()
                             const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if (!object || !printed || !printed->is_step_done(slaposObjectSlice)) return;
                             const auto holes=printed->transformed_drainhole_points();
-                            if (holes.size()!=1 || std::abs(holes.front().height-6.f)>1e-4f ||
-                                std::abs(holes.front().normal.z()+1.f)>1e-4f)
+                            if (holes.size()!=1 || object->sla_drain_holes.size()!=1 ||
+                                printed->model_object()->sla_drain_holes!=object->sla_drain_holes)
+                                throw std::runtime_error("Reoriented drain metadata did not reach the actual native slice");
+                            const Vec3d expected_axis=-(printed->trafo().linear().inverse().transpose()*(*drain_surface_outward)).normalized();
+                            const Vec3d actual_axis=holes.front().normal.cast<double>();
+                            const Vec3d anchor=printed->trafo()*object->sla_drain_holes.front().pos.cast<double>();
+                            const Vec3d cap=holes.front().pos.cast<double>();
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: native normal cutter height=" << holes.front().height
+                                << ", axis dot=" << actual_axis.dot(expected_axis)
+                                << ", anchor error=" << (cap+actual_axis-anchor).norm();
+                            if (std::abs(holes.front().height-6.f)>1e-4f ||
+                                !actual_axis.isApprox(expected_axis,1e-5) ||
+                                (cap+actual_axis-anchor).norm()>1e-4 ||
+                                (cap+double(holes.front().height)*actual_axis-anchor-5.*expected_axis).norm()>1e-4)
                                 throw std::runtime_error("Reoriented normal drain hole did not reach the actual native slice");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: reoriented SLA drain hole resliced with normal cutter";
                             if (!plater_->can_undo()) throw std::runtime_error("Reoriented drain edit not undoable");

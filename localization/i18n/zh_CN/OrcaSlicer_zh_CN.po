@@ -40339,3 +40339,21 @@ msgstr "画笔修改已应用，正在一次性重建支撑。"
 
 msgid "Select one model instance and generate supports before using the support brush."
 msgstr "请先选择单个模型实例并生成支撑，然后使用支撑画笔。"
+
+msgid "Support brush: outline"
+msgstr "支撑画笔：轮廓"
+
+msgid "Support brush: region"
+msgstr "支撑画笔：区域"
+
+msgid "Place supports along lasso outline"
+msgstr "沿自由轮廓批量布点"
+
+msgid "Fill lasso region with supports"
+msgstr "自由区域批量布点"
+
+msgid "Choose a support brush mode. Hold Ctrl+Alt and drag on the selected instance. For outline or region, draw a closed lasso."
+msgstr "选择支撑画笔模式。按住 Ctrl+Alt 在选定实例上拖动；轮廓或区域模式请绘制自由闭合选区。"
+
+msgid "Large region: screen sampling was coarsened. Zoom in for more precise support placement."
+msgstr "选区过大，已适当减少屏幕采样；放大视图可获得更精确的布点。"

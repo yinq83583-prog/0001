@@ -690,8 +690,9 @@ private:
         Transform3d to_print;
         int mode;
         double distance, tip_radius;
+        std::vector<Vec2d> outline; // viewport lasso modes: recorded until release
     };
-    int m_sla_brush_mode{0}; // 0 off, 1 paint, 2 erase
+    int m_sla_brush_mode{0}; // 0 off, 1 paint, 2 erase, 3 outline, 4 region
     double m_sla_brush_distance{2.0};
     double m_sla_brush_tip_radius{0.4};
     std::optional<SLASupportBrushStroke> m_sla_brush_stroke;

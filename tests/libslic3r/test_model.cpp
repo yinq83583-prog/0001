@@ -18,6 +18,7 @@
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
 #include "libslic3r/SLA/IndexedMesh.hpp"
+#include "libslic3r/SLA/SupportBrush.hpp"
 #include <Eigen/Geometry>
 #include <limits>
 #include <cstdio>
@@ -1107,4 +1108,40 @@ TEST_CASE("Native SLA island repair proposes real contacts and preserves manual 
     CHECK(disabled.added_points == 0);
     CHECK(disabled.edits.empty());
     CHECK(disabled.unresolved_regions == disabled.regions);
+}
+
+
+TEST_CASE("SLA lasso contour and concave region sampling are bounded and distinct", "[Model][SLA]")
+{
+    const std::vector<Vec2d> lasso{{0.,0.},{60.,0.},{60.,20.},{20.,20.},{20.,60.},{0.,60.}};
+    const auto filled = sla::support_brush_region_samples(lasso,false);
+    REQUIRE(filled.positions.size() > 20);
+    CHECK_FALSE(filled.coarsened);
+    for (const auto& p : filled.positions) {
+        CHECK(sla::support_brush_region_contains(lasso,p));
+        CHECK_FALSE(p.x() >= 20. && p.y() >= 20.);
+    }
+    const auto boundary = sla::support_brush_region_samples(lasso,true);
+    REQUIRE(boundary.positions.size() > 20);
+    CHECK_FALSE(boundary.coarsened);
+    for (const auto& p : boundary.positions) {
+        bool on_edge = false;
+        for (size_t i = 0; i < lasso.size(); ++i) {
+            const Vec2d a = lasso[i], b = lasso[(i+1)%lasso.size()];
+            const Vec2d ab = b-a;
+            const double u = std::clamp((p-a).dot(ab)/ab.squaredNorm(),0.,1.);
+            if ((p-(a+u*ab)).squaredNorm() < 1e-8) on_edge = true;
+        }
+        CHECK(on_edge);
+    }
+    const std::vector<Vec2d> huge{{0.,0.},{10000.,0.},{10000.,10000.},{0.,10000.}};
+    const auto bounded = sla::support_brush_region_samples(huge,false,128);
+    REQUIRE_FALSE(bounded.positions.empty());
+    CHECK(bounded.positions.size() <= 128);
+    CHECK(bounded.coarsened);
+    const auto bounded_edges = sla::support_brush_region_samples(huge,true,128);
+    CHECK(bounded_edges.positions.size() == 128);
+    CHECK(bounded_edges.coarsened);
+    CHECK(sla::support_brush_region_samples({{0.,0.},{1.,0.},{0.,1.}},false).positions.empty());
+    CHECK(sla::support_brush_region_samples(lasso,false,0).positions.empty());
 }

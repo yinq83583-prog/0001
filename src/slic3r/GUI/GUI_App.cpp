@@ -1327,7 +1327,8 @@ void GUI_App::post_init()
                             *repair_stage = 4;
                             return;
                         }
-                        if (*repair_stage == 4) {
+                        if (*repair_stage == 4 || *repair_stage == 7 || *repair_stage == 10) {
+                            const int mode = *repair_stage == 4 ? 1 : *repair_stage == 7 ? 3 : 4;
                             auto* object = find_object();
                             auto* view = plater_->get_view3D_canvas3D();
                             const auto* po = object ? plater_->sla_print().get_print_object_by_model_object_id(object->id()) : nullptr;
@@ -1358,13 +1359,17 @@ void GUI_App::post_init()
                                 const double area = (b-a).cross(c-a).z();
                                 if (area > largest) {
                                     largest = area;
-                                    samples = {scene*(0.48*a+0.26*b+0.26*c), scene*(0.25*a+0.49*b+0.26*c)};
+                                    if (mode == 1)
+                                        samples = {scene*(0.48*a+0.26*b+0.26*c), scene*(0.25*a+0.49*b+0.26*c)};
+                                    else
+                                        samples = {scene*(0.64*a+0.18*b+0.18*c),
+                                            scene*(0.18*a+0.64*b+0.18*c), scene*(0.18*a+0.18*b+0.64*c)};
                                 }
                             }
-                            if (samples.size() != 2) throw std::runtime_error("No top-facing surface for real viewport brush stroke");
+                            if (samples.size() != (mode == 1 ? 2u : 3u)) throw std::runtime_error("No top-facing surface for real viewport brush stroke");
                             const auto screen = CameraUtils::project(plater_->get_camera(), samples);
-                            if (screen.size() != 2) throw std::runtime_error("Could not project the brush fixture");
-                            view->configure_sla_support_brush(1, 1.0, 0.9);
+                            if (screen.size() != samples.size()) throw std::runtime_error("Could not project the brush fixture");
+                            view->configure_sla_support_brush(mode, 1.0, 0.9);
                             auto send_mouse = [&](wxEventType type, const Point& position, bool down) {
                                 wxMouseEvent mouse(type);
                                 mouse.SetEventObject(view->get_wxglcanvas());
@@ -1374,30 +1379,42 @@ void GUI_App::post_init()
                                 view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(mouse);
                             };
                             send_mouse(wxEVT_LEFT_DOWN, screen[0], true);
-                            send_mouse(wxEVT_MOTION, screen[1], true);
+                            for (size_t i = 1; i < screen.size(); ++i) send_mouse(wxEVT_MOTION, screen[i], true);
+                            if (mode != 1) send_mouse(wxEVT_MOTION, screen.front(), true);
                             if (object->sla_support_points != *repair_points)
                                 throw std::runtime_error("Brush committed before mouse release");
-                            send_mouse(wxEVT_LEFT_UP, screen[1], false);
+                            send_mouse(wxEVT_LEFT_UP, mode == 1 ? screen.back() : screen.front(), false);
                             if (object->sla_support_points.size() < repair_points->size() + 2 ||
                                 !std::equal(repair_points->begin(), repair_points->end(), object->sla_support_points.begin()) ||
                                 std::abs(object->sla_support_points.back().head_front_radius - 0.45f) > 1e-5f)
                                 throw std::runtime_error("Real brush stroke did not add contacts or preserve existing diameters");
-                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA brush mouse stroke applied, points=" << object->sla_support_points.size();
+                            if (mode == 1)
+                                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA brush mouse stroke applied, points=" << object->sla_support_points.size();
+                            else
+                                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA lasso mode=" << mode << " added points=" << object->sla_support_points.size();
                             view->configure_sla_support_brush(0, 1., 0.9);
-                            *repair_stage = 5;
+                            ++*repair_stage;
                             return;
                         }
-                        if (*repair_stage == 5) {
+                        if (*repair_stage == 5 || *repair_stage == 8 || *repair_stage == 11) {
                             if (!plater_->can_undo()) throw std::runtime_error("Support brush stroke not undoable");
-                            *repair_stage = 6;
+                            ++*repair_stage;
                             plater_->undo();
                             return;
                         }
-                        if (*repair_stage == 6) {
+                        if (*repair_stage == 6 || *repair_stage == 9 || *repair_stage == 12) {
                             auto* object = find_object();
                             if (!object || object->sla_support_points != *repair_points)
                                 throw std::runtime_error("Brush did not restore all original contacts with one undo");
-                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original brush contact set";
+                            if (*repair_stage == 6)
+                                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original brush contact set";
+                            else
+                                BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original lasso contact set, phase=" << *repair_stage;
+                            if (*repair_stage < 12) {
+                                ++*repair_stage;
+                                plater_->reslice_SLA_supports(*object);
+                                return;
+                            }
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();
                             return;

@@ -1863,7 +1863,7 @@ void GLCanvas3D::cancel_sla_point_drag()
 void GLCanvas3D::configure_sla_support_brush(int mode, double distance, double diameter)
 {
     cancel_sla_point_drag();
-    m_sla_brush_mode = std::clamp(mode, 0, 2);
+    m_sla_brush_mode = std::clamp(mode, 0, 4);
     if (std::isfinite(distance)) m_sla_brush_distance = std::clamp(distance, 0.2, 30.);
     if (std::isfinite(diameter)) m_sla_brush_tip_radius = 0.5 * std::clamp(diameter, 0.05, 5.);
     m_dirty = true;
@@ -1897,9 +1897,10 @@ bool GLCanvas3D::start_sla_support_brush(const Vec2d& screen)
     m_sla_brush_stroke = SLASupportBrushStroke{
         object->id().id, instance, po->step_state_with_timestamp(slaposSupportPoints).timestamp,
         object->sla_points_status, points, points, screen, po->trafo(),
-        m_sla_brush_mode, m_sla_brush_distance, m_sla_brush_tip_radius };
+        m_sla_brush_mode, m_sla_brush_distance, m_sla_brush_tip_radius, {} };
     if (m_canvas && !m_canvas->HasCapture()) m_canvas->CaptureMouse();
-    sample_sla_support_brush(screen);
+    if (m_sla_brush_mode >= 3) m_sla_brush_stroke->outline.push_back(screen);
+    else sample_sla_support_brush(screen);
     m_dirty = true;
     return true;
 }
@@ -1945,7 +1946,7 @@ bool GLCanvas3D::sample_sla_support_brush(const Vec2d& screen)
     if (!instance.matrix().allFinite() || std::abs(instance.linear().determinant()) < 1e-12) return false;
     const Vec3d model_pos = instance.inverse() * hit.position.cast<double>();
     if (!model_pos.allFinite()) return false;
-    if (stroke.mode == 1) {
+    if (stroke.mode != 2) {
         return sla::support_brush_add(stroke.working, model_pos, stroke.to_print, stroke.distance, stroke.tip_radius);
     }
     // Erase only tips visible from the selected instance's current camera.
@@ -1970,6 +1971,19 @@ bool GLCanvas3D::sample_sla_support_brush(const Vec2d& screen)
 void GLCanvas3D::move_sla_support_brush(const Vec2d& screen)
 {
     if (!m_sla_brush_stroke) return;
+    if (m_sla_brush_stroke->mode >= 3) {
+        const auto dim = get_canvas_size();
+        if (!screen.allFinite() || screen.x() < 0. || screen.y() < 0. ||
+            screen.x() >= dim.get_width() || screen.y() >= dim.get_height()) return;
+        auto& outline = m_sla_brush_stroke->outline;
+        // Avoid redundant event vertices and bound contour complexity. If the
+        // cap is reached, cancel instead of closing an incomplete path.
+        if (outline.size() >= 2048) { finish_sla_support_brush(false); return; }
+        if (outline.empty() || (outline.back()-screen).squaredNorm() >= 4.) outline.push_back(screen);
+        m_sla_brush_stroke->last_screen = screen;
+        m_dirty = true;
+        return;
+    }
     const Vec2d from = m_sla_brush_stroke->last_screen;
     const Vec2d delta = screen - from;
     // Resample quick mouse motion, but bound raycasts per event.
@@ -1983,6 +1997,16 @@ void GLCanvas3D::move_sla_support_brush(const Vec2d& screen)
 void GLCanvas3D::finish_sla_support_brush(bool commit)
 {
     if (!m_sla_brush_stroke) return;
+    if (commit && m_sla_brush_stroke->mode >= 3) {
+        const auto samples = sla::support_brush_region_samples(
+            m_sla_brush_stroke->outline, m_sla_brush_stroke->mode == 3);
+        for (const auto& screen : samples.positions) sample_sla_support_brush(screen);
+        if (samples.coarsened)
+            if (auto* notifications = wxGetApp().notification_manager())
+                notifications->push_notification(NotificationType::CustomNotification,
+                    NotificationManager::NotificationLevel::WarningNotificationLevel,
+                    _u8L("Large region: screen sampling was coarsened. Zoom in for more precise support placement."));
+    }
     auto stroke = std::move(*m_sla_brush_stroke);
     m_sla_brush_stroke.reset();
     if (m_canvas && m_canvas->HasCapture()) m_canvas->ReleaseMouse();
@@ -2007,7 +2031,8 @@ void GLCanvas3D::finish_sla_support_brush(bool commit)
         !po->trafo().matrix().isApprox(stroke.to_print.matrix())) return;
     if (stroke.original_status == sla::PointsStatus::UserModified && object->sla_support_points != stroke.original)
         return;
-    plater->take_snapshot(stroke.mode == 1 ? "Paint SLA support points" : "Erase SLA support points");
+    plater->take_snapshot(stroke.mode == 2 ? "Erase SLA support points" :
+        stroke.mode == 3 ? "Place SLA outline support points" : stroke.mode == 4 ? "Fill SLA region support points" : "Paint SLA support points");
     object->replace_sla_support_points(std::move(stroke.working));
     plater->reslice_SLA_supports(*object);
     if (auto* notifications = wxGetApp().notification_manager())
@@ -3118,6 +3143,17 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
 
     // IMEX ghost hover overlay: layered on top of the normal tooltip pass.
     _render_imex_ghost_tooltip();
+
+    if (m_sla_brush_stroke && m_sla_brush_stroke->mode >= 3 &&
+        m_sla_brush_stroke->outline.size() >= 2) {
+        std::vector<ImVec2> outline;
+        outline.reserve(m_sla_brush_stroke->outline.size());
+        for (const auto& p : m_sla_brush_stroke->outline) outline.emplace_back(float(p.x()), float(p.y()));
+        auto* draw = ImGui::GetForegroundDrawList();
+        const ImU32 color = m_sla_brush_stroke->mode == 3 ? IM_COL32(50,220,255,255) : IM_COL32(65,255,145,255);
+        draw->AddPolyline(outline.data(), int(outline.size()), color, ImDrawFlags_Closed, 2.f);
+        for (const auto& p : outline) draw->AddCircleFilled(p, 2.f, color);
+    }
 
     if (m_sla_point_box) {
         const Vec2d lo = m_sla_point_box->origin.cwiseMin(m_sla_point_box->cursor);
@@ -5457,6 +5493,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         } else if (evt.Dragging() && evt.LeftIsDown()) {
             if (!evt.ControlDown() || !evt.AltDown() || evt.ShiftDown()) finish_sla_support_brush(false);
             else if (!imgui_mouse_claimed) move_sla_support_brush(pos.cast<double>());
+            else if (m_sla_brush_stroke->mode >= 3) finish_sla_support_brush(false);
             else m_sla_brush_stroke->last_screen = pos.cast<double>();
         }
         return;

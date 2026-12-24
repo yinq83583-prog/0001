@@ -1305,6 +1305,13 @@ void GUI_App::post_init()
                         timer->Stop();
                         return;
                     }
+                    // Keep the deliberate elevated component unsupported in
+                    // the synthetic smoke model; normal user presets are untouched.
+                    for (auto* object : plater_->model().objects) {
+                        object->config.set_key_value("supports_enable", new ConfigOptionBool(false));
+                        object->config.set_key_value("pad_enable", new ConfigOptionBool(false));
+                    }
+                    plater_->update();
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: SLA STL imported, objects=" << plater_->model().objects.size();
                 }
                 if (*model_wait_ticks < 8) {
@@ -1356,6 +1363,26 @@ void GUI_App::post_init()
                         islands.checked_layers == 0 || !plater_->focus_sla_preview_layer(islands.checked_layers/2))
                         throw std::runtime_error("SLA island report or layer jump unavailable");
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: native island report and layer jump completed, layers=" << islands.checked_layers;
+                    if (islands.affected_layer_indices.empty() ||
+                        !plater_->show_sla_island_layers(islands.affected_layer_indices, 0.01,
+                                                        islands.affected_layer_indices.front()) ||
+                        !plater_->render_sla_island_preview())
+                        throw std::runtime_error("Native red island geometry was not rendered");
+                    auto* next_island = wxWindow::FindWindowByName("entropy-sla-next-island", mainframe);
+                    auto* prev_island = wxWindow::FindWindowByName("entropy-sla-previous-island", mainframe);
+                    if (!next_island || !next_island->IsEnabled() || !prev_island || !prev_island->IsEnabled())
+                        throw std::runtime_error("SLA island navigation controls unavailable");
+                    wxCommandEvent next_click(wxEVT_BUTTON, next_island->GetId());
+                    next_click.SetEventObject(next_island);
+                    next_island->GetEventHandler()->ProcessEvent(next_click);
+                    if (!plater_->render_sla_island_preview())
+                        throw std::runtime_error("Native red island navigation did not render");
+                    if (!plater_->focus_sla_preview_layer(0) || plater_->render_sla_island_preview())
+                        throw std::runtime_error("Red island marker remained on a non-island layer");
+                    next_island->GetEventHandler()->ProcessEvent(next_click);
+                    if (!plater_->render_sla_island_preview())
+                        throw std::runtime_error("Next-island action did not restore risk geometry");
+                    BOOST_LOG_TRIVIAL(info) << "Workspace smoke: red island geometry presented, regions=" << islands.disconnected_regions;
                     wxString model_path;
                     if (!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL", &model_path))
                         throw std::runtime_error("Missing smoke model path");

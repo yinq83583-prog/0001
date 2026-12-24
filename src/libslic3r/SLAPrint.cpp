@@ -731,11 +731,12 @@ bool SLAPrint::exposure_stack_ready() const
 }
 
 std::vector<SLAIslandRegion> find_sla_layer_islands(const ExPolygons &section,
-    const ExPolygons &below, double min_area_mm2)
+    const ExPolygons &below, double min_area_mm2, ExPolygons *geometry)
 {
     if (!std::isfinite(min_area_mm2) || min_area_mm2 < 0.)
         throw SlicingError("Invalid SLA island area threshold.");
     std::vector<SLAIslandRegion> result;
+    if (geometry) geometry->clear();
     // Cull the vast majority of support tips before invoking the exact
     // polygon intersection; do not compare contour vertices alone.
     std::vector<std::pair<BoundingBox, size_t>> candidates;
@@ -766,6 +767,7 @@ std::vector<SLAIslandRegion> find_sla_layer_islands(const ExPolygons &section,
         if (!connected) {
             const Point center = bounds.center();
             result.push_back({area, unscaled<double>(center.x()), unscaled<double>(center.y())});
+            if (geometry) geometry->push_back(region);
         }
     }
     return result;
@@ -793,7 +795,10 @@ SLAIslandReport SLAPrint::island_report(double min_area_mm2) const
             std::abs(unscaled<double>(m_printer_input[i-1].level()) - bottom) <= 1e-5;
         const auto regions = find_sla_layer_islands(layer.transformed_slices(),
             contiguous ? m_printer_input[i-1].transformed_slices() : empty, min_area_mm2);
-        if (!regions.empty()) ++report.affected_layers;
+        if (!regions.empty()) {
+            ++report.affected_layers;
+            report.affected_layer_indices.push_back(i);
+        }
         report.disconnected_regions += regions.size();
         for (const auto &region : regions) {
             report.disconnected_area_mm2 += region.area_mm2;
@@ -802,6 +807,25 @@ SLAIslandReport SLAPrint::island_report(double min_area_mm2) const
         }
     }
     return report;
+}
+
+ExPolygons SLAPrint::island_layer_polygons(size_t i, double min_area_mm2) const
+{
+    if (!exposure_stack_ready() || i >= m_printer_input.size())
+        return {};
+    if (!std::isfinite(min_area_mm2) || min_area_mm2 < 0.)
+        throw SlicingError("Invalid SLA island area threshold.");
+    const auto &layer = m_printer_input[i];
+    if (layer.slices().empty()) return {};
+    const double bottom = unscaled<double>(layer.level()) - layer.slices().front().get().layer_height();
+    if (i == 0 && bottom <= 1e-5) return {};
+    const bool contiguous = i > 0 &&
+        std::abs(unscaled<double>(m_printer_input[i-1].level()) - bottom) <= 1e-5;
+    const ExPolygons empty;
+    ExPolygons geometry;
+    find_sla_layer_islands(layer.transformed_slices(),
+        contiguous ? m_printer_input[i-1].transformed_slices() : empty, min_area_mm2, &geometry);
+    return geometry;
 }
 
 void SLAPrint::export_exposure_stack(Zipper &zipper) const

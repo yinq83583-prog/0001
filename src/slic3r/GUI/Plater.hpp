@@ -505,6 +505,8 @@ public:
     void reload_paint_after_background_process_apply();
     bool is_preview_shown() const;
     bool focus_sla_preview_layer(size_t layer);
+    bool show_sla_island_layers(const std::vector<size_t>& layers, double min_area, size_t focus_layer);
+    bool render_sla_island_preview();
     bool is_preview_loaded() const;
     bool is_view3D_shown() const;
 

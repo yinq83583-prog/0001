@@ -19205,6 +19205,23 @@ bool Plater::focus_sla_preview_layer(size_t layer)
         wxGetApp().mainframe->select_tab(TAB_ID_PREVIEW);
     return is_preview_shown() && p->preview->focus_sla_layer(layer);
 }
+bool Plater::show_sla_island_layers(const std::vector<size_t>& layers, double min_area, size_t focus_layer)
+{
+    if (printer_technology() != ptSLA || background_process().running() ||
+        is_background_process_update_scheduled() || !sla_print().exposure_stack_ready()) return false;
+    if (!is_preview_shown())
+        wxGetApp().mainframe->select_tab(TAB_ID_PREVIEW);
+    return is_preview_shown() && p->preview->show_sla_island_layers(layers, min_area, focus_layer);
+}
+bool Plater::render_sla_island_preview()
+{
+    if (printer_technology() != ptSLA || !is_preview_shown()) return false;
+    auto* canvas = p->preview->get_canvas3d();
+    if (!canvas) return false;
+    canvas->enable_render(true);
+    canvas->render(true);
+    return canvas->sla_island_overlay_rendered();
+}
 bool Plater::is_preview_loaded() const { return p->is_preview_loaded(); }
 bool Plater::is_view3D_shown() const { return p->is_view3D_shown(); }
 

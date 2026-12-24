@@ -1189,7 +1189,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 plate != m_plater->get_partplate_list().get_curr_plate_index()) return;
             const int idx = choose.GetSelection();
             if (idx >= 0 && size_t(idx) < report.findings.size())
-                m_plater->focus_sla_preview_layer(report.findings[size_t(idx)].layer);
+                m_plater->show_sla_island_layers(report.affected_layer_indices, min_area, report.findings[size_t(idx)].layer);
         });
 
         workspace_sizer->AddStretchSpacer();

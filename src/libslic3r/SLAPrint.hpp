@@ -78,13 +78,14 @@ struct SLAIslandReport {
     size_t affected_layers = 0;
     size_t disconnected_regions = 0;
     double disconnected_area_mm2 = 0.;
+    std::vector<size_t> affected_layer_indices; // complete ordered navigation list
     std::vector<SLAIslandFinding> findings; // bounded display list, totals are complete
 };
 
 // Exact positive-area polygon overlap with the preceding section; holes
 // remain holes. A tiny connection may still be physically too weak.
 std::vector<SLAIslandRegion> find_sla_layer_islands(const ExPolygons &section,
-    const ExPolygons &below, double min_area_mm2 = 0.01);
+    const ExPolygons &below, double min_area_mm2 = 0.01, ExPolygons *geometry = nullptr);
 
 class SLAPrintObject : public _SLAPrintObjectBase
 {
@@ -615,6 +616,8 @@ public:
     // Exact printer raster images for analysis, not a standalone firmware job.
     void export_exposure_stack(Zipper &zipper) const;
     SLAIslandReport island_report(double min_area_mm2 = 0.01) const;
+    // Exact disconnected polygons for a completed exposure layer, in merged scene XY.
+    ExPolygons island_layer_polygons(size_t layer, double min_area_mm2 = 0.01) const;
 
     void set_printer(SLAArchive *archiver);
 

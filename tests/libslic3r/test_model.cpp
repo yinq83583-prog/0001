@@ -493,6 +493,9 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
     const auto islands = print.island_report();
     CHECK(islands.checked_layers == print.print_layers().size());
     CHECK(islands.findings.size() <= islands.disconnected_regions);
+    CHECK(islands.affected_layer_indices.size() == islands.affected_layers);
+    for (size_t i : islands.affected_layer_indices)
+        CHECK_FALSE(print.island_layer_polygons(i).empty());
     CHECK(std::all_of(islands.findings.begin(), islands.findings.end(), [&](const auto &f) {
         return f.layer < print.print_layers().size() && f.region.area_mm2 >= 0.01;
     }));
@@ -950,7 +953,11 @@ TEST_CASE("Native SLA islands distinguish positive overlap, holes, touch and uns
     const ExPolygon overlap = rect(9, 2, 2, 2);
     const ExPolygon edge_only = rect(10, 4, 3, 2);
     const ExPolygon separate = rect(20, 20, 2, 2);
-    const auto report = find_sla_layer_islands({overlap, edge_only, separate}, {supported}, 0.);
+    ExPolygons highlighted;
+    const auto report = find_sla_layer_islands({overlap, edge_only, separate}, {supported}, 0., &highlighted);
+    REQUIRE(highlighted.size() == 2);
+    CHECK(highlighted[0] == edge_only);
+    CHECK(highlighted[1] == separate);
     REQUIRE(report.size() == 2);
     CHECK(report[0].area_mm2 == Catch::Approx(6.));
     CHECK(report[1].area_mm2 == Catch::Approx(4.));
@@ -963,6 +970,11 @@ TEST_CASE("Native SLA islands distinguish positive overlap, holes, touch and uns
     hole.reverse();
     ring.holes.push_back(hole);
     CHECK(find_sla_layer_islands({rect(3,3,1,1)}, {ring}, 0.).size() == 1);
+    // Highlight geometry retains the hole; a bounding-box proxy would fill it.
+    CHECK(find_sla_layer_islands({ring}, {}, 0., &highlighted).size() == 1);
+    REQUIRE(highlighted.size() == 1);
+    CHECK(highlighted.front().holes.size() == 1);
+    CHECK(highlighted.front().area() * SCALING_FACTOR * SCALING_FACTOR == Catch::Approx(64.));
     CHECK(find_sla_layer_islands({rect(1,1,2,2)}, {ring}, 0.).empty());
     CHECK(find_sla_layer_islands({separate}, {}, 0.).size() == 1);
     CHECK(find_sla_layer_islands({}, {supported}, 0.).empty());

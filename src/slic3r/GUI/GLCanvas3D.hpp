@@ -770,6 +770,10 @@ private:
     // Its release would open the hidden window menu on Windows.
     bool m_alt_wheel_used{ false };
     std::array<SlaCap, 2> m_sla_caps;
+    Pointf3s m_sla_island_triangles;
+    GLModel m_sla_island_overlay;
+    bool m_sla_island_overlay_dirty{true};
+    bool m_sla_island_overlay_rendered{false};
     std::string m_sidebar_field;
     // when true renders an extra frame by not resetting m_dirty to false
     // see request_extra_frame()
@@ -1108,6 +1112,8 @@ public:
     }
     void reset_clipping_planes_cache() { for (auto& cap : m_sla_caps) cap.reset(); }
     void set_use_clipping_planes(bool use) { m_use_clipping_planes = use; }
+    void set_sla_island_triangles(Pointf3s triangles);
+    bool sla_island_overlay_rendered() const { return m_sla_island_overlay_rendered; }
 
     bool                                get_use_clipping_planes() const { return m_use_clipping_planes; }
     const std::array<ClippingPlane, 2> &get_clipping_planes() const { return m_clipping_planes; };
@@ -1660,6 +1666,7 @@ private:
     void _render_camera_target();
 #endif // ENABLE_SHOW_CAMERA_TARGET
     void _render_sla_slices();
+    void _render_sla_island_overlay();
     void _render_selection_sidebar_hints() { m_selection.render_sidebar_hints(m_sidebar_field, m_gizmos.get_uniform_scaling()); }
     //BBS: GUI refactor: adjust main toolbar position
     bool _render_orient_menu(float left, float right, float bottom, float top);

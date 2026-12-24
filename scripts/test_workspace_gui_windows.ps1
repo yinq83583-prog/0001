@@ -9,7 +9,8 @@ $exePath = (Resolve-Path -LiteralPath $Exe).Path
 $data = Join-Path $env:RUNNER_TEMP ("entropy-workspace-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $data | Out-Null
 $env:ENTROPY_WORKSPACE_GUI_SMOKE = '1'
-# Simple closed 20 mm tetrahedron, generated locally (not a private user model).
+# Closed base tetrahedron plus a separate elevated tetrahedron in the same STL.
+# The elevated region is a deliberate unsupported test island (not a user model).
 $env:ENTROPY_WORKSPACE_SMOKE_MODEL = Join-Path $data 'workspace-smoke.stl'
 @'
 solid workspace_smoke
@@ -39,6 +40,34 @@ outer loop
 vertex 20 0 0
 vertex 0 20 0
 vertex 0 0 20
+endloop
+endfacet
+facet normal 0 0 -1
+outer loop
+vertex 25 0 5
+vertex 25 5 5
+vertex 30 0 5
+endloop
+endfacet
+facet normal 0 -1 0
+outer loop
+vertex 25 0 5
+vertex 30 0 5
+vertex 25 0 10
+endloop
+endfacet
+facet normal -1 0 0
+outer loop
+vertex 25 0 5
+vertex 25 0 10
+vertex 25 5 5
+endloop
+endfacet
+facet normal 0.57735 0.57735 0.57735
+outer loop
+vertex 30 0 5
+vertex 25 5 5
+vertex 25 0 10
 endloop
 endfacet
 endsolid workspace_smoke
@@ -107,6 +136,7 @@ try {
             if ($log -notmatch 'Workspace smoke: SLA STL imported, objects=[1-9]' -or
                 $log -notmatch 'PASS four GUI transitions with two plates and SLA STL import and LCD export' -or
                 $log -notmatch 'Workspace smoke: native island report and layer jump completed, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: red island geometry presented, regions=[1-9]' -or
                 $log -notmatch 'Workspace smoke: LCD exposure ZIP completed, layers=[1-9]') { throw 'Actual SLA import, slicing, preview and LCD export regression was not completed' }
             if ($proc.HasExited) { throw "GUI exited after workspace switch: $($proc.ExitCode)" }
             Write-Host 'Workspace GUI smoke: PASS (four original button callbacks, with event-loop intervals)'

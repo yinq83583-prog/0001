@@ -17,7 +17,7 @@
 class wxDropTarget;
 class wxSizeEvent;
 class wxWindow;
-namespace Slic3r { class PrintBase; }
+namespace Slic3r { class PrintBase; class SLAPrint; }
 namespace Slic3r { struct GCodeProcessorResult; }
 
 class wxGLCanvas;
@@ -28,6 +28,7 @@ class wxSlider;
 class wxComboBox;
 class wxComboCtrl;
 class wxCheckBox;
+class wxButton;
 
 namespace Slic3r {
 
@@ -123,6 +124,15 @@ class Preview : public wxPanel
     bool m_sla_exposure_ready{false};
     std::vector<double> m_sla_layers;
     bool m_sla_preview_active{false};
+    wxCheckBox* m_sla_show_islands{nullptr};
+    wxButton* m_sla_previous_island{nullptr};
+    wxButton* m_sla_next_island{nullptr};
+    wxStaticText* m_sla_island_status{nullptr};
+    std::vector<size_t> m_sla_island_layers;
+    double m_sla_island_min_area{0.01};
+    size_t m_sla_overlay_layer{size_t(-1)};
+    const SLAPrint* m_sla_island_print{nullptr};
+    size_t m_sla_island_stamp{0};
 
 public:
     enum class OptionType : unsigned int
@@ -171,6 +181,7 @@ public:
 
     //BBS: add m_loaded_print logic
     bool focus_sla_layer(size_t layer);
+    bool show_sla_island_layers(const std::vector<size_t>& layers, double min_area, size_t focus_layer);
     bool is_loaded() const { return (m_loaded_print != nullptr); }
     //BBS
     void on_tick_changed(CustomGCode::Type type);
@@ -197,6 +208,9 @@ private:
     void load_print_as_fff(bool keep_z_range = false, bool only_gcode = false);
     void load_print_as_sla();
     void update_sla_layer_section();
+    void clear_sla_islands();
+    void navigate_sla_islands(bool next);
+    void update_sla_island_overlay(size_t layer);
     void update_sla_exposure(size_t layer);
 };
 

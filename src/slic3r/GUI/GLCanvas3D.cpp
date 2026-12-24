@@ -2051,6 +2051,7 @@ void GLCanvas3D::edit_sla_points_in_box(const SLAPointBox& box)
 
 void GLCanvas3D::reset_volumes()
 {
+    set_sla_island_triangles({});
     cancel_sla_point_drag();
     if (!m_initialized)
         return;
@@ -3123,6 +3124,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
         m_gcode_viewer.set_clipping_plane(_get_section_view_plane());
         _render_objects(GLVolumeCollection::ERenderType::Opaque, !m_gizmos.is_running());
         _render_sla_slices();
+        _render_sla_island_overlay();
         _render_selection();
         m_frame_profiler.mark("objects");
         _render_bed(camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), m_show_world_axes);
@@ -12838,6 +12840,56 @@ void GLCanvas3D::_render_camera_target()
     }
 }
 #endif // ENABLE_SHOW_CAMERA_TARGET
+
+void GLCanvas3D::set_sla_island_triangles(Pointf3s triangles)
+{
+    // Setter may be invoked by a wx event outside the GL context. Defer
+    // destruction and upload of the cached mesh until the render pass.
+    if (triangles.empty() && m_sla_island_triangles.empty()) return;
+    m_sla_island_triangles = std::move(triangles);
+    m_sla_island_overlay_dirty = true;
+    m_sla_island_overlay_rendered = false;
+    set_as_dirty();
+}
+
+void GLCanvas3D::_render_sla_island_overlay()
+{
+    if (m_sla_island_overlay_dirty) {
+        m_sla_island_overlay.reset();
+        m_sla_island_overlay_dirty = false;
+        if (!m_sla_island_triangles.empty()) {
+            GLModel::Geometry data;
+            data.format = {GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3};
+            data.color = ColorRGBA(1.f, 0.12f, 0.20f, 1.f);
+            data.reserve_vertices(m_sla_island_triangles.size());
+            data.reserve_indices(m_sla_island_triangles.size());
+            for (size_t i = 0; i + 2 < m_sla_island_triangles.size(); i += 3) {
+                const unsigned int idx = static_cast<unsigned int>(data.vertices_count());
+                for (size_t j = 0; j < 3; ++j)
+                    data.add_vertex(Vec3f(m_sla_island_triangles[i+j].cast<float>()));
+                data.add_triangle(idx, idx+1, idx+2);
+            }
+            if (!data.is_empty()) m_sla_island_overlay.init_from(std::move(data));
+        }
+    }
+    if (current_printer_technology() != ptSLA || !m_use_clipping_planes ||
+        !m_sla_island_overlay.is_initialized()) return;
+    if (auto* shader = wxGetApp().get_shader("flat")) {
+        const auto &cam = wxGetApp().plater()->get_camera();
+        const bool depth = ::glIsEnabled(GL_DEPTH_TEST);
+        const bool cull = ::glIsEnabled(GL_CULL_FACE);
+        glsafe(::glEnable(GL_DEPTH_TEST));
+        glsafe(::glDisable(GL_CULL_FACE));
+        shader->start_using();
+        shader->set_uniform("view_model_matrix", cam.get_view_matrix());
+        shader->set_uniform("projection_matrix", cam.get_projection_matrix());
+        m_sla_island_overlay.render();
+        shader->stop_using();
+        if (!depth) glsafe(::glDisable(GL_DEPTH_TEST));
+        if (cull) glsafe(::glEnable(GL_CULL_FACE));
+        m_sla_island_overlay_rendered = true;
+    }
+}
 
 void GLCanvas3D::_render_sla_slices()
 {

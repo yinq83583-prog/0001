@@ -40206,3 +40206,27 @@ msgstr "选择区域可跳转至对应曝光层（XY 为包围盒中心）。"
 
 msgid "Layer %llu | Z %.3f mm | X %.2f Y %.2f | Area %.4f mm²"
 msgstr "第 %llu 层 | Z %.3f mm | X %.2f Y %.2f | 面积 %.4f mm²"
+
+
+msgid "Show red islands"
+msgstr "显示红色孤岛"
+
+
+msgid "Previous island layer"
+msgstr "上一孤岛层"
+
+
+msgid "Next island layer"
+msgstr "下一孤岛层"
+
+
+msgid "Run island detection after slicing"
+msgstr "切片后执行孤岛检测"
+
+
+msgid "Island layer %llu / %llu"
+msgstr "孤岛层 %llu / %llu"
+
+
+msgid "No disconnected region on this layer"
+msgstr "当前层未发现孤岛"

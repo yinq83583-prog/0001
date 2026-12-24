@@ -15,6 +15,7 @@
 #include "libslic3r/CustomGCode.hpp"
 #include <wx/event.h>
 #include <algorithm>
+#include <iterator>
 #include <cstdlib>
 #include <cassert>
 #include "libslic3r/PrintConfig.hpp"
@@ -42,6 +43,8 @@
 #include <wx/combo.h>
 #include <wx/combobox.h>
 #include <wx/checkbox.h>
+#include <wx/button.h>
+#include "libslic3r/Tesselate.hpp"
 
 // this include must follow the wxWidgets ones or it won't compile on Windows -> see http://trac.wxwidgets.org/ticket/2421
 #include "libslic3r/Print.hpp"
@@ -338,7 +341,28 @@ bool Preview::init(wxWindow* parent, Bed3D& bed, Model* model)
         update_sla_layer_section();
         Layout();
     });
-    m_sla_controls->SetSizer(layer_sizer);
+    auto* controls_sizer = new wxBoxSizer(wxVERTICAL);
+    controls_sizer->Add(layer_sizer, 0, wxEXPAND);
+    auto* island_sizer = new wxBoxSizer(wxHORIZONTAL);
+    m_sla_show_islands = new wxCheckBox(m_sla_controls, wxID_ANY, _L("Show red islands"));
+    m_sla_show_islands->SetName("entropy-sla-show-islands");
+    m_sla_previous_island = new wxButton(m_sla_controls, wxID_ANY, _L("Previous island layer"));
+    m_sla_previous_island->SetName("entropy-sla-previous-island");
+    m_sla_next_island = new wxButton(m_sla_controls, wxID_ANY, _L("Next island layer"));
+    m_sla_next_island->SetName("entropy-sla-next-island");
+    m_sla_island_status = new wxStaticText(m_sla_controls, wxID_ANY, _L("Run island detection after slicing"));
+    island_sizer->Add(m_sla_show_islands, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(4));
+    island_sizer->Add(m_sla_previous_island, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(4));
+    island_sizer->Add(m_sla_next_island, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(4));
+    island_sizer->Add(m_sla_island_status, 1, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(4));
+    controls_sizer->Add(island_sizer, 0, wxEXPAND);
+    m_sla_show_islands->Enable(false);
+    m_sla_previous_island->Enable(false);
+    m_sla_next_island->Enable(false);
+    m_sla_show_islands->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { update_sla_layer_section(); });
+    m_sla_previous_island->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { navigate_sla_islands(false); });
+    m_sla_next_island->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { navigate_sla_islands(true); });
+    m_sla_controls->SetSizer(controls_sizer);
     main_sizer->Add(m_sla_controls, 0, wxEXPAND);
     m_sla_controls->Hide();
     m_sla_layer_slider->Bind(wxEVT_SLIDER, [this](wxCommandEvent&) { update_sla_layer_section(); });
@@ -395,6 +419,7 @@ void Preview::load_print(bool keep_z_range, bool only_gcode)
         load_print_as_sla();
     } else if (tech == ptFFF) {
         if (m_sla_preview_active) {
+            clear_sla_islands();
             m_sla_preview_active = false;
             m_sla_layers.clear();
             m_sla_exposure_ready = false;
@@ -419,6 +444,12 @@ void Preview::load_print_as_sla()
     if (!print)
         return;
 
+    // A raster generation timestamp changes on invalidation or rebuild,
+    // even when the same SLAPrint object is reused for another plate.
+    if (m_sla_island_print != print || m_process->running() ||
+        print->step_state_with_timestamp(slapsRasterize).timestamp != m_sla_island_stamp)
+        clear_sla_islands();
+    m_sla_overlay_layer = size_t(-1);
     const bool at_top = m_sla_layers.empty() ||
         m_sla_layer_slider->GetValue() >= static_cast<int>(m_sla_layers.size()) - 1;
     const int old_index = m_sla_layer_slider->GetValue();
@@ -476,6 +507,90 @@ bool Preview::focus_sla_layer(size_t layer)
     return true;
 }
 
+void Preview::clear_sla_islands()
+{
+    m_sla_island_layers.clear();
+    m_sla_island_print = nullptr;
+    m_sla_island_stamp = 0;
+    m_sla_overlay_layer = size_t(-1);
+    if (m_canvas) m_canvas->set_sla_island_triangles({});
+    if (m_sla_show_islands) {
+        m_sla_show_islands->SetValue(false);
+        m_sla_show_islands->Enable(false);
+        m_sla_previous_island->Enable(false);
+        m_sla_next_island->Enable(false);
+        m_sla_island_status->SetLabel(_L("Run island detection after slicing"));
+    }
+}
+
+bool Preview::show_sla_island_layers(const std::vector<size_t>& layers, double min_area, size_t focus_layer)
+{
+    if (!m_sla_preview_active || !m_sla_exposure_ready || !m_sla_show_islands ||
+        focus_layer >= m_sla_layers.size() || layers.empty() ||
+        !std::is_sorted(layers.begin(), layers.end()) || layers.back() >= m_sla_layers.size()) return false;
+    const auto* print = m_process ? m_process->sla_print() : nullptr;
+    if (!print || m_process->running() || !print->exposure_stack_ready()) return false;
+    m_sla_island_print = print;
+    m_sla_island_stamp = print->step_state_with_timestamp(slapsRasterize).timestamp;
+    m_sla_island_layers = layers;
+    m_sla_island_min_area = min_area;
+    m_sla_overlay_layer = size_t(-1);
+    m_sla_show_islands->SetValue(true);
+    m_sla_show_islands->Enable(true);
+    m_sla_previous_island->Enable(true);
+    m_sla_next_island->Enable(true);
+    return focus_sla_layer(focus_layer);
+}
+
+void Preview::navigate_sla_islands(bool next)
+{
+    if (m_sla_island_layers.empty() || !m_sla_exposure_ready) return;
+    const size_t current = m_sla_layer_slider->GetValue();
+    size_t target;
+    if (next) {
+        auto it = std::upper_bound(m_sla_island_layers.begin(), m_sla_island_layers.end(), current);
+        target = it == m_sla_island_layers.end() ? m_sla_island_layers.front() : *it;
+    } else {
+        auto it = std::lower_bound(m_sla_island_layers.begin(), m_sla_island_layers.end(), current);
+        target = it == m_sla_island_layers.begin() ? m_sla_island_layers.back() : *std::prev(it);
+    }
+    focus_sla_layer(target);
+}
+
+void Preview::update_sla_island_overlay(size_t layer)
+{
+    if (m_sla_island_layers.empty() || !m_sla_exposure_ready || !m_sla_show_islands ||
+        !m_sla_show_islands->GetValue() || !m_process || m_process->running() ||
+        !m_process->sla_print() || !m_process->sla_print()->exposure_stack_ready()) {
+        m_sla_overlay_layer = size_t(-1);
+        m_canvas->set_sla_island_triangles({});
+        return;
+    }
+    if (m_process->sla_print() != m_sla_island_print ||
+        m_sla_island_print->step_state_with_timestamp(slapsRasterize).timestamp != m_sla_island_stamp) {
+        clear_sla_islands();
+        return;
+    }
+    const auto it = std::lower_bound(m_sla_island_layers.begin(), m_sla_island_layers.end(), layer);
+    const bool affected = it != m_sla_island_layers.end() && *it == layer;
+    m_sla_island_status->SetLabel(affected ?
+        wxString::Format(_L("Island layer %llu / %llu"),
+            static_cast<unsigned long long>(it - m_sla_island_layers.begin() + 1),
+            static_cast<unsigned long long>(m_sla_island_layers.size())) :
+        _L("No disconnected region on this layer"));
+    if (!affected) {
+        m_sla_overlay_layer = size_t(-1);
+        m_canvas->set_sla_island_triangles({});
+        return;
+    }
+    // Clip even at the last layer while red regions are displayed.
+    m_canvas->set_use_clipping_planes(true);
+    if (m_sla_overlay_layer == layer) return;
+    const auto polygons = m_process->sla_print()->island_layer_polygons(layer, m_sla_island_min_area);
+    m_canvas->set_sla_island_triangles(triangulate_expolygons_3d(polygons, m_sla_layers[layer] + 0.012, false));
+    m_sla_overlay_layer = layer;
+}
+
 void Preview::update_sla_layer_section()
 {
     if (!m_sla_preview_active || !m_canvas)
@@ -494,6 +609,7 @@ void Preview::update_sla_layer_section()
         m_canvas->set_clipping_plane(0, ClippingPlane(-Vec3d::UnitZ(), 0.0));
         m_canvas->set_clipping_plane(1, ClippingPlane(Vec3d::UnitZ(), z));
         m_canvas->set_use_clipping_planes(layer + 1 < m_sla_layers.size());
+        update_sla_island_overlay(layer);
         update_sla_exposure(layer);
     }
     m_sla_controls->Layout();

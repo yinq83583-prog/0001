@@ -268,7 +268,7 @@ std::optional<DrainHole> through_drain_hole_from_surface(const TriangleMesh& loc
     const Vec3d tangent=axis.unitOrthogonal();
     const Vec3d bitangent=axis.cross(tangent);
     const double r=double(hole->radius)+.001;
-    double far=last_exit;
+    double farthest_projection=last_exit;
     for (const auto& f:mesh.its.indices) {
         double xmin=std::numeric_limits<double>::infinity(), ymin=xmin, xmax=-xmin, ymax=-xmin, depth=-xmin;
         for (int k=0;k<3;++k) {
@@ -279,9 +279,9 @@ std::optional<DrainHole> through_drain_hole_from_surface(const TriangleMesh& loc
             depth=std::max(depth,d.dot(axis));
         }
         if (xmin<=r && xmax>=-r && ymin<=r && ymax>=-r)
-            far=std::max(far,depth);
+            farthest_projection=std::max(farthest_projection,depth);
     }
-    const double depth=std::max(.5,far+1.);
+    const double depth=std::max(.5,farthest_projection+1.);
     // Never silently truncate a through-hole into a blind hole.
     if (!std::isfinite(depth) || depth>100.) return std::nullopt;
     hole->height=float(depth);

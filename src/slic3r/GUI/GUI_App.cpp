@@ -1856,10 +1856,10 @@ void GUI_App::post_init()
                             // The test fixture's furthest axial vertex is the
                             // origin of the base tetrahedron, on candidate
                             // triangles of the exit face. It is not a Z-depth.
-                            double far=0.;
+                            double farthest_projection=0.;
                             for (const auto& vertex:mesh.its.vertices)
-                                far=std::max(far,(scene*vertex.cast<double>()-anchor).dot(-world_outward));
-                            *through_depth=far+1.;
+                                farthest_projection=std::max(farthest_projection,(scene*vertex.cast<double>()-anchor).dot(-world_outward));
+                            *through_depth=farthest_projection+1.;
                             if (std::abs(double(hole.height)-*through_depth)>.05)
                                 throw std::runtime_error("Automatic placement did not calculate cap depth across the actual tetrahedron");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real automatic SLA through hole placed, depth=" << object->sla_drain_holes.front().height;

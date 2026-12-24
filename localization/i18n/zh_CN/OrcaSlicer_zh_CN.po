@@ -40780,3 +40780,31 @@ msgstr "为所有勾选孔统一设置手动入口直径、内端直径与深度
 
 msgid "Invalid hole profile, anchor or axis. No holes were changed. Tapered profiles require normal holes, inner diameter 0.5 mm or greater, and slope at most 45 degrees."
 msgstr "孔型、锚点或轴线无效，未修改任何孔。锥孔必须沿表面法向，内端直径至少 0.5 mm，锥度不超过 45°。"
+
+
+msgid "3D support quality markers"
+msgstr "三维支撑质量标记"
+
+
+msgid "Unflagged contact markers (cyan)"
+msgstr "未标记异常的接触点（青色）"
+
+
+msgid "Flagged contact markers (orange)"
+msgstr "疑似异常接触点（橙色）"
+
+
+msgid "Intersecting support face centers (magenta)"
+msgstr "相交支撑三角面中心（紫色）"
+
+
+msgid "Suspected inside source vertices (red)"
+msgstr "疑似位于实体内部的顶点（红色）"
+
+
+msgid "Markers are limited to the first 1000 per category and per containment direction. Face markers indicate actual triangle centers, not exact intersection points. Cyan does not mean print-safe."
+msgstr "每类及每个包含检测方向最多显示前 1000 个标记。面标记为实际三角面中心，不代表精确交点。青色不代表打印安全。"
+
+
+msgid "Show support quality sample markers in 3D"
+msgstr "在三维视图显示支撑质量采样标记"

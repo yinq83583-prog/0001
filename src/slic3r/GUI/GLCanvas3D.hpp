@@ -808,6 +808,10 @@ private:
     size_t m_sla_wall_object_id{0},m_sla_wall_instance_id{0},m_sla_wall_stamp{0},m_sla_wall_rendered{0};
     double m_sla_wall_threshold{1.};
     bool m_sla_wall_dirty{false};
+    std::array<Pointf3s,4> m_sla_quality_points;
+    std::array<GLModel,4> m_sla_quality_models;
+    size_t m_sla_quality_object_id{0},m_sla_quality_instance_id{0},m_sla_quality_stamp{0},m_sla_quality_rendered{0};
+    bool m_sla_quality_dirty{false};
     // Exact peak cross-section boundaries of enclosed cavity components.
     Pointf3s m_sla_cavity_lines;
     GLModel m_sla_cavity_model;
@@ -1179,6 +1183,14 @@ public:
     }
     double sla_wall_risk_threshold() const { return m_sla_wall_threshold; }
     size_t sla_wall_risk_rendered_count() const { return m_sla_wall_rendered; }
+    void set_sla_support_quality_markers(size_t object_id,size_t instance_id,size_t stamp,std::array<Pointf3s,4> points);
+    void clear_sla_support_quality_markers();
+    bool has_sla_support_quality_markers(size_t object_id,size_t instance_id) const {
+        return m_sla_quality_object_id==object_id && m_sla_quality_instance_id==instance_id &&
+            (!m_sla_quality_points[0].empty() || !m_sla_quality_points[1].empty() ||
+             !m_sla_quality_points[2].empty() || !m_sla_quality_points[3].empty());
+    }
+    size_t sla_support_quality_rendered_count() const { return m_sla_quality_rendered; }
     void set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines,
         size_t volume_components=0,Pointf3s volume_triangles={});
     void clear_sla_cavity_outlines();
@@ -1744,6 +1756,7 @@ private:
     void _render_sla_slices();
     void _render_sla_island_overlay();
     void _render_sla_wall_risk_points();
+    void _render_sla_support_quality_markers();
     void _render_sla_cavity_outlines();
     void _render_selection_sidebar_hints() { m_selection.render_sidebar_hints(m_sidebar_field, m_gizmos.get_uniform_scaling()); }
     //BBS: GUI refactor: adjust main toolbar position

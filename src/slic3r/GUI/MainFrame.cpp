@@ -1368,6 +1368,23 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxBusyCursor busy;
                 report = printed->support_quality();
             }
+            const auto object_id=object->id();
+            const int instance=m_plater->get_selection().get_instance_idx();
+            const bool can_overlay=m_plater->get_selection().is_from_single_instance() && instance>=0 &&
+                size_t(instance)<object->instances.size() && printed->is_step_done(slaposSupportTree);
+            const size_t instance_id=can_overlay?object->instances[size_t(instance)]->id().id:0;
+            const size_t stamp=can_overlay?printed->step_state_with_timestamp(slaposSupportTree).timestamp:0;
+            std::array<Pointf3s,4> markers;
+            auto copy_markers=[](Pointf3s& dst,const std::vector<Vec3d>& src) {
+                dst.insert(dst.end(),src.begin(),src.end());
+            };
+            copy_markers(markers[0],report.unflagged_contact_markers);
+            copy_markers(markers[1],report.flagged_contact_markers);
+            copy_markers(markers[2],report.mesh_intersections.outside_tip_face_markers);
+            copy_markers(markers[3],report.containment.support_in_model.outside_tip_vertex_markers);
+            copy_markers(markers[3],report.containment.model_in_support.outside_tip_vertex_markers);
+            size_t marker_count=0;
+            for(const auto& bin:markers)marker_count+=bin.size();
             wxString message;
             auto row = [&](const wxString& label, size_t count) {
                 message += label + wxString::Format(": %llu\n", static_cast<unsigned long long>(count));
@@ -1446,7 +1463,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 message += "\n" + _L("No completed support tree is available for mesh sampling.") + "\n";
             if (report.contacts == 0)
                 message += "\n" + _L("No support contacts are present. Review unsupported regions.") + "\n";
-            message += "\n" + _L("Ray-sign checks require consistently oriented closed meshes; ambiguous results and print strength need review.");
+            message += "\n" + _L("Ray-sign checks require consistently oriented closed meshes; ambiguous results and print strength need review.")+"\n";
+            row(_L("3D support quality markers"),marker_count);
+            row(_L("Unflagged contact markers (cyan)"),markers[0].size());
+            row(_L("Flagged contact markers (orange)"),markers[1].size());
+            row(_L("Intersecting support face centers (magenta)"),markers[2].size());
+            row(_L("Suspected inside source vertices (red)"),markers[3].size());
+            message += _L("Markers are limited to the first 1000 per category and per containment direction. Face markers indicate actual triangle centers, not exact intersection points. Cyan does not mean print-safe.")+"\n";
             const auto containment_warning = [](const sla::SupportContainmentDirection& d) {
                 return d.outside_tip || d.ambiguous || d.invalid || d.limited;
             };
@@ -1468,10 +1491,27 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
             details->SetName("entropy-sla-support-quality-report");
             layout->Add(details, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
+            auto* overlay=new wxCheckBox(&dialog,wxID_ANY,_L("Show support quality sample markers in 3D"));
+            overlay->SetName("entropy-sla-support-quality-markers");
+            auto* view=m_plater->get_view3D_canvas3D();
+            overlay->Enable(can_overlay && view && marker_count>0);
+            overlay->SetValue(overlay->IsEnabled() && view->has_sla_support_quality_markers(object_id.id,instance_id));
+            layout->Add(overlay,0,wxEXPAND|wxALL,FromDIP(8));
             layout->Add(dialog.CreateButtonSizer(wxOK), 0, wxEXPAND | wxALL, FromDIP(8));
             dialog.SetSizer(layout);
             dialog.CentreOnParent();
-            dialog.ShowModal();
+            if(dialog.ShowModal()!=wxID_OK || !points_ready() || !view ||
+                view!=m_plater->get_view3D_canvas3D())return;
+            if(!overlay->GetValue()) {view->clear_sla_support_quality_markers();return;}
+            if(!can_overlay || !m_plater->get_selection().is_from_single_instance() ||
+                m_plater->get_selection().get_object_idx()!=index || m_plater->get_selection().get_instance_idx()!=instance ||
+                size_t(index)>=objects.size() || objects[size_t(index)]->id()!=object_id ||
+                size_t(instance)>=objects[size_t(index)]->instances.size() ||
+                objects[size_t(index)]->instances[size_t(instance)]->id().id!=instance_id)return;
+            const auto* current=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
+            if(!current || !current->is_step_done(slaposSupportTree) ||
+                current->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
+            view->set_sla_support_quality_markers(object_id.id,instance_id,stamp,std::move(markers));
         });
 
         // Thickness screening uses the actual selected model's native

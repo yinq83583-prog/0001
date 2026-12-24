@@ -159,6 +159,11 @@ struct SupportMeshIntersectionReport {
     size_t candidate_pairs = 0, intersection_pairs = 0;
     size_t near_tip_pairs = 0, outside_tip_pairs = 0;
     bool evaluated = false, limited = false;
+    // Actual support-face centroids (not the exact intersection point).
+    // A face is retained at most once; the display sample cap is separate
+    // from the pair-count work limit.
+    size_t outside_tip_faces = 0;
+    std::vector<Vec3d> outside_tip_face_markers;
 };
 SupportMeshIntersectionReport assess_support_mesh_intersections(
     const IndexedMesh& model, const SupportPoints& contacts,
@@ -173,6 +178,7 @@ struct SupportContainmentDirection {
     size_t near_tip = 0, outside_tip = 0, ambiguous = 0, invalid = 0;
     double max_suspect_depth_mm = 0.;
     bool evaluated = false, limited = false;
+    std::vector<Vec3d> outside_tip_vertex_markers; // actual source vertices, max 1000
 };
 struct SupportContainmentReport {
     SupportContainmentDirection support_in_model, model_in_support;
@@ -228,6 +234,9 @@ struct SupportQualityReport {
     bool overlap_scan_limited = false;
     double worst_surface_distance_mm = 0.;
     std::vector<size_t> suspect_contact_indices;
+    // Bounded actual contact positions, not a claim of verified strength.
+    // A finite flagged contact is kept separate from unflagged contacts.
+    std::vector<Vec3d> unflagged_contact_markers, flagged_contact_markers;
     SupportMeshIntersectionReport mesh_intersections;
     SupportContainmentReport containment;
     SupportMemberClearanceReport member_clearance;

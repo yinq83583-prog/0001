@@ -458,7 +458,7 @@ SupportMeshIntersectionReport assess_support_mesh_intersections(
             lo = lo.cwiseMin(p); hi = hi.cwiseMax(p);
         }
         lo.array() -= 1e-6f; hi.array() += 1e-6f;
-        bool classified = false, inside_tip = false;
+        bool classified = false, inside_tip = false, outside_tip_face = false;
         model.visit_intersecting_faces(lo,hi,[&](size_t i) {
             if (r.candidate_pairs >= pair_limit) { r.limited = true; return false; }
             ++r.candidate_pairs;
@@ -471,9 +471,14 @@ SupportMeshIntersectionReport assess_support_mesh_intersections(
             ++r.intersection_pairs;
             if (!classified) { inside_tip = near_tip(t); classified = true; }
             if (inside_tip) ++r.near_tip_pairs;
-            else ++r.outside_tip_pairs;
+            else { ++r.outside_tip_pairs; outside_tip_face=true; }
             return true;
         });
+        if(outside_tip_face) {
+            ++r.outside_tip_faces;
+            if(r.outside_tip_face_markers.size()<1000)
+                r.outside_tip_face_markers.push_back((t[0]+t[1]+t[2])/3.);
+        }
         if (r.limited) break;
         ++r.reviewed_faces;
     }
@@ -564,6 +569,8 @@ SupportContainmentReport assess_support_containment(const IndexedMesh& model,
             else {
                 ++out.outside_tip;
                 out.max_suspect_depth_mm = std::max(out.max_suspect_depth_mm,depth);
+                if(out.outside_tip_vertex_markers.size()<1000)
+                    out.outside_tip_vertex_markers.push_back(p);
             }
         }
     };
@@ -867,8 +874,14 @@ SupportQualityReport assess_support_quality(const IndexedMesh &mesh, const Suppo
                 }
         buckets[cell].push_back(i);
     }
-    for (size_t i=0; i<flagged.size() && result.suspect_contact_indices.size()<16; ++i)
-        if (flagged[i]) result.suspect_contact_indices.push_back(i);
+    for (size_t i=0; i<flagged.size(); ++i) {
+        if(flagged[i] && result.suspect_contact_indices.size()<16)
+            result.suspect_contact_indices.push_back(i);
+        const auto& pos=points[i].pos;
+        if(!pos.allFinite() || pos.cwiseAbs().maxCoeff()>1e7f)continue;
+        auto& markers=flagged[i]?result.flagged_contact_markers:result.unflagged_contact_markers;
+        if(markers.size()<1000)markers.push_back(pos.cast<double>());
+    }
 
     // Flag only deep samples beyond the permitted tip contact zone, using
     // two independent inside rays to reduce edge/concavity false positives.

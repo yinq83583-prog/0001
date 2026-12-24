@@ -1479,9 +1479,13 @@ void GUI_App::post_init()
                                 member_report.pillars == 0)
                                 throw std::runtime_error("Generated support tree metadata was not clearance-scanned");
                             const auto expected_members = member_report.members;
+                            const size_t expected_markers=quality_report.unflagged_contact_markers.size()+quality_report.flagged_contact_markers.size()+
+                                expected.outside_tip_face_markers.size()+containment.support_in_model.outside_tip_vertex_markers.size()+
+                                containment.model_in_support.outside_tip_vertex_markers.size();
+                            if(!expected_markers)throw std::runtime_error("No actual support quality sample markers for fixture");
                             timer->Stop();
                             auto checked = std::make_shared<bool>(false);
-                            CallAfter([checked, expected_faces, expected_support_vertices, expected_model_vertices, expected_members] {
+                            CallAfter([checked, expected_faces, expected_support_vertices, expected_model_vertices, expected_members, expected_markers] {
                                 auto* dialog = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
                                 if (!dialog) return;
                                 auto* details = dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-support-quality-report",dialog));
@@ -1494,7 +1498,12 @@ void GUI_App::post_init()
                                         wxString::Format(": %llu", static_cast<unsigned long long>(expected_model_vertices));
                                     const wxString member_marker = _L("Generated straight support members") +
                                         wxString::Format(": %llu", static_cast<unsigned long long>(expected_members));
-                                    *checked = details->GetValue().Contains(member_marker) &&
+                                    auto* overlay=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-support-quality-markers",dialog));
+                                    const wxString overlay_marker=_L("3D support quality markers")+
+                                        wxString::Format(": %llu",static_cast<unsigned long long>(expected_markers));
+                                    if(overlay && overlay->IsEnabled())overlay->SetValue(true);
+                                    *checked = overlay && overlay->IsEnabled() && overlay->GetValue() &&
+                                        details->GetValue().Contains(overlay_marker) && details->GetValue().Contains(member_marker) &&
                                         details->GetValue().Contains(_L("Suspected body proximity pairs")) &&
                                         details->GetValue().Contains(marker) &&
                                         details->GetValue().Contains(_L("Pairs outside the tip contact envelope")) &&
@@ -1510,6 +1519,13 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA dual containment dialog reviewed support vertices="
                                 << expected_support_vertices << ", model vertices=" << expected_model_vertices;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA member clearance dialog reviewed members=" << expected_members;
+                            auto* quality_view=plater_->get_view3D_canvas3D();
+                            if(!quality_view)throw std::runtime_error("Actual support quality marker view unavailable");
+                            quality_view->enable_render(true);quality_view->render(true);
+                            if(quality_view->sla_support_quality_rendered_count()!=expected_markers ||
+                                !quality_view->has_sla_support_quality_markers(object->id().id,object->instances.front()->id().id))
+                                throw std::runtime_error("Actual support quality markers were not rendered");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA support quality markers presented, markers="<<expected_markers;
                             // Inspect real selected model wall samples and
                             // exercise the threshold control on the same native dialog.
                             const auto wall=printed->wall_thickness_report(2.);
@@ -1682,6 +1698,10 @@ void GUI_App::post_init()
                                 risk_view->has_sla_wall_risk_points(object->id().id,object->instances.front()->id().id))
                                 throw std::runtime_error("Old wall risk markers survived regenerated drill geometry");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: stale SLA wall risk points cleared after drilling";
+                            if(risk_view->sla_support_quality_rendered_count()!=0 ||
+                                risk_view->has_sla_support_quality_markers(object->id().id,object->instances.front()->id().id))
+                                throw std::runtime_error("Old support quality markers survived the actual geometry edit");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: stale SLA support quality markers cleared after drilling";
                             // Exercise the real combined action, check list and
                             // orientation controls in one wxDialog. Keep the
                             // original angled hole for undo verification.

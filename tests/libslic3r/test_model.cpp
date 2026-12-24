@@ -2423,3 +2423,61 @@ TEST_CASE("SLA explicit hole profile edit preserves anchors and axes atomically"
     }
     CHECK(checked==16);
 }
+
+
+TEST_CASE("SLA support quality markers retain actual geometry provenance and bounds", "[Model][SLA]")
+{
+    const auto cube=make_cube(20,20,20);
+    const sla::IndexedMesh model(cube);
+    sla::SupportPoints contacts;
+    contacts.emplace_back(Vec3f(0,5,5),.4f,false);
+    contacts.emplace_back(Vec3f(-2,10,10),.4f,false);
+    contacts.emplace_back(Vec3f(2,10,10),.4f,false);
+    const auto quality=sla::assess_support_quality(model,contacts,{},.5);
+    REQUIRE(quality.unflagged_contact_markers.size()==1);
+    REQUIRE(quality.flagged_contact_markers.size()==2);
+    CHECK(quality.unflagged_contact_markers[0].isApprox(contacts[0].pos.cast<double>()));
+    CHECK(quality.flagged_contact_markers[0].isApprox(contacts[1].pos.cast<double>()));
+    CHECK(quality.flagged_contact_markers[1].isApprox(contacts[2].pos.cast<double>()));
+    sla::SupportPoints dense(1001,contacts.front());
+    dense.push_back(contacts[1]);
+    const auto bounded=sla::assess_support_quality(model,dense,{},.5);
+    CHECK(bounded.flagged_contact_markers.size()==1000);
+    CHECK(bounded.contacts==1002);
+    CHECK(bounded.overlapping_pairs==1001ull*1000ull/2ull);
+    CHECK_FALSE(bounded.overlap_scan_limited);
+
+    indexed_triangle_set support;
+    support.vertices={Vec3f(-.2f,5,5),Vec3f(.2f,5,5),Vec3f(0,5.2f,5),
+        Vec3f(-1,10,10),Vec3f(1,10,10),Vec3f(-1,11,10)};
+    support.indices.emplace_back(0,1,2);
+    for(size_t i=0;i<1001;++i)support.indices.emplace_back(3,4,5);
+    const auto triangles=sla::assess_support_mesh_intersections(model,{contacts.front()},support,.5);
+    CHECK_FALSE(triangles.limited);
+    CHECK(triangles.near_tip_pairs>0);
+    CHECK(triangles.outside_tip_faces==1001);
+    REQUIRE(triangles.outside_tip_face_markers.size()==1000);
+    const Vec3d centroid=(support.vertices[3].cast<double>()+support.vertices[4].cast<double>()+support.vertices[5].cast<double>())/3.;
+    for(const auto& marker:triangles.outside_tip_face_markers)CHECK(marker.isApprox(centroid,1e-8));
+    // The displayed sample is the real face center, not a fictitious
+    // exact point on the model surface.
+
+    auto nested=make_cube(4,4,4);
+    nested.translate(5.f,5.f,5.f);
+    const sla::IndexedMesh inner(nested);
+    const auto forward=sla::assess_support_containment(model,{},nested.its,0.);
+    REQUIRE(forward.support_in_model.outside_tip_vertex_markers.size()==nested.its.vertices.size());
+    CHECK(forward.model_in_support.outside_tip_vertex_markers.empty());
+    for(size_t i=0;i<nested.its.vertices.size();++i)
+        CHECK(forward.support_in_model.outside_tip_vertex_markers[i].isApprox(nested.its.vertices[i].cast<double>()));
+    const auto reverse=sla::assess_support_containment(inner,{},cube.its,0.);
+    CHECK(reverse.support_in_model.outside_tip_vertex_markers.empty());
+    REQUIRE(reverse.model_in_support.outside_tip_vertex_markers.size()==nested.its.vertices.size());
+    for(size_t i=0;i<nested.its.vertices.size();++i)
+        CHECK(reverse.model_in_support.outside_tip_vertex_markers[i].isApprox(nested.its.vertices[i].cast<double>()));
+    auto repeated=nested.its;
+    repeated.vertices.insert(repeated.vertices.end(),1001,Vec3f(6,6,6));
+    const auto cap=sla::assess_support_containment(model,{},repeated,0.);
+    CHECK(cap.support_in_model.outside_tip==repeated.vertices.size());
+    CHECK(cap.support_in_model.outside_tip_vertex_markers.size()==1000);
+}

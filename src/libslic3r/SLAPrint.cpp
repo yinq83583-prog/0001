@@ -9,6 +9,7 @@
 #include "PrintBase.hpp"
 #include "SLA/SupportPoint.hpp"
 #include "ExPolygon.hpp"
+#include "Tesselate.hpp"
 #include "ClipperUtils.hpp"
 #include "BoundingBox.hpp"
 #include "SLA/Hollowing.hpp"
@@ -828,6 +829,139 @@ ExPolygons SLAPrint::island_layer_polygons(size_t i, double min_area_mm2) const
     find_sla_layer_islands(layer.transformed_slices(),
         contiguous ? m_printer_input[i-1].transformed_slices() : empty, min_area_mm2, &geometry);
     return geometry;
+}
+
+SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2) const
+{
+    // Work in the exact merged exposure regions, not their bounding-box centers.
+    // Some disconnected regions contain only support/pad material; these cannot
+    // be repaired by inventing a contact on a nearby model.
+    const auto report = island_report(min_area_mm2);
+    SLAIslandSupportPlan plan;
+    plan.regions = report.disconnected_regions;
+
+    struct Target {
+        const SLAPrintObject* object;
+        sla::SupportPoints local_points;
+        size_t added = 0;
+    };
+    std::vector<Target> targets;
+    for (const auto* object : m_objects) {
+        if (!object || !object->m_supportdata || !object->config().supports_enable.getBool() ||
+            !object->is_step_done(slaposSupportPoints) || !object->model_object() ||
+            !object->trafo().matrix().allFinite() ||
+            std::abs(object->trafo().linear().determinant()) < 1e-12)
+            continue;
+        // Preserve manually cleared/edited points verbatim when preparing the
+        // combined plan; for automatic objects preserve current generated tips.
+        auto points = object->model_object()->sla_points_status == sla::PointsStatus::UserModified
+            ? object->transformed_support_points() : object->get_support_points();
+        targets.push_back({object, std::move(points), 0});
+    }
+
+    for (size_t layer : report.affected_layer_indices) {
+        const auto regions = island_layer_polygons(layer, min_area_mm2);
+        for (const auto& region : regions) {
+            const auto triangles = triangulate_expolygon_2d(region);
+            // The largest triangle centroids usually give the most interior
+            // candidates. Triangulation respects holes and concave boundaries.
+            struct Sample { Vec2d point; double area; };
+            std::vector<Sample> samples;
+            samples.reserve(triangles.size() / 3);
+            for (size_t i = 0; i + 2 < triangles.size(); i += 3) {
+                const auto& a = triangles[i];
+                const auto& b = triangles[i+1];
+                const auto& c = triangles[i+2];
+                const Vec2d ab = b-a, ac = c-a;
+                const double area = std::abs(ab.x()*ac.y() - ab.y()*ac.x());
+                if (area > 0.)
+                    samples.push_back({(a+b+c)/3., area});
+            }
+            const size_t sample_count = std::min<size_t>(samples.size(), 64);
+            std::partial_sort(samples.begin(), samples.begin()+sample_count, samples.end(),
+                [](const Sample& a, const Sample& b) { return a.area > b.area; });
+            bool added = false;
+            for (size_t i = 0; i < sample_count && !added; ++i) {
+                const Vec2d xy = samples[i].point;
+                if (!xy.allFinite() || !region.contains(Point(scaled(xy.x()), scaled(xy.y())), false))
+                    continue;
+                for (const auto& wrapper : m_printer_input[layer].slices()) {
+                    const auto& record = wrapper.get();
+                    const auto* po = record.print_obj();
+                    auto target = std::find_if(targets.begin(), targets.end(),
+                        [po](const Target& t) { return t.object == po; });
+                    if (target == targets.end() || record.get_slice(soModel).empty()) continue;
+                    const double z = record.slice_level(), height = record.layer_height();
+                    if (!std::isfinite(z) || !(height > 0.) || !std::isfinite(height)) continue;
+                    const double radius = 0.5 * po->config().support_head_front_diameter.getFloat();
+                    if (!(radius > 0.) || !std::isfinite(radius)) continue;
+                    for (const auto& inst : po->instances()) {
+                        // Inverse of the same mirror/rotation/shift used to
+                        // merge object slice polygons into exposure space.
+                        const auto pose = Geometry::assemble_transform(
+                            Vec3d(unscaled<double>(inst.shift.x()), unscaled<double>(inst.shift.y()), 0.),
+                            double(inst.rotation) * Vec3d::UnitZ(), Vec3d::Ones(),
+                            po->is_left_handed() ? Vec3d(-1.,1.,1.) : Vec3d::Ones());
+                        const Vec3d local = pose.inverse() * Vec3d(xy.x(), xy.y(), z);
+                        const Point p(scaled(local.x()), scaled(local.y()));
+                        const auto& model_slice = record.get_slice(soModel);
+                        if (std::none_of(model_slice.begin(), model_slice.end(),
+                                [&](const ExPolygon& poly) { return poly.contains(p, false); }))
+                            continue;
+                        // From below the current exposure's sample, accept only
+                        // the entering, downward-facing surface in this slab
+                        // or the immediately preceding half slab. Never use a
+                        // point in empty space or on a distant unrelated face.
+                        const Vec3d start(local.x(), local.y(), z - height - 0.001);
+                        const auto hit = po->m_supportdata->emesh.query_ray_hit(start, Vec3d::UnitZ());
+                        if (!hit.is_valid() || !hit.is_hit() || hit.is_inside() ||
+                            hit.normal().z() >= -0.05 || hit.distance() > height + 0.002)
+                            continue;
+                        const Vec3d pos = hit.position();
+                        if (!pos.allFinite()) continue;
+                        const auto& existing = target->local_points;
+                        // Overlapping tips or another instance of the same
+                        // object must not create duplicate contacts.
+                        if (std::any_of(existing.begin(), existing.end(), [&](const sla::SupportPoint& pt) {
+                            const double spacing = std::max(0.05, radius + double(pt.head_front_radius));
+                            return (pt.pos.cast<double>() - pos).squaredNorm() < spacing * spacing;
+                        })) continue;
+                        target->local_points.emplace_back(pos.cast<float>(), float(radius), true);
+                        ++target->added;
+                        ++plan.added_points;
+                        added = true;
+                        break;
+                    }
+                    if (added) break;
+                }
+            }
+            if (added) ++plan.proposed_regions;
+        }
+    }
+    plan.unresolved_regions = plan.regions - plan.proposed_regions;
+    for (auto& target : targets) {
+        if (!target.added) continue;
+        const auto* object = target.object;
+        const auto* model = object->model_object();
+        const Transform3f inverse = object->trafo().inverse().cast<float>();
+        // Do not round-trip original manually edited points through a float
+        // transform; copy their original coordinates exactly.
+        sla::SupportPoints points;
+        const size_t old_count = target.local_points.size() - target.added;
+        size_t first = 0;
+        if (model->sla_points_status == sla::PointsStatus::UserModified) {
+            points = model->sla_support_points;
+            first = old_count;
+        }
+        points.reserve(target.local_points.size());
+        for (size_t i = first; i < target.local_points.size(); ++i) {
+            auto point = target.local_points[i];
+            point.pos = inverse * point.pos;
+            points.push_back(point);
+        }
+        plan.edits.push_back({model->id(), std::move(points), target.added});
+    }
+    return plan;
 }
 
 TriangleMesh SLAGeometryComponents::combined(bool include_model, bool include_supports, bool include_pad) const

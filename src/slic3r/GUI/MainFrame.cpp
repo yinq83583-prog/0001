@@ -1192,6 +1192,59 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 m_plater->show_sla_island_layers(report.affected_layer_indices, min_area, report.findings[size_t(idx)].layer);
         });
 
+        auto* repair_islands = new wxButton(workspace, wxID_ANY, _L("Add island supports"));
+        repair_islands->SetName("entropy-sla-island-repair");
+        workspace_sizer->Add(repair_islands, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        repair_islands->Bind(wxEVT_UPDATE_UI, [this, repair_islands, workspace, exposure_ready](wxUpdateUIEvent& evt) {
+            const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
+            if (repair_islands->IsShown() != visible) { repair_islands->Show(visible); workspace->Layout(); }
+            evt.Enable(exposure_ready());
+        });
+        repair_islands->Bind(wxEVT_BUTTON, [this, exposure_ready](wxCommandEvent&) {
+            if (!exposure_ready()) return;
+            const auto* print = &m_plater->sla_print();
+            const auto stamp = print->step_state_with_timestamp(slapsRasterize).timestamp;
+            const int plate = m_plater->get_partplate_list().get_curr_plate_index();
+            SLAIslandSupportPlan plan;
+            try {
+                wxBusyCursor busy;
+                plan = print->island_support_plan();
+            } catch (const std::exception& e) {
+                wxMessageBox(from_u8(e.what()), _L("Add island supports"), wxOK | wxICON_ERROR, this);
+                return;
+            }
+            wxString message = _L("Disconnected regions") + wxString::Format(": %llu\n",
+                static_cast<unsigned long long>(plan.regions)) +
+                _L("New surface contacts") + wxString::Format(": %llu\n", static_cast<unsigned long long>(plan.added_points)) +
+                _L("Regions without a new contact") + wxString::Format(": %llu\n", static_cast<unsigned long long>(plan.unresolved_regions));
+            if (plan.edits.empty()) {
+                message += "\n" + _L("No new contact was found. Enable supports on affected models, or place supports manually.");
+                wxMessageBox(message, _L("Add island supports"), wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+            message += "\n" + _L("Existing contacts will be retained. Affected automatic contacts become editable manual contacts; instances of the same model share contacts.") +
+                "\n\n" + _L("Add these contacts and reslice the current plate? Check the island report again after slicing; a proposed contact does not guarantee a stable support.");
+            if (wxMessageBox(message, _L("Add island supports"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES ||
+                !exposure_ready() || plate != m_plater->get_partplate_list().get_curr_plate_index() ||
+                &m_plater->sla_print() != print || print->step_state_with_timestamp(slapsRasterize).timestamp != stamp)
+                return;
+            // Resolve all edit targets before applying any, so a stale plate or
+            // deleted object cannot cause a partial repair. A single snapshot
+            // restores all object edits with one undo.
+            std::vector<ModelObject*> objects;
+            auto& model_objects = m_plater->model().objects;
+            for (const auto& edit : plan.edits) {
+                const auto it = std::find_if(model_objects.begin(), model_objects.end(),
+                    [&](const ModelObject* object) { return object && object->id() == edit.object_id; });
+                if (it == model_objects.end()) return;
+                objects.push_back(*it);
+            }
+            m_plater->take_snapshot("Add island supports");
+            for (size_t i = 0; i < objects.size(); ++i)
+                objects[i]->replace_sla_support_points(std::move(plan.edits[i].points));
+            m_plater->reslice();
+        });
+
         auto* geometry = new wxButton(workspace, wxID_ANY, _L("Export SLA geometry"));
         geometry->SetName("entropy-sla-geometry-export");
         workspace_sizer->Add(geometry, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));

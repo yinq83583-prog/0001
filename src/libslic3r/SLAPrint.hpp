@@ -89,6 +89,21 @@ struct SLAIslandReport {
     std::vector<SLAIslandFinding> findings; // bounded display list, totals are complete
 };
 
+// A read-only proposal for a completed exposure stack. Each edit appends real
+// surface contacts while retaining existing points (in model object coordinates).
+struct SLAIslandSupportEdit {
+    ObjectID object_id;
+    sla::SupportPoints points;
+    size_t added = 0;
+};
+struct SLAIslandSupportPlan {
+    size_t regions = 0;
+    size_t proposed_regions = 0;
+    size_t added_points = 0;
+    size_t unresolved_regions = 0;
+    std::vector<SLAIslandSupportEdit> edits;
+};
+
 // Exact positive-area polygon overlap with the preceding section; holes
 // remain holes. A tiny connection may still be physically too weak.
 std::vector<SLAIslandRegion> find_sla_layer_islands(const ExPolygons &section,
@@ -625,6 +640,8 @@ public:
     SLAIslandReport island_report(double min_area_mm2 = 0.01) const;
     // Exact disconnected polygons for a completed exposure layer, in merged scene XY.
     ExPolygons island_layer_polygons(size_t layer, double min_area_mm2 = 0.01) const;
+    // Idle, completed stack only. Propose at most one contact per disconnected region.
+    SLAIslandSupportPlan island_support_plan(double min_area_mm2 = 0.01) const;
     SLAGeometryComponents geometry_components() const;
     void export_geometry_components(Zipper &zipper) const;
 

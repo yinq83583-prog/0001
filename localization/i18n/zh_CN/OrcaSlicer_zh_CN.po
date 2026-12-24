@@ -40282,3 +40282,21 @@ msgstr "SLA 组件 STL 大小无效。"
 
 msgid "Failed to read SLA component STL."
 msgstr "读取 SLA 组件 STL 失败。"
+
+msgid "Add island supports"
+msgstr "补充孤岛支撑"
+
+msgid "New surface contacts"
+msgstr "新增表面接触点"
+
+msgid "Regions without a new contact"
+msgstr "未找到新接触点的区域"
+
+msgid "No new contact was found. Enable supports on affected models, or place supports manually."
+msgstr "未找到可新增的接触点。请启用受影响模型的支撑，或手动添加支撑。"
+
+msgid "Existing contacts will be retained. Affected automatic contacts become editable manual contacts; instances of the same model share contacts."
+msgstr "保留已有支撑点；受影响模型的自动支撑点将转为可编辑的手动支撑点，同一模型的各实例共用支撑点。"
+
+msgid "Add these contacts and reslice the current plate? Check the island report again after slicing; a proposed contact does not guarantee a stable support."
+msgstr "是否添加这些接触点并重新切片当前打印盘？切片后请重新检查孤岛；新接触点并不代表支撑已经稳定。"

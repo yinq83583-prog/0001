@@ -1025,3 +1025,86 @@ TEST_CASE("Native SLA islands distinguish positive overlap, holes, touch and uns
     CHECK(find_sla_layer_islands({}, {supported}, 0.).empty());
     CHECK_THROWS_AS(find_sla_layer_islands({separate}, {}, -1.), SlicingError);
 }
+
+
+TEST_CASE("Native SLA island repair proposes real contacts and preserves manual points", "[Model][SLA]")
+{
+    Model model;
+    auto* object = model.add_object();
+    TriangleMesh mesh = make_cube(8, 8, 4);
+    TriangleMesh floating = make_cube(6, 6, 3);
+    floating.translate(12.f, 0.f, 4.f);
+    mesh.merge(floating);
+    object->add_volume(mesh, ModelVolumeType::MODEL_PART, false);
+    object->add_instance()->set_offset(Vec3d(25., 25., 0.));
+    const sla::SupportPoint existing(Vec3f(4.f,4.f,0.f), 0.4f, false);
+    object->replace_sla_support_points({existing});
+    SLAFullPrintConfig options;
+    options.printer_technology.value = ptSLA;
+    options.supports_enable.value = true;
+    options.support_object_elevation.value = 5.;
+    options.support_head_front_diameter.value = 0.8;
+    options.pad_enable.value = false;
+    options.hollowing_enable.value = false;
+    options.layer_height.value = 0.25;
+    options.initial_layer_height.value = 0.25;
+    options.display_width.value = 100.;
+    options.display_height.value = 80.;
+    options.display_pixels_x.value = 200;
+    options.display_pixels_y.value = 160;
+    options.display_orientation.value = sladoLandscape;
+    options.display_mirror_x.value = false;
+    options.display_mirror_y.value = false;
+    options.absolute_correction.value = 0.;
+    options.elefant_foot_compensation.value = 0.;
+
+    SL1Archive archive;
+    SLAPrint print;
+    print.set_printer(&archive);
+    auto process = [&] {
+        print.apply(model, DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        print.set_task(PrintBase::TaskParams());
+        print.process();
+        print.finalize();
+        REQUIRE(print.exposure_stack_ready());
+    };
+    process();
+    const auto before = print.island_report();
+    REQUIRE(before.disconnected_regions > 0);
+    const auto plan = print.island_support_plan();
+    CHECK(plan.regions == before.disconnected_regions);
+    CHECK(plan.proposed_regions + plan.unresolved_regions == plan.regions);
+    REQUIRE(plan.added_points > 0);
+    REQUIRE(plan.edits.size() == 1);
+    REQUIRE(plan.edits.front().object_id == object->id());
+    const auto& contacts = plan.edits.front().points;
+    REQUIRE(contacts.size() == 1 + plan.added_points);
+    CHECK(contacts.front() == existing);
+    CHECK(object->sla_support_points.size() == 1); // proposal is read-only
+    const sla::IndexedMesh real_surface(mesh);
+    bool found_floating = false;
+    for (size_t i = 1; i < contacts.size(); ++i) {
+        CHECK(contacts[i].is_new_island);
+        CHECK(real_surface.squared_distance(contacts[i].pos.cast<double>()) < 1e-8);
+        CHECK(contacts[i].head_front_radius == Catch::Approx(0.4));
+        if (contacts[i].pos.x() > 12.f && contacts[i].pos.x() < 18.f &&
+            std::abs(contacts[i].pos.z()-4.f) < 1e-4f)
+            found_floating = true;
+    }
+    REQUIRE(found_floating);
+    object->replace_sla_support_points(contacts);
+    process();
+    REQUIRE_FALSE(print.objects().front()->support_mesh().empty());
+    const auto after = print.island_report();
+    CHECK(after.disconnected_regions < before.disconnected_regions);
+    CHECK(object->sla_support_points.front() == existing);
+    CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
+
+    // A model with supports disabled cannot be silently changed by the tool.
+    options.supports_enable.value = false;
+    process();
+    const auto disabled = print.island_support_plan();
+    CHECK(disabled.added_points == 0);
+    CHECK(disabled.edits.empty());
+    CHECK(disabled.unresolved_regions == disabled.regions);
+}

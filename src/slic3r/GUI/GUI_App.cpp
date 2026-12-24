@@ -1392,6 +1392,17 @@ void GUI_App::post_init()
                     if (!plater_->render_sla_island_preview())
                         throw std::runtime_error("Next-island action did not restore risk geometry");
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: red island geometry presented, regions=" << islands.disconnected_regions;
+                    auto* repair_button = wxWindow::FindWindowByName("entropy-sla-island-repair", mainframe);
+                    if (repair_button) repair_button->UpdateWindowUI();
+                    if (!repair_button || !repair_button->IsEnabled())
+                        throw std::runtime_error("Native island support repair action unavailable");
+                    // This GUI fixture deliberately disables supports to ensure
+                    // the red region is present. The plan must not override that.
+                    const auto repair = plater_->sla_print().island_support_plan();
+                    if (repair.added_points || !repair.edits.empty() ||
+                        repair.unresolved_regions != islands.disconnected_regions)
+                        throw std::runtime_error("Island repair did not respect disabled supports");
+                    BOOST_LOG_TRIVIAL(info) << "Workspace smoke: island repair action respects disabled supports";
                     wxString model_path;
                     if (!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL", &model_path))
                         throw std::runtime_error("Missing smoke model path");

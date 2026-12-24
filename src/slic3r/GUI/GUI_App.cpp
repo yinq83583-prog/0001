@@ -11,6 +11,7 @@
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Zipper.hpp"
 #include <stdexcept>
+#include <wx/choicdlg.h>
 #include "BBLTopbar.hpp"
 #include "Shortcuts.hpp"
 #include "DeviceCore/DevConfigUtil.h"
@@ -1265,13 +1266,14 @@ void GUI_App::post_init()
         auto repair_stamp = std::make_shared<size_t>(0);
         auto repair_before = std::make_shared<size_t>(0);
         auto repair_points = std::make_shared<sla::SupportPoints>();
+        auto original_drain_edit = std::make_shared<sla::DrainHoles>();
         auto repair_object_id = std::make_shared<size_t>(0);
         if (*expected != ptSLA) {
             BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL expected SLA at first GUI initialization";
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, repair_points, repair_object_id](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, repair_points, repair_object_id, original_drain_edit](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -1641,6 +1643,84 @@ void GUI_App::post_init()
                             if (holes.size()!=1 || holes.front().height<=5.f+sla::HoleStickOutLength+0.1f)
                                 throw std::runtime_error("Real native tilted cutter did not extend outside entry plane");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: tilted SLA drain model resliced with extended cutter";
+                            // Exercise the existing-hole batch action with actual
+                            // nested modal controls. The original angled hole is
+                            // retained for a separate undo verification.
+                            *original_drain_edit=object->sla_drain_holes;
+                            plater_->select_all();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
+                            if (button) button->UpdateWindowUI();
+                            if (!button || !button->IsEnabled())
+                                throw std::runtime_error("Existing drain hole action unavailable");
+                            timer->Stop();
+                            auto chosen=std::make_shared<bool>(false);
+                            CallAfter([this,chosen] {
+                                auto* action=dynamic_cast<wxSingleChoiceDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-action"));
+                                if (!action) return;
+                                action->SetSelection(3);
+                                CallAfter([this,chosen] {
+                                    auto* select=dynamic_cast<wxMultiChoiceDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-select"));
+                                    if (!select) return;
+                                    wxArrayInt selected;
+                                    selected.Add(0);
+                                    select->SetSelections(selected);
+                                    CallAfter([chosen] {
+                                        auto* config=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-reorient"));
+                                        if (!config) return;
+                                        auto* tilt=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-reorient-tilt",config));
+                                        auto* az=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-reorient-azimuth",config));
+                                        if (tilt&&az) {
+                                            tilt->SetValue("0"); az->SetValue("0"); *chosen=true;
+                                        }
+                                        config->EndModal(*chosen?wxID_OK:wxID_CANCEL);
+                                    });
+                                    if (auto* ok=select->FindWindow(wxID_OK)) {
+                                        wxCommandEvent accept(wxEVT_BUTTON,wxID_OK);
+                                        accept.SetEventObject(ok);
+                                        ok->GetEventHandler()->ProcessEvent(accept);
+                                    } else select->EndModal(wxID_CANCEL);
+                                });
+                                if (auto* ok=action->FindWindow(wxID_OK)) {
+                                    wxCommandEvent accept(wxEVT_BUTTON,wxID_OK);
+                                    accept.SetEventObject(ok);
+                                    ok->GetEventHandler()->ProcessEvent(accept);
+                                } else action->EndModal(wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());
+                            click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            object=find_object();
+                            if (!*chosen || !object || object->sla_drain_holes.size()!=1 ||
+                                object->sla_drain_holes==*original_drain_edit)
+                                throw std::runtime_error("Actual existing-hole reorientation did not change the selected hole");
+                            const auto& old=original_drain_edit->front();
+                            const auto& edit=object->sla_drain_holes.front();
+                            if (old.pos!=edit.pos || old.radius!=edit.radius || old.height!=edit.height)
+                                throw std::runtime_error("Reorientation moved the anchor or changed dimensions");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real selected SLA drain hole reoriented, angle=0";
+                            *repair_stage=19;
+                            timer->Start(1800);
+                            return;
+                        }
+                        if (*repair_stage==19) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if (!object || !printed || !printed->is_step_done(slaposObjectSlice)) return;
+                            const auto holes=printed->transformed_drainhole_points();
+                            if (holes.size()!=1 || std::abs(holes.front().height-6.f)>1e-4f ||
+                                std::abs(holes.front().normal.z()+1.f)>1e-4f)
+                                throw std::runtime_error("Reoriented normal drain hole did not reach the actual native slice");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: reoriented SLA drain hole resliced with normal cutter";
+                            if (!plater_->can_undo()) throw std::runtime_error("Reoriented drain edit not undoable");
+                            *repair_stage=21;
+                            plater_->undo();
+                            return;
+                        }
+                        if (*repair_stage==21) {
+                            auto* object=find_object();
+                            if (!object || object->sla_drain_holes!=*original_drain_edit)
+                                throw std::runtime_error("One undo did not restore the original angled direction");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored pre-reorientation drain direction";
                             if (!plater_->can_undo()) throw std::runtime_error("Tilted drain placement not undoable");
                             *repair_stage=18;
                             plater_->undo();

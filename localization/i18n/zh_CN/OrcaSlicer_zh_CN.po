@@ -40663,3 +40663,15 @@ msgstr "方位角（0–360°）"
 
 msgid "Azimuth zero follows projected scene X (scene Y when parallel to the surface normal). Hold Ctrl+Shift and click to place the configured hole."
 msgstr "方位角零度沿场景 X 轴投影（与表面法线平行时改用场景 Y 轴）。按住 Ctrl+Shift 单击模型，放置已配置的排液孔。"
+
+msgid "Reorient selected drain holes"
+msgstr "重新定向选中的排液孔"
+
+msgid "Select a single model instance to define physical hole directions."
+msgstr "请选择单个模型实例，以确定实际孔轴方向。"
+
+msgid "Each selected hole uses its original surface normal; azimuth follows projected scene X. Positions and dimensions stay unchanged. Object-level changes affect all copies."
+msgstr "各选中排液孔分别以原始表面内法线为基准，方位角沿场景 X 投影。孔位置及尺寸不变；对象级修改将影响该模型的所有副本。"
+
+msgid "Selected hole anchors or source mesh could not be verified. No holes were changed."
+msgstr "无法确认所选孔的表面锚点或原始网格（可能超出分析限额）。未修改任何排液孔。"

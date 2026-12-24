@@ -1006,10 +1006,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if (!original.empty()) {
                 actions.Add(_L("Resize selected drain holes"));
                 actions.Add(_L("Delete selected drain holes"));
+                actions.Add(_L("Reorient selected drain holes"));
             }
             int op=0;
             if (!original.empty()) {
                 wxSingleChoiceDialog action(this, _L("Choose the drain hole operation"), _L("Drain holes"), actions);
+                action.SetName("entropy-sla-drain-action");
                 if (action.ShowModal() != wxID_OK) return;
                 op=action.GetSelection();
             }
@@ -1024,6 +1026,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         double(h.radius*2), double(h.height)));
                 }
                 wxMultiChoiceDialog choose(this, _L("Select drain holes in model coordinates."), _L("Drain holes"), labels);
+                choose.SetName("entropy-sla-drain-select");
                 if (choose.ShowModal() != wxID_OK || choose.GetSelections().empty()) return;
                 const auto choices = choose.GetSelections();
                 first = size_t(choices[0]);
@@ -1070,6 +1073,65 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 canvas->set_sla_drain_dimensions(diameter,depth);
                 canvas->set_sla_drain_orientation(angle,bearing);
+                return;
+            }
+            if (op==3) {
+                const int instance=m_plater->get_selection().get_instance_idx();
+                const auto* object=objects[size_t(index)];
+                if (instance<0 || size_t(instance)>=object->instances.size()) {
+                    wxMessageBox(_L("Select a single model instance to define physical hole directions."),
+                        _L("Drain holes"),wxOK|wxICON_WARNING,this);
+                    return;
+                }
+                wxDialog config(this,wxID_ANY,_L("Reorient selected drain holes"),wxDefaultPosition,
+                    FromDIP(wxSize(460,260)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                config.SetName("entropy-sla-drain-reorient");
+                auto* layout=new wxBoxSizer(wxVERTICAL);
+                auto* fields=new wxFlexGridSizer(2,FromDIP(6),FromDIP(8));
+                fields->AddGrowableCol(1,1);
+                auto field=[&](const wxString& label,const wxString& name,double value) {
+                    fields->Add(new wxStaticText(&config,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL);
+                    auto* input=new wxTextCtrl(&config,wxID_ANY,wxString::Format("%.2f",value));
+                    input->SetName(name);
+                    fields->Add(input,1,wxEXPAND);
+                    return input;
+                };
+                auto* tilt=field(_L("Tilt from inward normal (0 - 60 degrees)"),"entropy-sla-reorient-tilt",canvas->sla_drain_tilt());
+                auto* az=field(_L("Azimuth (0 - 360 degrees)"),"entropy-sla-reorient-azimuth",canvas->sla_drain_azimuth());
+                layout->Add(fields,0,wxEXPAND|wxALL,FromDIP(10));
+                auto* hint=new wxStaticText(&config,wxID_ANY,_L("Each selected hole uses its original surface normal; azimuth follows projected scene X. Positions and dimensions stay unchanged. Object-level changes affect all copies."));
+                hint->Wrap(FromDIP(410));
+                layout->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
+                layout->Add(config.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(10));
+                config.SetSizer(layout);
+                config.CentreOnParent();
+                if (config.ShowModal()!=wxID_OK || !still_ready() ||
+                    m_plater->get_selection().get_instance_idx()!=instance) return;
+                double angle=0.,bearing=0.;
+                if (!tilt->GetValue().ToDouble(&angle) || !az->GetValue().ToDouble(&bearing) ||
+                    !std::isfinite(angle) || angle<0. || angle>60. ||
+                    !std::isfinite(bearing) || bearing<0. || bearing>360.) {
+                    wxMessageBox(_L("Drain hole dimensions or surface direction are invalid."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
+                    return;
+                }
+                auto* current=objects[size_t(index)];
+                if (size_t(instance)>=current->instances.size()) return;
+                std::optional<sla::DrainHoles> updated;
+                {
+                    wxBusyCursor busy;
+                    const auto mesh=current->raw_mesh();
+                    updated=sla::reorient_drain_holes(mesh,current->instances[size_t(instance)]->get_matrix(),
+                        original,selected,angle,bearing);
+                }
+                if (!updated) {
+                    wxMessageBox(_L("Selected hole anchors or source mesh could not be verified. No holes were changed."),
+                        _L("Drain holes"),wxOK|wxICON_WARNING,this);
+                    return;
+                }
+                if (*updated==original) return;
+                m_plater->take_snapshot("Reorient SLA drain holes");
+                current->sla_drain_holes=std::move(*updated);
+                m_plater->reslice_SLA_hollowing(*current);
                 return;
             }
             double diameter = op == 1 ? original[first].radius*2 : canvas->sla_drain_diameter();

@@ -82,6 +82,13 @@ std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_sc
                                                 double diameter, double depth,
                                                 double tilt_degrees = 0., double azimuth_degrees = 0.);
 
+// Reorient selected existing object-level holes relative to the original
+// surface in one physical instance. No partial edit: an invalid/off-surface
+// selected anchor rejects the whole batch; unselected holes remain untouched.
+std::optional<DrainHoles> reorient_drain_holes(const TriangleMesh& local_mesh,
+    const Transform3d& object_to_scene, const DrainHoles& original,
+    const std::vector<bool>& selected, double tilt_degrees, double azimuth_degrees);
+
 class IndexedMesh;
 // For a valid anchored oblique cylinder, extend the entry cap outward
 // enough to clear the local tangent plane, retaining its inward endpoint.

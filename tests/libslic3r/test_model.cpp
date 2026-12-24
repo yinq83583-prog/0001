@@ -1747,3 +1747,93 @@ TEST_CASE("SLA angled drain placement preserves physical axis and opens the full
     }
     CHECK(checked>=6);
 }
+
+TEST_CASE("SLA existing drain holes can be reoriented atomically on the original physical surface", "[Model][SLA]")
+{
+    const auto mesh=make_cube(20,20,20);
+    Transform3d scene=Transform3d::Identity();
+    scene.linear()=Eigen::AngleAxisd(.31,Vec3d::UnitY()).toRotationMatrix()*Vec3d(-1.4,.8,1.2).asDiagonal();
+    scene.translation()=Vec3d(32.,4.,7.);
+    const Vec3d a(8.,6.,0.), b(0.,8.,11.);
+    const Vec3d out_a=(scene.linear().inverse().transpose()*Vec3d(0,0,-1)).normalized();
+    const Vec3d out_b=(scene.linear().inverse().transpose()*Vec3d(-1,0,0)).normalized();
+    auto first=sla::drain_hole_from_surface(scene,scene*a,out_a,4.,8.,25.,90.);
+    auto second=sla::drain_hole_from_surface(scene,scene*b,out_b,3.,7.,10.,0.);
+    REQUIRE(first.has_value());
+    REQUIRE(second.has_value());
+    sla::DrainHoles holes{*first,*second,sla::DrainHole(Vec3f(10,10,10),Vec3f::UnitZ(),1.f,4.f)};
+    auto updated=sla::reorient_drain_holes(mesh,scene,holes,{true,true,false},45.,120.);
+    REQUIRE(updated.has_value());
+    REQUIRE(updated->size()==holes.size());
+    for (size_t i=0;i<2;++i) {
+        CHECK((*updated)[i].pos==holes[i].pos);
+        CHECK((*updated)[i].radius==holes[i].radius);
+        CHECK((*updated)[i].height==holes[i].height);
+        const Vec3d axis=(scene.linear().inverse().transpose()*(*updated)[i].normal.cast<double>()).normalized();
+        const Vec3d inward=-(i==0?out_a:out_b);
+        CHECK(axis.dot(inward)==Catch::Approx(std::sqrt(.5)).margin(1e-5));
+        auto expected=sla::drain_hole_from_surface(scene,scene*(i==0?a:b),-inward,
+            holes[i].radius*2.,holes[i].height,45.,120.);
+        REQUIRE(expected.has_value());
+        CHECK((*updated)[i].normal.isApprox(expected->normal,1e-5f));
+    }
+    CHECK((*updated)[2]==holes[2]);
+    CHECK_FALSE(sla::reorient_drain_holes(mesh,scene,holes,{true,false,true},45.,0.));
+    CHECK_FALSE(sla::reorient_drain_holes(mesh,scene,holes,{false,false,false},45.,0.));
+    CHECK_FALSE(sla::reorient_drain_holes(mesh,scene,holes,{true},45.,0.));
+    CHECK_FALSE(sla::reorient_drain_holes(mesh,scene,holes,{true,false,false},61.,0.));
+    CHECK_FALSE(sla::reorient_drain_holes(mesh,scene,holes,{true,false,false},45.,361.));
+    auto one=sla::reorient_drain_holes(mesh,scene,holes,{false,true,false},0.,0.);
+    REQUIRE(one.has_value());
+    CHECK(one->front()==holes.front());
+    const Vec3d axis=(scene.linear().inverse().transpose()*(*one)[1].normal.cast<double>()).normalized();
+    CHECK(axis.dot(-out_b)==Catch::Approx(1.).margin(1e-6));
+
+    // A changed stored axis must reach the native slice geometry rather
+    // than being just a UI/metadata change.
+    const Vec3d base(10.,10.,0.);
+    auto initial=sla::drain_hole_from_surface(Transform3d::Identity(),base,Vec3d(0,0,-1),4.,8.,30.,0.);
+    REQUIRE(initial.has_value());
+    auto normal=sla::reorient_drain_holes(mesh,Transform3d::Identity(),{*initial},{true},0.,0.);
+    REQUIRE(normal.has_value());
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(TriangleMesh(mesh),ModelVolumeType::MODEL_PART,false);
+    object->add_instance();
+    object->sla_drain_holes=*normal;
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;
+    options.pad_enable.value=false;
+    options.hollowing_enable.value=false;
+    options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;
+    SLAPrint print;
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    PrintBase::TaskParams task; task.to_object_step=slaposSliceSupports;
+    print.set_task(task); print.process(); print.finalize();
+    REQUIRE(print.objects().size()==1);
+    const auto* printed=print.objects().front();
+    REQUIRE(printed->is_step_done(slaposObjectSlice));
+    const auto cutters=printed->transformed_drainhole_points();
+    REQUIRE(cutters.size()==1);
+    CHECK(cutters.front().height==Catch::Approx(9.).margin(1e-5));
+    const Vec3d anchor=printed->trafo()*base;
+    size_t checked=0;
+    for (const auto& rec:printed->get_slice_index()) {
+        const double relative=rec.slice_level()-anchor.z();
+        if (relative<.2 || relative>4.) continue;
+        const auto& section=rec.get_slice(soModel);
+        REQUIRE(section.size()==1);
+        REQUIRE(section.front().holes.size()==1);
+        const auto& opening=section.front().holes.front();
+        const Point center=opening.bounding_box().center();
+        CHECK(unscaled<double>(center.x())==Catch::Approx(anchor.x()).margin(.1));
+        CHECK(unscaled<double>(center.y())==Catch::Approx(anchor.y()).margin(.1));
+        CHECK(std::abs(opening.area())*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(PI*4.).margin(.25));
+        ++checked;
+    }
+    CHECK(checked>=6);
+}

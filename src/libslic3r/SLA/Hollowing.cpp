@@ -205,6 +205,51 @@ std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_sc
     return DrainHole(local_pos, local_axis, float(diameter * 0.5), float(depth));
 }
 
+std::optional<DrainHoles> reorient_drain_holes(const TriangleMesh& local_mesh,
+    const Transform3d& object_to_scene, const DrainHoles& original,
+    const std::vector<bool>& selected, double tilt_degrees, double azimuth_degrees)
+{
+    if (original.size()!=selected.size() || std::none_of(selected.begin(),selected.end(),[](bool v){return v;}) ||
+        !object_to_scene.matrix().allFinite() || std::abs(object_to_scene.linear().determinant())<1e-12 ||
+        local_mesh.its.indices.empty() || local_mesh.its.indices.size()>3000000 ||
+        !std::isfinite(tilt_degrees) || tilt_degrees<0. || tilt_degrees>60. ||
+        !std::isfinite(azimuth_degrees) || azimuth_degrees<0. || azimuth_degrees>360.)
+        return std::nullopt;
+    // Keep the physical metric under nonuniform scale and correct the
+    // winding of mirrored instances. Work from the pre-hole surface.
+    TriangleMesh mesh=local_mesh;
+    mesh.transform(object_to_scene,true);
+    for (const auto& v:mesh.its.vertices)
+        if (!v.allFinite()) return std::nullopt;
+    for (const auto& f:mesh.its.indices)
+        for (int k=0;k<3;++k)
+            if (f[k]<0 || size_t(f[k])>=mesh.its.vertices.size()) return std::nullopt;
+    const IndexedMesh surface(mesh);
+    DrainHoles result=original;
+    for (size_t i=0;i<original.size();++i) {
+        if (!selected[i]) continue;
+        const auto& hole=original[i];
+        const Vec3d anchor=object_to_scene*hole.pos.cast<double>();
+        if (!anchor.allFinite()) return std::nullopt;
+        int face=-1;
+        Vec3d closest=Vec3d::Zero();
+        const double distance=surface.squared_distance(anchor,face,closest);
+        if (face<0 || !std::isfinite(distance) || distance>0.2*0.2)
+            return std::nullopt;
+        const Vec3d outward=surface.normal_by_face_id(face);
+        auto edited=drain_hole_from_surface(object_to_scene,anchor,outward,
+            double(hole.radius)*2.,double(hole.height),tilt_degrees,azimuth_degrees);
+        if (!edited) return std::nullopt;
+        // Do not silently move the original or change the hole dimensions,
+        // including float rounding introduced by a round-trip transform.
+        edited->pos=hole.pos;
+        edited->radius=hole.radius;
+        edited->height=hole.height;
+        result[i]=*edited;
+    }
+    return result;
+}
+
 double drain_hole_entry_extension(const IndexedMesh& surface,const DrainHole& hole)
 {
     if (!hole.pos.allFinite() || !hole.normal.allFinite() || hole.normal.squaredNorm()<1e-12f ||

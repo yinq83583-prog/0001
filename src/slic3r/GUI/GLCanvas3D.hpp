@@ -666,6 +666,8 @@ private:
     };
     double m_sla_drain_diameter{4.0};
     double m_sla_drain_depth{8.0};
+    double m_sla_drain_tilt{0.0};
+    double m_sla_drain_azimuth{0.0};
     std::optional<SLAPendingPointMove> m_sla_pending_point_move;
     std::optional<Vec2d> m_sla_point_drag_origin;
     std::optional<Vec3d> m_sla_point_drag_preview;
@@ -1065,6 +1067,11 @@ public:
     void configure_sla_support_brush(int mode, double distance, double diameter);
     double sla_drain_diameter() const { return m_sla_drain_diameter; }
     double sla_drain_depth() const { return m_sla_drain_depth; }
+    double sla_drain_tilt() const { return m_sla_drain_tilt; }
+    double sla_drain_azimuth() const { return m_sla_drain_azimuth; }
+    void set_sla_drain_orientation(double tilt,double azimuth) {
+        m_sla_drain_tilt=tilt; m_sla_drain_azimuth=azimuth;
+    }
     void set_sla_drain_dimensions(double diameter, double depth) {
         m_sla_drain_diameter = diameter;
         m_sla_drain_depth = depth;

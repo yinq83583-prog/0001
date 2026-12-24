@@ -1680,3 +1680,70 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     REQUIRE(actual.findings.size()==1);
     CHECK(actual.findings.front().sections==12);
 }
+
+
+TEST_CASE("SLA angled drain placement preserves physical axis and opens the full entry cross section", "[Model][SLA]")
+{
+    Transform3d transform=Transform3d::Identity();
+    transform.linear()=Eigen::AngleAxisd(.4,Vec3d::UnitY()).toRotationMatrix()*Vec3d(2.,.75,1.3).asDiagonal();
+    const Vec3d local(10.,10.,0.);
+    const Vec3d outward=(transform.linear().inverse().transpose()*Vec3d(0,0,-1)).normalized();
+    const auto angled=sla::drain_hole_from_surface(transform,transform*local,outward,4.,8.,45.,90.);
+    REQUIRE(angled.has_value());
+    const Vec3d world_axis=(transform.linear().inverse().transpose()*angled->normal.cast<double>()).normalized();
+    CHECK(world_axis.dot(-outward)==Catch::Approx(std::sqrt(.5)).margin(1e-6));
+    CHECK(angled->pos.cast<double>().isApprox(local,1e-5));
+    CHECK_FALSE(sla::drain_hole_from_surface(transform,transform*local,outward,4.,8.,61.,0.));
+    CHECK_FALSE(sla::drain_hole_from_surface(transform,transform*local,outward,4.,8.,45.,361.));
+
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(make_cube(20,20,20),ModelVolumeType::MODEL_PART,false);
+    object->add_instance();
+    const auto hole=sla::drain_hole_from_surface(Transform3d::Identity(),local,Vec3d(0,0,-1),4.,8.,45.,0.);
+    REQUIRE(hole.has_value());
+    object->sla_drain_holes.push_back(*hole);
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;
+    options.pad_enable.value=false;
+    options.hollowing_enable.value=false;
+    options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;
+    SLAPrint print;
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    PrintBase::TaskParams task; task.to_object_step=slaposSliceSupports;
+    print.set_task(task); print.process(); print.finalize();
+    REQUIRE(print.objects().size()==1);
+    const auto* printed=print.objects().front();
+    REQUIRE(printed->is_step_done(slaposObjectSlice));
+    const auto holes=printed->transformed_drainhole_points();
+    REQUIRE(holes.size()==1);
+    const auto& transformed=holes.front();
+    REQUIRE(transformed.height==Catch::Approx(11.).margin(1e-4));
+    const Vec3d axis=transformed.normal.cast<double>();
+    const Vec3d pos=transformed.pos.cast<double>();
+    const Vec3d anchor=printed->trafo()*hole->pos.cast<double>();
+    CHECK((pos+3.*axis).isApprox(anchor,1e-5));
+    CHECK((pos+double(transformed.height)*axis).isApprox(anchor+8.*axis,1e-5));
+    size_t checked=0;
+    for (const auto& rec:printed->get_slice_index()) {
+        const double z=rec.slice_level();
+        const double relative=z-anchor.z();
+        if (relative<0.2 || relative>4.) continue;
+        const auto& section=rec.get_slice(soModel);
+        REQUIRE(section.size()==1);
+        REQUIRE(section.front().holes.size()==1);
+        const auto& opening=section.front().holes.front();
+        const Point center=opening.bounding_box().center();
+        const Vec3d expected=pos+((z-pos.z())/axis.z())*axis;
+        CHECK(unscaled<double>(center.x())==Catch::Approx(expected.x()).margin(.15));
+        CHECK(unscaled<double>(center.y())==Catch::Approx(expected.y()).margin(.15));
+        const double area=std::abs(opening.area())*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(area==Catch::Approx(PI*4./std::sqrt(.5)).margin(.25));
+        ++checked;
+    }
+    CHECK(checked>=6);
+}

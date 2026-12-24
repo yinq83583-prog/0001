@@ -978,6 +978,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         // Native resin drain-hole editor. The model stores all holes in local
         // coordinates; the Ctrl+Shift gesture provides real surface picking.
         auto* drains = new wxButton(workspace, wxID_ANY, _L("Drain holes"));
+        drains->SetName("entropy-sla-drain-holes");
         drains->SetToolTip(_L("Set drain hole size, then Ctrl+Shift+click the model surface. Edit or delete existing holes here."));
         workspace_sizer->Add(drains, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         drains->Bind(wxEVT_UPDATE_UI, [this, drains, workspace, points_ready](wxUpdateUIEvent& evt) {
@@ -1006,9 +1007,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 actions.Add(_L("Resize selected drain holes"));
                 actions.Add(_L("Delete selected drain holes"));
             }
-            wxSingleChoiceDialog action(this, _L("Choose the drain hole operation"), _L("Drain holes"), actions);
-            if (action.ShowModal() != wxID_OK) return;
-            const int op = action.GetSelection();
+            int op=0;
+            if (!original.empty()) {
+                wxSingleChoiceDialog action(this, _L("Choose the drain hole operation"), _L("Drain holes"), actions);
+                if (action.ShowModal() != wxID_OK) return;
+                op=action.GetSelection();
+            }
             std::vector<bool> selected(original.size(), false);
             size_t first = 0;
             if (op != 0) {
@@ -1028,6 +1032,46 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if (!still_ready()) return;
             auto* canvas = m_plater->get_view3D_canvas3D();
             if (!canvas) return;
+            if (op==0) {
+                wxDialog config(this,wxID_ANY,_L("Configure new drain holes"),wxDefaultPosition,
+                    FromDIP(wxSize(460,330)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                config.SetName("entropy-sla-drain-config");
+                auto* layout=new wxBoxSizer(wxVERTICAL);
+                auto* fields=new wxFlexGridSizer(2,FromDIP(6),FromDIP(8));
+                fields->AddGrowableCol(1,1);
+                auto field=[&](const wxString& label,const wxString& name,double value) {
+                    fields->Add(new wxStaticText(&config,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL);
+                    auto* input=new wxTextCtrl(&config,wxID_ANY,wxString::Format("%.2f",value));
+                    input->SetName(name);
+                    fields->Add(input,1,wxEXPAND);
+                    return input;
+                };
+                auto* dia=field(_L("Drain hole diameter in mm (0.5 - 30)"),"entropy-sla-drain-diameter",canvas->sla_drain_diameter());
+                auto* dep=field(_L("Drain hole depth in mm (0.5 - 100)"),"entropy-sla-drain-depth",canvas->sla_drain_depth());
+                auto* tilt=field(_L("Tilt from inward normal (0 - 60 degrees)"),"entropy-sla-drain-tilt",canvas->sla_drain_tilt());
+                auto* az=field(_L("Azimuth (0 - 360 degrees)"),"entropy-sla-drain-azimuth",canvas->sla_drain_azimuth());
+                layout->Add(fields,0,wxEXPAND|wxALL,FromDIP(10));
+                auto* hint=new wxStaticText(&config,wxID_ANY,_L("Azimuth zero follows projected scene X (scene Y when parallel to the surface normal). Hold Ctrl+Shift and click to place the configured hole."));
+                hint->Wrap(FromDIP(410));
+                layout->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
+                layout->Add(config.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(10));
+                config.SetSizer(layout);
+                config.CentreOnParent();
+                if (config.ShowModal()!=wxID_OK || !still_ready()) return;
+                double diameter=0.,depth=0.,angle=0.,bearing=0.;
+                if (!dia->GetValue().ToDouble(&diameter) || !dep->GetValue().ToDouble(&depth) ||
+                    !tilt->GetValue().ToDouble(&angle) || !az->GetValue().ToDouble(&bearing) ||
+                    !std::isfinite(diameter) || diameter<0.5 || diameter>30. ||
+                    !std::isfinite(depth) || depth<0.5 || depth>100. ||
+                    !std::isfinite(angle) || angle<0. || angle>60. ||
+                    !std::isfinite(bearing) || bearing<0. || bearing>360.) {
+                    wxMessageBox(_L("Drain hole dimensions or surface direction are invalid."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
+                    return;
+                }
+                canvas->set_sla_drain_dimensions(diameter,depth);
+                canvas->set_sla_drain_orientation(angle,bearing);
+                return;
+            }
             double diameter = op == 1 ? original[first].radius*2 : canvas->sla_drain_diameter();
             double depth = op == 1 ? original[first].height : canvas->sla_drain_depth();
             if (op != 2) {
@@ -1046,12 +1090,6 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
             }
             if (!still_ready()) return;
-            if (op == 0) {
-                canvas->set_sla_drain_dimensions(diameter, depth);
-                wxMessageBox(_L("Hold Ctrl+Shift and click a visible model surface to place each drain hole."),
-                    _L("Drain holes"), wxOK | wxICON_INFORMATION, this);
-                return;
-            }
             sla::DrainHoles updated;
             updated.reserve(original.size());
             for (size_t i=0; i<original.size(); ++i) {

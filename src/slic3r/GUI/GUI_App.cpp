@@ -1555,6 +1555,102 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA cavity dialog reviewed layers=" << cavity.layers << ", enclosed=" << cavity.enclosed_components;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA wall thickness dialog recalculated samples=" << wall.samples
                                 << ", measured=" << wall.measured;
+                            // Configure the actual drain editor, then place an
+                            // angled hole through the real Ctrl+Shift viewport event.
+                            auto* view=plater_->get_view3D_canvas3D();
+                            if (!view || !object->sla_drain_holes.empty())
+                                throw std::runtime_error("Expected clean SLA drain placement fixture");
+                            auto* drain_button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
+                            if (drain_button) drain_button->UpdateWindowUI();
+                            if (!drain_button || !drain_button->IsEnabled())
+                                throw std::runtime_error("Real SLA drain configuration button unavailable");
+                            auto configured=std::make_shared<bool>(false);
+                            CallAfter([configured]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-config"));
+                                if (!dialog) return;
+                                auto* dia=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-diameter",dialog));
+                                auto* dep=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-depth",dialog));
+                                auto* tilt=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-tilt",dialog));
+                                auto* az=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-azimuth",dialog));
+                                if (dia && dep && tilt && az) {
+                                    dia->SetValue("2.0"); dep->SetValue("5.0"); tilt->SetValue("30.0"); az->SetValue("0.0");
+                                    *configured=true;
+                                }
+                                dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent drain_click(wxEVT_BUTTON,drain_button->GetId());
+                            drain_click.SetEventObject(drain_button);
+                            drain_button->GetEventHandler()->ProcessEvent(drain_click);
+                            if (!*configured || std::abs(view->sla_drain_tilt()-30.)>1e-6 ||
+                                std::abs(view->sla_drain_diameter()-2.)>1e-6 || std::abs(view->sla_drain_depth()-5.)>1e-6)
+                                throw std::runtime_error("Actual SLA drain dialog did not apply configured angle and size");
+                            plater_->select_all();
+                            view->select_view("top");
+                            view->zoom_to_selection();
+                            if (auto* notifications=plater_->get_notification_manager())
+                                notifications->remove_notification_of_type(NotificationType::CustomNotification);
+                            view->enable_render(true); view->render(false);
+                            const GLVolume* volume=nullptr;
+                            for (const auto* v:view->get_volumes().volumes)
+                                if (v && v->object_idx()==0 && v->instance_idx()==0 && v->volume_idx()>=0 &&
+                                    v->is_active && !v->disabled && !v->is_modifier) { volume=v; break; }
+                            if (!volume) throw std::runtime_error("No actual visible drain fixture model");
+                            Transform3d scene=volume->get_instance_transformation().get_matrix();
+                            scene.translation().z()+=volume->get_sla_shift_z();
+                            const TriangleMesh mesh=object->raw_mesh();
+                            double largest=0.;
+                            Vec3d world_point=Vec3d::Zero(),world_outward=Vec3d::Zero();
+                            for (const auto& face:mesh.its.indices) {
+                                const Vec3d a=mesh.its.vertices[face[0]].cast<double>();
+                                const Vec3d b=mesh.its.vertices[face[1]].cast<double>();
+                                const Vec3d c=mesh.its.vertices[face[2]].cast<double>();
+                                const Vec3d normal=(b-a).cross(c-a);
+                                if (normal.z()>largest) {
+                                    largest=normal.z();
+                                    world_point=scene*((a+b+c)/3.);
+                                    world_outward=(scene.linear().inverse().transpose()*normal).normalized();
+                                }
+                            }
+                            if (largest<=0.) throw std::runtime_error("No top-facing drain surface");
+                            const auto screen=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{world_point});
+                            if (screen.size()!=1) throw std::runtime_error("Could not project drain fixture");
+                            auto mouse=[&](wxEventType type,bool down) {
+                                wxMouseEvent event(type); event.SetEventObject(view->get_wxglcanvas());
+                                event.SetX(int(screen[0].x())); event.SetY(int(screen[0].y()));
+                                event.SetControlDown(true); event.SetShiftDown(true); event.SetLeftDown(down);
+                                view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(event);
+                            };
+                            mouse(wxEVT_MOTION,false); view->render(false);
+                            mouse(wxEVT_LEFT_DOWN,true); mouse(wxEVT_LEFT_UP,false);
+                            if (object->sla_drain_holes.size()!=1) throw std::runtime_error("Actual Ctrl+Shift did not place angled hole");
+                            const auto& hole=object->sla_drain_holes.front();
+                            const Vec3d axis=(scene.linear().inverse().transpose()*hole.normal.cast<double>()).normalized();
+                            if (std::abs(axis.dot(-world_outward)-std::sqrt(3.)/2.)>1e-4 ||
+                                std::abs(hole.radius-1.f)>1e-5f || std::abs(hole.height-5.f)>1e-5f)
+                                throw std::runtime_error("Actual drain hole angle or dimension did not match configuration");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real tilted SLA drain hole placed, angle=30";
+                            *repair_stage=17;
+                            timer->Start(1800);
+                            return;
+                        }
+                        if (*repair_stage==17) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if (!object || !printed || !printed->is_step_done(slaposObjectSlice)) return;
+                            const auto holes=printed->transformed_drainhole_points();
+                            if (holes.size()!=1 || holes.front().height<=5.f+sla::HoleStickOutLength+0.1f)
+                                throw std::runtime_error("Real native tilted cutter did not extend outside entry plane");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: tilted SLA drain model resliced with extended cutter";
+                            if (!plater_->can_undo()) throw std::runtime_error("Tilted drain placement not undoable");
+                            *repair_stage=18;
+                            plater_->undo();
+                            return;
+                        }
+                        if (*repair_stage==18) {
+                            auto* object=find_object();
+                            if (!object || !object->sla_drain_holes.empty())
+                                throw std::runtime_error("One undo did not restore original drain holes");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original drain holes";
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();
                             return;

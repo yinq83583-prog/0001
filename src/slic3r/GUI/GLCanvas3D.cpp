@@ -3604,6 +3604,8 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
                              mouth + std::cos(b)*u + std::sin(b)*v);
                     }
                     line(mouth - 0.7*axis, mouth);
+                    if (std::isfinite(hole.height) && hole.height>0.f)
+                        line(mouth, center+double(hole.height)*axis);
                 }
             }
             if (rings.vertices_count() > 0)
@@ -6090,7 +6092,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         Transform3d to_scene = volume->get_instance_transformation().get_matrix();
         to_scene.translation().z() += volume->get_sla_shift_z();
         const auto hole = sla::drain_hole_from_surface(to_scene, hit.position.cast<double>(),
-            hit.normal.cast<double>(), m_sla_drain_diameter, m_sla_drain_depth);
+            hit.normal.cast<double>(), m_sla_drain_diameter, m_sla_drain_depth,
+            m_sla_drain_tilt, m_sla_drain_azimuth);
         if (!hole) {
             notify(_u8L("Drain hole dimensions or surface direction are invalid."), true);
             return;

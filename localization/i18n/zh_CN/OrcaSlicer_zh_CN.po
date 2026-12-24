@@ -40654,3 +40654,12 @@ msgstr "模型切片不可用、无效或层高存在间隙。"
 
 msgid "Positive-area connections in sampled model slices do not prove drainage, suction safety or actual print success. Supports and pad are excluded."
 msgstr "采样模型切片间的正面积连通不证明排液顺畅、吸附力安全或打印成功；分析不含支撑和底筏。"
+
+msgid "Tilt from inward normal (0 - 60 degrees)"
+msgstr "相对内法线倾角（0–60°）"
+
+msgid "Azimuth (0 - 360 degrees)"
+msgstr "方位角（0–360°）"
+
+msgid "Azimuth zero follows projected scene X (scene Y when parallel to the surface normal). Hold Ctrl+Shift and click to place the configured hole."
+msgstr "方位角零度沿场景 X 轴投影（与表面法线平行时改用场景 Y 轴）。按住 Ctrl+Shift 单击模型，放置已配置的排液孔。"

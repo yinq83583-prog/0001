@@ -1904,6 +1904,11 @@ sla::DrainHoles SLAPrintObject::transformed_drainhole_points() const
         return !hl.pos.allFinite() || !axis.allFinite() || axis.squaredNorm() < 1e-12f ||
             !std::isfinite(hl.radius) || hl.radius <= 0.f || !std::isfinite(hl.height) || hl.height <= 0.f;
     }), pts.end());
+    // The oblique cap must lie outside the local entry tangent plane.
+    // Use the original transformed model, not the hole-subtracted preview.
+    std::unique_ptr<sla::IndexedMesh> entry_surface;
+    if (!pts.empty() && !transformed_mesh().empty())
+        entry_surface=std::make_unique<sla::IndexedMesh>(transformed_mesh());
     for (sla::DrainHole &hl : pts) {
         hl.pos = tr * hl.pos;
         hl.normal = (normal_matrix * hl.normal).normalized();
@@ -1911,8 +1916,9 @@ sla::DrainHoles SLAPrintObject::transformed_drainhole_points() const
         // Now shift the hole a bit above the object and make it deeper to
         // compensate for it. This is to avoid problems when the hole is placed
         // on (nearly) flat surface.
-        hl.pos -= hl.normal.normalized() * sla::HoleStickOutLength;
-        hl.height += sla::HoleStickOutLength;
+        const float extension=entry_surface ? float(sla::drain_hole_entry_extension(*entry_surface,hl)) : sla::HoleStickOutLength;
+        hl.pos -= hl.normal * extension;
+        hl.height += extension;
     }
 
     return pts;

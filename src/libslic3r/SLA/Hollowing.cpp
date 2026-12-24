@@ -169,19 +169,33 @@ InteriorPtr generate_interior(const TriangleMesh &   mesh,
 std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_scene,
                                                 const Vec3d &scene_position,
                                                 const Vec3d &scene_outward_normal,
-                                                double diameter, double depth)
+                                                double diameter, double depth,
+                                                double tilt_degrees, double azimuth_degrees)
 {
     if (!object_to_scene.matrix().allFinite() || !scene_position.allFinite() ||
         !scene_outward_normal.allFinite() || scene_outward_normal.squaredNorm() < 1e-12 ||
         std::abs(object_to_scene.linear().determinant()) < 1e-12 ||
         !std::isfinite(diameter) || diameter < 0.5 || diameter > 30. ||
-        !std::isfinite(depth) || depth < 0.5 || depth > 100.)
+        !std::isfinite(depth) || depth < 0.5 || depth > 100. ||
+        !std::isfinite(tilt_degrees) || tilt_degrees < 0. || tilt_degrees > 60. ||
+        !std::isfinite(azimuth_degrees) || azimuth_degrees < 0. || azimuth_degrees > 360.)
         return std::nullopt;
 
     const Vec3d pos = object_to_scene.inverse() * scene_position;
     // A surface normal is a covector: map world to local with A^T,
     // not A^-1, even when the instance is nonuniformly scaled.
-    const Vec3d normal = -(object_to_scene.linear().transpose() * scene_outward_normal);
+    // The tilt is in the actual selected instance's physical scene, not
+    // in the possibly nonuniformly scaled object coordinates. Azimuth 0
+    // is projected scene X (scene Y if X is nearly parallel to the normal).
+    const Vec3d inward=-scene_outward_normal.normalized();
+    Vec3d tangent=Vec3d::UnitX()-inward*inward.x();
+    if (tangent.squaredNorm()<1e-8) tangent=Vec3d::UnitY()-inward*inward.y();
+    tangent.normalize();
+    const Vec3d bitangent=inward.cross(tangent);
+    const double tilt=tilt_degrees*PI/180., bearing=azimuth_degrees*PI/180.;
+    const Vec3d axis=std::cos(tilt)*inward+std::sin(tilt)*(std::cos(bearing)*tangent+std::sin(bearing)*bitangent);
+    // Stored hole axes use the same covector convention as surface normals.
+    const Vec3d normal = object_to_scene.linear().transpose() * axis;
     if (!pos.allFinite() || !normal.allFinite() || normal.squaredNorm() < 1e-12)
         return std::nullopt;
     const Vec3f local_pos = pos.cast<float>();
@@ -189,6 +203,27 @@ std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_sc
     if (!local_pos.allFinite() || !local_axis.allFinite())
         return std::nullopt;
     return DrainHole(local_pos, local_axis, float(diameter * 0.5), float(depth));
+}
+
+double drain_hole_entry_extension(const IndexedMesh& surface,const DrainHole& hole)
+{
+    if (!hole.pos.allFinite() || !hole.normal.allFinite() || hole.normal.squaredNorm()<1e-12f ||
+        !std::isfinite(hole.radius) || hole.radius<=0.f) return HoleStickOutLength;
+    const Vec3d center=hole.pos.cast<double>();
+    int face=-1;
+    Vec3d closest=Vec3d::Zero();
+    const double dist=surface.squared_distance(center,face,closest);
+    if (face<0 || !std::isfinite(dist) || dist>0.2*0.2) return HoleStickOutLength;
+    const Vec3d outward=surface.normal_by_face_id(face);
+    const Vec3d axis=hole.normal.cast<double>().normalized();
+    if (!outward.allFinite()) return HoleStickOutLength;
+    const double cosine=-axis.dot(outward);
+    // New tilt settings are limited to 60 degrees. Do not extrapolate
+    // to an unbounded cylinder for an unrelated legacy/tangent direction.
+    if (!std::isfinite(cosine) || cosine<0.5-1e-5 || cosine>0.99999)
+        return HoleStickOutLength;
+    const double sine=std::sqrt(std::max(0.,1.-cosine*cosine));
+    return HoleStickOutLength+double(hole.radius)*sine/cosine;
 }
 
 indexed_triangle_set DrainHole::to_mesh() const

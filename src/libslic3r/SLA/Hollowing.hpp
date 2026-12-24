@@ -79,7 +79,14 @@ using DrainHoles = std::vector<DrainHole>;
 std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_scene,
                                                 const Vec3d &scene_position,
                                                 const Vec3d &scene_outward_normal,
-                                                double diameter, double depth);
+                                                double diameter, double depth,
+                                                double tilt_degrees = 0., double azimuth_degrees = 0.);
+
+class IndexedMesh;
+// For a valid anchored oblique cylinder, extend the entry cap outward
+// enough to clear the local tangent plane, retaining its inward endpoint.
+// Imported/off-surface or extreme directions retain the historical default.
+double drain_hole_entry_extension(const IndexedMesh& surface, const DrainHole& hole);
 
 constexpr float HoleStickOutLength = 1.f;
 

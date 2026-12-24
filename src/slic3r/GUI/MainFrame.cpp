@@ -1192,6 +1192,59 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 m_plater->show_sla_island_layers(report.affected_layer_indices, min_area, report.findings[size_t(idx)].layer);
         });
 
+        auto* geometry = new wxButton(workspace, wxID_ANY, _L("Export SLA geometry"));
+        geometry->SetName("entropy-sla-geometry-export");
+        workspace_sizer->Add(geometry, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        geometry->Bind(wxEVT_UPDATE_UI, [this, geometry, workspace, exposure_ready](wxUpdateUIEvent& evt) {
+            const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
+            if (geometry->IsShown() != visible) { geometry->Show(visible); workspace->Layout(); }
+            evt.Enable(exposure_ready());
+        });
+        geometry->Bind(wxEVT_BUTTON, [this, exposure_ready](wxCommandEvent&) {
+            if (!exposure_ready()) return;
+            const int plate = m_plater->get_partplate_list().get_curr_plate_index();
+            wxArrayString modes;
+            modes.Add(_L("Model only (STL)"));
+            modes.Add(_L("Supports and pad only (STL)"));
+            modes.Add(_L("Model, supports and pad combined (STL)"));
+            modes.Add(_L("Separate aligned components (ZIP)"));
+            wxSingleChoiceDialog choice(this, _L("Export geometry from the completed current plate. All components retain shared placement."),
+                _L("Export SLA geometry"), modes);
+            if (choice.ShowModal() != wxID_OK || !exposure_ready() ||
+                plate != m_plater->get_partplate_list().get_curr_plate_index()) return;
+            const int mode = choice.GetSelection();
+            if (mode < 0 || mode > 3) return;
+            wxFileDialog file(this, _L("Export SLA geometry"), "", mode == 3 ? "sla-geometry.zip" : "sla-geometry.stl",
+                mode == 3 ? _L("ZIP archive (*.zip)") + "|*.zip" : _L("STL file (*.stl)") + "|*.stl", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+            if (file.ShowModal() != wxID_OK || !exposure_ready() ||
+                plate != m_plater->get_partplate_list().get_curr_plate_index()) return;
+            const auto dest = into_path(file.GetPath());
+            const auto temp = dest.parent_path() / boost::filesystem::unique_path(mode == 3 ?
+                "sla-geometry-%%%%-%%%%-%%%%.zip" : "sla-geometry-%%%%-%%%%-%%%%.stl");
+            try {
+                wxBusyCursor busy;
+                if (mode == 3) {
+                    Zipper zip(temp.string(), Zipper::FAST_COMPRESSION);
+                    m_plater->sla_print().export_geometry_components(zip);
+                    zip.finalize();
+                } else {
+                    const auto components = m_plater->sla_print().geometry_components();
+                    auto mesh = components.combined(mode != 1, mode != 0, mode != 0);
+                    if (mesh.empty()) throw std::runtime_error(into_u8(_L("No geometry for the selected export mode.")));
+                    if (!mesh.write_binary(temp.string().c_str()))
+                        throw std::runtime_error(into_u8(_L("Failed to write SLA component STL.")));
+                }
+                const auto error = Slic3r::rename_file(temp.string(), dest.string());
+                if (error) throw std::runtime_error(error.message());
+            } catch (const std::exception &e) {
+                boost::system::error_code ignored;
+                boost::filesystem::remove(temp, ignored);
+                wxMessageBox(from_u8(e.what()), _L("Export SLA geometry"), wxOK | wxICON_ERROR, this);
+                return;
+            }
+            wxMessageBox(_L("SLA geometry exported. Components retain alignment; this is not a printer job."),
+                _L("Export SLA geometry"), wxOK | wxICON_INFORMATION, this);
+        });
         workspace_sizer->AddStretchSpacer();
         workspace->SetSizer(workspace_sizer);
         sizer->Add(workspace, 0, wxEXPAND);

@@ -1403,6 +1403,19 @@ void GUI_App::post_init()
                     }
                     if (!boost::filesystem::exists(file) || boost::filesystem::file_size(file) == 0)
                         throw std::runtime_error("Missing generated exposure ZIP");
+                    auto* geometry_button = wxWindow::FindWindowByName("entropy-sla-geometry-export", mainframe);
+                    if (geometry_button) geometry_button->UpdateWindowUI();
+                    if (!geometry_button || !geometry_button->IsEnabled())
+                        throw std::runtime_error("SLA geometry export action unavailable");
+                    const auto geometry_file = into_path(model_path).parent_path() / "workspace-geometry-smoke.zip";
+                    {
+                        Zipper zip(geometry_file.string(), Zipper::NO_COMPRESSION);
+                        plater_->sla_print().export_geometry_components(zip);
+                        zip.finalize();
+                    }
+                    if (!boost::filesystem::exists(geometry_file) || boost::filesystem::file_size(geometry_file) == 0)
+                        throw std::runtime_error("Missing generated SLA geometry ZIP");
+                    BOOST_LOG_TRIVIAL(info) << "Workspace smoke: SLA geometry ZIP completed";
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: LCD exposure ZIP completed, layers=" <<
                         plater_->sla_print().print_layers().size();
                 } catch (const std::exception &e) {

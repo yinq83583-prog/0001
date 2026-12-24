@@ -40230,3 +40230,55 @@ msgstr "孤岛层 %llu / %llu"
 
 msgid "No disconnected region on this layer"
 msgstr "当前层未发现孤岛"
+
+
+msgid "Export SLA geometry"
+msgstr "导出SLA几何"
+
+
+msgid "Model only (STL)"
+msgstr "仅模型（STL）"
+
+
+msgid "Supports and pad only (STL)"
+msgstr "仅支撑及底筏（STL）"
+
+
+msgid "Model, supports and pad combined (STL)"
+msgstr "模型、支撑和底筏合并（STL）"
+
+
+msgid "Separate aligned components (ZIP)"
+msgstr "按组件分开导出（ZIP）"
+
+
+msgid "Export geometry from the completed current plate. All components retain shared placement."
+msgstr "导出当前盘已完成切片的几何，所有组件保留原始共同位置。"
+
+
+msgid "No geometry for the selected export mode."
+msgstr "所选导出模式没有可用几何。"
+
+
+msgid "Failed to write SLA component STL."
+msgstr "SLA 组件 STL 写入失败。"
+
+
+msgid "SLA geometry exported. Components retain alignment; this is not a printer job."
+msgstr "SLA 几何已导出，各组件保持对齐；此文件不是打印机作业。"
+
+
+msgid "Complete SLA slicing before exporting geometry."
+msgstr "请先完成 SLA 切片再导出几何。"
+
+
+msgid "No printable SLA model geometry."
+msgstr "没有可打印的 SLA 模型几何。"
+
+
+msgid "Invalid SLA component STL size."
+msgstr "SLA 组件 STL 大小无效。"
+
+
+msgid "Failed to read SLA component STL."
+msgstr "读取 SLA 组件 STL 失败。"

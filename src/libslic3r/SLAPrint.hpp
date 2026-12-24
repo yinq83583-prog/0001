@@ -12,6 +12,7 @@
 #include "ObjectID.hpp"
 #include <vector>
 #include "ExPolygon.hpp"
+#include "TriangleMesh.hpp"
 #include <type_traits>
 #include "Config.hpp"
 #include <string>
@@ -72,6 +73,12 @@ struct SLAIslandFinding {
     size_t layer = 0; // zero-based, same index as the exposure preview
     double z_mm = 0.;
     SLAIslandRegion region;
+};
+// Completed print geometry in one shared bed-relative frame. Separate pieces
+// must never be individually lowered, or supports will lose their alignment.
+struct SLAGeometryComponents {
+    TriangleMesh model, supports, pad;
+    TriangleMesh combined(bool include_model, bool include_supports, bool include_pad) const;
 };
 struct SLAIslandReport {
     size_t checked_layers = 0;
@@ -618,6 +625,8 @@ public:
     SLAIslandReport island_report(double min_area_mm2 = 0.01) const;
     // Exact disconnected polygons for a completed exposure layer, in merged scene XY.
     ExPolygons island_layer_polygons(size_t layer, double min_area_mm2 = 0.01) const;
+    SLAGeometryComponents geometry_components() const;
+    void export_geometry_components(Zipper &zipper) const;
 
     void set_printer(SLAArchive *archiver);
 

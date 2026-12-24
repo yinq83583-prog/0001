@@ -37,6 +37,8 @@
 
 #include <tbb/parallel_for.h>
 #include <boost/filesystem/path.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <boost/nowide/fstream.hpp>
 #include <boost/log/trivial.hpp>
 #include <vector>
 #include <utility>
@@ -826,6 +828,94 @@ ExPolygons SLAPrint::island_layer_polygons(size_t i, double min_area_mm2) const
     find_sla_layer_islands(layer.transformed_slices(),
         contiguous ? m_printer_input[i-1].transformed_slices() : empty, min_area_mm2, &geometry);
     return geometry;
+}
+
+TriangleMesh SLAGeometryComponents::combined(bool include_model, bool include_supports, bool include_pad) const
+{
+    TriangleMesh result;
+    if (include_model && !model.empty()) result.merge(model);
+    if (include_supports && !supports.empty()) result.merge(supports);
+    if (include_pad && !pad.empty()) result.merge(pad);
+    return result;
+}
+
+SLAGeometryComponents SLAPrint::geometry_components() const
+{
+    if (!exposure_stack_ready())
+        throw SlicingError(L("Complete SLA slicing before exporting geometry."));
+    SLAGeometryComponents result;
+    for (const SLAPrintObject* object : m_objects) {
+        if (!object || object->get_mesh_to_print().empty()) continue;
+        for (const auto& instance : object->instances()) {
+            // Same XY mirror, rotation and shift as merge_slices_and_eval_stats
+            // and the native section caps. The three meshes already share the
+            // transformed slicing frame, including printer/material correction.
+            const auto transform = Geometry::assemble_transform(
+                Vec3d(unscaled<double>(instance.shift.x()), unscaled<double>(instance.shift.y()), 0.),
+                double(instance.rotation) * Vec3d::UnitZ(), Vec3d::Ones(),
+                object->is_left_handed() ? Vec3d(-1., 1., 1.) : Vec3d::Ones());
+            TriangleMesh model = object->get_mesh_to_print();
+            TriangleMesh supports = object->support_mesh();
+            TriangleMesh pad = object->pad_mesh();
+            model.transform(transform, object->is_left_handed());
+            if (!supports.empty()) supports.transform(transform, object->is_left_handed());
+            if (!pad.empty()) pad.transform(transform, object->is_left_handed());
+            // One common translation for all generated pieces of an instance.
+            double zmin = model.bounding_box().min.z();
+            if (!supports.empty()) zmin = std::min(zmin, double(supports.bounding_box().min.z()));
+            if (!pad.empty()) zmin = std::min(zmin, double(pad.bounding_box().min.z()));
+            model.translate(0.f, 0.f, static_cast<float>(-zmin));
+            result.model.merge(model);
+            if (!supports.empty()) {
+                supports.translate(0.f, 0.f, static_cast<float>(-zmin));
+                result.supports.merge(supports);
+            }
+            if (!pad.empty()) {
+                pad.translate(0.f, 0.f, static_cast<float>(-zmin));
+                result.pad.merge(pad);
+            }
+        }
+    }
+    if (result.model.empty()) throw SlicingError(L("No printable SLA model geometry."));
+    return result;
+}
+
+void SLAPrint::export_geometry_components(Zipper &zipper) const
+{
+    const auto components = geometry_components();
+    const auto zip_path = boost::filesystem::path(zipper.get_filename());
+    const auto directory = zip_path.parent_path();
+    auto pack = [&](const char* name, const TriangleMesh &mesh) {
+        if (mesh.empty()) return;
+        const auto temp = directory / boost::filesystem::unique_path("sla-geometry-%%%%-%%%%-%%%%.stl");
+        try {
+            if (!mesh.write_binary(temp.string().c_str()))
+                throw SlicingError(L("Failed to write SLA component STL."));
+            const auto size = boost::filesystem::file_size(temp);
+            if (size == 0 || size > size_t(-1) || size > static_cast<uintmax_t>(std::numeric_limits<std::streamsize>::max()))
+                throw SlicingError(L("Invalid SLA component STL size."));
+            std::vector<char> bytes(static_cast<size_t>(size));
+            {
+                boost::nowide::ifstream input(temp.string(), std::ios::binary);
+                if (!input || !input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())))
+                    throw SlicingError(L("Failed to read SLA component STL."));
+            }
+            zipper.add_entry(name, bytes.data(), bytes.size());
+            boost::filesystem::remove(temp);
+        } catch (...) {
+            boost::system::error_code ignored;
+            boost::filesystem::remove(temp, ignored);
+            throw;
+        }
+    };
+    pack("model.stl", components.model);
+    pack("supports.stl", components.supports);
+    pack("pad.stl", components.pad);
+    zipper.add_entry("README.txt");
+    zipper << "Native SLA meshes in a shared millimeter frame, with original XY instance placement.\n"
+              "Model, supports and pad share the same per-instance Z translation. Empty components are omitted.\n"
+              "The meshes may intersect at intended joints; no boolean welding or layer-mask reconstruction is performed.\n"
+              "Geometry export only, not a printer job.\n";
 }
 
 void SLAPrint::export_exposure_stack(Zipper &zipper) const

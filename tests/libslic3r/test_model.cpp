@@ -474,6 +474,7 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
     CHECK(print.exposure_layer(0).size() == 0);
     CHECK_FALSE(print.exposure_stack_ready());
     CHECK_THROWS_AS(print.island_report(), SlicingError);
+    CHECK_THROWS_AS(print.geometry_components(), SlicingError);
     ScopedTemporaryFile premature(".sl1");
     CHECK_THROWS_AS(archive.export_print(premature.string(), print), Slic3r::SlicingError);
     CHECK_FALSE(boost::filesystem::exists(premature.path()));
@@ -499,6 +500,50 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
     CHECK(std::all_of(islands.findings.begin(), islands.findings.end(), [&](const auto &f) {
         return f.layer < print.print_layers().size() && f.region.area_mm2 >= 0.01;
     }));
+
+    // Separate, native model/support/pad geometry must retain its common
+    // origin. Reconstructing a combined file must not add or drop triangles.
+    {
+        const auto components = print.geometry_components();
+        REQUIRE_FALSE(components.model.empty());
+        REQUIRE_FALSE(components.supports.empty());
+        REQUIRE_FALSE(components.pad.empty());
+        const auto combined = components.combined(true, true, true);
+        CHECK(combined.facets_count() == components.model.facets_count() +
+              components.supports.facets_count() + components.pad.facets_count());
+        CHECK(combined.bounding_box().min.z() == Catch::Approx(0.).margin(1e-5));
+        CHECK(components.model.bounding_box().min.z() > 0.);
+        CHECK(components.combined(false, true, true).facets_count() ==
+              components.supports.facets_count() + components.pad.facets_count());
+        ScopedTemporaryFile zipfile(".zip");
+        {
+            Zipper zip(zipfile.string(), Zipper::NO_COMPRESSION);
+            REQUIRE_NOTHROW(print.export_geometry_components(zip));
+            zip.finalize();
+        }
+        struct Reader {
+            mz_zip_archive zip{};
+            ~Reader() { if (zip.m_pState) close_zip_reader(&zip); }
+        } reader;
+        REQUIRE(open_zip_reader(&reader.zip, zipfile.string()));
+        REQUIRE(mz_zip_reader_get_num_files(&reader.zip) == 4);
+        auto check_stl = [&](const char* name, const TriangleMesh& mesh) {
+            const int idx = mz_zip_reader_locate_file(&reader.zip, name, nullptr, 0);
+            REQUIRE(idx >= 0);
+            mz_zip_archive_file_stat stat{};
+            REQUIRE(mz_zip_reader_file_stat(&reader.zip, mz_uint(idx), &stat));
+            REQUIRE(stat.m_uncomp_size == 84 + mesh.facets_count() * 50);
+            std::vector<uint8_t> bytes(size_t(stat.m_uncomp_size), 0);
+            REQUIRE(mz_zip_reader_extract_to_mem(&reader.zip, mz_uint(idx), bytes.data(), bytes.size(), 0));
+            const uint32_t facets = uint32_t(bytes[80]) | uint32_t(bytes[81]) << 8 |
+                                    uint32_t(bytes[82]) << 16 | uint32_t(bytes[83]) << 24;
+            CHECK(facets == mesh.facets_count());
+        };
+        check_stl("model.stl", components.model);
+        check_stl("supports.stl", components.supports);
+        check_stl("pad.stl", components.pad);
+        CHECK(mz_zip_reader_locate_file(&reader.zip, "README.txt", nullptr, 0) >= 0);
+    }
 
     // Write an actual SL1 archive, check its metadata and every PNG's pixel
     // dimensions, and ensure that at least one exposure pixel is nonzero.

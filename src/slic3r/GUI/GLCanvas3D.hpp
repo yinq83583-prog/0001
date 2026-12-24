@@ -800,6 +800,13 @@ private:
     GLModel m_sla_island_overlay;
     bool m_sla_island_overlay_dirty{true};
     bool m_sla_island_overlay_rendered{false};
+    // Native printed-mesh sample coordinates, tagged with the drill step
+    // revision and exact selected instance. Never reused on stale geometry.
+    std::array<Pointf3s,2> m_sla_wall_points;
+    std::array<GLModel,2> m_sla_wall_models;
+    size_t m_sla_wall_object_id{0},m_sla_wall_instance_id{0},m_sla_wall_stamp{0},m_sla_wall_rendered{0};
+    double m_sla_wall_threshold{1.};
+    bool m_sla_wall_dirty{false};
     std::string m_sidebar_field;
     // when true renders an extra frame by not resetting m_dirty to false
     // see request_extra_frame()
@@ -1151,6 +1158,15 @@ public:
     void set_use_clipping_planes(bool use) { m_use_clipping_planes = use; }
     void set_sla_island_triangles(Pointf3s triangles);
     bool sla_island_overlay_rendered() const { return m_sla_island_overlay_rendered; }
+    void set_sla_wall_risk_points(size_t object_id,size_t instance_id,size_t stamp,double threshold,
+        Pointf3s severe,Pointf3s warning);
+    void clear_sla_wall_risk_points();
+    bool has_sla_wall_risk_points(size_t object_id,size_t instance_id) const {
+        return m_sla_wall_object_id==object_id && m_sla_wall_instance_id==instance_id &&
+               (!m_sla_wall_points[0].empty() || !m_sla_wall_points[1].empty());
+    }
+    double sla_wall_risk_threshold() const { return m_sla_wall_threshold; }
+    size_t sla_wall_risk_rendered_count() const { return m_sla_wall_rendered; }
 
     bool                                get_use_clipping_planes() const { return m_use_clipping_planes; }
     const std::array<ClippingPlane, 2> &get_clipping_planes() const { return m_clipping_planes; };
@@ -1704,6 +1720,7 @@ private:
 #endif // ENABLE_SHOW_CAMERA_TARGET
     void _render_sla_slices();
     void _render_sla_island_overlay();
+    void _render_sla_wall_risk_points();
     void _render_selection_sidebar_hints() { m_selection.render_sidebar_hints(m_sidebar_field, m_gizmos.get_uniform_scaling()); }
     //BBS: GUI refactor: adjust main toolbar position
     bool _render_orient_menu(float left, float right, float bottom, float top);

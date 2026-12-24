@@ -214,6 +214,7 @@ struct WallThicknessReport {
     double threshold_mm = 0., min_measured_mm = 0.;
     bool evaluated = false, limited = false, geometry_unavailable = false;
     std::vector<WallThicknessFinding> findings; // bounded list of smallest measured chords
+    std::vector<WallThicknessFinding> risk_markers; // deterministic, spatially distributed thin samples (max 2000)
 };
 WallThicknessReport assess_wall_thickness(const indexed_triangle_set& mesh,
     double threshold_mm, size_t sample_limit = 40000);

@@ -1382,13 +1382,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return;
             }
             const auto object_id=objects[size_t(index)]->id();
+            const int instance=m_plater->get_selection().get_instance_idx();
+            const bool one_instance=instance>=0 && size_t(instance)<objects[size_t(index)]->instances.size();
+            const size_t instance_id=one_instance?objects[size_t(index)]->instances[size_t(instance)]->id().id:0;
+            auto* view=m_plater->get_view3D_canvas3D();
             wxDialog dialog(this,wxID_ANY,_L("SLA wall and cavity analysis"),wxDefaultPosition,
-                FromDIP(wxSize(640,500)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                FromDIP(wxSize(680,540)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-wall-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
             auto* controls=new wxBoxSizer(wxHORIZONTAL);
             controls->Add(new wxStaticText(&dialog,wxID_ANY,_L("Thin wall threshold (mm)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
-            auto* threshold=new wxTextCtrl(&dialog,wxID_ANY,"1.0",wxDefaultPosition,FromDIP(wxSize(80,-1)));
+            auto* threshold=new wxTextCtrl(&dialog,wxID_ANY,wxString::Format("%.2f",view?view->sla_wall_risk_threshold():1.),
+                wxDefaultPosition,FromDIP(wxSize(80,-1)));
             threshold->SetName("entropy-sla-wall-threshold");
             controls->Add(threshold,0,wxALL,FromDIP(4));
             auto* scan=new wxButton(&dialog,wxID_ANY,_L("Check wall thickness"));
@@ -1398,12 +1403,22 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             cavities->SetName("entropy-sla-cavity-scan");
             controls->Add(cavities,0,wxALL,FromDIP(4));
             layout->Add(controls,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* show=new wxCheckBox(&dialog,wxID_ANY,_L("Show thin wall risk points in 3D (X-ray)"));
+            show->SetName("entropy-sla-wall-markers");
+            show->Enable(one_instance && view);
+            show->SetValue(one_instance && view && view->has_sla_wall_risk_points(object_id.id,instance_id));
+            layout->Add(show,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto* legend=new wxStaticText(&dialog,wxID_ANY,_L("Red: below half threshold. Amber: below threshold. Up to 2000 sampled points, not a continuous heat map. Select one instance to display; geometry changes clear old marks."));
+            legend->Wrap(FromDIP(640));
+            layout->Add(legend,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,
                 wxTE_MULTILINE|wxTE_READONLY|wxTE_DONTWRAP);
             detail->SetName("entropy-sla-wall-detail");
             layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
             layout->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(4));
-            auto run=[this,object_id,threshold,detail]() {
+            auto run=[this,object_id,instance_id,threshold,show,detail]() {
+                auto* canvas=m_plater?m_plater->get_view3D_canvas3D():nullptr;
+                if (canvas) canvas->clear_sla_wall_risk_points();
                 double mm=0.;
                 if (!threshold->GetValue().ToDouble(&mm) || !std::isfinite(mm) || mm<0.05 || mm>20.) {
                     detail->SetValue(_L("Enter a wall thickness threshold from 0.05 to 20 mm."));
@@ -1434,6 +1449,21 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 count(_L("Wall samples measured"),report.measured);
                 count(_L("Uncertain wall samples"),report.uncertain);
                 count(_L("Thin wall risk samples"),report.thin);
+                count(_L("Available 3D risk markers"),report.risk_markers.size());
+                if (show->GetValue() && canvas && instance_id && report.evaluated && !report.geometry_unavailable) {
+                    const auto& selection=m_plater->get_selection();
+                    const auto& current=m_plater->model().objects;
+                    const int oi=selection.get_object_idx(),ii=selection.get_instance_idx();
+                    if (selection.is_from_single_instance() && oi>=0 && ii>=0 && size_t(oi)<current.size() &&
+                        current[size_t(oi)]->id()==object_id && size_t(ii)<current[size_t(oi)]->instances.size() &&
+                        current[size_t(oi)]->instances[size_t(ii)]->id().id==instance_id) {
+                        Pointf3s severe,warning;
+                        for (const auto& f:report.risk_markers)
+                            (f.thickness_mm<mm*.5?severe:warning).push_back(f.point);
+                        canvas->set_sla_wall_risk_points(object_id.id,instance_id,
+                            po->step_state_with_timestamp(slaposDrillHoles).timestamp,mm,std::move(severe),std::move(warning));
+                    }
+                }
                 if (report.measured)
                     message+=_L("Smallest measured normal chord")+wxString::Format(": %.4f mm\n",report.min_measured_mm);
                 count(_L("Invalid mesh indices"),report.invalid_indices);
@@ -1453,6 +1483,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 detail->SetValue(message);
             };
             scan->Bind(wxEVT_BUTTON,[run](wxCommandEvent&){run();});
+            show->Bind(wxEVT_CHECKBOX,[this,run,show](wxCommandEvent&) {
+                if (show->GetValue()) run();
+                else if (m_plater) if (auto* canvas=m_plater->get_view3D_canvas3D()) canvas->clear_sla_wall_risk_points();
+            });
             cavities->Bind(wxEVT_BUTTON,[this,object_id,detail](wxCommandEvent&) {
                 if (!m_plater || m_plater->printer_technology()!=ptSLA ||
                     m_plater->background_process().running() || m_plater->is_export_gcode_scheduled() ||

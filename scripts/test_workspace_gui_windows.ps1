@@ -154,6 +154,8 @@ try {
                 $log -notmatch 'Workspace smoke: real SLA member clearance dialog reviewed members=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA print report dialog and ZIP completed, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA wall thickness dialog recalculated samples=[1-9].*, measured=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA wall risk points presented, markers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: stale SLA wall risk points cleared after drilling' -or
                 $log -notmatch 'Workspace smoke: real SLA cavity dialog reviewed layers=[1-9].*, enclosed=[0-9]' -or
                 $log -notmatch 'Workspace smoke: real tilted SLA drain hole placed, angle=30' -or
                 $log -notmatch 'Workspace smoke: tilted SLA drain model resliced with extended cutter' -or

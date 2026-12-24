@@ -3554,6 +3554,8 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
         }
     }
 
+    _render_sla_wall_risk_points();
+
     // Draw the actual saved drain-hole mouths (physical radius) and axes
     // while the placement shortcut is held. Depth testing hides rear holes.
     if (m_canvas_type == CanvasView3D && !m_design_canvas && m_model &&
@@ -9925,7 +9927,7 @@ bool GLCanvas3D::_is_scene_cache_enabled() const
 
 bool GLCanvas3D::_is_scene_cacheable() const
 {
-    if (!_is_scene_cache_enabled())
+    if (!_is_scene_cache_enabled() || m_sla_wall_dirty || !m_sla_wall_points[0].empty() || !m_sla_wall_points[1].empty())
         return false;
 
 #ifdef SLIC3R_CAD
@@ -13150,6 +13152,111 @@ void GLCanvas3D::set_sla_island_triangles(Pointf3s triangles)
     m_sla_island_overlay_dirty = true;
     m_sla_island_overlay_rendered = false;
     set_as_dirty();
+}
+
+void GLCanvas3D::set_sla_wall_risk_points(size_t object_id,size_t instance_id,size_t stamp,
+    double threshold,Pointf3s severe,Pointf3s warning)
+{
+    m_sla_wall_object_id=object_id;
+    m_sla_wall_instance_id=instance_id;
+    m_sla_wall_stamp=stamp;
+    m_sla_wall_threshold=threshold;
+    m_sla_wall_points[0]=std::move(severe);
+    m_sla_wall_points[1]=std::move(warning);
+    m_sla_wall_dirty=true;
+    m_sla_wall_rendered=0;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::clear_sla_wall_risk_points()
+{
+    if (m_sla_wall_points[0].empty() && m_sla_wall_points[1].empty() && !m_sla_wall_dirty) return;
+    m_sla_wall_points[0].clear();
+    m_sla_wall_points[1].clear();
+    m_sla_wall_object_id=m_sla_wall_instance_id=m_sla_wall_stamp=m_sla_wall_rendered=0;
+    m_sla_wall_dirty=true;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::_render_sla_wall_risk_points()
+{
+    m_sla_wall_rendered=0;
+    if (m_sla_wall_dirty) {
+        // This method runs with the canvas GL context. Cache actual sample
+        // glyphs instead of uploading thousands of points on every frame.
+        for (size_t bin=0;bin<2;++bin) {
+            auto& model=m_sla_wall_models[bin];
+            model.reset();
+            if (m_sla_wall_points[bin].empty()) continue;
+            GLModel::Geometry data;
+            data.format={GLModel::Geometry::EPrimitiveType::Triangles,GLModel::Geometry::EVertexLayout::P3};
+            data.color=bin==0?ColorRGBA(1.f,.10f,.12f,1.f):ColorRGBA(1.f,.67f,.06f,1.f);
+            data.reserve_vertices(m_sla_wall_points[bin].size()*6);
+            data.reserve_indices(m_sla_wall_points[bin].size()*24);
+            constexpr double r=.38;
+            for (const auto& p:m_sla_wall_points[bin]) {
+                const unsigned int id=static_cast<unsigned int>(data.vertices_count());
+                for (int dim=0;dim<3;++dim) {
+                    Vec3d d=Vec3d::Zero(); d[dim]=r;
+                    data.add_vertex(Vec3f((p+d).cast<float>()));
+                    data.add_vertex(Vec3f((p-d).cast<float>()));
+                }
+                // Octahedral sample glyph, not a filled or interpolated
+                // surface patch. No unsampled region is marked as safe.
+                for (unsigned int x=0;x<2;++x)
+                    for (unsigned int y=2;y<4;++y)
+                        for (unsigned int z=4;z<6;++z)
+                            data.add_triangle(id+x,id+y,id+z);
+            }
+            if (!data.is_empty()) model.init_from(std::move(data));
+        }
+        m_sla_wall_dirty=false;
+    }
+    if (m_sla_wall_points[0].empty() && m_sla_wall_points[1].empty()) return;
+    if (m_canvas_type!=CanvasView3D || m_design_canvas || current_printer_technology()!=ptSLA ||
+        !m_model || !m_selection.is_from_single_instance()) {clear_sla_wall_risk_points(); return;}
+    const int idx=m_selection.get_object_idx(),instance=m_selection.get_instance_idx();
+    if (idx<0 || instance<0 || size_t(idx)>=m_model->objects.size()) {clear_sla_wall_risk_points(); return;}
+    const auto* object=m_model->objects[size_t(idx)];
+    if (object->id().id!=m_sla_wall_object_id || size_t(instance)>=object->instances.size() ||
+        object->instances[size_t(instance)]->id().id!=m_sla_wall_instance_id) {clear_sla_wall_risk_points(); return;}
+    auto* plater=wxGetApp().plater();
+    if (!m_process || m_process->running() || !plater || plater->is_background_process_update_scheduled()) return;
+    const auto* print=sla_print();
+    const auto* po=print?print->get_print_object_by_model_object_id(object->id()):nullptr;
+    if (!po || !po->is_step_done(slaposDrillHoles) ||
+        po->step_state_with_timestamp(slaposDrillHoles).timestamp!=m_sla_wall_stamp) {
+        clear_sla_wall_risk_points(); return;
+    }
+    const GLVolume* visible=nullptr;
+    for (const auto* volume:m_volumes.volumes)
+        if (volume && volume->is_active && !volume->disabled && !volume->is_modifier && volume->volume_idx()>=0 &&
+            volume->object_idx()==idx && volume->instance_idx()==instance) {visible=volume; break;}
+    if (!visible || std::abs(po->trafo().linear().determinant())<1e-12) return;
+    Transform3d scene=visible->get_instance_transformation().get_matrix();
+    scene.translation().z()+=visible->get_sla_shift_z();
+    const Transform3d to_scene=scene*po->trafo().inverse();
+    if (!to_scene.matrix().allFinite()) return;
+    if (auto* shader=wxGetApp().get_shader("flat")) {
+        const Camera& camera=plater->get_camera();
+        const bool depth=::glIsEnabled(GL_DEPTH_TEST),cull=::glIsEnabled(GL_CULL_FACE);
+        // This is intentionally an opt-in X-ray sample overlay: internal
+        // risk samples remain visible. Return both GL states afterwards.
+        glsafe(::glDisable(GL_DEPTH_TEST));
+        glsafe(::glDisable(GL_CULL_FACE));
+        shader->start_using();
+        shader->set_uniform("view_model_matrix",camera.get_view_matrix()*to_scene);
+        shader->set_uniform("projection_matrix",camera.get_projection_matrix());
+        for (size_t bin=0;bin<2;++bin) if (m_sla_wall_models[bin].is_initialized()) {
+            m_sla_wall_models[bin].render();
+            m_sla_wall_rendered+=m_sla_wall_points[bin].size();
+        }
+        shader->stop_using();
+        if (depth) glsafe(::glEnable(GL_DEPTH_TEST));
+        if (cull) glsafe(::glEnable(GL_CULL_FACE));
+    }
 }
 
 void GLCanvas3D::_render_sla_island_overlay()

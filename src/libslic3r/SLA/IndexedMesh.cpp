@@ -771,6 +771,21 @@ WallThicknessReport assess_wall_thickness(const indexed_triangle_set& mesh,
     }
     std::stable_sort(out.findings.begin(),out.findings.end(),
         [](const auto& a,const auto& b){ return a.thickness_mm<b.thickness_mm; });
+    // For visualization, distribute the available marker budget over the
+    // full ordered thin-sample sequence rather than showing only the
+    // first (or the thinnest 100) closely clustered samples. Unknown and
+    // above-threshold regions are never marked as safe.
+    const size_t marker_count=std::min(out.thin,size_t(2000));
+    out.risk_markers.reserve(marker_count);
+    size_t rank=0,next=0;
+    for (const auto& r:results) {
+        if (!r.valid || r.thickness>=threshold_mm) continue;
+        if (next<marker_count && rank==size_t(uint64_t(next)*uint64_t(out.thin)/uint64_t(marker_count))) {
+            out.risk_markers.push_back({r.face,r.p,r.thickness});
+            ++next;
+        }
+        ++rank;
+    }
     return out;
 }
 

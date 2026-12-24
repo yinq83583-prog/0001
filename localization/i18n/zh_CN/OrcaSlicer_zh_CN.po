@@ -40687,3 +40687,12 @@ msgstr "无法在100 mm深度内确认贯穿，未添加排液孔。"
 
 msgid "Through hole added using the calculated depth. Rebuilding hollowing, supports and pad."
 msgstr "已按计算深度添加贯穿孔，正在重建掏空、支撑和底筏。"
+
+msgid "Show thin wall risk points in 3D (X-ray)"
+msgstr "三维显示薄壁风险点（透视）"
+
+msgid "Red: below half threshold. Amber: below threshold. Up to 2000 sampled points, not a continuous heat map. Select one instance to display; geometry changes clear old marks."
+msgstr "红色：低于阈值一半；橙色：低于阈值。最多2000个真实采样点，不是连续热图。选中单个实例显示；几何变化后自动清除旧标记。"
+
+msgid "Available 3D risk markers"
+msgstr "可显示的三维风险标记数"

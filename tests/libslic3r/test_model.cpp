@@ -1536,10 +1536,12 @@ TEST_CASE("SLA wall screening measures thin solid and hollow material with recip
     CHECK(thin.min_measured_mm==Catch::Approx(0.4).margin(1e-4));
     REQUIRE_FALSE(thin.findings.empty());
     CHECK(thin.findings.front().thickness_mm==Catch::Approx(0.4).margin(1e-4));
+    CHECK(thin.risk_markers.size()==thin.thin);
     const auto thick_mesh=make_cube(5,5,5);
     const auto thick=sla::assess_wall_thickness(thick_mesh.its,1.);
     CHECK(thick.samples==thick.measured);
     CHECK(thick.thin==0);
+    CHECK(thick.risk_markers.empty());
     CHECK(thick.min_measured_mm==Catch::Approx(5.).margin(1e-4));
 
     // The cavity faces point toward the air; reciprocal rays must measure
@@ -1567,6 +1569,7 @@ TEST_CASE("SLA wall screening measures thin solid and hollow material with recip
     CHECK(ambiguous.evaluated);
     CHECK(ambiguous.measured==0);
     CHECK(ambiguous.uncertain==4);
+    CHECK(ambiguous.risk_markers.empty());
     open.indices.emplace_back(0,1,3);
     const auto invalid=sla::assess_wall_thickness(open,1.);
     CHECK(invalid.geometry_unavailable);
@@ -1934,4 +1937,40 @@ TEST_CASE("SLA auto through-hole verifies actual crossings and clears the full f
     CHECK(checked>=38);
     CHECK(bottom);
     CHECK(top);
+}
+
+TEST_CASE("SLA wall risk markers are bounded actual samples across disjoint thin regions", "[Model][SLA]")
+{
+    auto slab=make_cube(10,10,.4);
+    for (int i=1;i<160;++i) {
+        auto part=make_cube(10,10,.4);
+        part.translate(float(i*15),0.f,0.f);
+        its_merge(slab.its,part.its);
+    }
+    const auto report=sla::assess_wall_thickness(slab.its,1.);
+    REQUIRE(report.evaluated);
+    REQUIRE_FALSE(report.limited);
+    REQUIRE(report.thin>2000);
+    REQUIRE(report.risk_markers.size()==2000);
+    CHECK(report.findings.size()==100);
+    CHECK(report.risk_markers.front().face<12);
+    CHECK(report.risk_markers.back().face>=slab.its.indices.size()-12);
+    bool ordered=true,valid=true;
+    size_t previous=0;
+    for (const auto& mark:report.risk_markers) {
+        ordered&=mark.face>=previous; previous=mark.face;
+        if (mark.face>=slab.its.indices.size()) {valid=false;continue;}
+        const auto& f=slab.its.indices[mark.face];
+        const Vec3d a=slab.its.vertices[f[0]].cast<double>(),b=slab.its.vertices[f[1]].cast<double>(),
+                    c=slab.its.vertices[f[2]].cast<double>();
+        const Vec3d n=(b-a).cross(c-a).normalized();
+        valid&=mark.point.allFinite() && std::abs(n.dot(mark.point-a))<1e-5 &&
+            std::abs(mark.thickness_mm-.4)<1e-3;
+    }
+    CHECK(ordered);
+    CHECK(valid);
+    const auto repeat=sla::assess_wall_thickness(slab.its,1.);
+    REQUIRE(repeat.risk_markers.size()==report.risk_markers.size());
+    CHECK(std::equal(repeat.risk_markers.begin(),repeat.risk_markers.end(),report.risk_markers.begin(),
+        [](const auto& a,const auto& b){return a.face==b.face && a.point==b.point && a.thickness_mm==b.thickness_mm;}));
 }

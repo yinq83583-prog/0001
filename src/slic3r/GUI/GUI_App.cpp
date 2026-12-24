@@ -1522,9 +1522,14 @@ void GUI_App::post_init()
                             const auto cavity=printed->cavity_report();
                             if (!cavity.evaluated || cavity.limited || cavity.layers==0 || cavity.checked_layers!=cavity.layers)
                                 throw std::runtime_error("Actual model-only cavity analysis did not complete");
+                            const auto wall_markers=printed->wall_thickness_report(20.);
+                            if (!wall_markers.evaluated || wall_markers.risk_markers.empty())
+                                throw std::runtime_error("Actual SLA model has no measurable marker fixture");
                             auto wall_checked=std::make_shared<bool>(false);
                             auto cavity_checked=std::make_shared<bool>(false);
-                            CallAfter([wall_checked,cavity_checked,measured=wall.measured,samples=wall.samples,
+                            auto marker_checked=std::make_shared<bool>(false);
+                            CallAfter([wall_checked,cavity_checked,marker_checked,marker_count=wall_markers.risk_markers.size(),
+                                       measured=wall.measured,samples=wall.samples,
                                        cavity_layers=cavity.layers,enclosed=cavity.enclosed_components] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));
                                 if (!dialog) return;
@@ -1553,6 +1558,18 @@ void GUI_App::post_init()
                                             wxString::Format(": %llu",static_cast<unsigned long long>(enclosed))) &&
                                             cavity_text.Contains(_L("Estimated enclosed void volume"));
                                     }
+                                    auto* show=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-wall-markers",dialog));
+                                    if (show && show->IsEnabled()) {
+                                        threshold->SetValue("20.0");
+                                        show->SetValue(true);
+                                        wxCommandEvent event(wxEVT_CHECKBOX,show->GetId());
+                                        event.SetEventObject(show);
+                                        event.SetInt(1);
+                                        show->GetEventHandler()->ProcessEvent(event);
+                                        *marker_checked=detail->GetValue().Contains(_L("Thin wall threshold (mm)")+": 20.000") &&
+                                            detail->GetValue().Contains(_L("Available 3D risk markers")+
+                                                wxString::Format(": %llu",static_cast<unsigned long long>(marker_count)));
+                                    }
                                 }
                                 dialog->EndModal(wxID_OK);
                             });
@@ -1569,6 +1586,12 @@ void GUI_App::post_init()
                             auto* view=plater_->get_view3D_canvas3D();
                             if (!view || !object->sla_drain_holes.empty())
                                 throw std::runtime_error("Expected clean SLA drain placement fixture");
+                            if (!*marker_checked)
+                                throw std::runtime_error("Real SLA risk marker checkbox did not use measured sample geometry");
+                            view->enable_render(true); view->render(true);
+                            if (view->sla_wall_risk_rendered_count()!=wall_markers.risk_markers.size())
+                                throw std::runtime_error("Actual OpenGL risk glyph pass did not render all selected samples");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA wall risk points presented, markers=" << view->sla_wall_risk_rendered_count();
                             auto* drain_button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
                             if (drain_button) drain_button->UpdateWindowUI();
                             if (!drain_button || !drain_button->IsEnabled())
@@ -1651,6 +1674,13 @@ void GUI_App::post_init()
                             if (holes.size()!=1 || holes.front().height<=5.f+sla::HoleStickOutLength+0.1f)
                                 throw std::runtime_error("Real native tilted cutter did not extend outside entry plane");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: tilted SLA drain model resliced with extended cutter";
+                            auto* risk_view=plater_->get_view3D_canvas3D();
+                            if (!risk_view) throw std::runtime_error("No wall-risk visualization view after model edit");
+                            risk_view->enable_render(true); risk_view->render(true);
+                            if (risk_view->sla_wall_risk_rendered_count()!=0 ||
+                                risk_view->has_sla_wall_risk_points(object->id().id,object->instances.front()->id().id))
+                                throw std::runtime_error("Old wall risk markers survived regenerated drill geometry");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: stale SLA wall risk points cleared after drilling";
                             // Exercise the real combined action, check list and
                             // orientation controls in one wxDialog. Keep the
                             // original angled hole for undo verification.

@@ -32,6 +32,8 @@
 #include "test_utils.hpp"
 #include <miniz.h>
 #include <string>
+#include <sstream>
+#include <locale>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ObjectID.hpp"
@@ -476,6 +478,7 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
     CHECK(print.exposure_layer(0).size() == 0);
     CHECK_FALSE(print.exposure_stack_ready());
     CHECK_THROWS_AS(print.island_report(), SlicingError);
+    CHECK_THROWS_AS(print.print_report(), SlicingError);
     CHECK_THROWS_AS(print.geometry_components(), SlicingError);
     ScopedTemporaryFile premature(".sl1");
     CHECK_THROWS_AS(archive.export_print(premature.string(), print), Slic3r::SlicingError);
@@ -502,6 +505,21 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
     CHECK(std::all_of(islands.findings.begin(), islands.findings.end(), [&](const auto &f) {
         return f.layer < print.print_layers().size() && f.region.area_mm2 >= 0.01;
     }));
+
+    // The report's model and support/pad volumes are real native
+    // material estimates; no fabricated weight or cost is substituted.
+    {
+        const auto report=print.print_report();
+        CHECK(report.layers.size()==print.print_layers().size());
+        CHECK(report.model_volume_mm3>0.);
+        CHECK(report.support_pad_volume_mm3>0.);
+        CHECK(report.disconnected_regions==islands.disconnected_regions);
+        CHECK(report.affected_layers==islands.affected_layers);
+        CHECK(report.disconnected_area_mm2==Catch::Approx(islands.disconnected_area_mm2));
+        double volume=0.;
+        for (const auto& layer:report.layers) volume+=layer.area_mm2*layer.thickness_mm;
+        CHECK(volume==Catch::Approx(report.model_volume_mm3+report.support_pad_volume_mm3).margin(1e-3));
+    }
 
     // Separate, native model/support/pad geometry must retain its common
     // origin. Reconstructing a combined file must not add or drop triangles.
@@ -1333,4 +1351,167 @@ TEST_CASE("SLA generated support members retain distinct bodies and joint envelo
     CHECK(retained.end_region_pairs==0);
     const sla::SupportTreeBuilder copied(builder);
     CHECK(copied.member_clearance_report().body_proximity_pairs==1);
+}
+
+
+TEST_CASE("SLA native print report keeps exposure and tilt times in physical layer order", "[Model][SLA]")
+{
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(make_cube(20,20,4),ModelVolumeType::MODEL_PART,false);
+    auto upper=make_cube(10,10,4);
+    upper.translate(5.f,5.f,4.f);
+    object->add_volume(upper,ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;
+    options.pad_enable.value=false;
+    options.hollowing_enable.value=false;
+    options.layer_height.value=0.5;
+    options.initial_layer_height.value=0.5;
+    options.display_width.value=100.;
+    options.display_height.value=80.;
+    options.display_pixels_x.value=200;
+    options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;
+    options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;
+    options.initial_exposure_time.value=20.;
+    options.exposure_time.value=4.;
+    options.faded_layers.value=4;
+    options.fast_tilt_time.value=1.25;
+    options.slow_tilt_time.value=3.25;
+    options.area_fill.value=3.;
+    SL1Archive archive;
+    SLAPrint print;
+    print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});
+    print.process();
+    print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    const auto report=print.print_report();
+    const auto& stats=print.print_statistics();
+    const auto heights=print.exposure_layer_heights();
+    REQUIRE(report.layers.size()==print.print_layers().size());
+    REQUIRE(report.layers.size()>10);
+    REQUIRE(stats.layers_times.size()==report.layers.size());
+    REQUIRE(heights.size()==report.layers.size());
+    CHECK(report.objects==1);
+    CHECK(report.instances==1);
+    CHECK(report.fast_layers+report.slow_layers==report.layers.size());
+    REQUIRE(report.fast_layers>0);
+    REQUIRE(report.slow_layers>0);
+    const auto islands=print.island_report();
+    CHECK(report.disconnected_regions==islands.disconnected_regions);
+    CHECK(report.affected_layers==islands.affected_layers);
+    double volume=0., total=0., peak=0.;
+    size_t fast=0, slow=0, disconnected=0;
+    const double display_area=print.printer_config().display_width.getFloat()*print.printer_config().display_height.getFloat();
+    const double threshold=display_area*print.printer_config().area_fill.getFloat()*0.01;
+    const double initial=print.material_config().initial_exposure_time.getFloat();
+    const double normal=print.material_config().exposure_time.getFloat();
+    const int fade=print.default_object_config().faded_layers.getInt();
+    REQUIRE(initial==Catch::Approx(20.));
+    REQUIRE(normal==Catch::Approx(4.));
+    REQUIRE(fade==4);
+    REQUIRE(print.printer_config().fast_tilt_time.getFloat()==Catch::Approx(1.25));
+    REQUIRE(print.printer_config().slow_tilt_time.getFloat()==Catch::Approx(3.25));
+    for(size_t i=0;i<report.layers.size();++i) {
+        const auto& row=report.layers[i];
+        double actual_area=0.;
+        for(const auto& polygon:print.print_layers()[i].transformed_slices())
+            actual_area+=polygon.area()*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(row.area_mm2==Catch::Approx(actual_area).margin(1e-8));
+        CHECK(row.z_center_mm==Catch::Approx(heights[i]));
+        const bool is_fast=actual_area<=threshold;
+        if(is_fast) ++fast; else ++slow;
+        const double tilt=is_fast?print.printer_config().fast_tilt_time.getFloat():print.printer_config().slow_tilt_time.getFloat();
+        const double exposure=i<3?initial:std::max(normal,initial-double(i-2)*(initial-normal)/double(fade+1));
+        CHECK(row.cycle_seconds==Catch::Approx(exposure+tilt));
+        CHECK(row.cycle_seconds==Catch::Approx(stats.layers_times[i]));
+        volume+=row.area_mm2*row.thickness_mm;
+        total+=row.cycle_seconds;
+        peak=std::max(peak,row.area_mm2);
+        disconnected+=row.island_regions;
+    }
+    CHECK(fast==report.fast_layers);
+    CHECK(slow==report.slow_layers);
+    CHECK(disconnected==report.disconnected_regions);
+    CHECK(total==Catch::Approx(report.estimated_seconds));
+    CHECK(peak==Catch::Approx(report.peak_area_mm2));
+    CHECK(volume==Catch::Approx(report.model_volume_mm3+report.support_pad_volume_mm3).margin(1e-3));
+    ScopedTemporaryFile file(".zip");
+    {
+        Zipper zip(file.string(),Zipper::NO_COMPRESSION);
+        report.export_zip(zip);
+        zip.finalize();
+    }
+    struct Reader { mz_zip_archive zip{}; ~Reader(){ if(zip.m_pState) close_zip_reader(&zip); } } reader;
+    REQUIRE(open_zip_reader(&reader.zip,file.string()));
+    REQUIRE(mz_zip_reader_get_num_files(&reader.zip)==3);
+    auto read=[&](const char* name) {
+        size_t size=0;
+        auto* bytes=mz_zip_reader_extract_file_to_heap(&reader.zip,name,&size,0);
+        REQUIRE(bytes!=nullptr);
+        std::string result(static_cast<const char*>(bytes),size);
+        mz_free(bytes);
+        return result;
+    };
+    const auto summary=read("summary.csv");
+    const auto layers=read("layers.csv");
+    CHECK(summary.find("exposure_layers,"+std::to_string(report.layers.size())+",count")!=std::string::npos);
+    CHECK(summary.find("disconnected_regions,"+std::to_string(report.disconnected_regions)+",count")!=std::string::npos);
+    CHECK(layers.find("layer,z_center_mm,thickness_mm,merged_area_mm2,estimated_cycle_seconds,island_regions,island_area_mm2")==0);
+    CHECK(size_t(std::count(layers.begin(),layers.end(),'\n'))==report.layers.size()+1);
+    std::istringstream csv(layers);
+    csv.imbue(std::locale::classic());
+    std::string line;
+    REQUIRE(bool(std::getline(csv,line)));
+    for (size_t i=0;i<report.layers.size();++i) {
+        REQUIRE(bool(std::getline(csv,line)));
+        std::replace(line.begin(),line.end(),',',' ');
+        std::istringstream values(line);
+        values.imbue(std::locale::classic());
+        size_t number=0, regions=0;
+        double z=0., thickness=0., area=0., time=0., island_area=0.;
+        REQUIRE(bool(values>>number>>z>>thickness>>area>>time>>regions>>island_area));
+        CHECK(number==i+1);
+        CHECK(z==Catch::Approx(report.layers[i].z_center_mm).margin(1e-6));
+        CHECK(thickness==Catch::Approx(report.layers[i].thickness_mm).margin(1e-6));
+        CHECK(area==Catch::Approx(report.layers[i].area_mm2).margin(1e-6));
+        CHECK(time==Catch::Approx(report.layers[i].cycle_seconds).margin(1e-6));
+        CHECK(regions==report.layers[i].island_regions);
+        CHECK(island_area==Catch::Approx(report.layers[i].island_area_mm2).margin(1e-6));
+    }
+    CHECK(read("README.txt").find("not a printer job")!=std::string::npos);
+    // The existing exposure manifest must use the same fixed indexed times.
+    ScopedTemporaryFile exposure_file(".zip");
+    {
+        Zipper zip(exposure_file.string(),Zipper::NO_COMPRESSION);
+        print.export_exposure_stack(zip);
+        zip.finalize();
+    }
+    Reader exposure_reader;
+    REQUIRE(open_zip_reader(&exposure_reader.zip,exposure_file.string()));
+    size_t byte_count=0;
+    auto* manifest_bytes=mz_zip_reader_extract_file_to_heap(&exposure_reader.zip,"layers.csv",&byte_count,0);
+    REQUIRE(manifest_bytes!=nullptr);
+    std::string manifest(static_cast<const char*>(manifest_bytes),byte_count);
+    mz_free(manifest_bytes);
+    std::istringstream exposure_csv(manifest);
+    REQUIRE(bool(std::getline(exposure_csv,line)));
+    for (size_t i=0;i<report.layers.size();++i) {
+        REQUIRE(bool(std::getline(exposure_csv,line)));
+        std::replace(line.begin(),line.end(),',',' ');
+        std::istringstream values(line);
+        values.imbue(std::locale::classic());
+        size_t number=0;
+        double z=0., thickness=0., time=0.;
+        std::string image;
+        REQUIRE(bool(values>>number>>z>>thickness>>time>>image));
+        CHECK(number==i+1);
+        CHECK(time==Catch::Approx(report.layers[i].cycle_seconds).margin(1e-6));
+    }
 }

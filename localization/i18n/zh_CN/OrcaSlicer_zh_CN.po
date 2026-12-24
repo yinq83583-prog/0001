@@ -40495,3 +40495,48 @@ msgstr "轴线与半径筛查不包括尖端、连接球和底座；端部接触
 
 msgid "Generated support member metadata unavailable."
 msgstr "生成支撑的构件数据不可用。"
+
+msgid "SLA print report"
+msgstr "SLA 打印报告"
+
+msgid "Printable objects"
+msgstr "可打印对象数"
+
+msgid "Printable instances"
+msgstr "可打印实例数"
+
+msgid "Report exposure layers"
+msgstr "报告曝光层数"
+
+msgid "Fast layers"
+msgstr "快速层"
+
+msgid "Slow layers"
+msgstr "慢速层"
+
+msgid "Model resin volume"
+msgstr "模型树脂用量"
+
+msgid "Support and pad resin volume"
+msgstr "支撑与底筏树脂用量"
+
+msgid "Total estimated resin volume"
+msgstr "预计树脂总用量"
+
+msgid "Peak merged layer area"
+msgstr "最大合并层截面积"
+
+msgid "Island area threshold"
+msgstr "孤岛面积阈值"
+
+msgid "Estimates use completed slice geometry. Resin waste and actual printer timings are not included. This report is not a printer file."
+msgstr "估算依据已完成切片的几何数据，不含树脂损耗和打印机实测时间。本报告并非打印机作业文件。"
+
+msgid "Export print report ZIP"
+msgstr "导出打印报告 ZIP"
+
+msgid "Print report ZIP exported."
+msgstr "打印报告 ZIP 已导出。"
+
+msgid "Invalid SLA print statistics. Reslice the plate."
+msgstr "SLA 打印统计无效，请重新切片整盘。"

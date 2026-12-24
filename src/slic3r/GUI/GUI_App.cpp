@@ -1706,6 +1706,44 @@ void GUI_App::post_init()
                     if (!boost::filesystem::exists(geometry_file) || boost::filesystem::file_size(geometry_file) == 0)
                         throw std::runtime_error("Missing generated SLA geometry ZIP");
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: SLA geometry ZIP completed";
+                    // Exercise the real report button on this completed
+                    // raster (later support edits may run a partial task).
+                    const auto report=plater_->sla_print().print_report();
+                    if (report.layers.empty() || report.layers.size()!=plater_->sla_print().print_layers().size() ||
+                        report.estimated_seconds<=0. || report.model_volume_mm3<=0. ||
+                        report.disconnected_regions!=islands.disconnected_regions)
+                        throw std::runtime_error("Completed SLA print report invalid");
+                    auto* report_button=wxWindow::FindWindowByName("entropy-sla-print-report",mainframe);
+                    if (report_button) report_button->UpdateWindowUI();
+                    if (!report_button || !report_button->IsEnabled())
+                        throw std::runtime_error("Actual SLA print report button unavailable");
+                    timer->Stop();
+                    auto report_checked=std::make_shared<bool>(false);
+                    CallAfter([report_checked,layer_count=report.layers.size()] {
+                        auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));
+                        if (!dialog) return;
+                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-print-report-detail",dialog));
+                        if (detail)
+                            *report_checked=detail->GetValue().Contains(_L("Report exposure layers")+
+                                wxString::Format(": %llu",static_cast<unsigned long long>(layer_count))) &&
+                                detail->GetValue().Contains(_L("Total estimated resin volume")) &&
+                                detail->GetValue().Contains(_L("Disconnected regions"));
+                        dialog->EndModal(wxID_OK);
+                    });
+                    wxCommandEvent report_click(wxEVT_BUTTON,report_button->GetId());
+                    report_click.SetEventObject(report_button);
+                    report_button->GetEventHandler()->ProcessEvent(report_click);
+                    if (!*report_checked) throw std::runtime_error("Actual SLA print report dialog did not show snapshot");
+                    const auto report_path=into_path(model_path).parent_path()/"workspace-print-report.zip";
+                    {
+                        Zipper zip(report_path.string(),Zipper::NO_COMPRESSION);
+                        report.export_zip(zip);
+                        zip.finalize();
+                    }
+                    if (!boost::filesystem::exists(report_path) || boost::filesystem::file_size(report_path)==0)
+                        throw std::runtime_error("Native print report export did not write ZIP");
+                    BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA print report dialog and ZIP completed, layers=" << report.layers.size();
+                    timer->Start(1800);
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: LCD exposure ZIP completed, layers=" <<
                         plater_->sla_print().print_layers().size();
                 } catch (const std::exception &e) {

@@ -89,6 +89,22 @@ struct SLAIslandReport {
     std::vector<SLAIslandFinding> findings; // bounded display list, totals are complete
 };
 
+// Immutable analytic snapshot of a completed plate. Areas are merged
+// model/support/pad polygon areas, not anti-aliased pixel counts.
+struct SLAPrintReportLayer {
+    double z_center_mm = 0., thickness_mm = 0., area_mm2 = 0., cycle_seconds = 0.;
+    size_t island_regions = 0;
+    double island_area_mm2 = 0.;
+};
+struct SLAPrintReport {
+    size_t objects = 0, instances = 0, fast_layers = 0, slow_layers = 0;
+    size_t affected_layers = 0, disconnected_regions = 0;
+    double model_volume_mm3 = 0., support_pad_volume_mm3 = 0., estimated_seconds = 0.;
+    double peak_area_mm2 = 0., disconnected_area_mm2 = 0., min_island_area_mm2 = 0.01;
+    std::vector<SLAPrintReportLayer> layers;
+    void export_zip(Zipper& zipper) const;
+};
+
 // A read-only proposal for a completed exposure stack. Each edit appends real
 // surface contacts while retaining existing points (in model object coordinates).
 struct SLAIslandSupportEdit {
@@ -638,6 +654,7 @@ public:
     // Exact printer raster images for analysis, not a standalone firmware job.
     void export_exposure_stack(Zipper &zipper) const;
     SLAIslandReport island_report(double min_area_mm2 = 0.01) const;
+    SLAPrintReport print_report(double min_area_mm2 = 0.01) const;
     // Exact disconnected polygons for a completed exposure layer, in merged scene XY.
     ExPolygons island_layer_polygons(size_t layer, double min_area_mm2 = 0.01) const;
     // Idle, completed stack only. Propose at most one contact per disconnected region.

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <mutex>
 #include <numeric>
+#include <limits>
 #include <unordered_set>
 
 #include <libslic3r/Exception.hpp>
@@ -849,15 +850,13 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
     double supports_volume(0.0);
     double models_volume(0.0);
 
-    double estim_time(0.0);
-    std::vector<double> layers_times;
-    layers_times.reserve(printer_input.size());
+    // Each parallel geometry worker stores its tilt estimate by Z index.
+    std::vector<double> layers_times(printer_input.size(),std::numeric_limits<double>::quiet_NaN());
 
     size_t slow_layers = 0;
     size_t fast_layers = 0;
 
-    const double delta_fade_time = (init_exp_time - exp_time) / (fade_layers_cnt + 1);
-    double fade_layer_time = init_exp_time;
+    const double delta_fade_time = (init_exp_time - exp_time) / (std::max(0,fade_layers_cnt) + 1);
 
     sla::ccr::SpinningMutex mutex;
     using Lock = std::lock_guard<sla::ccr::SpinningMutex>;
@@ -865,11 +864,11 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
     // Going to parallel:
     auto printlayerfn = [this,
             // functions and read only vars
-            area_fill, display_area, exp_time, init_exp_time, fast_tilt, slow_tilt, delta_fade_time,
+            area_fill, display_area, fast_tilt, slow_tilt,
 
             // write vars
-            &mutex, &models_volume, &supports_volume, &estim_time, &slow_layers,
-            &fast_layers, &fade_layer_time, &layers_times](size_t sliced_layer_cnt)
+            &mutex, &models_volume, &supports_volume, &slow_layers,
+            &fast_layers, &layers_times](size_t sliced_layer_cnt)
     {
         PrintLayer &layer = m_print->m_printer_input[sliced_layer_cnt];
 
@@ -956,27 +955,22 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
             else
                 slow_layers++;
 
-            // Calculation of the printing time
-
-            double layer_times = 0.0;
-            if (sliced_layer_cnt < 3)
-                layer_times += init_exp_time;
-            else if (fade_layer_time > exp_time) {
-                fade_layer_time -= delta_fade_time;
-                layer_times += fade_layer_time;
-            }
-            else
-                layer_times += exp_time;
-            layer_times += tilt_time;
-
-            layers_times.push_back(layer_times);
-            estim_time += layer_times;
+            layers_times[sliced_layer_cnt] = tilt_time;
         }
     };
 
     // sequential version for debugging:
     // for(size_t i = 0; i < m_printer_input.size(); ++i) printlayerfn(i);
     sla::ccr::for_each(size_t(0), printer_input.size(), printlayerfn);
+
+    // First three exposures and fading belong to actual Z order, never
+    // to nondeterministic worker completion order.
+    for (size_t i=0; i<layers_times.size(); ++i) {
+        const double exposure = i<3 ? init_exp_time : (init_exp_time>exp_time ?
+            std::max(exp_time,init_exp_time-double(i-2)*delta_fade_time) : exp_time);
+        layers_times[i] += exposure;
+    }
+    const double estim_time = std::accumulate(layers_times.begin(),layers_times.end(),0.);
 
     auto SCALING2 = SCALING_FACTOR * SCALING_FACTOR;
     print_statistics.support_used_material = supports_volume * SCALING2;

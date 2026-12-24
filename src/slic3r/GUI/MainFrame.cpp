@@ -1270,6 +1270,87 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 _L("Export exposure PNGs"), wxOK | wxICON_INFORMATION, this);
         });
 
+        // Native plate report. Save the immutable snapshot shown, not a
+        // potentially changed plate after a file dialog.
+        auto* print_report = new wxButton(workspace, wxID_ANY, _L("SLA print report"));
+        print_report->SetName("entropy-sla-print-report");
+        workspace_sizer->Add(print_report, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        print_report->Bind(wxEVT_UPDATE_UI,[this,print_report,workspace,exposure_ready](wxUpdateUIEvent& evt) {
+            const bool visible = m_plater && m_plater->printer_technology()==ptSLA;
+            if (print_report->IsShown()!=visible) { print_report->Show(visible); workspace->Layout(); }
+            evt.Enable(exposure_ready());
+        });
+        print_report->Bind(wxEVT_BUTTON,[this,exposure_ready](wxCommandEvent&) {
+            if (!exposure_ready()) return;
+            SLAPrintReport report;
+            try {
+                wxBusyCursor busy;
+                report=m_plater->sla_print().print_report();
+            } catch (const std::exception& e) {
+                wxMessageBox(from_u8(e.what()),_L("SLA print report"),wxOK|wxICON_ERROR,this);
+                return;
+            }
+            wxString message;
+            auto count=[&](const wxString& label,size_t value) {
+                message+=label+wxString::Format(": %llu\n",static_cast<unsigned long long>(value));
+            };
+            count(_L("Printable objects"),report.objects);
+            count(_L("Printable instances"),report.instances);
+            count(_L("Report exposure layers"),report.layers.size());
+            count(_L("Fast layers"),report.fast_layers);
+            count(_L("Slow layers"),report.slow_layers);
+            message+=_L("Estimated print time")+wxString::Format(": %.2f h\n",report.estimated_seconds/3600.);
+            message+=_L("Model resin volume")+wxString::Format(": %.3f mL\n",report.model_volume_mm3/1000.);
+            message+=_L("Support and pad resin volume")+wxString::Format(": %.3f mL\n",report.support_pad_volume_mm3/1000.);
+            message+=_L("Total estimated resin volume")+wxString::Format(": %.3f mL\n",(report.model_volume_mm3+report.support_pad_volume_mm3)/1000.);
+            message+=_L("Peak merged layer area")+wxString::Format(": %.3f mm²\n",report.peak_area_mm2);
+            message+=_L("Island area threshold")+wxString::Format(": %.3f mm²\n",report.min_island_area_mm2);
+            count(_L("Layers with islands"),report.affected_layers);
+            count(_L("Disconnected regions"),report.disconnected_regions);
+            message+=_L("Total disconnected area")+wxString::Format(": %.3f mm²\n",report.disconnected_area_mm2);
+            message+="\n"+_L("Estimates use completed slice geometry. Resin waste and actual printer timings are not included. This report is not a printer file.");
+            wxDialog dialog(this,wxID_ANY,_L("SLA print report"),wxDefaultPosition,
+                FromDIP(wxSize(580,480)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-print-report-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* detail=new wxTextCtrl(&dialog,wxID_ANY,message,wxDefaultPosition,wxDefaultSize,
+                wxTE_MULTILINE|wxTE_READONLY);
+            detail->SetName("entropy-sla-print-report-detail");
+            layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
+            auto* actions=new wxBoxSizer(wxHORIZONTAL);
+            auto* save=new wxButton(&dialog,wxID_ANY,_L("Export print report ZIP"));
+            actions->Add(save,0,wxALL,FromDIP(4));
+            actions->AddStretchSpacer();
+            actions->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(4));
+            layout->Add(actions,0,wxEXPAND|wxALL,FromDIP(4));
+            save->Bind(wxEVT_BUTTON,[&dialog,&report](wxCommandEvent&) {
+                wxFileDialog file(&dialog,_L("Export print report ZIP"),"","sla-print-report.zip",
+                    _L("ZIP archive (*.zip)")+"|*.zip",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                if (file.ShowModal()!=wxID_OK) return;
+                const auto dest=into_path(file.GetPath());
+                const auto temp=dest.parent_path()/boost::filesystem::unique_path("sla-report-%%%%-%%%%-%%%%.tmp");
+                try {
+                    wxBusyCursor busy;
+                    {
+                        Zipper zip(temp.string(),Zipper::NO_COMPRESSION);
+                        report.export_zip(zip);
+                        zip.finalize();
+                    }
+                    const auto error=Slic3r::rename_file(temp.string(),dest.string());
+                    if (error) throw std::runtime_error(error.message());
+                } catch (const std::exception& e) {
+                    boost::system::error_code ignored;
+                    boost::filesystem::remove(temp,ignored);
+                    wxMessageBox(from_u8(e.what()),_L("Export print report ZIP"),wxOK|wxICON_ERROR,&dialog);
+                    return;
+                }
+                wxMessageBox(_L("Print report ZIP exported."),_L("SLA print report"),wxOK|wxICON_INFORMATION,&dialog);
+            });
+            dialog.SetSizer(layout);
+            dialog.CentreOnParent();
+            dialog.ShowModal();
+        });
+
         // The original desktop software checks detached regions against the
         // preceding layer including supports. Use the actual native merged
         // layers, not a second mesh slicer or the selected object's raw shell.

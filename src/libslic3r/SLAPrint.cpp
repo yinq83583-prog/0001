@@ -812,6 +812,101 @@ SLAIslandReport SLAPrint::island_report(double min_area_mm2) const
     return report;
 }
 
+SLAPrintReport SLAPrint::print_report(double min_area_mm2) const
+{
+    if (!std::isfinite(min_area_mm2) || min_area_mm2 < 0.)
+        throw SlicingError("Invalid SLA island area threshold.");
+    if (!exposure_stack_ready() || m_print_statistics.layers_times.size() != m_printer_input.size())
+        throw SlicingError(L("SLA layer images are incomplete. Slice the entire plate before exporting."));
+    SLAPrintReport report;
+    report.min_island_area_mm2 = min_area_mm2;
+    const auto& stats = m_print_statistics;
+    report.model_volume_mm3 = stats.objects_used_material;
+    report.support_pad_volume_mm3 = stats.support_used_material;
+    report.estimated_seconds = stats.estimated_print_time;
+    report.fast_layers = stats.fast_layers_count;
+    report.slow_layers = stats.slow_layers_count;
+    if (!std::isfinite(report.model_volume_mm3) || !std::isfinite(report.support_pad_volume_mm3) ||
+        !std::isfinite(report.estimated_seconds))
+        throw SlicingError(L("Invalid SLA print statistics. Reslice the plate."));
+    for (const auto* object : m_objects) {
+        if (!object || object->instances().empty()) continue;
+        ++report.objects;
+        report.instances += object->instances().size();
+    }
+    report.layers.reserve(m_printer_input.size());
+    const ExPolygons empty;
+    const double area_scale = SCALING_FACTOR * SCALING_FACTOR;
+    for (size_t i=0; i<m_printer_input.size(); ++i) {
+        const auto& layer = m_printer_input[i];
+        if (layer.slices().empty())
+            throw SlicingError(L("Invalid SLA print statistics. Reslice the plate."));
+        SLAPrintReportLayer row;
+        row.thickness_mm = layer.slices().front().get().layer_height();
+        const double top = unscaled<double>(layer.level()), bottom = top-row.thickness_mm;
+        row.z_center_mm = top-row.thickness_mm*0.5;
+        row.cycle_seconds = stats.layers_times[i];
+        if (!std::isfinite(row.cycle_seconds) || row.cycle_seconds < 0. ||
+            !std::isfinite(row.thickness_mm) || row.thickness_mm <= 0.)
+            throw SlicingError(L("Invalid SLA print statistics. Reslice the plate."));
+        for (const auto& polygon : layer.transformed_slices())
+            row.area_mm2 += polygon.area()*area_scale;
+        report.peak_area_mm2 = std::max(report.peak_area_mm2,row.area_mm2);
+        if (i != 0 || bottom > 1e-5) {
+            const bool contiguous = i > 0 &&
+                std::abs(unscaled<double>(m_printer_input[i-1].level())-bottom)<=1e-5;
+            const auto regions = find_sla_layer_islands(layer.transformed_slices(),
+                contiguous ? m_printer_input[i-1].transformed_slices() : empty,min_area_mm2);
+            row.island_regions=regions.size();
+            for (const auto& region : regions) row.island_area_mm2 += region.area_mm2;
+            if (!regions.empty()) ++report.affected_layers;
+            report.disconnected_regions += row.island_regions;
+            report.disconnected_area_mm2 += row.island_area_mm2;
+        }
+        report.layers.push_back(row);
+    }
+    return report;
+}
+
+void SLAPrintReport::export_zip(Zipper& zipper) const
+{
+    std::ostringstream summary, rows;
+    summary.imbue(std::locale::classic());
+    rows.imbue(std::locale::classic());
+    summary << std::fixed << std::setprecision(6);
+    rows << std::fixed << std::setprecision(6);
+    summary << "metric,value,unit\n"
+            << "objects," << objects << ",count\n"
+            << "instances," << instances << ",count\n"
+            << "exposure_layers," << layers.size() << ",count\n"
+            << "fast_layers," << fast_layers << ",count\n"
+            << "slow_layers," << slow_layers << ",count\n"
+            << "estimated_time," << estimated_seconds << ",s\n"
+            << "model_resin_volume," << model_volume_mm3 << ",mm3\n"
+            << "support_pad_resin_volume," << support_pad_volume_mm3 << ",mm3\n"
+            << "total_resin_volume," << model_volume_mm3+support_pad_volume_mm3 << ",mm3\n"
+            << "peak_merged_layer_area," << peak_area_mm2 << ",mm2\n"
+            << "island_area_threshold," << min_island_area_mm2 << ",mm2\n"
+            << "affected_layers," << affected_layers << ",count\n"
+            << "disconnected_regions," << disconnected_regions << ",count\n"
+            << "disconnected_area," << disconnected_area_mm2 << ",mm2\n";
+    rows << "layer,z_center_mm,thickness_mm,merged_area_mm2,estimated_cycle_seconds,island_regions,island_area_mm2\n";
+    for (size_t i=0; i<layers.size(); ++i) {
+        const auto& row=layers[i];
+        rows << i+1 << ',' << row.z_center_mm << ',' << row.thickness_mm << ','
+             << row.area_mm2 << ',' << row.cycle_seconds << ',' << row.island_regions
+             << ',' << row.island_area_mm2 << '\n';
+    }
+    zipper.add_entry("summary.csv"); zipper << summary.str();
+    zipper.add_entry("layers.csv"); zipper << rows.str();
+    zipper.add_entry("README.txt");
+    zipper << "SLA/LCD print analysis from the completed native merged plate.\n"
+              "Volumes are estimated model and support/pad polygon volumes; excludes waste, resin in vat and calibration losses.\n"
+              "Layer area is geometric, not anti-aliased pixel coverage. Cycle times are estimates, not measured printer timings.\n"
+              "Islands are disconnected positive-area regions above the reported threshold. Weak connections may still fail.\n"
+              "This report is not a printer job or a guarantee of successful printing.\n";
+}
+
 ExPolygons SLAPrint::island_layer_polygons(size_t i, double min_area_mm2) const
 {
     if (!exposure_stack_ready() || i >= m_printer_input.size())

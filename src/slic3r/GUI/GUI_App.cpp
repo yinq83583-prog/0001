@@ -2194,6 +2194,71 @@ void GUI_App::post_init()
                             }
                             if(!checked)throw std::runtime_error("No actual tapered entry slice was checked");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: native SLA tapered cutter and entry slices verified, layers="<<checked;
+                            *original_drain_edit=object->sla_drain_holes;
+                            *repair_before=plater_->get_partplate_list().get_plate_count();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-drain-plugs",mainframe);
+                            if(button)button->UpdateWindowUI();
+                            if(!button || !button->IsEnabled())throw std::runtime_error("Matching taper plug plate button unavailable");
+                            timer->Stop();
+                            auto configured=std::make_shared<bool>(false);
+                            CallAfter([configured]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-plugs-dialog"));
+                                if(!dialog)return;
+                                auto* list=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-drain-plug-selection",dialog));
+                                auto* clear=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-plug-clearance",dialog));
+                                auto* length=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-plug-length",dialog));
+                                auto* taper=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-drain-plug-match-taper",dialog));
+                                if(list && list->GetCount()==1 && clear && length && taper && taper->IsEnabled()) {
+                                    list->Check(0,true);clear->SetValue("0.15");length->SetValue("3.0");
+                                    taper->SetValue(true);
+                                    wxCommandEvent toggle(wxEVT_CHECKBOX,taper->GetId());toggle.SetEventObject(taper);toggle.SetInt(1);
+                                    taper->GetEventHandler()->ProcessEvent(toggle);
+                                    *configured=true;
+                                }
+                                dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                            if(!*configured)throw std::runtime_error("Actual matching taper plug dialog not exercised");
+                            *repair_stage=30;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==30) {
+                            auto* object=find_object();
+                            auto& plates=plater_->get_partplate_list();
+                            const int idx=plates.get_curr_plate_index();
+                            const auto& objects=plater_->model().objects;
+                            if(!object || object->sla_drain_holes!=*original_drain_edit ||
+                                size_t(plates.get_plate_count())!=*repair_before+1 || idx!=int(*repair_before) || objects.size()!=2)
+                                throw std::runtime_error("Actual matching taper plate did not preserve source hole");
+                            const int new_index=objects.front()==object?1:0;
+                            const auto* pin=objects[size_t(new_index)];
+                            const auto* plate=plates.get_plate(idx);
+                            if(!plate || !plate->contain_instance_totally(new_index,0) || pin->volumes.size()!=1 || pin->instances.size()!=1)
+                                throw std::runtime_error("Matching taper plug is not independently on the new plate");
+                            const auto& mesh=pin->volumes.front()->mesh();
+                            const auto bb=mesh.bounding_box();const auto center=bb.center();
+                            double base_radius=0.,tip_radius=0.;
+                            for(const auto& v:mesh.its.vertices) {
+                                const double radius=std::hypot(double(v.x())-center.x(),double(v.y())-center.y());
+                                if(std::abs(v.z()-bb.min.z())<1e-5)base_radius=std::max(base_radius,radius);
+                                if(std::abs(v.z()-bb.max.z())<1e-5)tip_radius=std::max(tip_radius,radius);
+                            }
+                            const auto& hole=object->sla_drain_holes.front();
+                            const double factor=std::cos(PI/32.);
+                            const double expected_base=hole.radius*factor-.15;
+                            const double expected_tip=(hole.radius+(hole.end_radius-hole.radius)*3./hole.height)*factor-.15;
+                            if(its_num_open_edges(mesh.its)!=0 || std::abs(bb.size().z()-3.)>.001 ||
+                                std::abs(base_radius-expected_base)>.001 || std::abs(tip_radius-expected_tip)>.001)
+                                throw std::runtime_error("Actual matching tapered pin does not match the insertion-depth geometry");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA matching tapered plug plate created, base="<<2.*base_radius<<", tip="<<2.*tip_radius;
+                            if(!plater_->can_undo())throw std::runtime_error("Matching taper plug plate not undoable");
+                            *repair_stage=31;plater_->undo();return;
+                        }
+                        if(*repair_stage==31) {
+                            auto* object=find_object();
+                            if(!object || object->sla_drain_holes!=*original_drain_edit ||
+                                size_t(plater_->get_partplate_list().get_plate_count())!=*repair_before || plater_->model().objects.size()!=1)
+                                throw std::runtime_error("One undo did not remove only matching taper plug plate");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo removed matching SLA taper plug plate and preserved tapered hole";
                             if(!plater_->can_undo())throw std::runtime_error("Tapered hole not undoable");
                             *repair_stage=29;plater_->undo();return;
                         }

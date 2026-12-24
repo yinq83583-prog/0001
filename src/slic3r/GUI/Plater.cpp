@@ -23800,7 +23800,7 @@ int Plater::add_plate()
 }
 
 int Plater::create_sla_drain_plug_plate(const sla::DrainHoles& holes,const std::vector<bool>& selected,
-    double clearance,double max_length)
+    double clearance,double max_length,bool match_taper)
 {
     if (printer_technology()!=ptSLA || !can_add_plate() || background_process().running() ||
         is_background_process_update_scheduled() || is_export_gcode_scheduled() || !get_ui_job_worker().is_idle()) return -1;
@@ -23810,7 +23810,7 @@ int Plater::create_sla_drain_plug_plate(const sla::DrainHoles& holes,const std::
     if (bed.points.size()<3) return -1;
     const auto bb=bed.bounding_box();
     const double w=unscaled<double>(bb.max.x()-bb.min.x()),d=unscaled<double>(bb.max.y()-bb.min.y());
-    auto layout=sla::make_drain_plug_layout(holes,selected,clearance,max_length,w-4.,d-4.);
+    auto layout=sla::make_drain_plug_layout(holes,selected,clearance,max_length,w-4.,d-4.,match_taper);
     if (!layout || layout->height_mm>source->get_build_volume().size().z()-1.) return -1;
     // Verify the complete centred padded layout against the real printable
     // polygon and forbidden areas before modifying any project or plate.

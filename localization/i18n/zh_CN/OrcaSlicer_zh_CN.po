@@ -40759,3 +40759,12 @@ msgstr "调整尺寸会导致锥形孔无效，未修改任何排液孔。"
 
 msgid "Select saved holes. Independent cylindrical trial plugs are generated at physical size on a new plate. Tapered holes use the smallest bore radius. Radial clearance also accounts for native polygonal facets; verify fit and cure shrinkage before use."
 msgstr "勾选已保存的孔，在新平台按物理尺寸生成独立圆柱试配销。锥形孔采用最小内孔半径，径向间隙考虑多边形截面；使用前验证配合和固化收缩。"
+
+msgid "Select saved holes. Trial plugs are generated at physical size on a new plate. Use matching tapers or conservative cylinders. Radial clearance also accounts for polygonal facets; verify fit and cure shrinkage before use."
+msgstr "勾选已保存的孔，在新平台按实际尺寸生成试配销。可选匹配锥形或保守圆柱销；径向间隙考虑多边形截面。使用前验证实体配合和固化收缩。"
+
+msgid "Match tapered hole profile (wide base, narrow tip)"
+msgstr "匹配锥孔形状（宽底、窄尖）"
+
+msgid "The tip uses the radius at the selected insertion length. Unchecked: smallest-bore cylindrical trial plugs. Ordinary holes remain cylindrical."
+msgstr "尖端按所选插入长度处的实际孔径计算。未勾选时锥孔采用最小孔径圆柱试配销；普通孔保持圆柱形。"

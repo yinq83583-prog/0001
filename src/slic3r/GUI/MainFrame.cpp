@@ -1248,10 +1248,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto id=source->id();
             const auto holes=source->sla_drain_holes;
             wxDialog dialog(this,wxID_ANY,_L("Generate drain plugs on a new plate"),wxDefaultPosition,
-                FromDIP(wxSize(520,430)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                FromDIP(wxSize(540,480)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-drain-plugs-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
-            auto* help=new wxStaticText(&dialog,wxID_ANY,_L("Select saved holes. Independent cylindrical trial plugs are generated at physical size on a new plate. Tapered holes use the smallest bore radius. Radial clearance also accounts for native polygonal facets; verify fit and cure shrinkage before use."));
+            auto* help=new wxStaticText(&dialog,wxID_ANY,_L("Select saved holes. Trial plugs are generated at physical size on a new plate. Use matching tapers or conservative cylinders. Radial clearance also accounts for polygonal facets; verify fit and cure shrinkage before use."));
             help->Wrap(FromDIP(480)); layout->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
             wxArrayString labels;
             for (size_t i=0;i<holes.size();++i)
@@ -1269,6 +1269,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             length->SetName("entropy-sla-drain-plug-length"); grid->Add(length,1,wxEXPAND);
             grid->AddGrowableCol(1,1);
             layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* taper=new wxCheckBox(&dialog,wxID_ANY,_L("Match tapered hole profile (wide base, narrow tip)"));
+            taper->SetName("entropy-sla-drain-plug-match-taper");
+            taper->Enable(std::any_of(holes.begin(),holes.end(),[](const auto& h){return h.tapered();}));
+            layout->Add(taper,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* taper_hint=new wxStaticText(&dialog,wxID_ANY,_L("The tip uses the radius at the selected insertion length. Unchecked: smallest-bore cylindrical trial plugs. Ordinary holes remain cylindrical."));
+            taper_hint->Wrap(FromDIP(480));layout->Add(taper_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
             dialog.SetSizer(layout); dialog.CentreOnParent();
             if (dialog.ShowModal()!=wxID_OK || !plugs_ready()) return;
@@ -1279,7 +1285,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             std::vector<bool> selected(holes.size(),false);
             for (size_t i=0;i<holes.size();++i) selected[i]=list->IsChecked(unsigned(i));
             if (!clear->GetValue().ToDouble(&clearance) || !length->GetValue().ToDouble(&max_length) ||
-                m_plater->create_sla_drain_plug_plate(holes,selected,clearance,max_length)<0)
+                m_plater->create_sla_drain_plug_plate(holes,selected,clearance,max_length,taper->GetValue())<0)
                 wxMessageBox(_L("No plug plate created. Check selected hole sizes, clearance, length, printable area and plate limit."),
                     _L("Drain plug plate"),wxOK|wxICON_WARNING,this);
         });

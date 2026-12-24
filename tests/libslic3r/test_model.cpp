@@ -2259,3 +2259,80 @@ TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual sli
     }
     CHECK(checked==16);
 }
+
+
+TEST_CASE("SLA matching tapered plugs use the actual insertion-length profile", "[Model][SLA]")
+{
+    sla::DrainHole taper(Vec3f::Zero(),Vec3f::UnitZ(),3.f,8.f);taper.end_radius=1.f;
+    const sla::DrainHole plain(Vec3f(8,0,0),Vec3f::UnitZ(),1.5f,2.f);
+    const double factor=std::cos(PI/32.),clearance=.15;
+    const auto layout=sla::make_drain_plug_layout({taper,plain},{true,true},clearance,4.,20.,20.,true);
+    REQUIRE(layout.has_value());
+    REQUIRE(layout->entries.size()==2);
+    const auto& entry=layout->entries.front();
+    CHECK(entry.hole_index==0);
+    CHECK(entry.radius_mm==Catch::Approx(3.*factor-clearance));
+    CHECK(entry.tip_radius_mm==Catch::Approx(2.*factor-clearance)); // only half the original taper depth
+    CHECK(entry.length_mm==Catch::Approx(4.));
+    CHECK(layout->entries[1].tip_radius_mm==Catch::Approx(layout->entries[1].radius_mm));
+    REQUIRE(its_num_open_edges(layout->mesh)==0);
+    const auto parts=its_split(layout->mesh);
+    REQUIRE(parts.size()==2);
+    const double polygon_scale=16.*std::sin(2.*PI/32.);
+    for(const auto& part:parts) {
+        const auto bb=bounding_box(part);
+        const auto center=bb.center();
+        const auto found=std::find_if(layout->entries.begin(),layout->entries.end(),[&](const auto& e){
+            return std::hypot(center.x()-e.x_mm,center.y()-e.y_mm)<1e-4;});
+        REQUIRE(found!=layout->entries.end());
+        double bottom=0.,top=0.;
+        for(const auto& v:part.vertices) {
+            const double r=std::hypot(double(v.x())-found->x_mm,double(v.y())-found->y_mm);
+            if(std::abs(v.z())<1e-5)bottom=std::max(bottom,r);
+            if(std::abs(v.z()-found->length_mm)<1e-5)top=std::max(top,r);
+        }
+        CHECK(bottom==Catch::Approx(found->radius_mm).margin(1e-5));
+        CHECK(top==Catch::Approx(found->tip_radius_mm).margin(1e-5));
+        CHECK(its_volume(part)==Catch::Approx(polygon_scale*found->length_mm/3.*
+            (found->radius_mm*found->radius_mm+found->radius_mm*found->tip_radius_mm+found->tip_radius_mm*found->tip_radius_mm)).margin(.001));
+    }
+    const auto conservative=sla::make_drain_plug_layout({taper},{true},clearance,4.,20.,20.,false);
+    REQUIRE(conservative.has_value());
+    CHECK(conservative->entries.front().radius_mm==Catch::Approx(factor-clearance));
+    CHECK(conservative->entries.front().tip_radius_mm==Catch::Approx(factor-clearance));
+    const auto full=sla::make_drain_plug_layout({taper},{true},clearance,20.,20.,20.,true);
+    REQUIRE(full.has_value());
+    CHECK(full->entries.front().length_mm==Catch::Approx(8.));
+    CHECK(full->entries.front().tip_radius_mm==Catch::Approx(factor-clearance));
+    REQUIRE_FALSE(sla::make_drain_plug_layout({taper},{true},1.,8.,20.,20.,true).has_value());
+
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(TriangleMesh(layout->mesh),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;options.supports_enable.value=false;options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    REQUIRE(print.objects().size()==1);
+    const auto& index=print.objects().front()->get_slice_index();
+    REQUIRE(index.size()==8);
+    for(size_t i=0;i<index.size();++i) {
+        const auto& section=index[i].get_slice(soModel);
+        REQUIRE(section.size()==(i<4?2:1));
+        const double z=(double(i)+.5)*.5;
+        double expected=0.,actual=0.;
+        for(const auto& e:layout->entries)if(z<e.length_mm) {
+            const double radius=e.radius_mm+(e.tip_radius_mm-e.radius_mm)*z/e.length_mm;
+            expected+=polygon_scale*radius*radius;
+        }
+        for(const auto& poly:section)actual+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(actual==Catch::Approx(expected).margin(.06));
+    }
+}

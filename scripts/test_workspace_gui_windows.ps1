@@ -175,6 +175,8 @@ try {
                 $log -notmatch 'Workspace smoke: stale SLA cavity volumes cleared after geometry reslice' -or
                 $log -notmatch 'Workspace smoke: real SLA tapered drain hole placed, entry=4, end=2' -or
                 $log -notmatch 'Workspace smoke: native SLA tapered cutter and entry slices verified, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA matching tapered plug plate created, base=[1-9].*, tip=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo removed matching SLA taper plug plate and preserved tapered hole' -or
                 $log -notmatch 'Workspace smoke: one undo restored original tapered drain holes' -or
                 $log -notmatch 'Workspace smoke: actual sliced SLA project backup completed' -or
                 $log -notmatch 'Workspace smoke: LCD exposure ZIP completed, layers=[1-9]') { throw 'Actual SLA import, slicing, preview and LCD export regression was not completed' }

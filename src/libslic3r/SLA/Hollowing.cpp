@@ -380,7 +380,7 @@ indexed_triangle_set DrainHole::to_mesh() const
 }
 
 std::optional<DrainPlugLayout> make_drain_plug_layout(const DrainHoles& holes,const std::vector<bool>& selected,
-    double clearance,double max_length,double available_width,double available_depth)
+    double clearance,double max_length,double available_width,double available_depth,bool match_taper)
 {
     if (selected.size()!=holes.size() || !std::isfinite(clearance) || clearance<0. || clearance>1. ||
         !std::isfinite(max_length) || max_length<.2 || max_length>20. ||
@@ -396,9 +396,18 @@ std::optional<DrainPlugLayout> make_drain_plug_layout(const DrainHoles& holes,co
         // Fit the maximum plug radius within the inscribed radius of the
         // actual 32-sided native bore, independent of relative facet rotation.
         if (!h.valid_taper()) return std::nullopt;
-        const double radius=double(h.inner_radius())*std::cos(PI/double(DrainHole::steps))-clearance;
-        if (radius<.1) return std::nullopt;
-        layout.entries.push_back({i,radius,std::min(max_length,double(h.height)),0.,0.});
+        const double length=std::min(max_length,double(h.height));
+        const double facet=std::cos(PI/double(DrainHole::steps));
+        const bool match=match_taper && h.tapered();
+        // Wide base corresponds to the actual entry; the narrow tip is
+        // evaluated at the requested insertion length, not the distant cap
+        // when the user requests a shorter pin. Linear radial clearance is
+        // conservative for every cross-section despite mating facet rotation.
+        const double radius=(match?double(h.radius):double(h.inner_radius()))*facet-clearance;
+        const double tip=(match?double(h.radius)+(double(h.inner_radius())-h.radius)*length/h.height:
+            double(h.inner_radius()))*facet-clearance;
+        if (radius<.1 || tip<.1 || tip>radius+1e-8) return std::nullopt;
+        layout.entries.push_back({i,radius,length,0.,0.,tip});
     }
     if (layout.entries.empty()) return std::nullopt;
     std::stable_sort(layout.entries.begin(),layout.entries.end(),[](const auto& a,const auto& b){return a.radius_mm>b.radius_mm;});
@@ -417,7 +426,11 @@ std::optional<DrainPlugLayout> make_drain_plug_layout(const DrainHoles& holes,co
         x+=diameter+gap;
         auto pin=sla::cylinder(plug.radius_mm,plug.length_mm,DrainHole::steps);
         if (pin.vertices.empty() || pin.indices.empty()) return std::nullopt;
-        for (auto& v:pin.vertices) v+=Vec3f(float(plug.x_mm),float(plug.y_mm),0.f);
+        for (auto& v:pin.vertices) {
+            const float scale=float(1.+(plug.tip_radius_mm/plug.radius_mm-1.)*double(v.z())/plug.length_mm);
+            v.x()*=scale;v.y()*=scale;
+            v+=Vec3f(float(plug.x_mm),float(plug.y_mm),0.f);
+        }
         its_merge(layout.mesh,pin);
     }
     return layout;

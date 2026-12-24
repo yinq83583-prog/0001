@@ -835,10 +835,6 @@ ModelVolumeType type_from_string(const std::string &s)
                     // extract sla support points file
                     _extract_sla_support_points_from_archive(archive, stat);
                 }
-                else if (boost::algorithm::iequals(name, SLA_DRAIN_HOLES_FILE)) {
-                    // extract sla support points file
-                    _extract_sla_drain_holes_from_archive(archive, stat);
-                }
                 else if (boost::algorithm::iequals(name, PRINT_CONFIG_FILE)) {
                     // extract slic3r print config file
                     _extract_print_config_from_archive(archive, stat, config, config_substitutions, filename);
@@ -848,8 +844,13 @@ ModelVolumeType type_from_string(const std::string &s)
                     _extract_custom_gcode_per_print_z_from_archive(archive, stat);
                 }
                 */
-                // only read the model config for Prusa 3mf
-                if (boost::algorithm::iequals(name, MODEL_CONFIG_FILE)) {
+                // Drain hole metadata belongs to the geometry, not the printer
+                // preset. Read both legacy cylinders and version-2 frustums even
+                // when the rest of the legacy print metadata is not imported.
+                if (boost::algorithm::iequals(name, SLA_DRAIN_HOLES_FILE)) {
+                    _extract_sla_drain_holes_from_archive(archive, stat);
+                }
+                else if (boost::algorithm::iequals(name, MODEL_CONFIG_FILE)) {
                     // extract slic3r model config file
                     if (!_extract_model_config_from_archive(archive, stat, model)) {
                         close_zip_reader(&archive);
@@ -1314,11 +1315,15 @@ ModelVolumeType type_from_string(const std::string &s)
             // Info on format versioning - see 3mf.hpp
             int version = 0;
             std::string key("drain_holes_format_version=");
-            if (!objects.empty() && objects[0].find(key) != std::string::npos) {
-                objects[0].erase(objects[0].begin(), objects[0].begin() + long(key.size())); // removes the string
-                version = std::stoi(objects[0]);
-                objects.erase(objects.begin()); // pop the header
+            if (objects.empty() || objects[0].compare(0,key.size(),key)!=0) {
+                add_error("Missing SLA drain hole format version");
+                return;
             }
+            const std::string version_value=objects[0].substr(key.size());
+            if(version_value=="1" || version_value=="1\r")version=1;
+            else if(version_value=="2" || version_value=="2\r")version=2;
+            else {add_error("Unsupported SLA drain hole format version");return;}
+            objects.erase(objects.begin()); // pop the header
 
             for (const std::string& object : objects) {
                 std::vector<std::string> object_data;

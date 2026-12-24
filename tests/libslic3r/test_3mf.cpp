@@ -2939,12 +2939,40 @@ TEST_CASE("SLA tapered and cylindrical holes survive native and legacy 3MF round
     ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
     bool is_bbl=false,is_orca=false;Semver version;
     REQUIRE(load_bbs_3mf(native.c_str(),&dst_config,&ctxt,&native_reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
-    check(native_reopened);
+    { INFO("Actual application-native BBS 3MF round trip"); check(native_reopened); }
     const std::string legacy=(temp.path()/"tapered-legacy.3mf").string();
     REQUIRE(store_3mf(legacy.c_str(),&model,&config,false));
     Model legacy_reopened;
     DynamicPrintConfig legacy_config;
     ConfigSubstitutionContext legacy_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
     REQUIRE(load_3mf(legacy.c_str(),legacy_config,legacy_ctxt,&legacy_reopened,false));
-    check(legacy_reopened);
+    { INFO("Actual legacy 3MF version-2 round trip"); check(legacy_reopened); }
+    // Verify the separate, old version-1 file path as well (the mixed model
+    // above necessarily uses version 2 for every object in the legacy file).
+    Model cylinders;
+    auto* plain=cylinders.add_object();
+    plain->name="Legacy v1 cylinder";
+    plain->add_volume(make_cube(10,10,10),ModelVolumeType::MODEL_PART,false);
+    plain->add_instance()->set_offset(Vec3d(30.,40.,0.));
+    plain->sla_drain_holes={sla::DrainHole(Vec3f(5,5,10),Vec3f(0,0,-1),1.f,3.f)};
+    const auto world=(plain->instances.front()->get_matrix()*plain->sla_drain_holes.front().pos.cast<double>()).eval();
+    const std::string legacy_v1=(temp.path()/"cylinder-v1.3mf").string();
+    REQUIRE(store_3mf(legacy_v1.c_str(),&cylinders,&config,false));
+    std::string metadata;
+    REQUIRE(read_cad_recipe_entry(legacy_v1,metadata,"Metadata/Slic3r_PE_sla_drain_holes.txt"));
+    CHECK(metadata.find("drain_holes_format_version=1\n")==0);
+    Model v1_reopened;
+    DynamicPrintConfig v1_config;
+    ConfigSubstitutionContext v1_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(legacy_v1.c_str(),v1_config,v1_ctxt,&v1_reopened,false));
+    REQUIRE(v1_reopened.objects.size()==1);
+    const auto* saved=v1_reopened.objects.front();
+    REQUIRE(saved->instances.size()==1);
+    REQUIRE(saved->sla_drain_holes.size()==1);
+    const auto& restored=saved->sla_drain_holes.front();
+    CHECK(restored.radius==Catch::Approx(1.f));
+    CHECK(restored.height==Catch::Approx(3.f));
+    CHECK(restored.end_radius==0.f);
+    CHECK(restored.normal.isApprox(Vec3f(0,0,-1),1e-5f));
+    CHECK((saved->instances.front()->get_matrix()*restored.pos.cast<double>()).isApprox(world,1e-5));
 }

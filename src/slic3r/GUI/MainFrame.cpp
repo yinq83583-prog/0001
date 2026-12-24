@@ -8,6 +8,7 @@
 #include <wx/choicdlg.h>
 #include <wx/choice.h>
 #include <wx/checklst.h>
+#include <wx/checkbox.h>
 #include <wx/textdlg.h>
 #include <cmath>
 #include <wx/msgdlg.h>
@@ -1092,7 +1093,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if (!still_ready() || canvas!=m_plater->get_view3D_canvas3D()) return;
             if (op==0) {
                 wxDialog config(this,wxID_ANY,_L("Configure new drain holes"),wxDefaultPosition,
-                    FromDIP(wxSize(460,330)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                    FromDIP(wxSize(470,400)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 config.SetName("entropy-sla-drain-config");
                 auto* layout=new wxBoxSizer(wxVERTICAL);
                 auto* fields=new wxFlexGridSizer(2,FromDIP(6),FromDIP(8));
@@ -1109,6 +1110,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* tilt=field(_L("Tilt from inward normal (0 - 60 degrees)"),"entropy-sla-drain-tilt",canvas->sla_drain_tilt());
                 auto* az=field(_L("Azimuth (0 - 360 degrees)"),"entropy-sla-drain-azimuth",canvas->sla_drain_azimuth());
                 layout->Add(fields,0,wxEXPAND|wxALL,FromDIP(10));
+                auto* through=new wxCheckBox(&config,wxID_ANY,_L("Automatically drill through selected model (up to 100 mm)"));
+                through->SetName("entropy-sla-drain-through");
+                through->SetValue(canvas->sla_drain_through());
+                dep->Enable(!through->GetValue());
+                through->Bind(wxEVT_CHECKBOX,[dep,through](wxCommandEvent&){dep->Enable(!through->GetValue());});
+                layout->Add(through,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
+                auto* through_hint=new wxStaticText(&config,wxID_ANY,_L("Automatic depth is calculated at the clicked original surface for this instance. It can pass through multiple shells of this object. All copies share the saved depth; check the resulting slice."));
+                through_hint->Wrap(FromDIP(420));
+                layout->Add(through_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
                 auto* hint=new wxStaticText(&config,wxID_ANY,_L("Azimuth zero follows projected scene X (scene Y when parallel to the surface normal). Hold Ctrl+Shift and click to place the configured hole."));
                 hint->Wrap(FromDIP(410));
                 layout->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
@@ -1116,8 +1126,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 config.SetSizer(layout);
                 config.CentreOnParent();
                 if (config.ShowModal()!=wxID_OK || !still_ready()) return;
-                double diameter=0.,depth=0.,angle=0.,bearing=0.;
-                if (!dia->GetValue().ToDouble(&diameter) || !dep->GetValue().ToDouble(&depth) ||
+                double diameter=0.,depth=canvas->sla_drain_depth(),angle=0.,bearing=0.;
+                if (!dia->GetValue().ToDouble(&diameter) || (!through->GetValue() && !dep->GetValue().ToDouble(&depth)) ||
                     !tilt->GetValue().ToDouble(&angle) || !az->GetValue().ToDouble(&bearing) ||
                     !std::isfinite(diameter) || diameter<0.5 || diameter>30. ||
                     !std::isfinite(depth) || depth<0.5 || depth>100. ||
@@ -1128,6 +1138,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 canvas->set_sla_drain_dimensions(diameter,depth);
                 canvas->set_sla_drain_orientation(angle,bearing);
+                canvas->set_sla_drain_through(through->GetValue());
                 return;
             }
             if (op==3) {

@@ -205,6 +205,89 @@ std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_sc
     return DrainHole(local_pos, local_axis, float(diameter * 0.5), float(depth));
 }
 
+std::optional<DrainHole> through_drain_hole_from_surface(const TriangleMesh& local_mesh,
+    const Transform3d& object_to_scene, const Vec3d& scene_position,
+    const Vec3d& scene_outward_normal, double diameter,
+    double tilt_degrees, double azimuth_degrees)
+{
+    auto hole=drain_hole_from_surface(object_to_scene,scene_position,scene_outward_normal,
+                                     diameter,1.,tilt_degrees,azimuth_degrees);
+    if (!hole || local_mesh.its.indices.empty() || local_mesh.its.indices.size()>3000000)
+        return std::nullopt;
+    TriangleMesh mesh=local_mesh;
+    mesh.transform(object_to_scene,true);
+    for (const auto& v:mesh.its.vertices)
+        if (!v.allFinite()) return std::nullopt;
+    for (const auto& f:mesh.its.indices)
+        for (int k=0;k<3;++k)
+            if (f[k]<0 || size_t(f[k])>=mesh.its.vertices.size()) return std::nullopt;
+    const IndexedMesh surface(mesh);
+    int face=-1;
+    Vec3d closest=Vec3d::Zero();
+    const double sqdist=surface.squared_distance(scene_position,face,closest);
+    if (face<0 || !std::isfinite(sqdist) || sqdist>0.2*0.2)
+        return std::nullopt;
+    const Vec3d outward=surface.normal_by_face_id(face);
+    if (!outward.allFinite() || outward.dot(scene_outward_normal.normalized())<.9)
+        return std::nullopt;
+    // Snap a near-surface picking error back to the verified original surface.
+    hole=drain_hole_from_surface(object_to_scene,closest,outward,diameter,1.,tilt_degrees,azimuth_degrees);
+    if (!hole) return std::nullopt;
+    const Vec3d axis=(object_to_scene.linear().inverse().transpose()*hole->normal.cast<double>()).normalized();
+    if (!axis.allFinite()) return std::nullopt;
+    constexpr double start_offset=.25;
+    const auto hits=surface.query_ray_hits(closest-start_offset*axis,axis);
+    if (hits.empty() || hits.size()>10000) return std::nullopt;
+    bool inside=false;
+    int previous_sign=0;
+    double previous=-1.,last_exit=0.;
+    for (const auto& hit:hits) {
+        if (!hit.is_hit() || !std::isfinite(hit.distance()) || hit.distance()<0.) return std::nullopt;
+        const double dot=hit.normal().dot(axis);
+        if (!std::isfinite(dot) || std::abs(dot)<1e-5) return std::nullopt;
+        const int sign=dot>0.?1:-1;
+        if (previous>=0. && std::abs(hit.distance()-previous)<1e-4) {
+            if (sign!=previous_sign) return std::nullopt;
+            continue; // shared triangle edges can return coincident hits
+        }
+        if (previous<0. && (sign!=-1 || std::abs(hit.distance()-start_offset)>.025))
+            return std::nullopt;
+        if ((sign>0)!=inside) return std::nullopt;
+        inside=!inside;
+        previous=hit.distance();
+        previous_sign=sign;
+        if (!inside) last_exit=previous-start_offset;
+    }
+    if (inside || !std::isfinite(last_exit) || last_exit<1e-4) return std::nullopt;
+
+    // A center ray alone misses the far edge of an oblique bore. Each
+    // triangle capable of reaching the cylinder's bounding square must
+    // lie below the cap; its largest axial vertex coordinate is a
+    // conservative bound on all points of that triangle. This also covers
+    // disjoint shells along the chosen direction, without cutting other objects.
+    const Vec3d tangent=axis.unitOrthogonal();
+    const Vec3d bitangent=axis.cross(tangent);
+    const double r=double(hole->radius)+.001;
+    double far=last_exit;
+    for (const auto& f:mesh.its.indices) {
+        double xmin=std::numeric_limits<double>::infinity(), ymin=xmin, xmax=-xmin, ymax=-xmin, depth=-xmin;
+        for (int k=0;k<3;++k) {
+            const Vec3d d=mesh.its.vertices[f[k]].cast<double>()-closest;
+            const double x=d.dot(tangent),y=d.dot(bitangent);
+            xmin=std::min(xmin,x); xmax=std::max(xmax,x);
+            ymin=std::min(ymin,y); ymax=std::max(ymax,y);
+            depth=std::max(depth,d.dot(axis));
+        }
+        if (xmin<=r && xmax>=-r && ymin<=r && ymax>=-r)
+            far=std::max(far,depth);
+    }
+    const double depth=std::max(.5,far+1.);
+    // Never silently truncate a through-hole into a blind hole.
+    if (!std::isfinite(depth) || depth>100.) return std::nullopt;
+    hole->height=float(depth);
+    return hole;
+}
+
 std::optional<DrainHoles> reorient_drain_holes(const TriangleMesh& local_mesh,
     const Transform3d& object_to_scene, const DrainHoles& original,
     const std::vector<bool>& selected, double tilt_degrees, double azimuth_degrees)

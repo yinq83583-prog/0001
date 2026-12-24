@@ -14,6 +14,7 @@
 #include <wx/choicdlg.h>
 #include <wx/choice.h>
 #include <wx/checklst.h>
+#include <wx/checkbox.h>
 #include "BBLTopbar.hpp"
 #include "Shortcuts.hpp"
 #include "DeviceCore/DevConfigUtil.h"
@@ -1272,13 +1273,14 @@ void GUI_App::post_init()
         // The actual STL fixture is a tetrahedron, not a box. Retain the
         // selected original facet's local normal as independent ground truth.
         auto drain_surface_outward=std::make_shared<Vec3d>(Vec3d::Zero());
+        auto through_depth = std::make_shared<double>(0.);
         auto repair_object_id = std::make_shared<size_t>(0);
         if (*expected != ptSLA) {
             BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL expected SLA at first GUI initialization";
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, repair_points, repair_object_id, original_drain_edit, drain_surface_outward](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, repair_points, repair_object_id, original_drain_edit, drain_surface_outward, through_depth](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -1768,6 +1770,133 @@ void GUI_App::post_init()
                             if (!object || !object->sla_drain_holes.empty())
                                 throw std::runtime_error("One undo did not restore original drain holes");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original drain holes";
+                            auto* view=plater_->get_view3D_canvas3D();
+                            if (!view) throw std::runtime_error("No actual through-hole placement view");
+                            plater_->select_all();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
+                            if (button) button->UpdateWindowUI();
+                            if (!button || !button->IsEnabled())
+                                throw std::runtime_error("Actual through-hole configuration button unavailable");
+                            timer->Stop();
+                            auto configured=std::make_shared<bool>(false);
+                            CallAfter([configured]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-config"));
+                                if (!dialog) return;
+                                auto* dia=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-diameter",dialog));
+                                auto* dep=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-depth",dialog));
+                                auto* tilt=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-tilt",dialog));
+                                auto* az=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-azimuth",dialog));
+                                auto* through=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-drain-through",dialog));
+                                if (dia && dep && tilt && az && through) {
+                                    dia->SetValue("2"); tilt->SetValue("0"); az->SetValue("0");
+                                    dep->SetValue("0.5"); // deliberately ignored in automatic mode
+                                    through->SetValue(true);
+                                    wxCommandEvent toggle(wxEVT_CHECKBOX,through->GetId());
+                                    toggle.SetEventObject(through);
+                                    toggle.SetInt(1);
+                                    through->GetEventHandler()->ProcessEvent(toggle);
+                                    *configured=!dep->IsEnabled();
+                                }
+                                dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());
+                            click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            if (!*configured || !view->sla_drain_through())
+                                throw std::runtime_error("Actual through-hole UI mode did not activate");
+                            view->select_view("top");
+                            view->zoom_to_selection();
+                            if (auto* notifications=plater_->get_notification_manager())
+                                notifications->remove_notification_of_type(NotificationType::CustomNotification);
+                            view->enable_render(true); view->render(false);
+                            const GLVolume* volume=nullptr;
+                            for (const auto* v:view->get_volumes().volumes)
+                                if (v && v->object_idx()==0 && v->instance_idx()==0 && v->volume_idx()>=0 &&
+                                    v->is_active && !v->disabled && !v->is_modifier) { volume=v; break; }
+                            if (!volume) throw std::runtime_error("No visible through-hole fixture");
+                            Transform3d scene=volume->get_instance_transformation().get_matrix();
+                            scene.translation().z()+=volume->get_sla_shift_z();
+                            const TriangleMesh mesh=object->raw_mesh();
+                            double largest=0.;
+                            Vec3d target=Vec3d::Zero(),world_outward=Vec3d::Zero();
+                            for (const auto& face:mesh.its.indices) {
+                                const Vec3d a=mesh.its.vertices[face[0]].cast<double>();
+                                const Vec3d b=mesh.its.vertices[face[1]].cast<double>();
+                                const Vec3d c=mesh.its.vertices[face[2]].cast<double>();
+                                const Vec3d normal=(b-a).cross(c-a);
+                                if (normal.z()>largest) {
+                                    largest=normal.z();
+                                    // Off-center barycentric point: the normal
+                                    // through a tetrahedron centroid may hit a
+                                    // vertex where a ray is intentionally ambiguous.
+                                    target=scene*(.5*a+.3*b+.2*c);
+                                    *drain_surface_outward=normal.normalized();
+                                    world_outward=(scene.linear().inverse().transpose()*normal).normalized();
+                                }
+                            }
+                            if (largest<=0.) throw std::runtime_error("No original top surface");
+                            const auto screen=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{target});
+                            if (screen.size()!=1) throw std::runtime_error("Could not project through-hole fixture");
+                            auto mouse=[&](wxEventType type,bool down) {
+                                wxMouseEvent event(type); event.SetEventObject(view->get_wxglcanvas());
+                                event.SetX(int(screen[0].x())); event.SetY(int(screen[0].y()));
+                                event.SetControlDown(true); event.SetShiftDown(true); event.SetLeftDown(down);
+                                view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(event);
+                            };
+                            mouse(wxEVT_MOTION,false); view->render(false);
+                            mouse(wxEVT_LEFT_DOWN,true); mouse(wxEVT_LEFT_UP,false);
+                            if (object->sla_drain_holes.size()!=1)
+                                throw std::runtime_error("Automatic placement did not add the actual hole");
+                            const auto& hole=object->sla_drain_holes.front();
+                            if (!hole.normal.cast<double>().isApprox(-*drain_surface_outward,1e-5))
+                                throw std::runtime_error("Automatic hole did not follow the original sloped facet inward");
+                            const Vec3d anchor=scene*hole.pos.cast<double>();
+                            if ((anchor-target).norm()>.5)
+                                throw std::runtime_error("Actual automatic hole anchor did not match the selected surface");
+                            // The test fixture's furthest axial vertex is the
+                            // origin of the base tetrahedron, on candidate
+                            // triangles of the exit face. It is not a Z-depth.
+                            double far=0.;
+                            for (const auto& vertex:mesh.its.vertices)
+                                far=std::max(far,(scene*vertex.cast<double>()-anchor).dot(-world_outward));
+                            *through_depth=far+1.;
+                            if (std::abs(double(hole.height)-*through_depth)>.05)
+                                throw std::runtime_error("Automatic placement did not calculate cap depth across the actual tetrahedron");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real automatic SLA through hole placed, depth=" << object->sla_drain_holes.front().height;
+                            *repair_stage=22;
+                            timer->Start(1800);
+                            return;
+                        }
+                        if (*repair_stage==22) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if (!object || !printed || !printed->is_step_done(slaposObjectSlice)) return;
+                            const auto holes=printed->transformed_drainhole_points();
+                            if (holes.size()!=1 || object->sla_drain_holes.size()!=1 ||
+                                printed->model_object()->sla_drain_holes!=object->sla_drain_holes)
+                                throw std::runtime_error("Actual through-hole metadata absent from native slice");
+                            const Vec3d expected_axis=-(printed->trafo().linear().inverse().transpose()*(*drain_surface_outward)).normalized();
+                            const Vec3d actual_axis=holes.front().normal.cast<double>();
+                            const Vec3d anchor=printed->trafo()*object->sla_drain_holes.front().pos.cast<double>();
+                            const Vec3d cap=holes.front().pos.cast<double>();
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: native through-cutter height=" << holes.front().height
+                                << ", axis dot=" << actual_axis.dot(expected_axis);
+                            if (std::abs(double(holes.front().height)-(*through_depth+1.))>.05 ||
+                                !actual_axis.isApprox(expected_axis,1e-5) ||
+                                (cap+actual_axis-anchor).norm()>1e-4 ||
+                                (cap+double(holes.front().height)*actual_axis-anchor-*through_depth*expected_axis).norm()>.05)
+                                throw std::runtime_error("Actual native through-hole cutter did not reach far cap");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: automatic SLA through hole resliced to far cap";
+                            if (!plater_->can_undo()) throw std::runtime_error("Through-hole placement not undoable");
+                            *repair_stage=23;
+                            plater_->undo();
+                            return;
+                        }
+                        if (*repair_stage==23) {
+                            auto* object=find_object();
+                            if (!object || !object->sla_drain_holes.empty())
+                                throw std::runtime_error("One undo did not restore through-hole starting state");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original automatic drain holes";
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();
                             return;

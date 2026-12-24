@@ -82,6 +82,16 @@ std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_sc
                                                 double diameter, double depth,
                                                 double tilt_degrees = 0., double azimuth_degrees = 0.);
 
+// Compute a bounded through-hole from the original physical model. Verify
+// an entry/exit sequence along the center axis, and place the inward cap
+// beyond all triangles that could intersect the cylindrical bore. Returns
+// no hole when the original surface, crossings or depth limit cannot be
+// established. The resulting actual depth uses the existing 3MF schema.
+std::optional<DrainHole> through_drain_hole_from_surface(const TriangleMesh& local_mesh,
+    const Transform3d& object_to_scene, const Vec3d& scene_position,
+    const Vec3d& scene_outward_normal, double diameter,
+    double tilt_degrees=0., double azimuth_degrees=0.);
+
 // Reorient selected existing object-level holes relative to the original
 // surface in one physical instance. No partial edit: an invalid/off-surface
 // selected anchor rejects the whole batch; unselected holes remain untouched.

@@ -40675,3 +40675,15 @@ msgstr "各选中排液孔分别以原始表面内法线为基准，方位角沿
 
 msgid "Selected hole anchors or source mesh could not be verified. No holes were changed."
 msgstr "无法确认所选孔的表面锚点或原始网格（可能超出分析限额）。未修改任何排液孔。"
+
+msgid "Automatically drill through selected model (up to 100 mm)"
+msgstr "自动贯穿所选模型（最大深度100 mm）"
+
+msgid "Automatic depth is calculated at the clicked original surface for this instance. It can pass through multiple shells of this object. All copies share the saved depth; check the resulting slice."
+msgstr "根据点击实例的原始表面计算贯穿深度，可能穿过该对象的多个外壳。所有副本共享保存的深度，请检查切片结果。"
+
+msgid "Through hole could not be verified within 100 mm. No hole was added."
+msgstr "无法在100 mm深度内确认贯穿，未添加排液孔。"
+
+msgid "Through hole added using the calculated depth. Rebuilding hollowing, supports and pad."
+msgstr "已按计算深度添加贯穿孔，正在重建掏空、支撑和底筏。"

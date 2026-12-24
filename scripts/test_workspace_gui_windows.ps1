@@ -162,6 +162,9 @@ try {
                 $log -notmatch 'Workspace smoke: reoriented SLA drain hole resliced with normal cutter' -or
                 $log -notmatch 'Workspace smoke: one undo restored pre-reorientation drain direction' -or
                 $log -notmatch 'Workspace smoke: one undo restored original drain holes' -or
+                $log -notmatch 'Workspace smoke: real automatic SLA through hole placed, depth=[1-9]' -or
+                $log -notmatch 'Workspace smoke: automatic SLA through hole resliced to far cap' -or
+                $log -notmatch 'Workspace smoke: one undo restored original automatic drain holes' -or
                 $log -notmatch 'Workspace smoke: actual sliced SLA project backup completed' -or
                 $log -notmatch 'Workspace smoke: LCD exposure ZIP completed, layers=[1-9]') { throw 'Actual SLA import, slicing, preview and LCD export regression was not completed' }
             if ($proc.HasExited) { throw "GUI exited after workspace switch: $($proc.ExitCode)" }

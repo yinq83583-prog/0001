@@ -69,6 +69,7 @@
 #include <string_view>
 #include "slic3r/GUI/Selection.hpp"
 #include "GLCanvas3D.hpp"
+#include <wx/busycursor.h>
 #include "SequentialPrintClearance.hpp"
 #ifdef SLIC3R_CAD
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"   // Design tab: interactive 2D sketch tool
@@ -6091,11 +6092,18 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         auto* object = m_model->objects[size_t(index)];
         Transform3d to_scene = volume->get_instance_transformation().get_matrix();
         to_scene.translation().z() += volume->get_sla_shift_z();
-        const auto hole = sla::drain_hole_from_surface(to_scene, hit.position.cast<double>(),
-            hit.normal.cast<double>(), m_sla_drain_diameter, m_sla_drain_depth,
-            m_sla_drain_tilt, m_sla_drain_azimuth);
+        std::optional<sla::DrainHole> hole;
+        if (m_sla_drain_through) {
+            wxBusyCursor busy;
+            hole=sla::through_drain_hole_from_surface(object->raw_mesh(),to_scene,hit.position.cast<double>(),
+                hit.normal.cast<double>(),m_sla_drain_diameter,m_sla_drain_tilt,m_sla_drain_azimuth);
+        } else
+            hole=sla::drain_hole_from_surface(to_scene,hit.position.cast<double>(),
+                hit.normal.cast<double>(),m_sla_drain_diameter,m_sla_drain_depth,
+                m_sla_drain_tilt,m_sla_drain_azimuth);
         if (!hole) {
-            notify(_u8L("Drain hole dimensions or surface direction are invalid."), true);
+            notify(m_sla_drain_through ? _u8L("Through hole could not be verified within 100 mm. No hole was added.") :
+                _u8L("Drain hole dimensions or surface direction are invalid."), true);
             return;
         }
         for (const auto& existing : object->sla_drain_holes) {
@@ -6108,7 +6116,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         object->config.set_key_value("hollowing_enable", new ConfigOptionBool(true));
         object->sla_drain_holes.push_back(*hole);
         plater->reslice_SLA_hollowing(*object);
-        notify(_u8L("Drain hole added. Rebuilding hollowing, supports and pad."), false);
+        notify(m_sla_drain_through ? _u8L("Through hole added using the calculated depth. Rebuilding hollowing, supports and pad.") :
+            _u8L("Drain hole added. Rebuilding hollowing, supports and pad."), false);
         return;
     }
 

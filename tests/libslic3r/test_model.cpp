@@ -1837,3 +1837,101 @@ TEST_CASE("SLA existing drain holes can be reoriented atomically on the original
     }
     CHECK(checked>=6);
 }
+
+TEST_CASE("SLA auto through-hole verifies actual crossings and clears the full far bore", "[Model][SLA]")
+{
+    const Transform3d identity=Transform3d::Identity();
+    const Vec3d base(10.,10.,0.), outward(0,0,-1);
+    const auto cube=make_cube(20,20,20);
+    auto straight=sla::through_drain_hole_from_surface(cube,identity,base,outward,4.);
+    REQUIRE(straight.has_value());
+    CHECK(straight->height==Catch::Approx(21.).margin(1e-5));
+    CHECK(straight->pos.cast<double>().isApprox(base,1e-6));
+    CHECK(straight->normal.isApprox(Vec3f::UnitZ(),1e-6f));
+
+    // Do not size the hole to unrelated distant parts of the same object.
+    auto distant=cube;
+    auto tall=make_cube(20,20,120);
+    tall.translate(50.f,0.f,0.f);
+    distant.merge(tall);
+    auto near=sla::through_drain_hole_from_surface(distant,identity,base,outward,4.);
+    REQUIRE(near.has_value());
+    CHECK(near->height==Catch::Approx(21.).margin(1e-5));
+    auto multiple=cube;
+    auto upper=make_cube(20,20,10);
+    upper.translate(0.f,0.f,30.f);
+    multiple.merge(upper);
+    auto multi=sla::through_drain_hole_from_surface(multiple,identity,base,outward,4.);
+    REQUIRE(multi.has_value());
+    CHECK(multi->height==Catch::Approx(41.).margin(1e-5));
+
+    CHECK_FALSE(sla::through_drain_hole_from_surface(cube,identity,Vec3d(10,10,5),outward,4.));
+    CHECK_FALSE(sla::through_drain_hole_from_surface(cube,identity,base,-outward,4.));
+    CHECK_FALSE(sla::through_drain_hole_from_surface(make_cube(20,20,120),identity,base,outward,4.));
+    auto open=cube;
+    open.its.indices.erase(std::remove_if(open.its.indices.begin(),open.its.indices.end(),[&](const Vec3i32& f) {
+        return open.its.vertices[f[0]].z()>19.99f && open.its.vertices[f[1]].z()>19.99f && open.its.vertices[f[2]].z()>19.99f;
+    }),open.its.indices.end());
+    CHECK_FALSE(sla::through_drain_hole_from_surface(open,identity,base,outward,4.));
+
+    Transform3d scaled=Transform3d::Identity();
+    scaled.linear()=Vec3d(-1.2,.8,1.5).asDiagonal();
+    scaled.translation()=Vec3d(6.,9.,3.);
+    auto mirrored=sla::through_drain_hole_from_surface(cube,scaled,scaled*base,outward,4.);
+    REQUIRE(mirrored.has_value());
+    CHECK(mirrored->height==Catch::Approx(31.).margin(1e-4));
+
+    // Test the native LCD object-only slices for the actual oblique bore
+    // from first to last layer, not only the computed center-ray depth.
+    const double angle=20., radians=angle*PI/180.;
+    auto tilted=sla::through_drain_hole_from_surface(cube,identity,base,outward,4.,angle,0.);
+    REQUIRE(tilted.has_value());
+    CHECK(tilted->height>20./std::cos(radians)+.5);
+    CHECK(tilted->height<=100.);
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(TriangleMesh(cube),ModelVolumeType::MODEL_PART,false);
+    object->add_instance();
+    object->sla_drain_holes.push_back(*tilted);
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;
+    options.pad_enable.value=false;
+    options.hollowing_enable.value=false;
+    options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;
+    SLAPrint print;
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    PrintBase::TaskParams task; task.to_object_step=slaposSliceSupports;
+    print.set_task(task); print.process(); print.finalize();
+    REQUIRE(print.objects().size()==1);
+    const auto* printed=print.objects().front();
+    REQUIRE(printed->is_step_done(slaposObjectSlice));
+    const auto holes=printed->transformed_drainhole_points();
+    REQUIRE(holes.size()==1);
+    const Vec3d pos=holes.front().pos.cast<double>(),axis=holes.front().normal.cast<double>();
+    const Vec3d anchor=printed->trafo()*base;
+    size_t checked=0;
+    bool bottom=false,top=false;
+    for (const auto& rec:printed->get_slice_index()) {
+        const double z=rec.slice_level(), dz=z-anchor.z();
+        if (dz<.1 || dz>19.99) continue;
+        const auto& section=rec.get_slice(soModel);
+        REQUIRE(section.size()==1);
+        REQUIRE(section.front().holes.size()==1);
+        const auto& opening=section.front().holes.front();
+        const Point center=opening.bounding_box().center();
+        const Vec3d expected=pos+((z-pos.z())/axis.z())*axis;
+        CHECK(unscaled<double>(center.x())==Catch::Approx(expected.x()).margin(.15));
+        CHECK(unscaled<double>(center.y())==Catch::Approx(expected.y()).margin(.15));
+        CHECK(std::abs(opening.area())*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(PI*4./std::cos(radians)).margin(.25));
+        bottom|=dz<.6;
+        top|=dz>19.4;
+        ++checked;
+    }
+    CHECK(checked>=38);
+    CHECK(bottom);
+    CHECK(top);
+}

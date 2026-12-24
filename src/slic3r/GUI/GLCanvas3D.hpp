@@ -668,6 +668,7 @@ private:
     double m_sla_drain_depth{8.0};
     double m_sla_drain_tilt{0.0};
     double m_sla_drain_azimuth{0.0};
+    bool m_sla_drain_through{false};
     std::optional<SLAPendingPointMove> m_sla_pending_point_move;
     std::optional<Vec2d> m_sla_point_drag_origin;
     std::optional<Vec3d> m_sla_point_drag_preview;
@@ -1069,6 +1070,8 @@ public:
     double sla_drain_depth() const { return m_sla_drain_depth; }
     double sla_drain_tilt() const { return m_sla_drain_tilt; }
     double sla_drain_azimuth() const { return m_sla_drain_azimuth; }
+    bool sla_drain_through() const { return m_sla_drain_through; }
+    void set_sla_drain_through(bool enabled) { m_sla_drain_through=enabled; }
     void set_sla_drain_orientation(double tilt,double azimuth) {
         m_sla_drain_tilt=tilt; m_sla_drain_azimuth=azimuth;
     }

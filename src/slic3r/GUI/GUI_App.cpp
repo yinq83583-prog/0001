@@ -1340,6 +1340,10 @@ void GUI_App::post_init()
                             plater_->select_all();
                             view->select_view("top");
                             view->zoom_to_selection();
+                            // Dismiss the previous operation's transient toast before the next
+                            // simulated user gesture; it must not cover the target surface.
+                            if (auto* notifications = plater_->get_notification_manager())
+                                notifications->remove_notification_of_type(NotificationType::CustomNotification);
                             view->enable_render(true);
                             view->render(false);
                             const GLVolume* volume = nullptr;
@@ -1378,16 +1382,29 @@ void GUI_App::post_init()
                                 mouse.SetLeftDown(down);
                                 view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(mouse);
                             };
+                            // A real pointer approaches the target before pressing; render that
+                            // motion so ImGui ownership is not stale from the prior gesture.
+                            send_mouse(wxEVT_MOTION, screen.front(), false);
+                            view->render(false);
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: brush gesture mode=" << mode
+                                << ", start=" << screen.front().x() << "," << screen.front().y()
+                                << ", points before=" << object->sla_support_points.size();
                             send_mouse(wxEVT_LEFT_DOWN, screen[0], true);
+                            if (!view->get_wxglcanvas()->HasCapture())
+                                throw std::runtime_error("Real SLA brush did not acquire mouse capture in mode " + std::to_string(mode));
                             for (size_t i = 1; i < screen.size(); ++i) send_mouse(wxEVT_MOTION, screen[i], true);
                             if (mode != 1) send_mouse(wxEVT_MOTION, screen.front(), true);
+                            if (!view->get_wxglcanvas()->HasCapture())
+                                throw std::runtime_error("Real SLA brush lost mouse capture in mode " + std::to_string(mode));
                             if (object->sla_support_points != *repair_points)
                                 throw std::runtime_error("Brush committed before mouse release");
                             send_mouse(wxEVT_LEFT_UP, mode == 1 ? screen.back() : screen.front(), false);
                             if (object->sla_support_points.size() < repair_points->size() + 2 ||
                                 !std::equal(repair_points->begin(), repair_points->end(), object->sla_support_points.begin()) ||
                                 std::abs(object->sla_support_points.back().head_front_radius - 0.45f) > 1e-5f)
-                                throw std::runtime_error("Real brush stroke did not add contacts or preserve existing diameters");
+                                throw std::runtime_error("Real brush stroke did not add contacts or preserve existing diameters in mode "
+                                    + std::to_string(mode) + ", actual points=" + std::to_string(object->sla_support_points.size())
+                                    + ", original points=" + std::to_string(repair_points->size()));
                             if (mode == 1)
                                 BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA brush mouse stroke applied, points=" << object->sla_support_points.size();
                             else

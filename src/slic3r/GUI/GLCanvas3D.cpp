@@ -2001,6 +2001,10 @@ void GLCanvas3D::finish_sla_support_brush(bool commit)
         const auto samples = sla::support_brush_region_samples(
             m_sla_brush_stroke->outline, m_sla_brush_stroke->mode == 3);
         for (const auto& screen : samples.positions) sample_sla_support_brush(screen);
+        BOOST_LOG_TRIVIAL(info) << "SLA lasso samples: mode=" << m_sla_brush_stroke->mode
+            << ", vertices=" << m_sla_brush_stroke->outline.size()
+            << ", candidates=" << samples.positions.size()
+            << ", accepted=" << (m_sla_brush_stroke->working.size() - m_sla_brush_stroke->original.size());
         if (samples.coarsened)
             if (auto* notifications = wxGetApp().notification_manager())
                 notifications->push_notification(NotificationType::CustomNotification,
@@ -5485,14 +5489,21 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     if (m_sla_brush_stroke) {
         m_mouse.position = pos.cast<double>();
         m_dirty = true;
+        // The outline owns mouse capture once a valid canvas press started it.
+        // ImGui's transient hover state (e.g. a notification from the previous
+        // stroke) must not cancel the active closed contour. A new gesture over
+        // an ImGui control is still blocked by the initial press guard, and
+        // samples must still hit the selected visible model.
+        const bool captured_outline = m_sla_brush_stroke->mode >= 3 && m_canvas && m_canvas->HasCapture();
         if (evt.LeftUp()) {
-            const bool commit = !imgui_mouse_claimed && evt.ControlDown() && evt.AltDown() && !evt.ShiftDown();
+            const bool commit = (captured_outline || !imgui_mouse_claimed)
+                && evt.ControlDown() && evt.AltDown() && !evt.ShiftDown();
             if (commit) move_sla_support_brush(pos.cast<double>());
             finish_sla_support_brush(commit);
             m_mouse.ignore_left_up = true;
         } else if (evt.Dragging() && evt.LeftIsDown()) {
             if (!evt.ControlDown() || !evt.AltDown() || evt.ShiftDown()) finish_sla_support_brush(false);
-            else if (!imgui_mouse_claimed) move_sla_support_brush(pos.cast<double>());
+            else if (captured_outline || !imgui_mouse_claimed) move_sla_support_brush(pos.cast<double>());
             else if (m_sla_brush_stroke->mode >= 3) finish_sla_support_brush(false);
             else m_sla_brush_stroke->last_screen = pos.cast<double>();
         }

@@ -150,6 +150,7 @@ try {
                 $log -notmatch 'Workspace smoke: real SLA coplanar facet click added points=[1-9]' -or
                 $log -notmatch 'Workspace smoke: one undo restored original coplanar contact set' -or
                 $log -notmatch 'Workspace smoke: real SLA support triangle quality dialog reviewed faces=[1-9]' -or
+                $log -notmatch 'Workspace smoke: actual sliced SLA project backup completed' -or
                 $log -notmatch 'Workspace smoke: LCD exposure ZIP completed, layers=[1-9]') { throw 'Actual SLA import, slicing, preview and LCD export regression was not completed' }
             if ($proc.HasExited) { throw "GUI exited after workspace switch: $($proc.ExitCode)" }
             Write-Host 'Workspace GUI smoke: PASS (four original button callbacks, with event-loop intervals)'

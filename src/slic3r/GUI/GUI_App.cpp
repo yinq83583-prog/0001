@@ -1647,6 +1647,14 @@ void GUI_App::post_init()
                     wxString model_path;
                     if (!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL", &model_path))
                         throw std::runtime_error("Missing smoke model path");
+                    // Exercise the SAME native backup entry that a running
+                    // SLA project invokes automatically, while the real
+                    // raster is ready. Do not suppress background backups.
+                    const auto backup_file = into_path(model_path).parent_path() / "workspace-sliced-backup.3mf";
+                    if (plater_->export_3mf(backup_file, SaveStrategy::Backup | SaveStrategy::Silence) != 0 ||
+                        !boost::filesystem::exists(backup_file) || boost::filesystem::file_size(backup_file) == 0)
+                        throw std::runtime_error("Actual sliced SLA project backup did not write a 3MF");
+                    BOOST_LOG_TRIVIAL(info) << "Workspace smoke: actual sliced SLA project backup completed";
                     const auto file = into_path(model_path).parent_path() / "workspace-exposure-smoke.zip";
                     {
                         Zipper zip(file.string(), Zipper::NO_COMPRESSION);

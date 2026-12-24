@@ -2804,3 +2804,78 @@ TEST_CASE("SLA brush strokes preserve local contacts and manual radii across nat
         CHECK(point.is_new_island == stroke[i].is_new_island);
     }
 }
+
+
+TEST_CASE("SLA sliced plate backup does not read FDM slice metadata or include stale gcode", "[3mf][Model][SLA]")
+{
+    ScopedTemporaryDir temp("sla_sliced_backup");
+    Model model;
+    model.set_backup_path((temp.path() / "source_backup").string());
+    auto* object = model.add_object();
+    object->add_volume(make_cube(12,12,12), false);
+    object->add_instance()->set_offset(Vec3d(20.,20.,0.));
+    object->replace_sla_support_points({sla::SupportPoint(Vec3f(3.f,3.f,0.f),0.45f,false)});
+    const auto world_contact = (object->instances.front()->get_matrix() *
+        object->sla_support_points.front().pos.cast<double>()).eval();
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    // A real resin preset does not carry FDM slice metadata options.
+    for (const auto* key : {"timelapse_type","extruder_type","nozzle_volume_type","nozzle_diameter",
+                            "gcode_flavor","filament_map"})
+        config.erase(key);
+    REQUIRE_FALSE(config.has("timelapse_type"));
+    REQUIRE_FALSE(config.has("extruder_type"));
+    PlateData plate;
+    plate.plate_index = 0;
+    plate.objects_and_instances.emplace_back(0,0);
+    plate.is_sliced_valid = true;
+    // Simulate a previous FDM workspace's stale path. Resin project export
+    // must not package it as a printable job, even with WithGcode requested.
+    plate.gcode_file = (temp.path() / "stale.gcode").string();
+    { boost::nowide::ofstream stale(plate.gcode_file, std::ios::binary); stale << "; stale FDM file"; }
+    plate.filament_change_sequence = {0};
+    const std::string file = (temp.path() / "sliced-resin.3mf").string();
+    StoreParams params;
+    params.path = file.c_str();
+    params.model = &model;
+    params.config = &config;
+    params.plate_data_list = {&plate};
+    params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::WithGcode;
+    REQUIRE(store_bbs_3mf(params));
+
+    std::string data;
+    REQUIRE(read_cad_recipe_entry(file,data,"Metadata/slice_info.config"));
+    CHECK(data.find("<plate>") == std::string::npos);
+    CHECK_FALSE(read_cad_recipe_entry(file,data,"Metadata/plate_1.gcode"));
+    CHECK_FALSE(read_cad_recipe_entry(file,data,"Metadata/filament_sequence.json"));
+    CHECK_FALSE(read_cad_recipe_entry(file,data,"Metadata/plate_1.gcode.md5"));
+
+    Model reopened;
+    reopened.set_backup_path((temp.path() / "reopened_backup").string());
+    DynamicPrintConfig dst;
+    ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;
+    std::vector<Preset*> presets;
+    ScopeGuard cleanup([&] {
+        release_PlateData_list(plates);
+        for (auto* preset : presets) delete preset;
+    });
+    bool is_bbl=false, is_orca=false;
+    Semver version;
+    REQUIRE(load_bbs_3mf(file.c_str(),&dst,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,
+        &version,nullptr,LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
+    REQUIRE(dst.has("printer_technology"));
+    CHECK(dst.opt_enum<PrinterTechnology>("printer_technology") == ptSLA);
+    REQUIRE(reopened.objects.size() == 1);
+    auto* saved = reopened.objects.front();
+    REQUIRE(saved->sla_support_points.size() == 1);
+    CHECK(saved->sla_points_status == sla::PointsStatus::UserModified);
+    CHECK(saved->sla_support_points.front().head_front_radius == Catch::Approx(0.45f));
+    REQUIRE(saved->instances.size() == 1);
+    CHECK((saved->instances.front()->get_matrix() * saved->sla_support_points.front().pos.cast<double>())
+        .isApprox(world_contact,1e-5));
+    REQUIRE(plates.size() == 1);
+    CHECK_FALSE(plates.front()->is_sliced_valid);
+    CHECK(plates.front()->gcode_file.empty());
+}

@@ -6433,6 +6433,14 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
     };
 
+    // A resin exposure stack is not FDM G-code. In particular a valid
+    // SLA plate can reach the automatic backup writer with no FDM options.
+    static bool is_sla_project_config(const DynamicPrintConfig* config)
+    {
+        const auto* technology = config ? config->option("printer_technology") : nullptr;
+        return technology && technology->getInt() == int(ptSLA);
+    }
+
     bool _BBS_3MF_Exporter::save_model_to_file(StoreParams& store_params)
     {
         clear_errors();
@@ -6442,7 +6450,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         m_skip_static = store_params.strategy & SaveStrategy::SkipStatic;
         m_split_model = store_params.strategy & SaveStrategy::SplitModel;
-        m_save_gcode = store_params.strategy & SaveStrategy::WithGcode;
+        m_save_gcode = (store_params.strategy & SaveStrategy::WithGcode) &&
+            !is_sla_project_config(store_params.config);
         m_skip_model  = store_params.strategy & SaveStrategy::SkipModel;
         m_skip_auxiliary = store_params.strategy & SaveStrategy::SkipAuxiliary;
         m_share_mesh       = store_params.strategy & SaveStrategy::ShareMesh;
@@ -6974,7 +6983,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             return false;
         }
 
-        if (!_add_filament_sequence_file_to_archive(archive, plate_data_list)) {
+        if (!is_sla_project_config(config) && !_add_filament_sequence_file_to_archive(archive, plate_data_list)) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":" << __LINE__ << boost::format(", _add_filament_sequence_file_to_archive failed\n");
             return false;
         }
@@ -8866,7 +8875,13 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
         stream << "    <" << SLICE_HEADER_ITEM_TAG << " " << KEY_ATTR << "=\"" << "OrcaSlicer-Version" << "\" " << VALUE_ATTR << "=\"" << SoftFever_VERSION << "\"/>\n";
         stream << "  </" << SLICE_HEADER_TAG << ">\n";
 
-        for (unsigned int i = 0; i < (unsigned int)plate_data_list.size(); ++i)
+        // These per-plate records describe FDM slicer output (timelapse,
+        // nozzle/filament maps and G-code labels). Keep the archive header
+        // for a resin project, but do not treat a completed SLA raster as
+        // a valid FDM slice. Object and SLA support metadata are saved by
+        // the independent model/project config writers above.
+        const bool sla_project = is_sla_project_config(&config);
+        for (unsigned int i = 0; !sla_project && i < (unsigned int)plate_data_list.size(); ++i)
         {
             PlateData* plate_data = plate_data_list[i];
             //int instance_size = plate_data->objects_and_instances.size();

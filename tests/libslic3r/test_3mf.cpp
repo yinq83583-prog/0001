@@ -2879,3 +2879,72 @@ TEST_CASE("SLA sliced plate backup does not read FDM slice metadata or include s
     CHECK_FALSE(plates.front()->is_sliced_valid);
     CHECK(plates.front()->gcode_file.empty());
 }
+
+
+TEST_CASE("SLA tapered and cylindrical holes survive native and legacy 3MF round trips", "[3mf][Model][SLA]")
+{
+    ScopedSlic3rTemporaryDir temp("entropy_tapered_drains");
+    Model model;
+    auto* object=model.add_object();
+    object->name="Mixed hole shell";
+    object->add_volume(make_cube(20,20,20),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(30.,30.,0.));
+    sla::DrainHole cone(Vec3f(6,6,20),Vec3f(0,0,-1),3.f,8.f);
+    cone.end_radius=1.f;
+    const sla::DrainHole cylinder(Vec3f(14,14,20),Vec3f(0,0,-1),1.5f,4.f);
+    object->sla_drain_holes={cone,cylinder};
+    auto* other=model.add_object();
+    other->name="Plain cylinder shell";
+    other->add_volume(make_cube(10,10,10),ModelVolumeType::MODEL_PART,false);
+    other->add_instance()->set_offset(Vec3d(70.,40.,0.));
+    other->sla_drain_holes={sla::DrainHole(Vec3f(5,5,10),Vec3f(0,0,-1),1.f,3.f)};
+    const auto expected_world=[&] {
+        std::vector<std::vector<Vec3d>> result;
+        for(const auto* o:model.objects) {
+            result.emplace_back();
+            for(const auto& h:o->sla_drain_holes)result.back().push_back(o->instances.front()->get_matrix()*h.pos.cast<double>());
+        }
+        return result;
+    }();
+    auto check=[&](const Model& reopened) {
+        REQUIRE(reopened.objects.size()==2);
+        for(size_t k=0;k<model.objects.size();++k) {
+            const auto* src=model.objects[k];
+            const auto found=std::find_if(reopened.objects.begin(),reopened.objects.end(),[&](const auto* o){return o->name==src->name;});
+            REQUIRE(found!=reopened.objects.end());
+            const auto* dst=*found;
+            REQUIRE(dst->instances.size()==1);
+            REQUIRE(dst->sla_drain_holes.size()==src->sla_drain_holes.size());
+            for(size_t i=0;i<src->sla_drain_holes.size();++i) {
+                const auto& a=src->sla_drain_holes[i];const auto& b=dst->sla_drain_holes[i];
+                CHECK(a.radius==Catch::Approx(b.radius));
+                CHECK(a.height==Catch::Approx(b.height));
+                CHECK(a.end_radius==Catch::Approx(b.end_radius));
+                CHECK(a.normal.isApprox(b.normal,1e-5f));
+                CHECK((dst->instances.front()->get_matrix()*b.pos.cast<double>()).isApprox(expected_world[k][i],1e-5));
+            }
+        }
+    };
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();
+    config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    model.set_backup_path((temp.path()/"native_backup").string());
+    const std::string native=(temp.path()/"tapered-native.3mf").string();
+    StoreParams sp;sp.path=native.c_str();sp.model=&model;sp.config=&config;
+    sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(sp));
+    Model native_reopened;native_reopened.set_backup_path((temp.path()/"native_reopened").string());
+    DynamicPrintConfig dst_config;
+    ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;
+    ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool is_bbl=false,is_orca=false;Semver version;
+    REQUIRE(load_bbs_3mf(native.c_str(),&dst_config,&ctxt,&native_reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    check(native_reopened);
+    const std::string legacy=(temp.path()/"tapered-legacy.3mf").string();
+    REQUIRE(store_3mf(legacy.c_str(),&model,&config,false));
+    Model legacy_reopened;
+    DynamicPrintConfig legacy_config;
+    ConfigSubstitutionContext legacy_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(legacy.c_str(),legacy_config,legacy_ctxt,&legacy_reopened,false));
+    check(legacy_reopened);
+}

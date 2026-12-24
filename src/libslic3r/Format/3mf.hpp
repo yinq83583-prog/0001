@@ -45,6 +45,8 @@ private:
     };
     
     enum {
+        // v1: eight values, historical elevated anchor; v2: nine values,
+        // actual surface anchor, entry radius, depth and inner-end radius.
         drain_holes_format_version = 1
     };
 

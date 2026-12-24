@@ -2106,6 +2106,102 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Stale cavity outlines survived an actual geometry reslice");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: stale SLA cavity outlines cleared after geometry reslice";
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: stale SLA cavity volumes cleared after geometry reslice";
+                            // Actual tapered placement on the 10mm solid cube,
+                            // after all existing cavity and through-hole checks.
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
+                            if (button) button->UpdateWindowUI();
+                            if (!button || !button->IsEnabled() || !object->sla_drain_holes.empty())
+                                throw std::runtime_error("Tapered hole fixture unavailable");
+                            timer->Stop();
+                            auto configured=std::make_shared<bool>(false);
+                            CallAfter([configured] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-config"));
+                                if(!dialog)return;
+                                auto* dia=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-diameter",dialog));
+                                auto* dep=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-depth",dialog));
+                                auto* inner=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-end-diameter",dialog));
+                                auto* tilt=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-tilt",dialog));
+                                auto* az=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-azimuth",dialog));
+                                auto* through=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-drain-through",dialog));
+                                if(dia && dep && inner && tilt && az && through) {
+                                    through->SetValue(false);
+                                    wxCommandEvent toggle(wxEVT_CHECKBOX,through->GetId());
+                                    toggle.SetEventObject(through);toggle.SetInt(0);
+                                    through->GetEventHandler()->ProcessEvent(toggle);
+                                    dia->SetValue("4");dep->SetValue("4");inner->SetValue("2");tilt->SetValue("0");az->SetValue("0");
+                                    *configured=inner->IsEnabled() && dep->IsEnabled();
+                                }
+                                dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            if(!*configured || view->sla_drain_through() || std::abs(view->sla_drain_end_diameter()-2.)>1e-6)
+                                throw std::runtime_error("Actual tapered configuration did not activate");
+                            view->select_view("top");view->zoom_to_selection();
+                            if(auto* notifications=plater_->get_notification_manager())
+                                notifications->remove_notification_of_type(NotificationType::CustomNotification);
+                            view->enable_render(true);view->render(false);
+                            const GLVolume* volume=nullptr;
+                            for(const auto* v:view->get_volumes().volumes)
+                                if(v && v->object_idx()==0 && v->instance_idx()==0 && v->volume_idx()>=0 &&
+                                    v->is_active && !v->disabled && !v->is_modifier){volume=v;break;}
+                            if(!volume)throw std::runtime_error("No visible tapered hole fixture");
+                            Transform3d scene=volume->get_instance_transformation().get_matrix();
+                            scene.translation().z()+=volume->get_sla_shift_z();
+                            const auto box=object->raw_mesh().bounding_box();
+                            Vec3d target=box.center();target.z()=box.max.z();target.x()+=.35;
+                            target=scene*target;
+                            const auto screen=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{target});
+                            if(screen.size()!=1)throw std::runtime_error("Could not project tapered hole fixture");
+                            auto mouse=[&](wxEventType type,bool down) {
+                                wxMouseEvent event(type);event.SetEventObject(view->get_wxglcanvas());
+                                event.SetX(int(screen[0].x()));event.SetY(int(screen[0].y()));
+                                event.SetControlDown(true);event.SetShiftDown(true);event.SetLeftDown(down);
+                                view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(event);
+                            };
+                            mouse(wxEVT_MOTION,false);view->render(false);
+                            mouse(wxEVT_LEFT_DOWN,true);mouse(wxEVT_LEFT_UP,false);
+                            if(object->sla_drain_holes.size()!=1)throw std::runtime_error("Actual tapered placement did not add a hole");
+                            const auto& hole=object->sla_drain_holes.front();
+                            if(!hole.tapered() || std::abs(hole.radius-2.f)>1e-5 || std::abs(hole.end_radius-1.f)>1e-5 ||
+                                std::abs(hole.height-4.f)>1e-5 || (scene*hole.pos.cast<double>()-target).norm()>.5)
+                                throw std::runtime_error("Actual tapered hole dimensions or anchor invalid");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA tapered drain hole placed, entry=4, end=2";
+                            *repair_stage=28;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==28) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposObjectSlice))return;
+                            const auto cutters=printed->transformed_drainhole_points();
+                            if(cutters.size()!=1 || object->sla_drain_holes.size()!=1 || printed->model_object()->sla_drain_holes!=object->sla_drain_holes ||
+                                std::abs(cutters.front().radius-2.25f)>1e-4 || std::abs(cutters.front().end_radius-1.f)>1e-4 ||
+                                std::abs(cutters.front().height-5.f)>1e-4)
+                                throw std::runtime_error("Actual native frustum cutter failed to preserve entry and inner cap geometry");
+                            const auto anchor=printed->trafo()*object->sla_drain_holes.front().pos.cast<double>();
+                            size_t checked=0;
+                            for(const auto& rec:printed->get_slice_index()) {
+                                const double depth=anchor.z()-rec.slice_level();
+                                if(depth<.1 || depth>.8)continue;
+                                const auto& section=rec.get_slice(soModel);
+                                if(section.size()!=1 || section.front().holes.size()!=1)
+                                    throw std::runtime_error("Actual tapered entry slice missing the bore");
+                                const double r=2.-depth*.25;
+                                const double area=std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR;
+                                if(std::abs(area-16.*r*r*std::sin(2.*PI/32.))>.35)
+                                    throw std::runtime_error("Actual tapered entry slice radius differs from the configured frustum");
+                                ++checked;
+                            }
+                            if(!checked)throw std::runtime_error("No actual tapered entry slice was checked");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: native SLA tapered cutter and entry slices verified, layers="<<checked;
+                            if(!plater_->can_undo())throw std::runtime_error("Tapered hole not undoable");
+                            *repair_stage=29;plater_->undo();return;
+                        }
+                        if(*repair_stage==29) {
+                            auto* object=find_object();
+                            if(!object || !object->sla_drain_holes.empty())
+                                throw std::runtime_error("One undo did not restore original tapered hole state");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original tapered drain holes";
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();
                             return;

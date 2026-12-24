@@ -170,7 +170,7 @@ std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_sc
                                                 const Vec3d &scene_position,
                                                 const Vec3d &scene_outward_normal,
                                                 double diameter, double depth,
-                                                double tilt_degrees, double azimuth_degrees)
+                                                double tilt_degrees, double azimuth_degrees,double end_diameter)
 {
     if (!object_to_scene.matrix().allFinite() || !scene_position.allFinite() ||
         !scene_outward_normal.allFinite() || scene_outward_normal.squaredNorm() < 1e-12 ||
@@ -178,7 +178,9 @@ std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_sc
         !std::isfinite(diameter) || diameter < 0.5 || diameter > 30. ||
         !std::isfinite(depth) || depth < 0.5 || depth > 100. ||
         !std::isfinite(tilt_degrees) || tilt_degrees < 0. || tilt_degrees > 60. ||
-        !std::isfinite(azimuth_degrees) || azimuth_degrees < 0. || azimuth_degrees > 360.)
+        !std::isfinite(azimuth_degrees) || azimuth_degrees < 0. || azimuth_degrees > 360. ||
+        !std::isfinite(end_diameter) || end_diameter<0. ||
+        (end_diameter>0. && (end_diameter<.5 || end_diameter>diameter || (diameter-end_diameter)*.5>depth || tilt_degrees>1e-8)))
         return std::nullopt;
 
     const Vec3d pos = object_to_scene.inverse() * scene_position;
@@ -202,7 +204,9 @@ std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_sc
     const Vec3f local_axis = normal.normalized().cast<float>();
     if (!local_pos.allFinite() || !local_axis.allFinite())
         return std::nullopt;
-    return DrainHole(local_pos, local_axis, float(diameter * 0.5), float(depth));
+    DrainHole hole(local_pos, local_axis, float(diameter * 0.5), float(depth));
+    if(end_diameter>0. && end_diameter<diameter)hole.end_radius=float(end_diameter*.5);
+    return hole;
 }
 
 std::optional<DrainHole> through_drain_hole_from_surface(const TriangleMesh& local_mesh,
@@ -312,6 +316,7 @@ std::optional<DrainHoles> reorient_drain_holes(const TriangleMesh& local_mesh,
     for (size_t i=0;i<original.size();++i) {
         if (!selected[i]) continue;
         const auto& hole=original[i];
+        if(!hole.valid_taper() || (hole.tapered() && tilt_degrees>1e-8))return std::nullopt;
         const Vec3d anchor=object_to_scene*hole.pos.cast<double>();
         if (!anchor.allFinite()) return std::nullopt;
         int face=-1;
@@ -328,6 +333,7 @@ std::optional<DrainHoles> reorient_drain_holes(const TriangleMesh& local_mesh,
         edited->pos=hole.pos;
         edited->radius=hole.radius;
         edited->height=hole.height;
+        edited->end_radius=hole.end_radius;
         result[i]=*edited;
     }
     return result;
@@ -356,9 +362,16 @@ double drain_hole_entry_extension(const IndexedMesh& surface,const DrainHole& ho
 
 indexed_triangle_set DrainHole::to_mesh() const
 {
+    if(!valid_taper())return {};
     auto r = double(radius);
     auto h = double(height);
     indexed_triangle_set hole = sla::cylinder(r, h, steps);
+    if (tapered() && valid_taper()) {
+        for(auto& p:hole.vertices) {
+            const float scale=1.f+(end_radius/radius-1.f)*(p.z()/height);
+            p.x()*=scale;p.y()*=scale;
+        }
+    }
     Eigen::Quaternionf q;
     q.setFromTwoVectors(Vec3f{0.f, 0.f, 1.f}, normal);
     for(auto& p : hole.vertices) p = q * p + pos;
@@ -382,7 +395,8 @@ std::optional<DrainPlugLayout> make_drain_plug_layout(const DrainHoles& holes,co
             h.height<.2f || h.height>100.f || h.failed || layout.entries.size()>=500) return std::nullopt;
         // Fit the maximum plug radius within the inscribed radius of the
         // actual 32-sided native bore, independent of relative facet rotation.
-        const double radius=double(h.radius)*std::cos(PI/double(DrainHole::steps))-clearance;
+        if (!h.valid_taper()) return std::nullopt;
+        const double radius=double(h.inner_radius())*std::cos(PI/double(DrainHole::steps))-clearance;
         if (radius<.1) return std::nullopt;
         layout.entries.push_back({i,radius,std::min(max_length,double(h.height)),0.,0.});
     }
@@ -409,22 +423,31 @@ std::optional<DrainPlugLayout> make_drain_plug_layout(const DrainHoles& holes,co
     return layout;
 }
 
+bool DrainHole::valid_taper() const
+{
+    return std::isfinite(radius) && radius>0.f && std::isfinite(height) && height>0.f &&
+        std::isfinite(end_radius) && (end_radius==0.f ||
+            (end_radius>=.25f && end_radius<=radius && radius-end_radius<=height+1e-5f));
+}
+
 bool DrainHole::operator==(const DrainHole &sp) const
 {
     return (pos == sp.pos) && (normal == sp.normal) &&
             is_approx(radius, sp.radius) &&
-            is_approx(height, sp.height);
+            is_approx(height, sp.height) && is_approx(end_radius, sp.end_radius);
 }
 
 bool DrainHole::is_inside(const Vec3f& pt) const
 {
+    if(!valid_taper())return false;
     Eigen::Hyperplane<float, 3> plane(normal, pos);
     float dist = plane.signedDistance(pt);
     if (dist < float(EPSILON) || dist > height)
         return false;
 
     Eigen::ParametrizedLine<float, 3> axis(pos, normal);
-    if ( axis.squaredDistance(pt) < pow(radius, 2.f))
+    const float local_radius=tapered()?radius+(inner_radius()-radius)*dist/height:radius;
+    if ( axis.squaredDistance(pt) < pow(local_radius, 2.f))
         return true;
 
     return false;
@@ -439,10 +462,56 @@ bool DrainHole::get_intersections(const Vec3f& s, const Vec3f& dir,
                                   const
 {
     assert(is_approx(normal.norm(), 1.f));
+    if(!valid_taper())return false;
     const Eigen::ParametrizedLine<float, 3> ray(s, dir.normalized());
 
     for (size_t i=0; i<2; ++i)
         out[i] = std::make_pair(sla::IndexedMesh::hit_result::infty(), Vec3d::Zero());
+
+    if (tapered()) {
+        if (!valid_taper() || !s.allFinite() || !dir.allFinite() || dir.squaredNorm()<1e-12f) return false;
+        const Vec3d axis=normal.cast<double>().normalized();
+        const Vec3d d=dir.cast<double>().normalized();
+        const Vec3d p=(s-pos).cast<double>();
+        const double z=p.dot(axis),dz=d.dot(axis),k=(double(end_radius)-radius)/height;
+        const Vec3d radial=p-z*axis,dradial=d-dz*axis;
+        const double r=radius+k*z;
+        std::vector<std::pair<double,Vec3d>> hits;
+        auto add=[&](double t,const Vec3d& n) {
+            if (std::isfinite(t) && n.allFinite()) hits.emplace_back(t,n);
+        };
+        if (std::abs(dz)>1e-12) {
+            for(int i=0;i<2;++i) {
+                const double t=(double(i)*height-z)/dz;
+                const double cap_r=i?end_radius:radius;
+                if ((radial+t*dradial).squaredNorm()<=cap_r*cap_r+1e-8)
+                    add(t,((i?-1.:1.)*axis).eval());
+            }
+        }
+        const double A=dradial.squaredNorm()-k*k*dz*dz;
+        const double B=2.*(radial.dot(dradial)-r*k*dz);
+        const double C=radial.squaredNorm()-r*r;
+        auto side=[&](double t) {
+            const double h=z+t*dz;
+            const Vec3d q=radial+t*dradial;
+            if(h>1e-7 && h<height-1e-7 && q.squaredNorm()>1e-12)
+                add(t,(-q.normalized()+k*axis).normalized());
+        };
+        if(std::abs(A)<1e-14) {
+            if(std::abs(B)>1e-14)side(-C/B);
+        } else {
+            const double discriminant=B*B-4.*A*C;
+            if(discriminant>1e-14) {
+                const double root=std::sqrt(discriminant);
+                side((-B-root)/(2.*A));side((-B+root)/(2.*A));
+            }
+        }
+        std::sort(hits.begin(),hits.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+        hits.erase(std::unique(hits.begin(),hits.end(),[](const auto& a,const auto& b){return std::abs(a.first-b.first)<1e-6;}),hits.end());
+        if(hits.size()!=2)return false;
+        for(size_t i=0;i<2;++i)out[i]={float(hits[i].first),hits[i].second};
+        return true;
+    }
 
     const float sqr_radius = pow(radius, 2.f);
 

@@ -44,6 +44,12 @@ struct DrainHole
     float radius;
     float height;
     bool  failed = false;
+    // Zero preserves the historical cylindrical geometry. Positive values
+    // describe a convergent frustum's physical inner end radius.
+    float end_radius = 0.f;
+    bool tapered() const { return end_radius>0.f && end_radius<radius; }
+    float inner_radius() const { return end_radius>0.f?end_radius:radius; }
+    bool valid_taper() const;
 
     DrainHole()
         : pos(Vec3f::Zero()), normal(Vec3f::UnitZ()), radius(5.f), height(10.f)
@@ -66,7 +72,7 @@ struct DrainHole
     
     template<class Archive> inline void serialize(Archive &ar)
     {
-        ar(pos, normal, radius, height, failed);
+        ar(pos, normal, radius, height, failed, end_radius);
     }
 
     static constexpr size_t steps = 32;
@@ -94,7 +100,8 @@ std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_sc
                                                 const Vec3d &scene_position,
                                                 const Vec3d &scene_outward_normal,
                                                 double diameter, double depth,
-                                                double tilt_degrees = 0., double azimuth_degrees = 0.);
+                                                double tilt_degrees = 0., double azimuth_degrees = 0.,
+                                                double end_diameter = 0.);
 
 // Compute a bounded through-hole from the original physical model. Verify
 // an entry/exit sequence along the center axis, and place the inward cap

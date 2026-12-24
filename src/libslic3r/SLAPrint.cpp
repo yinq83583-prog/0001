@@ -2017,7 +2017,7 @@ sla::DrainHoles SLAPrintObject::transformed_drainhole_points() const
     pts.erase(std::remove_if(pts.begin(), pts.end(), [&](const sla::DrainHole &hl) {
         const Vec3f axis = normal_matrix * hl.normal;
         return !hl.pos.allFinite() || !axis.allFinite() || axis.squaredNorm() < 1e-12f ||
-            !std::isfinite(hl.radius) || hl.radius <= 0.f || !std::isfinite(hl.height) || hl.height <= 0.f;
+            !std::isfinite(hl.radius) || hl.radius <= 0.f || !std::isfinite(hl.height) || hl.height <= 0.f || !hl.valid_taper();
     }), pts.end());
     // The oblique cap must lie outside the local entry tangent plane.
     // Use the original transformed model, not the hole-subtracted preview.
@@ -2032,6 +2032,9 @@ sla::DrainHoles SLAPrintObject::transformed_drainhole_points() const
         // compensate for it. This is to avoid problems when the hole is placed
         // on (nearly) flat surface.
         const float extension=entry_surface ? float(sla::drain_hole_entry_extension(*entry_surface,hl)) : sla::HoleStickOutLength;
+        // Extrapolate the frustum only over the added outer cap. The
+        // saved entry and inner end radii remain exact at their planes.
+        if(hl.tapered()) hl.radius+=(hl.radius-hl.end_radius)*extension/hl.height;
         hl.pos -= hl.normal * extension;
         hl.height += extension;
     }

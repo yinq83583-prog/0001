@@ -1033,9 +1033,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxArrayString labels;
                 for (size_t i=0;i<original.size();++i) {
                     const auto& h=original[i];
-                    labels.Add(wxString::Format("%u: X %.2f  Y %.2f  Z %.2f  D %.2f  H %.2f mm",
+                    labels.Add(wxString::Format("%u: X %.2f  Y %.2f  Z %.2f  D %.2f > %.2f  H %.2f mm",
                         unsigned(i+1),double(h.pos.x()),double(h.pos.y()),double(h.pos.z()),
-                        double(h.radius*2),double(h.height)));
+                        double(h.radius*2),double(h.inner_radius()*2),double(h.height)));
                 }
                 auto* holes=new wxCheckListBox(&action,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(490,130)),labels);
                 holes->SetName("entropy-sla-drain-select");
@@ -1093,7 +1093,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if (!still_ready() || canvas!=m_plater->get_view3D_canvas3D()) return;
             if (op==0) {
                 wxDialog config(this,wxID_ANY,_L("Configure new drain holes"),wxDefaultPosition,
-                    FromDIP(wxSize(470,400)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                    FromDIP(wxSize(500,490)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 config.SetName("entropy-sla-drain-config");
                 auto* layout=new wxBoxSizer(wxVERTICAL);
                 auto* fields=new wxFlexGridSizer(2,FromDIP(6),FromDIP(8));
@@ -1107,6 +1107,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 };
                 auto* dia=field(_L("Drain hole diameter in mm (0.5 - 30)"),"entropy-sla-drain-diameter",canvas->sla_drain_diameter());
                 auto* dep=field(_L("Drain hole depth in mm (0.5 - 100)"),"entropy-sla-drain-depth",canvas->sla_drain_depth());
+                auto* end_dia=field(_L("Inner diameter (0 = cylindrical)"),"entropy-sla-drain-end-diameter",canvas->sla_drain_end_diameter());
                 auto* tilt=field(_L("Tilt from inward normal (0 - 60 degrees)"),"entropy-sla-drain-tilt",canvas->sla_drain_tilt());
                 auto* az=field(_L("Azimuth (0 - 360 degrees)"),"entropy-sla-drain-azimuth",canvas->sla_drain_azimuth());
                 layout->Add(fields,0,wxEXPAND|wxALL,FromDIP(10));
@@ -1114,11 +1115,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 through->SetName("entropy-sla-drain-through");
                 through->SetValue(canvas->sla_drain_through());
                 dep->Enable(!through->GetValue());
-                through->Bind(wxEVT_CHECKBOX,[dep,through](wxCommandEvent&){dep->Enable(!through->GetValue());});
+                end_dia->Enable(!through->GetValue());
+                through->Bind(wxEVT_CHECKBOX,[dep,end_dia,through](wxCommandEvent&){
+                    dep->Enable(!through->GetValue());end_dia->Enable(!through->GetValue());
+                    if(through->GetValue())end_dia->SetValue("0");
+                });
                 layout->Add(through,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
                 auto* through_hint=new wxStaticText(&config,wxID_ANY,_L("Automatic depth is calculated at the clicked original surface for this instance. It can pass through multiple shells of this object. All copies share the saved depth; check the resulting slice."));
                 through_hint->Wrap(FromDIP(420));
                 layout->Add(through_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
+                auto* taper_hint=new wxStaticText(&config,wxID_ANY,_L("Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Use normal placement and manual depth. Older versions cannot preserve tapered hole metadata."));
+                taper_hint->Wrap(FromDIP(450));layout->Add(taper_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
                 auto* hint=new wxStaticText(&config,wxID_ANY,_L("Azimuth zero follows projected scene X (scene Y when parallel to the surface normal). Hold Ctrl+Shift and click to place the configured hole."));
                 hint->Wrap(FromDIP(410));
                 layout->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
@@ -1126,9 +1133,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 config.SetSizer(layout);
                 config.CentreOnParent();
                 if (config.ShowModal()!=wxID_OK || !still_ready()) return;
-                double diameter=0.,depth=canvas->sla_drain_depth(),angle=0.,bearing=0.;
+                double diameter=0.,depth=canvas->sla_drain_depth(),angle=0.,bearing=0.,inner=0.;
                 if (!dia->GetValue().ToDouble(&diameter) || (!through->GetValue() && !dep->GetValue().ToDouble(&depth)) ||
                     !tilt->GetValue().ToDouble(&angle) || !az->GetValue().ToDouble(&bearing) ||
+                    (!through->GetValue() && !end_dia->GetValue().ToDouble(&inner)) ||
                     !std::isfinite(diameter) || diameter<0.5 || diameter>30. ||
                     !std::isfinite(depth) || depth<0.5 || depth>100. ||
                     !std::isfinite(angle) || angle<0. || angle>60. ||
@@ -1136,7 +1144,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxMessageBox(_L("Drain hole dimensions or surface direction are invalid."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
                     return;
                 }
+                if (!std::isfinite(inner) || inner<0. || (inner>0. &&
+                    (inner<.5 || inner>diameter || (diameter-inner)*.5>depth || angle>1e-8))) {
+                    wxMessageBox(_L("Invalid tapered hole: use normal placement, manual depth and inner diameter between 0.5 and entry diameter, with slope at most 45 degrees."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
+                    return;
+                }
                 canvas->set_sla_drain_dimensions(diameter,depth);
+                canvas->set_sla_drain_end_diameter(inner);
                 canvas->set_sla_drain_orientation(angle,bearing);
                 canvas->set_sla_drain_through(through->GetValue());
                 return;
@@ -1194,7 +1208,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             for (size_t i=0; i<original.size(); ++i) {
                 if (op == 2 && selected[i]) continue;
                 auto h = original[i];
-                if (op == 1 && selected[i]) { h.radius = float(diameter * 0.5); h.height = float(depth); h.failed = false; }
+                if (op == 1 && selected[i]) {
+                    if(h.end_radius>0.f)h.end_radius*=float(diameter*.5)/h.radius;
+                    h.radius=float(diameter*.5);h.height=float(depth);h.failed=false;
+                    if(!h.valid_taper()) {
+                        wxMessageBox(_L("Resizing would make a tapered hole invalid. No holes were changed."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
+                        return;
+                    }
+                }
                 updated.push_back(h);
             }
             if (updated == original) return;
@@ -1230,11 +1251,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 FromDIP(wxSize(520,430)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-drain-plugs-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
-            auto* help=new wxStaticText(&dialog,wxID_ANY,_L("Select saved holes. Independent cylindrical trial plugs are generated at physical size on a new plate. Radial clearance also accounts for the native polygonal bore; verify fit, cure shrinkage and actual insertion depth before use."));
+            auto* help=new wxStaticText(&dialog,wxID_ANY,_L("Select saved holes. Independent cylindrical trial plugs are generated at physical size on a new plate. Tapered holes use the smallest bore radius. Radial clearance also accounts for native polygonal facets; verify fit and cure shrinkage before use."));
             help->Wrap(FromDIP(480)); layout->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
             wxArrayString labels;
             for (size_t i=0;i<holes.size();++i)
-                labels.Add(wxString::Format("%llu | Ø %.2f mm | L %.2f mm",static_cast<unsigned long long>(i+1),2.*holes[i].radius,holes[i].height));
+                labels.Add(wxString::Format("%llu | Ø %.2f > %.2f mm | L %.2f mm",static_cast<unsigned long long>(i+1),2.*holes[i].radius,2.*holes[i].inner_radius(),holes[i].height));
             auto* list=new wxCheckListBox(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,labels);
             list->SetName("entropy-sla-drain-plug-selection");
             for (size_t i=0;i<holes.size();++i) list->Check(unsigned(i),!holes[i].failed);

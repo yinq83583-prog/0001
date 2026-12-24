@@ -665,6 +665,7 @@ private:
         float radius;
     };
     double m_sla_drain_diameter{4.0};
+    double m_sla_drain_end_diameter{0.0};
     double m_sla_drain_depth{8.0};
     double m_sla_drain_tilt{0.0};
     double m_sla_drain_azimuth{0.0};
@@ -1083,6 +1084,8 @@ public:
     double sla_support_brush_tip_diameter() const { return 2. * m_sla_brush_tip_radius; }
     void configure_sla_support_brush(int mode, double distance, double diameter);
     double sla_drain_diameter() const { return m_sla_drain_diameter; }
+    double sla_drain_end_diameter() const { return m_sla_drain_end_diameter; }
+    void set_sla_drain_end_diameter(double diameter) {m_sla_drain_end_diameter=diameter;}
     double sla_drain_depth() const { return m_sla_drain_depth; }
     double sla_drain_tilt() const { return m_sla_drain_tilt; }
     double sla_drain_azimuth() const { return m_sla_drain_azimuth; }

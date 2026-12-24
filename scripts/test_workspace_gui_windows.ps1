@@ -173,6 +173,9 @@ try {
                 $log -notmatch 'Workspace smoke: stale SLA cavity outlines cleared after geometry reslice' -or
                 $log -notmatch 'Workspace smoke: real enclosed SLA cavity volume presented, components=[1-9].*, triangles=[1-9]' -or
                 $log -notmatch 'Workspace smoke: stale SLA cavity volumes cleared after geometry reslice' -or
+                $log -notmatch 'Workspace smoke: real SLA tapered drain hole placed, entry=4, end=2' -or
+                $log -notmatch 'Workspace smoke: native SLA tapered cutter and entry slices verified, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored original tapered drain holes' -or
                 $log -notmatch 'Workspace smoke: actual sliced SLA project backup completed' -or
                 $log -notmatch 'Workspace smoke: LCD exposure ZIP completed, layers=[1-9]') { throw 'Actual SLA import, slicing, preview and LCD export regression was not completed' }
             if ($proc.HasExited) { throw "GUI exited after workspace switch: $($proc.ExitCode)" }

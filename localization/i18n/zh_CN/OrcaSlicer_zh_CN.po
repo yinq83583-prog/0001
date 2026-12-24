@@ -40744,3 +40744,18 @@ msgstr "空腔体积显示三角面数"
 
 msgid "Some entire cavity volumes were omitted by the geometry budget; the cavity count is unchanged."
 msgstr "受几何计算限额影响，部分完整空腔体积已省略，空腔统计总数不变。"
+
+msgid "Inner diameter (0 = cylindrical)"
+msgstr "内端直径（0 = 圆柱孔）"
+
+msgid "Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Use normal placement and manual depth. Older versions cannot preserve tapered hole metadata."
+msgstr "锥形孔向内收窄（内端直径至少0.5 mm，锥度最大45°）。仅支持法向放置和手动深度。旧版本不能保留锥形孔数据。"
+
+msgid "Invalid tapered hole: use normal placement, manual depth and inner diameter between 0.5 and entry diameter, with slope at most 45 degrees."
+msgstr "锥形孔尺寸无效：请选择法向、手动深度，内端直径为0.5 mm至入口直径之间，锥度不超过45°。"
+
+msgid "Resizing would make a tapered hole invalid. No holes were changed."
+msgstr "调整尺寸会导致锥形孔无效，未修改任何排液孔。"
+
+msgid "Select saved holes. Independent cylindrical trial plugs are generated at physical size on a new plate. Tapered holes use the smallest bore radius. Radial clearance also accounts for native polygonal facets; verify fit and cure shrinkage before use."
+msgstr "勾选已保存的孔，在新平台按物理尺寸生成独立圆柱试配销。锥形孔采用最小内孔半径，径向间隙考虑多边形截面；使用前验证配合和固化收缩。"

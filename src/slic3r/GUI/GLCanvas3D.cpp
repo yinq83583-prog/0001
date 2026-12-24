@@ -3608,8 +3608,18 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
                              mouth + std::cos(b)*u + std::sin(b)*v);
                     }
                     line(mouth - 0.7*axis, mouth);
-                    if (std::isfinite(hole.height) && hole.height>0.f)
-                        line(mouth, center+double(hole.height)*axis);
+                    if (std::isfinite(hole.height) && hole.height>0.f) {
+                        const Vec3d end=center+double(hole.height)*axis;
+                        line(mouth,end);
+                        if(hole.tapered() && hole.valid_taper()) {
+                            const double ratio=hole.end_radius/hole.radius;
+                            for(int i=0;i<segments;++i) {
+                                const double a=2.*PI*i/segments,b=2.*PI*(i+1)/segments;
+                                line(end+ratio*(std::cos(a)*u+std::sin(a)*v),end+ratio*(std::cos(b)*u+std::sin(b)*v));
+                                if(i%6==0)line(mouth+std::cos(a)*u+std::sin(a)*v,end+ratio*(std::cos(a)*u+std::sin(a)*v));
+                            }
+                        }
+                    }
                 }
             }
             if (rings.vertices_count() > 0)
@@ -6103,7 +6113,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         } else
             hole=sla::drain_hole_from_surface(to_scene,hit.position.cast<double>(),
                 hit.normal.cast<double>(),m_sla_drain_diameter,m_sla_drain_depth,
-                m_sla_drain_tilt,m_sla_drain_azimuth);
+                m_sla_drain_tilt,m_sla_drain_azimuth,m_sla_drain_end_diameter);
         if (!hole) {
             notify(m_sla_drain_through ? _u8L("Through hole could not be verified within 100 mm. No hole was added.") :
                 _u8L("Drain hole dimensions or surface direction are invalid."), true);

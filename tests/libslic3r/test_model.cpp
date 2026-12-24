@@ -2183,3 +2183,79 @@ TEST_CASE("SLA complete cavity surfaces preserve split merge slabs and interior 
     CHECK(limited.volumes_limited);
     for(const auto& f:limited.findings) CHECK(signed_volume(f.volume_triangles)==Catch::Approx(1.).margin(.001));
 }
+
+
+TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual slice radii", "[Model][SLA]")
+{
+    const auto hole=sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,8.,0.,0.,2.);
+    REQUIRE(hole.has_value());
+    REQUIRE(hole->tapered());
+    CHECK(hole->radius==Catch::Approx(3.));
+    CHECK(hole->end_radius==Catch::Approx(1.));
+    CHECK_FALSE(sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,8.,20.,0.,2.).has_value());
+    CHECK_FALSE(sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,.5,0.,0.,2.).has_value());
+    CHECK_FALSE(sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,8.,0.,0.,8.).has_value());
+    sla::DrainHole local(Vec3f::Zero(),Vec3f::UnitZ(),3.f,8.f);
+    local.end_radius=1.f;
+    auto mesh=local.to_mesh();
+    REQUIRE(its_num_open_edges(mesh)==0);
+    const double polygon_scale=16.*std::sin(2.*PI/32.);
+    CHECK(its_volume(mesh)==Catch::Approx(polygon_scale*8./3.*13.).margin(.001));
+    CHECK(local.is_inside(Vec3f(1.9f,0.f,4.f)));
+    CHECK_FALSE(local.is_inside(Vec3f(2.1f,0.f,4.f)));
+    std::array<std::pair<float,Vec3d>,2> hits;
+    REQUIRE(local.get_intersections(Vec3f(-10,0,4),Vec3f::UnitX(),hits));
+    CHECK(hits[0].first==Catch::Approx(8.));
+    CHECK(hits[1].first==Catch::Approx(12.));
+    CHECK(hits[0].second.x()>0.);
+    CHECK(hits[0].second.z()<0.);
+    REQUIRE(local.get_intersections(Vec3f(0,0,-2),Vec3f::UnitZ(),hits));
+    CHECK(hits[0].first==Catch::Approx(2.));
+    CHECK(hits[1].first==Catch::Approx(10.));
+    const auto pins=sla::make_drain_plug_layout({local},{true},.15,3.,20.,20.);
+    REQUIRE(pins.has_value());
+    CHECK(pins->entries.front().radius_mm==Catch::Approx(std::cos(PI/32.)-.15));
+    const auto cube_mesh=make_cube(20,20,20);
+    CHECK_FALSE(sla::reorient_drain_holes(cube_mesh,Transform3d::Identity(),{*hole},{true},20.,0.).has_value());
+    const auto reoriented=sla::reorient_drain_holes(cube_mesh,Transform3d::Identity(),{*hole},{true},0.,0.);
+    REQUIRE(reoriented.has_value());
+    CHECK(reoriented->front().end_radius==Catch::Approx(1.));
+
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(cube_mesh, false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    object->sla_drain_holes.push_back(*hole);
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false; options.pad_enable.value=false; options.hollowing_enable.value=false;
+    options.layer_height.value=.5; options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive; SLAPrint print;print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    REQUIRE(print.objects().size()==1);
+    const auto* po=print.objects().front();
+    const auto cutters=po->transformed_drainhole_points();
+    REQUIRE(cutters.size()==1);
+    CHECK(cutters.front().radius==Catch::Approx(3.25));
+    CHECK(cutters.front().height==Catch::Approx(9.));
+    CHECK(cutters.front().end_radius==Catch::Approx(1.));
+    const auto anchor=po->trafo()*hole->pos.cast<double>();
+    size_t checked=0;
+    for(const auto& rec:po->get_slice_index()) {
+        const double depth=anchor.z()-rec.slice_level();
+        if(depth<.1 || depth>7.9)continue;
+        const auto& section=rec.get_slice(soModel);
+        REQUIRE(section.size()==1);
+        REQUIRE(section.front().holes.size()==1);
+        const double r=3.-depth/4.;
+        const double area=std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(area==Catch::Approx(polygon_scale*r*r).margin(.12));
+        ++checked;
+    }
+    CHECK(checked==16);
+}

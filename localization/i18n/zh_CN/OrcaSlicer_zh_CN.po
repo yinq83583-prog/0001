@@ -40708,3 +40708,24 @@ msgstr "可显示的空腔最大截面轮廓数"
 
 msgid "Some cavity outlines were omitted by the display limit; the cavity count is unchanged."
 msgstr "受显示限额影响，部分空腔轮廓已省略，空腔统计总数不变。"
+
+msgid "Drain plug plate"
+msgstr "排液孔销另盘"
+
+msgid "Generate drain plugs on a new plate"
+msgstr "在新平台生成排液孔销"
+
+msgid "SLA drain plugs"
+msgstr "SLA 排液孔销"
+
+msgid "Select saved holes. Independent cylindrical trial plugs are generated at physical size on a new plate. Radial clearance also accounts for the native polygonal bore; verify fit, cure shrinkage and actual insertion depth before use."
+msgstr "勾选已保存的排液孔，在新平台按实际物理尺寸生成独立圆柱试配孔销。径向间隙同时考虑原生孔的多边形截面；使用前请验证配合、固化收缩及真实插入深度。"
+
+msgid "Radial plug clearance (0 - 1 mm)"
+msgstr "孔销径向间隙（0–1 mm）"
+
+msgid "Maximum plug length (0.2 - 20 mm)"
+msgstr "孔销最大长度（0.2–20 mm）"
+
+msgid "No plug plate created. Check selected hole sizes, clearance, length, printable area and plate limit."
+msgstr "未生成孔销平台。请检查选中孔的尺寸、间隙、长度、可打印区域及平台数量限制。"

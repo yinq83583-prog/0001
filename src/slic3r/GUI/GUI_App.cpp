@@ -1918,6 +1918,70 @@ void GUI_App::post_init()
                                 (cap+double(holes.front().height)*actual_axis-anchor-*through_depth*expected_axis).norm()>.05)
                                 throw std::runtime_error("Actual native through-hole cutter did not reach far cap");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: automatic SLA through hole resliced to far cap";
+                            // Exercise the actual plug-plate button for the hole
+                            // just placed and independently verified above.
+                            *original_drain_edit=object->sla_drain_holes;
+                            *repair_before=plater_->get_partplate_list().get_plate_count();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-drain-plugs",mainframe);
+                            if (button) button->UpdateWindowUI();
+                            if (!button || !button->IsEnabled())
+                                throw std::runtime_error("Actual SLA plug plate button unavailable");
+                            timer->Stop();
+                            auto configured=std::make_shared<bool>(false);
+                            CallAfter([configured] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-plugs-dialog"));
+                                if (!dialog) return;
+                                auto* list=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-drain-plug-selection",dialog));
+                                auto* clear=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-plug-clearance",dialog));
+                                auto* length=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-plug-length",dialog));
+                                if (list && list->GetCount()==1 && clear && length) {
+                                    list->Check(0,true); clear->SetValue("0.15"); length->SetValue("3.0");
+                                    *configured=true;
+                                }
+                                dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());
+                            click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            if (!*configured) throw std::runtime_error("Actual plug configuration dialog not exercised");
+                            *repair_stage=26;
+                            timer->Start(1800);
+                            return;
+                        }
+                        if (*repair_stage==26) {
+                            auto* object=find_object();
+                            auto& plates=plater_->get_partplate_list();
+                            const int idx=plates.get_curr_plate_index();
+                            const auto& objects=plater_->model().objects;
+                            if (!object || object->sla_drain_holes!=*original_drain_edit ||
+                                size_t(plates.get_plate_count())!=*repair_before+1 || idx!=int(*repair_before) || objects.size()!=2)
+                                throw std::runtime_error("Native plug plate did not preserve the original model and hole");
+                            const int pin_index=objects.front()==object?1:0;
+                            const auto* pin=objects[size_t(pin_index)];
+                            const auto* plate=plates.get_plate(idx);
+                            if (!plate || !plate->contain_instance_totally(pin_index,0) ||
+                                pin->volumes.size()!=1 || pin->instances.size()!=1 || !pin->sla_drain_holes.empty())
+                                throw std::runtime_error("Generated plug is not independently on the new native plate");
+                            const auto& mesh=pin->volumes.front()->mesh();
+                            const auto box=mesh.bounding_box();
+                            const auto dimensions=box.size();
+                            const double radius=double(object->sla_drain_holes.front().radius)*std::cos(PI/32.)-.15;
+                            if (its_num_open_edges(mesh.its)!=0 || std::abs(dimensions.x()-2.*radius)>.001 ||
+                                std::abs(dimensions.y()-2.*radius)>.001 || std::abs(dimensions.z()-3.)>.001)
+                                throw std::runtime_error("Native plug dimensions or closed mesh invalid");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA drain plug separate plate created, plugs=1, diameter=" << dimensions.x();
+                            if (!plater_->can_undo()) throw std::runtime_error("Plug plate creation not undoable");
+                            *repair_stage=27;
+                            plater_->undo();
+                            return;
+                        }
+                        if (*repair_stage==27) {
+                            auto* object=find_object();
+                            if (!object || object->sla_drain_holes!=*original_drain_edit ||
+                                size_t(plater_->get_partplate_list().get_plate_count())!=*repair_before ||
+                                plater_->model().objects.size()!=1)
+                                throw std::runtime_error("One undo did not remove only the generated plug plate");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo removed SLA drain plug plate and preserved original hole";
                             if (!plater_->can_undo()) throw std::runtime_error("Through-hole placement not undoable");
                             *repair_stage=23;
                             plater_->undo();

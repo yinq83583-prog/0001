@@ -366,6 +366,49 @@ indexed_triangle_set DrainHole::to_mesh() const
     return hole;
 }
 
+std::optional<DrainPlugLayout> make_drain_plug_layout(const DrainHoles& holes,const std::vector<bool>& selected,
+    double clearance,double max_length,double available_width,double available_depth)
+{
+    if (selected.size()!=holes.size() || !std::isfinite(clearance) || clearance<0. || clearance>1. ||
+        !std::isfinite(max_length) || max_length<.2 || max_length>20. ||
+        !std::isfinite(available_width) || !std::isfinite(available_depth) ||
+        available_width<=0. || available_depth<=0. ||
+        available_width>2000. || available_depth>2000.) return std::nullopt;
+    DrainPlugLayout layout;
+    for (size_t i=0;i<holes.size();++i) if (selected[i]) {
+        const auto& h=holes[i];
+        if (!h.pos.allFinite() || !h.normal.allFinite() || h.normal.squaredNorm()<1e-12f ||
+            !std::isfinite(h.radius) || !std::isfinite(h.height) || h.radius<=0.f || h.radius>50.f ||
+            h.height<.2f || h.height>100.f || h.failed || layout.entries.size()>=500) return std::nullopt;
+        // Fit the maximum plug radius within the inscribed radius of the
+        // actual 32-sided native bore, independent of relative facet rotation.
+        const double radius=double(h.radius)*std::cos(PI/double(DrainHole::steps))-clearance;
+        if (radius<.1) return std::nullopt;
+        layout.entries.push_back({i,radius,std::min(max_length,double(h.height)),0.,0.});
+    }
+    if (layout.entries.empty()) return std::nullopt;
+    std::stable_sort(layout.entries.begin(),layout.entries.end(),[](const auto& a,const auto& b){return a.radius_mm>b.radius_mm;});
+    constexpr double gap=2.;
+    double x=0.,y=0.,row=0.;
+    for (auto& plug:layout.entries) {
+        const double diameter=2.*plug.radius_mm;
+        if (diameter>available_width || diameter>available_depth) return std::nullopt;
+        if (x+diameter>available_width) {x=0.; y+=row+gap; row=0.;}
+        if (y+diameter>available_depth) return std::nullopt;
+        plug.x_mm=x+plug.radius_mm; plug.y_mm=y+plug.radius_mm;
+        layout.width_mm=std::max(layout.width_mm,x+diameter);
+        layout.depth_mm=std::max(layout.depth_mm,y+diameter);
+        layout.height_mm=std::max(layout.height_mm,plug.length_mm);
+        row=std::max(row,diameter);
+        x+=diameter+gap;
+        auto pin=sla::cylinder(plug.radius_mm,plug.length_mm,DrainHole::steps);
+        if (pin.vertices.empty() || pin.indices.empty()) return std::nullopt;
+        for (auto& v:pin.vertices) v+=Vec3f(float(plug.x_mm),float(plug.y_mm),0.f);
+        its_merge(layout.mesh,pin);
+    }
+    return layout;
+}
+
 bool DrainHole::operator==(const DrainHole &sp) const
 {
     return (pos == sp.pos) && (normal == sp.normal) &&

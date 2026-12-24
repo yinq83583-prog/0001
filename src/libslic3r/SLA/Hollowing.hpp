@@ -74,6 +74,20 @@ struct DrainHole
 
 using DrainHoles = std::vector<DrainHole>;
 
+struct DrainPlugEntry {
+    size_t hole_index=0;
+    double radius_mm=0.,length_mm=0.,x_mm=0.,y_mm=0.;
+};
+struct DrainPlugLayout {
+    indexed_triangle_set mesh;
+    std::vector<DrainPlugEntry> entries;
+    double width_mm=0.,depth_mm=0.,height_mm=0.;
+};
+// Independent closed cylindrical test plugs for the saved physical hole sizes.
+// No scaling of plugs to fit; rejects invalid selected holes or oversized layout.
+std::optional<DrainPlugLayout> make_drain_plug_layout(const DrainHoles& holes,const std::vector<bool>& selected,
+    double radial_clearance_mm,double max_length_mm,double available_width_mm,double available_depth_mm);
+
 // World-space raycast result to the object-local representation persisted in 3MF.
 // The hole axis points INTO the clicked surface. Diameter/depth are print mm.
 std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_scene,

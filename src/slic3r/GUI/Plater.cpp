@@ -23799,6 +23799,59 @@ int Plater::add_plate()
     return new_plate;
 }
 
+int Plater::create_sla_drain_plug_plate(const sla::DrainHoles& holes,const std::vector<bool>& selected,
+    double clearance,double max_length)
+{
+    if (printer_technology()!=ptSLA || !can_add_plate() || background_process().running() ||
+        is_background_process_update_scheduled() || is_export_gcode_scheduled() || !get_ui_job_worker().is_idle()) return -1;
+    auto* source=p->partplate_list.get_curr_plate();
+    if (!source) return -1;
+    const Polygon bed=source->get_shared_printable_polygon();
+    if (bed.points.size()<3) return -1;
+    const auto bb=bed.bounding_box();
+    const double w=unscaled<double>(bb.max.x()-bb.min.x()),d=unscaled<double>(bb.max.y()-bb.min.y());
+    auto layout=sla::make_drain_plug_layout(holes,selected,clearance,max_length,w-4.,d-4.);
+    if (!layout || layout->height_mm>source->get_build_volume().size().z()-1.) return -1;
+    // Verify the complete centred padded layout against the real printable
+    // polygon and forbidden areas before modifying any project or plate.
+    const auto center=bb.center();
+    const double cx=unscaled<double>(center.x()),cy=unscaled<double>(center.y());
+    const double hw=.5*layout->width_mm+1.,hd=.5*layout->depth_mm+1.;
+    const double x0=cx-hw,x1=cx+hw,y0=cy-hd,y1=cy+hd;
+    Polygon footprint;
+    footprint.points={Point(scaled(x0),scaled(y0)),Point(scaled(x1),scaled(y0)),
+        Point(scaled(x1),scaled(y1)),Point(scaled(x0),scaled(y1))};
+    ExPolygon usable; usable.contour=bed; usable.contour.make_counter_clockwise();
+    const auto outside=diff_ex(footprint,ExPolygons{usable});
+    if (std::any_of(outside.begin(),outside.end(),[](const ExPolygon& q){return q.area()>0.;})) return -1;
+    for (const auto& excluded:source->get_exclude_areas())
+        if (x0<excluded.max.x() && x1>excluded.min.x() && y0<excluded.max.y() && y1>excluded.min.y()) return -1;
+    Model generated;
+    auto* object=generated.add_object();
+    object->name=_u8L("SLA drain plugs");
+    object->add_volume(TriangleMesh(std::move(layout->mesh)),ModelVolumeType::MODEL_PART,false);
+    object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+    auto* instance=object->add_instance();
+    // One snapshot covers both the new plate and its independent native model.
+    TakeSnapshot snapshot(this,"Create SLA drain plug plate");
+    const int plate_index=p->partplate_list.create_plate();
+    if (plate_index<0) return -1;
+    auto* plate=p->partplate_list.get_plate(plate_index);
+    p->partplate_list.select_plate(plate_index);
+    plate->set_plate_name(_u8L("SLA drain plugs"));
+    const auto target_center=plate->get_shared_printable_polygon().bounding_box().center();
+    instance->set_offset(Vec3d(unscaled<double>(target_center.x())-.5*layout->width_mm,
+        unscaled<double>(target_center.y())-.5*layout->depth_mm,0.));
+    const auto indices=p->load_model_objects(generated.objects);
+    if (indices.size()!=1) return -1;
+    p->partplate_list.notify_instance_update(int(indices.front()),0,true);
+    p->sidebar->obj_list()->reload_all_plates();
+    update();
+    return plate_index;
+}
+
 int Plater::duplicate_plate(int plate_index)
 {
     int index = plate_index, ret;

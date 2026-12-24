@@ -2023,3 +2023,86 @@ TEST_CASE("SLA wall risk markers are bounded actual samples across disjoint thin
     CHECK(std::equal(repeat.risk_markers.begin(),repeat.risk_markers.end(),report.risk_markers.begin(),
         [](const auto& a,const auto& b){return a.face==b.face && a.point==b.point && a.thickness_mm==b.thickness_mm;}));
 }
+
+
+TEST_CASE("SLA drain plug layout uses real physical sizes and closed independent meshes", "[Model][SLA]")
+{
+    const sla::DrainHoles source{
+        sla::DrainHole(Vec3f(0,0,0),Vec3f::UnitZ(),1.f,12.f),
+        sla::DrainHole(Vec3f(5,0,0),Vec3f(1,0,0),2.f,2.f),
+        sla::DrainHole(Vec3f(8,0,0),Vec3f::UnitZ(),.4f,4.f)};
+    const auto layout=sla::make_drain_plug_layout(source,{true,true,false},.15,3.,10.,10.);
+    REQUIRE(layout.has_value());
+    REQUIRE(layout->entries.size()==2);
+    CHECK(layout->entries[0].hole_index==1);
+    CHECK(layout->entries[1].hole_index==0);
+    CHECK(layout->entries[0].radius_mm==Catch::Approx(2.*std::cos(PI/32.)-.15));
+    CHECK(layout->entries[1].radius_mm==Catch::Approx(std::cos(PI/32.)-.15));
+    CHECK(layout->entries[0].length_mm==Catch::Approx(2.));
+    CHECK(layout->entries[1].length_mm==Catch::Approx(3.));
+    CHECK(std::hypot(layout->entries[0].x_mm-layout->entries[1].x_mm,
+                     layout->entries[0].y_mm-layout->entries[1].y_mm)>=
+          layout->entries[0].radius_mm+layout->entries[1].radius_mm+2.-1e-6);
+    REQUIRE(its_num_open_edges(layout->mesh)==0);
+    const auto parts=its_split(layout->mesh);
+    REQUIRE(parts.size()==2);
+    for (size_t i=0;i<parts.size();++i) {
+        const auto bounds=bounding_box(parts[i]);
+        const auto center=bounds.center();
+        const auto found=std::find_if(layout->entries.begin(),layout->entries.end(),[&](const auto& e){
+            return std::hypot(e.x_mm-center.x(),e.y_mm-center.y())<1e-4;});
+        REQUIRE(found!=layout->entries.end());
+        const auto& entry=*found;
+        CHECK(bounds.min.z()==Catch::Approx(0.).margin(1e-5));
+        CHECK(bounds.size().z()==Catch::Approx(entry.length_mm).margin(1e-5));
+        CHECK(bounds.size().x()==Catch::Approx(2.*entry.radius_mm).margin(1e-5));
+        CHECK(its_num_open_edges(parts[i])==0);
+        const double area=16.*entry.radius_mm*entry.radius_mm*std::sin(2.*PI/32.);
+        CHECK(its_volume(parts[i])==Catch::Approx(area*entry.length_mm).margin(1e-4));
+    }
+    REQUIRE_FALSE(sla::make_drain_plug_layout(source,{true,true,false},.15,3.,3.,3.));
+    REQUIRE_FALSE(sla::make_drain_plug_layout(source,{false,false,true},.5,3.,20.,20.));
+    REQUIRE_FALSE(sla::make_drain_plug_layout(source,{false,false,false},.15,3.,20.,20.));
+    REQUIRE_FALSE(sla::make_drain_plug_layout(source,{true},.15,3.,20.,20.));
+    auto failed=source; failed[0].failed=true;
+    REQUIRE_FALSE(sla::make_drain_plug_layout(failed,{true,false,false},.15,3.,20.,20.));
+
+    // Real native LCD slicing of generated plugs, not just mesh dimensions.
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(TriangleMesh(layout->mesh),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;
+    options.pad_enable.value=false;
+    options.hollowing_enable.value=false;
+    options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;
+    options.display_width.value=100.;
+    options.display_height.value=80.;
+    options.display_pixels_x.value=200;
+    options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;
+    options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;
+    SLAPrint print;
+    print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});
+    print.process();
+    print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    REQUIRE(print.objects().size()==1);
+    const auto& slices=print.objects().front()->get_model_slices();
+    REQUIRE(slices.size()==6);
+    for(size_t i=0;i<slices.size();++i) {
+        REQUIRE(slices[i].size()==(i<4?2:1));
+        double expected=0.,actual=0.;
+        for(const auto& e:layout->entries) if ((double(i)+.5)*.5<e.length_mm)
+            expected+=16.*e.radius_mm*e.radius_mm*std::sin(2.*PI/32.);
+        for(const auto& s:slices[i]) actual+=s.area()*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(actual==Catch::Approx(expected).margin(.05));
+    }
+}

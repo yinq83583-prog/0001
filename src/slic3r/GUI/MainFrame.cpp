@@ -1204,6 +1204,65 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             m_plater->reslice_SLA_hollowing(*object);
         });
 
+        auto* plugs=new wxButton(workspace,wxID_ANY,_L("Drain plug plate"));
+        plugs->SetName("entropy-sla-drain-plugs");
+        workspace_sizer->Add(plugs,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        auto plugs_ready=[this,points_ready]() {
+            if (!points_ready() || !m_plater || !m_plater->can_add_plate()) return false;
+            const auto& selection=m_plater->get_selection();
+            const auto& objects=m_plater->model().objects;
+            const int index=selection.get_object_idx();
+            return selection.is_from_single_object() && index>=0 && size_t(index)<objects.size() &&
+                !objects[size_t(index)]->sla_drain_holes.empty();
+        };
+        plugs->Bind(wxEVT_UPDATE_UI,[this,plugs,workspace,plugs_ready](wxUpdateUIEvent& evt) {
+            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
+            if (plugs->IsShown()!=visible) {plugs->Show(visible); workspace->Layout();}
+            evt.Enable(plugs_ready());
+        });
+        plugs->Bind(wxEVT_BUTTON,[this,plugs_ready](wxCommandEvent&) {
+            if (!plugs_ready()) return;
+            const int index=m_plater->get_selection().get_object_idx();
+            const auto& source=m_plater->model().objects[size_t(index)];
+            const auto id=source->id();
+            const auto holes=source->sla_drain_holes;
+            wxDialog dialog(this,wxID_ANY,_L("Generate drain plugs on a new plate"),wxDefaultPosition,
+                FromDIP(wxSize(520,430)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-drain-plugs-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* help=new wxStaticText(&dialog,wxID_ANY,_L("Select saved holes. Independent cylindrical trial plugs are generated at physical size on a new plate. Radial clearance also accounts for the native polygonal bore; verify fit, cure shrinkage and actual insertion depth before use."));
+            help->Wrap(FromDIP(480)); layout->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
+            wxArrayString labels;
+            for (size_t i=0;i<holes.size();++i)
+                labels.Add(wxString::Format("%llu | Ø %.2f mm | L %.2f mm",static_cast<unsigned long long>(i+1),2.*holes[i].radius,holes[i].height));
+            auto* list=new wxCheckListBox(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,labels);
+            list->SetName("entropy-sla-drain-plug-selection");
+            for (size_t i=0;i<holes.size();++i) list->Check(unsigned(i),!holes[i].failed);
+            layout->Add(list,1,wxEXPAND|wxALL,FromDIP(8));
+            auto* grid=new wxFlexGridSizer(2,FromDIP(8),FromDIP(8));
+            grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Radial plug clearance (0 - 1 mm)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* clear=new wxTextCtrl(&dialog,wxID_ANY,"0.15");
+            clear->SetName("entropy-sla-drain-plug-clearance"); grid->Add(clear,1,wxEXPAND);
+            grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Maximum plug length (0.2 - 20 mm)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* length=new wxTextCtrl(&dialog,wxID_ANY,"3.0");
+            length->SetName("entropy-sla-drain-plug-length"); grid->Add(length,1,wxEXPAND);
+            grid->AddGrowableCol(1,1);
+            layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+            layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
+            dialog.SetSizer(layout); dialog.CentreOnParent();
+            if (dialog.ShowModal()!=wxID_OK || !plugs_ready()) return;
+            double clearance=0.,max_length=0.;
+            const auto& objects=m_plater->model().objects;
+            if (m_plater->get_selection().get_object_idx()!=index || size_t(index)>=objects.size() ||
+                objects[size_t(index)]->id()!=id || objects[size_t(index)]->sla_drain_holes!=holes) return;
+            std::vector<bool> selected(holes.size(),false);
+            for (size_t i=0;i<holes.size();++i) selected[i]=list->IsChecked(unsigned(i));
+            if (!clear->GetValue().ToDouble(&clearance) || !length->GetValue().ToDouble(&max_length) ||
+                m_plater->create_sla_drain_plug_plate(holes,selected,clearance,max_length)<0)
+                wxMessageBox(_L("No plug plate created. Check selected hole sizes, clearance, length, printable area and plate limit."),
+                    _L("Drain plug plate"),wxOK|wxICON_WARNING,this);
+        });
+
         auto* pad = new wxButton(workspace, wxID_ANY, _L("Toggle resin pad"));
         workspace_sizer->Add(pad, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         pad->Bind(wxEVT_UPDATE_UI, [this, pad, workspace, points_ready](wxUpdateUIEvent& evt) {

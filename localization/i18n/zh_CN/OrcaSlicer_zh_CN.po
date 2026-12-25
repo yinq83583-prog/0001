@@ -41253,3 +41253,33 @@ msgstr "可显示的峰值吸杯轮廓数"
 
 msgid "The entire peak outline was omitted by the display budget; the risk counts and area are unchanged."
 msgstr "超过显示预算，已省略整个峰值轮廓；风险数量与面积不受影响。"
+
+msgid "Show temporary suction pockets in 3D (amber X-ray)"
+msgstr "三维显示暂时吸杯区域（橙色透视轮廓）"
+
+msgid "Model layer (0 = peak)"
+msgstr "模型层（0=峰值）"
+
+msgid "View layer"
+msgstr "查看层"
+
+msgid "Previous risk layer"
+msgstr "上一风险层"
+
+msgid "Next risk layer"
+msgstr "下一风险层"
+
+msgid "Requested model layer is out of range; no outline shown."
+msgstr "请求的模型层超出范围，不显示轮廓。"
+
+msgid "Selected model layer and Z"
+msgstr "所选模型层及 Z"
+
+msgid "Selected unvented cross-sectional area"
+msgstr "所选层暂时困气截面积"
+
+msgid "Selected suction pocket outlines"
+msgstr "所选吸杯轮廓数"
+
+msgid "The selected outline was omitted by the display budget; the risk counts and area are unchanged."
+msgstr "超过显示预算，已省略所选层轮廓；风险数量与面积不受影响。"

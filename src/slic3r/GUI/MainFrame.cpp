@@ -2189,11 +2189,28 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* volume_legend=new wxStaticText(&dialog,wxID_ANY,_L("Translucent violet: actual complete enclosed slice-stack boundary, within the display budget. Missing components are not marked safe. Not a fluid simulation."));
             volume_legend->Wrap(FromDIP(640));
             layout->Add(volume_legend,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
-            auto* show_pocket=new wxCheckBox(&dialog,wxID_ANY,_L("Show peak temporary suction pockets in 3D (amber X-ray)"));
+            auto* show_pocket=new wxCheckBox(&dialog,wxID_ANY,_L("Show temporary suction pockets in 3D (amber X-ray)"));
             show_pocket->SetName("entropy-sla-pocket-outlines");
             show_pocket->Enable(one_instance && view);
             show_pocket->SetValue(one_instance && view && view->has_sla_pocket_outlines(object_id.id,instance_id));
             layout->Add(show_pocket,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto* browse=new wxBoxSizer(wxHORIZONTAL);
+            browse->Add(new wxStaticText(&dialog,wxID_ANY,_L("Model layer (0 = peak)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            auto* pocket_layer=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(90,-1)),wxSP_ARROW_KEYS,0,20000,0);
+            pocket_layer->SetName("entropy-sla-pocket-layer");
+            browse->Add(pocket_layer,0,wxALL,FromDIP(4));
+            auto* pocket_apply=new wxButton(&dialog,wxID_ANY,_L("View layer"));
+            pocket_apply->SetName("entropy-sla-pocket-layer-apply");
+            browse->Add(pocket_apply,0,wxALL,FromDIP(4));
+            auto* pocket_prev=new wxButton(&dialog,wxID_ANY,_L("Previous risk layer"));
+            pocket_prev->SetName("entropy-sla-pocket-layer-prev"); pocket_prev->Enable(false);
+            browse->Add(pocket_prev,0,wxALL,FromDIP(4));
+            auto* pocket_next=new wxButton(&dialog,wxID_ANY,_L("Next risk layer"));
+            pocket_next->SetName("entropy-sla-pocket-layer-next"); pocket_next->Enable(false);
+            browse->Add(pocket_next,0,wxALL,FromDIP(4));
+            layout->Add(browse,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
+            auto affected=std::make_shared<std::vector<size_t>>();
+            auto peak_layer=std::make_shared<size_t>(0);
             auto* detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,
                 wxTE_MULTILINE|wxTE_READONLY|wxTE_DONTWRAP);
             detail->SetName("entropy-sla-wall-detail");
@@ -2270,7 +2287,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if (show->GetValue()) run();
                 else if (m_plater) if (auto* canvas=m_plater->get_view3D_canvas3D()) canvas->clear_sla_wall_risk_points();
             });
-            auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,show_pocket,detail]() {
+            auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,show_pocket,pocket_layer,
+                                pocket_prev,pocket_next,affected,peak_layer,detail]() {
+                affected->clear(); *peak_layer=0;
+                pocket_prev->Enable(false); pocket_next->Enable(false);
+                const size_t requested_layer=size_t(pocket_layer->GetValue());
                 auto* canvas=m_plater?m_plater->get_view3D_canvas3D():nullptr;
                 if (canvas) canvas->clear_sla_cavity_outlines();
                 if (!m_plater || m_plater->printer_technology()!=ptSLA ||
@@ -2284,7 +2305,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 SLACavityReport report;
                 try {
                     wxBusyCursor busy;
-                    report=po->cavity_report(500000,show_volume->GetValue());
+                    report=po->cavity_report(500000,show_volume->GetValue(),requested_layer);
                 } catch (const std::exception& e) {
                     detail->SetValue(from_u8(e.what())); return;
                 }
@@ -2297,6 +2318,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 count(_L("Interior void sections"),report.inner_void_sections);
                 count(_L("Adjacent section pair checks"),report.pair_checks);
                 if (report.evaluated) {
+                    *affected=report.temporary_pocket_affected_layers; *peak_layer=report.temporary_pocket_peak_layer;
+                    const size_t displayed=requested_layer?requested_layer:*peak_layer;
+                    pocket_prev->Enable(!affected->empty() && affected->front()<displayed);
+                    pocket_next->Enable(!affected->empty() && affected->back()>displayed);
+                    const auto& pocket_outlines=requested_layer?report.temporary_pocket_selected_outlines:report.temporary_pocket_peak_outlines;
+                    const double pocket_z=requested_layer?report.temporary_pocket_selected_z_mm:report.temporary_pocket_peak_z_mm;
                     count(_L("Interior sections connected to exterior"),report.exterior_connected_inner_sections);
                     count(_L("Enclosed cavity components"),report.enclosed_components);
                     message+="\n"+_L("Layer-order suction pocket screening")+"\n";
@@ -2310,6 +2337,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         message+=_L("Peak model layer and Z")+wxString::Format(": %llu | %.3f mm\n",
                             static_cast<unsigned long long>(report.temporary_pocket_peak_layer),report.temporary_pocket_peak_z_mm);
                     }
+                    if (requested_layer) {
+                        if (!report.temporary_pocket_selected_layer)
+                            message+=_L("Requested model layer is out of range; no outline shown.")+"\n";
+                        else {
+                            message+=_L("Selected model layer and Z")+wxString::Format(": %llu | %.3f mm\n",
+                                static_cast<unsigned long long>(report.temporary_pocket_selected_layer),report.temporary_pocket_selected_z_mm);
+                            message+=_L("Selected unvented cross-sectional area")+wxString::Format(": %.3f mm²\n",report.temporary_pocket_selected_area_mm2);
+                            count(_L("Selected suction pocket outlines"),pocket_outlines.size());
+                            if(report.temporary_pocket_selected_limited)
+                                message+=_L("The selected outline was omitted by the display budget; the risk counts and area are unchanged.")+"\n";
+                        }
+                    }
                     message+=_L("These sections eventually connect to exterior but had no positive-area vent in the model layers already built. The lower model boundary is treated as open; platform, pad and support obstruction is not modeled. Fully enclosed cavities are counted separately. This is a geometric screen, not a suction force or flow calculation.")+"\n\n";
                     count(_L("Available cavity peak outlines"),report.outline_sections);
                     if (report.outlines_limited) message+=_L("Some cavity outlines were omitted by the display limit; the cavity count is unchanged.")+"\n";
@@ -2320,7 +2359,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     if (canvas && instance_id && ((show_cavity->GetValue() && report.outline_sections) ||
                         (show_volume->GetValue() && report.volume_components) ||
-                        (show_pocket->GetValue() && !report.temporary_pocket_peak_outlines.empty()))) {
+                        (show_pocket->GetValue() && !pocket_outlines.empty()))) {
                         const auto& selection=m_plater->get_selection();
                         const auto& current=m_plater->model().objects;
                         const int oi=selection.get_object_idx(),ii=selection.get_instance_idx();
@@ -2345,15 +2384,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                     finding.volume_triangles.begin(),finding.volume_triangles.end());
                             }
                             if (show_pocket->GetValue())
-                                for (const auto& poly:report.temporary_pocket_peak_outlines) {
-                                    append(pocket_lines,poly.contour,report.temporary_pocket_peak_z_mm);
-                                    for (const auto& ring:poly.holes) append(pocket_lines,ring,report.temporary_pocket_peak_z_mm);
+                                for (const auto& poly:pocket_outlines) {
+                                    append(pocket_lines,poly.contour,pocket_z);
+                                    for (const auto& ring:poly.holes) append(pocket_lines,ring,pocket_z);
                                 }
                             canvas->set_sla_cavity_outlines(object_id.id,instance_id,
                                 po->step_state_with_timestamp(slaposObjectSlice).timestamp,
                                 show_cavity->GetValue()?report.outline_sections:0,std::move(lines),
                                 show_volume->GetValue()?report.volume_components:0,std::move(volume_triangles),
-                                show_pocket->GetValue()?report.temporary_pocket_peak_outlines.size():0,std::move(pocket_lines));
+                                show_pocket->GetValue()?pocket_outlines.size():0,std::move(pocket_lines));
                         }
                     }
                     message+=_L("Estimated enclosed void volume")+wxString::Format(": %.4f mL\n",report.enclosed_volume_mm3/1000.);
@@ -2376,6 +2415,19 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             show_cavity->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_volume->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_pocket->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
+            pocket_apply->Bind(wxEVT_BUTTON,[scan_cavities](wxCommandEvent&){scan_cavities();});
+            pocket_prev->Bind(wxEVT_BUTTON,[scan_cavities,pocket_layer,affected,peak_layer](wxCommandEvent&) {
+                const size_t current=pocket_layer->GetValue()?size_t(pocket_layer->GetValue()):*peak_layer;
+                const auto it=std::lower_bound(affected->begin(),affected->end(),current);
+                if (it==affected->begin()) return;
+                pocket_layer->SetValue(int(*std::prev(it))); scan_cavities();
+            });
+            pocket_next->Bind(wxEVT_BUTTON,[scan_cavities,pocket_layer,affected,peak_layer](wxCommandEvent&) {
+                const size_t current=pocket_layer->GetValue()?size_t(pocket_layer->GetValue()):*peak_layer;
+                const auto it=std::upper_bound(affected->begin(),affected->end(),current);
+                if (it==affected->end()) return;
+                pocket_layer->SetValue(int(*it)); scan_cavities();
+            });
             dialog.SetSizer(layout);
             run();
             dialog.CentreOnParent();

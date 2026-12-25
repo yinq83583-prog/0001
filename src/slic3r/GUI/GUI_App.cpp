@@ -2486,6 +2486,57 @@ void GUI_App::post_init()
                             if (view->sla_pocket_rendered_count()!=cup.temporary_pocket_peak_outlines.size())
                                 throw std::runtime_error("Actual GL suction pocket peak overlay did not render");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA peak suction pocket outlines rendered, sections=" << view->sla_pocket_rendered_count();
+                            const auto next=std::upper_bound(cup.temporary_pocket_affected_layers.begin(),cup.temporary_pocket_affected_layers.end(),
+                                cup.temporary_pocket_peak_layer);
+                            if (next==cup.temporary_pocket_affected_layers.end()) throw std::runtime_error("Open cup has no later actual risk layer");
+                            const auto selected=printed->cavity_report(500000,false,*next);
+                            if (!selected.evaluated || selected.temporary_pocket_selected_layer!=*next ||
+                                selected.temporary_pocket_selected_outlines.empty() ||
+                                selected.temporary_pocket_selected_z_mm<=cup.temporary_pocket_peak_z_mm)
+                                throw std::runtime_error("Actual alternate suction layer unavailable");
+                            auto browsed=std::make_shared<bool>(false);
+                            CallAfter([browsed,layer=selected.temporary_pocket_selected_layer,z=selected.temporary_pocket_selected_z_mm,
+                                       area=selected.temporary_pocket_selected_area_mm2,peak=cup.temporary_pocket_peak_layer] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));
+                                if (!dialog) return;
+                                auto* scan=wxWindow::FindWindowByName("entropy-sla-cavity-scan",dialog);
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-wall-detail",dialog));
+                                auto* spin=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-pocket-layer",dialog));
+                                auto* next=wxWindow::FindWindowByName("entropy-sla-pocket-layer-next",dialog);
+                                auto* prev=wxWindow::FindWindowByName("entropy-sla-pocket-layer-prev",dialog);
+                                if (scan && detail && spin && next && prev) {
+                                    wxCommandEvent initial(wxEVT_BUTTON,scan->GetId());
+                                    initial.SetEventObject(scan);scan->GetEventHandler()->ProcessEvent(initial);
+                                    if (next->IsEnabled()) {
+                                        wxCommandEvent step(wxEVT_BUTTON,next->GetId());
+                                        step.SetEventObject(next);next->GetEventHandler()->ProcessEvent(step);
+                                        auto matches=[&] {
+                                            return spin->GetValue()==int(layer) &&
+                                                detail->GetValue().Contains(_L("Selected model layer and Z")+
+                                                    wxString::Format(": %llu | %.3f mm",static_cast<unsigned long long>(layer),z)) &&
+                                                detail->GetValue().Contains(_L("Selected unvented cross-sectional area")+wxString::Format(": %.3f mm²",area));
+                                        };
+                                        const bool advanced=matches();
+                                        if (advanced && prev->IsEnabled()) {
+                                            wxCommandEvent back(wxEVT_BUTTON,prev->GetId());back.SetEventObject(prev);
+                                            prev->GetEventHandler()->ProcessEvent(back);
+                                            const bool previous=spin->GetValue()==int(peak);
+                                            if (next->IsEnabled()) {
+                                                next->GetEventHandler()->ProcessEvent(step);
+                                                *browsed=previous && matches();
+                                            }
+                                        }
+                                    }
+                                }
+                                dialog->EndModal(wxID_OK);
+                            });
+                            wxCommandEvent browse_click(wxEVT_BUTTON,button->GetId());
+                            browse_click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(browse_click);
+                            view->enable_render(true);view->render(true);
+                            if (!*browsed || view->sla_pocket_rendered_count()!=selected.temporary_pocket_selected_outlines.size() ||
+                                std::abs(view->sla_pocket_outline_z()-selected.temporary_pocket_selected_z_mm)>1e-6)
+                                throw std::runtime_error("Actual suction layer navigation and alternate GL layer geometry failed");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA suction risk layer navigation rendered alternate layer=" << selected.temporary_pocket_selected_layer;
                             *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
                             // Restore the original solid fixture and check all
                             // original cavity invalidation and drain tests.

@@ -138,6 +138,11 @@ struct SLACavityReport {
     // Empty on budget overflow (never display a misleading partial peak).
     ExPolygons temporary_pocket_peak_outlines;
     bool temporary_pocket_outlines_limited = false;
+    std::vector<size_t> temporary_pocket_affected_layers; // one-based sorted
+    size_t temporary_pocket_selected_layer = 0; // explicit request; zero if none
+    double temporary_pocket_selected_area_mm2 = 0., temporary_pocket_selected_z_mm = 0.;
+    ExPolygons temporary_pocket_selected_outlines;
+    bool temporary_pocket_selected_limited = false;
     bool evaluated = false, limited = false, invalid_layers = false;
     std::vector<SLACavityFinding> findings; // largest 100 enclosed components
     size_t outline_sections = 0;
@@ -146,7 +151,7 @@ struct SLACavityReport {
     bool volumes_limited = false;
 };
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,
-    size_t pair_limit = 500000, bool include_volume = false);
+    size_t pair_limit = 500000, bool include_volume = false, size_t pocket_layer = 0);
 
 // A read-only proposal for a completed exposure stack. Each edit appends real
 // surface contacts while retaining existing points (in model object coordinates).
@@ -243,7 +248,7 @@ public:
     // Caller must be idle; reuses the support-generation AABB cache.
     sla::SupportQualityReport support_quality() const;
     sla::WallThicknessReport wall_thickness_report(double threshold_mm, size_t sample_limit = 40000) const;
-    SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false) const;
+    SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false,size_t pocket_layer = 0) const;
 
     // The public Slice record structure. It corresponds to one printable layer.
     class SliceRecord {

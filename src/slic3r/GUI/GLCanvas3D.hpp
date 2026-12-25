@@ -1214,6 +1214,7 @@ public:
     size_t sla_cavity_rendered_count() const { return m_sla_cavity_rendered; }
     size_t sla_cavity_volume_rendered_count() const { return m_sla_cavity_volume_rendered; }
     size_t sla_pocket_rendered_count() const { return m_sla_pocket_rendered; }
+    double sla_pocket_outline_z() const { return m_sla_pocket_lines.empty()?0.:m_sla_pocket_lines.front().z(); }
     bool has_sla_pocket_outlines(size_t object_id,size_t instance_id) const {
         return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_pocket_lines.empty();
     }

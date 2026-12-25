@@ -2158,6 +2158,24 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(top.temporary_pocket_peak_area_mm2==Catch::Approx(36.));
     CHECK(top.temporary_pocket_peak_layer==2);
     CHECK(top.temporary_pocket_peak_z_mm==Catch::Approx(1.5));
+    CHECK((top.temporary_pocket_affected_layers==std::vector<size_t>{2,3,4}));
+    const std::vector<SLACavityLayerView> browsing{{&solid,.5,1.},{&hollow,1.5,1.},{&hollow,2.5,1.},{&hollow,3.5,1.}};
+    const auto second=analyze_sla_cavities(browsing,500000,false,3);
+    REQUIRE(second.evaluated);
+    CHECK(second.temporary_pocket_selected_layer==3);
+    CHECK(second.temporary_pocket_selected_z_mm==Catch::Approx(2.5));
+    CHECK(second.temporary_pocket_selected_area_mm2==Catch::Approx(36.));
+    REQUIRE(second.temporary_pocket_selected_outlines.size()==1);
+    CHECK(second.temporary_pocket_selected_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.));
+    const auto clear=analyze_sla_cavities(browsing,500000,false,1);
+    REQUIRE(clear.evaluated);
+    CHECK(clear.temporary_pocket_selected_layer==1);
+    CHECK(clear.temporary_pocket_selected_area_mm2==0.);
+    CHECK(clear.temporary_pocket_selected_outlines.empty());
+    const auto absent=analyze_sla_cavities(browsing,500000,false,9);
+    REQUIRE(absent.evaluated);
+    CHECK(absent.temporary_pocket_selected_layer==0);
+    CHECK(absent.temporary_pocket_selected_outlines.empty());
     REQUIRE(top.temporary_pocket_peak_outlines.size()==1);
     CHECK_FALSE(top.temporary_pocket_outlines_limited);
     CHECK(top.temporary_pocket_peak_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.));
@@ -2299,6 +2317,13 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(opened.temporary_pocket_peak_area_mm2==Catch::Approx(36.).margin(.02));
     CHECK(opened.temporary_pocket_peak_layer==5);
     CHECK(opened.temporary_pocket_peak_z_mm==Catch::Approx(2.25).margin(.01));
+    REQUIRE(opened.temporary_pocket_affected_layers.size()==16);
+    const auto alternate=cup_print.objects().front()->cavity_report(500000,false,opened.temporary_pocket_affected_layers.back());
+    REQUIRE(alternate.evaluated);
+    CHECK(alternate.temporary_pocket_selected_layer==20);
+    CHECK(alternate.temporary_pocket_selected_z_mm==Catch::Approx(9.75).margin(.01));
+    CHECK(alternate.temporary_pocket_selected_area_mm2==Catch::Approx(36.).margin(.02));
+    REQUIRE(alternate.temporary_pocket_selected_outlines.size()==1);
     REQUIRE(opened.temporary_pocket_peak_outlines.size()==1);
     CHECK(opened.temporary_pocket_peak_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.).margin(.02));
 }

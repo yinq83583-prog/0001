@@ -934,7 +934,7 @@ void SLAPrintReport::export_zip(Zipper& zipper) const
               "This report is not a printer job or a guarantee of successful printing.\n";
 }
 
-SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume)
+SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume,size_t pocket_layer)
 {
     SLACavityReport report;
     report.layers=layers.size();
@@ -1087,31 +1087,47 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
     for (size_t i=0;i<temporary_area.size();++i) {
         if (temporary_area[i]<=0.) continue;
         ++report.temporary_pocket_layers;
+        report.temporary_pocket_affected_layers.push_back(i+1);
         if (temporary_area[i]>report.temporary_pocket_peak_area_mm2) {
             report.temporary_pocket_peak_area_mm2=temporary_area[i];
             report.temporary_pocket_peak_layer=i+1;
             report.temporary_pocket_peak_z_mm=layers[i].z_mm;
         }
     }
-    if (report.temporary_pocket_peak_layer) {
+    auto extract_pocket_outline=[&](size_t layer,ExPolygons& outlines,bool& limited) {
+        if (!layer || layer>layers.size() || temporary_area[layer-1]<=0.) return;
         constexpr size_t max_peak_regions=100,max_peak_vertices=100000;
         size_t vertices=0;
         for (size_t i=0;i<nodes.size();++i) {
             const auto& node=nodes[i];
-            if (!node.unvented_at_layer || node.layer_id+1!=report.temporary_pocket_peak_layer ||
+            if (!node.unvented_at_layer || node.layer_id+1!=layer ||
                 !groups[root(i)].exterior) continue;
             const auto& poly=node.section.peak_section;
             size_t count=poly.contour.points.size();
             for (const auto& hole:poly.holes) count+=hole.points.size();
-            if (count<3 || count>max_peak_vertices-vertices ||
-                report.temporary_pocket_peak_outlines.size()>=max_peak_regions) {
-                report.temporary_pocket_outlines_limited=true;
-                report.temporary_pocket_peak_outlines.clear();
+            if (count<3 || count>max_peak_vertices-vertices || outlines.size()>=max_peak_regions) {
+                limited=true;
+                outlines.clear();
                 break;
             }
             vertices+=count;
-            report.temporary_pocket_peak_outlines.push_back(poly);
+            outlines.push_back(poly);
         }
+    };
+    extract_pocket_outline(report.temporary_pocket_peak_layer,report.temporary_pocket_peak_outlines,
+        report.temporary_pocket_outlines_limited);
+    // Explicit risk layer browsing never silently shows the peak instead.
+    // A valid non-risk layer has zero area and no outline; out-of-range
+    // requests are not clamped to a misleading neighboring layer.
+    if (pocket_layer && pocket_layer<=layers.size()) {
+        report.temporary_pocket_selected_layer=pocket_layer;
+        report.temporary_pocket_selected_area_mm2=temporary_area[pocket_layer-1];
+        report.temporary_pocket_selected_z_mm=layers[pocket_layer-1].z_mm;
+        if(pocket_layer==report.temporary_pocket_peak_layer) {
+            report.temporary_pocket_selected_outlines=report.temporary_pocket_peak_outlines;
+            report.temporary_pocket_selected_limited=report.temporary_pocket_outlines_limited;
+        } else extract_pocket_outline(pocket_layer,report.temporary_pocket_selected_outlines,
+            report.temporary_pocket_selected_limited);
     }
     std::vector<const Component*> enclosed;
     for (const auto& group:groups) {
@@ -1939,7 +1955,7 @@ const std::vector<sla::SupportPoint>& SLAPrintObject::get_support_points() const
     return m_supportdata? m_supportdata->pts : EMPTY_SUPPORT_POINTS;
 }
 
-SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_volume) const
+SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_volume,size_t pocket_layer) const
 {
     // Use the native model sections after actual hollow/drain subtraction
     // and printer corrections, not the preview mesh or support/raft areas.
@@ -1955,7 +1971,7 @@ SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_vol
         layers.push_back({&m_model_slices[id],record.slice_level(),record.layer_height()});
     }
     if (layers.size()!=m_model_slices.size()) { SLACavityReport report; report.invalid_layers=true; return report; }
-    return analyze_sla_cavities(layers,pair_limit,include_volume);
+    return analyze_sla_cavities(layers,pair_limit,include_volume,pocket_layer);
 }
 
 sla::WallThicknessReport SLAPrintObject::wall_thickness_report(double threshold_mm, size_t sample_limit) const

@@ -1272,6 +1272,8 @@ void GUI_App::post_init()
         auto repair_stage = std::make_shared<int>(0);
         auto repair_stamp = std::make_shared<size_t>(0);
         auto repair_before = std::make_shared<size_t>(0);
+        auto lattice_volume_before=std::make_shared<double>(0.);
+        auto lattice_area_before=std::make_shared<double>(0.);
         auto repair_points = std::make_shared<sla::SupportPoints>();
         auto original_drain_edit = std::make_shared<sla::DrainHoles>();
         // The actual STL fixture is a tetrahedron, not a box. Retain the
@@ -1286,7 +1288,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, repair_points, repair_object_id, original_drain_edit, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -3183,10 +3185,83 @@ void GUI_App::post_init()
                                 *repair_stage=172;plater_->undo();return;
                             }
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored two native SLA hollow cavities and layer sections";
-                            object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
-                            object->config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(false));
-                            object->config.set_key_value("supports_enable",new ConfigOptionBool(true));
-                            *repair_stage=174;
+                            *lattice_volume_before=std::abs(double(its_volume(interior)));
+                            *lattice_area_before=0.;
+                            for(const auto& record:printed->get_slice_index())
+                                for(const auto& polygon:record.get_slice(soModel))*lattice_area_before+=polygon.area();
+                            if(*lattice_volume_before<=0. || *lattice_area_before<=0.)
+                                throw std::runtime_error("Invalid baseline hollow volume or layer material area");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            plater_->select_all();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-main-cavity",mainframe);
+                            if(button)button->UpdateWindowUI();
+                            if(!button || !button->IsEnabled())throw std::runtime_error("Lattice options unavailable");
+                            timer->Stop();
+                            auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-main-cavity-dialog"));
+                                if(!dialog)return;
+                                auto* keep=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-main-cavity-keep",dialog));
+                                auto* enable=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-hollow-lattice",dialog));
+                                auto* pitch=dynamic_cast<wxSpinCtrlDouble*>(wxWindow::FindWindowByName("entropy-sla-hollow-lattice-pitch",dialog));
+                                auto* width=dynamic_cast<wxSpinCtrlDouble*>(wxWindow::FindWindowByName("entropy-sla-hollow-lattice-width",dialog));
+                                if(keep && !keep->GetValue() && enable && !enable->GetValue() && pitch && width &&
+                                   !pitch->IsEnabled() && !width->IsEnabled()) {
+                                    enable->SetValue(true);
+                                    wxCommandEvent event(wxEVT_CHECKBOX,enable->GetId());event.SetEventObject(enable);event.SetInt(1);
+                                    enable->GetEventHandler()->ProcessEvent(event);
+                                    if(pitch->IsEnabled() && width->IsEnabled()) {pitch->SetValue(8.);width->SetValue(1.5);*checked=true;}
+                                }
+                                dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            object=find_object();
+                            const auto* enable=object?object->config.get().option<ConfigOptionBool>("hollowing_lattice_enable"):nullptr;
+                            if(!*checked || !enable || !enable->value)throw std::runtime_error("Actual GUI lattice selection did not apply");
+                            *repair_stage=175;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==175 || *repair_stage==177) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposObjectSlice) ||
+                                printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp)return;
+                            const bool restored=*repair_stage==177;
+                            const auto& interior=printed->hollowed_interior_mesh();
+                            if(interior.empty() || its_num_open_edges(interior)!=0 ||
+                               printed->config().hollowing_lattice_enable.value==restored)
+                                throw std::runtime_error("Lattice actual cavity mesh or configuration invalid");
+                            const double volume=std::abs(double(its_volume(interior)));
+                            double area=0.;
+                            for(const auto& record:printed->get_slice_index())
+                                for(const auto& polygon:record.get_slice(soModel))area+=polygon.area();
+                            if(restored) {
+                                if(its_number_of_patches(interior)!=2 ||
+                                   std::abs(volume-*lattice_volume_before)>std::max(.01,*lattice_volume_before*.001) ||
+                                   std::abs(area-*lattice_area_before)>std::max(1.,std::abs(*lattice_area_before)*.001))
+                                    throw std::runtime_error("Lattice undo did not restore actual two-cavity geometry and slices");
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored actual SLA cavity mesh and material layers after lattice";
+                                object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+                                object->config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(false));
+                                object->config.set_key_value("hollowing_lattice_enable",new ConfigOptionBool(false));
+                                object->config.set_key_value("supports_enable",new ConfigOptionBool(true));
+                                *repair_stage=174;
+                            } else {
+                                if(!std::isfinite(volume) || volume<=0. || volume>=*lattice_volume_before || area<=*lattice_area_before ||
+                                   std::abs(printed->config().hollowing_lattice_pitch.value-8.)>1.e-6 ||
+                                   std::abs(printed->config().hollowing_lattice_width.value-1.5)>1.e-6)
+                                    throw std::runtime_error("Actual lattice did not add internal material in mesh and layers");
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA open lattice GUI added native internal material and layer sections";
+                                if(!plater_->can_undo())throw std::runtime_error("Native lattice option not undoable");
+                                *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                                *repair_stage=176;plater_->undo();return;
+                            }
+                        }
+                        if(*repair_stage==176) {
+                            auto* object=find_object();
+                            const auto* enable=object?object->config.get().option<ConfigOptionBool>("hollowing_lattice_enable"):nullptr;
+                            if(!object || (enable && enable->value))throw std::runtime_error("Lattice setting survived undo");
+                            *repair_stage=177;plater_->reslice_SLA_hollowing(*object);return;
                         }
                         if(*repair_stage==172) {
                             auto* object=find_object();

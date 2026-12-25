@@ -3008,6 +3008,9 @@ TEST_CASE("SLA individual crossbrace width overrides survive native 3MF independ
         object->config.set_key_value("support_manual_crossbrace_links",new ConfigOptionString(sla::serialize_manual_crossbrace_links(links)));
         object->config.set_key_value("hollowing_enable",new ConfigOptionBool(true));
         object->config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(i==0));
+        object->config.set_key_value("hollowing_lattice_enable",new ConfigOptionBool(i==1));
+        object->config.set_key_value("hollowing_lattice_pitch",new ConfigOptionFloat(8.+i));
+        object->config.set_key_value("hollowing_lattice_width",new ConfigOptionFloat(1.5+.1*i));
     }
     DynamicPrintConfig config=DynamicPrintConfig::full_print_config();
     config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
@@ -3037,6 +3040,11 @@ TEST_CASE("SLA individual crossbrace width overrides survive native 3MF independ
         const auto* keep=(*found)->config.get().option<ConfigOptionBool>("hollowing_keep_largest_cavity");
         const auto* hollow=(*found)->config.get().option<ConfigOptionBool>("hollowing_enable");
         REQUIRE(keep);REQUIRE(hollow);CHECK(hollow->value);CHECK(keep->value==(i==0));
+        const auto* lattice=(*found)->config.get().option<ConfigOptionBool>("hollowing_lattice_enable");
+        const auto* pitch=(*found)->config.get().option<ConfigOptionFloat>("hollowing_lattice_pitch");
+        const auto* strut=(*found)->config.get().option<ConfigOptionFloat>("hollowing_lattice_width");
+        REQUIRE(lattice);REQUIRE(pitch);REQUIRE(strut);
+        CHECK(lattice->value==(i==1));CHECK(pitch->value==Catch::Approx(8.+i));CHECK(strut->value==Catch::Approx(1.5+.1*i));
         std::vector<sla::CrossbraceWidthOverride> values;
         REQUIRE(sla::parse_crossbrace_width_overrides(saved->value,values));
         CHECK(values.size()==size_t(i==0?2:1));

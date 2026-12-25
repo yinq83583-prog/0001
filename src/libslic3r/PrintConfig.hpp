@@ -2351,6 +2351,9 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     ((ConfigOptionBool, hollowing_enable))
     ((ConfigOptionBool, hollowing_keep_largest_cavity))
+    ((ConfigOptionBool, hollowing_lattice_enable))
+    ((ConfigOptionFloat, hollowing_lattice_pitch))
+    ((ConfigOptionFloat, hollowing_lattice_width))
 
     // The minimum thickness of the model walls to maintain. Note that the
     // resulting walls may be thicker due to smoothing out fine cavities where

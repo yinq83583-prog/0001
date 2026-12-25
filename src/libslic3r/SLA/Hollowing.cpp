@@ -242,6 +242,83 @@ static bool keep_largest_closed_cavity(Interior &interior,const JobController &c
     return true;
 }
 
+// A connected open 3D rectilinear lattice, not solid XY partitions.
+// Long square struts in X, Y and Z are unioned in the native VDB pipeline;
+// subtract that solid from the hollow cavity, never from the model exterior.
+static bool add_internal_lattice(Interior &interior,const HollowingConfig& cfg,const JobController &ctl)
+{
+    const double pitch=cfg.lattice_pitch,width=cfg.lattice_width,scale=interior.voxel_scale;
+    if(!std::isfinite(pitch) || !std::isfinite(width) || !std::isfinite(scale) ||
+       pitch<6. || pitch>30. || width<1. || width>4. || width>pitch/3. ||
+       scale<=0. || interior.mesh.empty() || !interior.gridptr ||
+       interior.mesh.indices.size()>2000000 || interior.mesh.vertices.size()>2000000)return false;
+    Vec3d low=interior.mesh.vertices.front().cast<double>(),high=low;
+    for(const auto& v:interior.mesh.vertices) {
+        if(!v.allFinite())return false;
+        const Vec3d p=v.cast<double>();low=low.cwiseMin(p);high=high.cwiseMax(p);
+    }
+    const Vec3d extent=high-low;
+    if(!extent.allFinite() || extent.minCoeff()<3.*width || extent.maxCoeff()>500. ||
+       (extent.array()*scale).prod()>128000000.)return false;
+    const double margin=width*.5+1./scale;
+    std::array<std::vector<double>,3> lines;
+    for(int axis=0;axis<3;++axis) {
+        const double center=(low[axis]+high[axis])*.5;
+        for(int k=-32;k<=32;++k) {
+            const double at=center+double(k)*pitch;
+            if(at>=low[axis]+margin && at<=high[axis]-margin)lines[axis].push_back(at);
+        }
+        if(lines[axis].empty() || lines[axis].size()>32)return false;
+    }
+    const size_t rods=lines[0].size()*lines[1].size()+lines[0].size()*lines[2].size()+lines[1].size()*lines[2].size();
+    if(!rods || rods>128)return false;
+    indexed_triangle_set skeleton;
+    for(int axis=0;axis<3;++axis) {
+        const int u=(axis+1)%3,v=(axis+2)%3;
+        for(double a:lines[u])for(double b:lines[v]) {
+            if(ctl.stopcondition())return false;
+            Vec3d start=low,dim=Vec3d::Constant(width);
+            start[axis]-=margin;dim[axis]=extent[axis]+2.*margin;
+            start[u]=a-width*.5;start[v]=b-width*.5;
+            auto box=its_make_cube(dim.x(),dim.y(),dim.z());
+            for(auto& vertex:box.vertices)vertex+=start.cast<float>();
+            its_merge(skeleton,box);
+        }
+    }
+    // Native union of the actual rod meshes. Use the same physical voxel
+    // scale and narrow bands as the hollowing SDF.
+    const auto grid_lattice=mesh_to_grid(skeleton,{},float(scale),float(interior.nb_out),float(interior.nb_in));
+    if(!grid_lattice || ctl.stopcondition())return false;
+    auto cavity=redistance_grid(*interior.gridptr,interior.closing_distance,interior.nb_out,interior.nb_in);
+    if(!cavity || ctl.stopcondition())return false;
+    subtract_level_set_grid(*cavity,*grid_lattice);
+    if(ctl.stopcondition())return false;
+    cavity=redistance_grid(*cavity,0.,interior.nb_out,interior.nb_in);
+    if(!cavity || ctl.stopcondition())return false;
+    auto result=grid_to_mesh(*cavity,0.,0.);
+    if(result.empty() || result.indices.size()>2000000 || result.vertices.size()>2000000)return false;
+    its_merge_vertices(result);its_compactify_vertices(result);
+    if(its_num_open_edges(result)!=0)return false;
+    const double old_volume=double(its_volume(interior.mesh)),new_volume=double(its_volume(result));
+    if(!std::isfinite(old_volume) || !std::isfinite(new_volume) || old_volume*new_volume<=0. ||
+       std::abs(new_volume)<=EPSILON || std::abs(old_volume)-std::abs(new_volume)<=std::max(.01,std::abs(old_volume)*.0005))
+        return false;
+    // No external bars are added. Do not accept a rebuilt cavity extending
+    // outside the original cavity's physical bounds beyond voxel tolerance.
+    const double tolerance=2./scale;
+    for(const auto& v:result.vertices) {
+        if(!v.allFinite())return false;
+        const Vec3d p=v.cast<double>();
+        if((p.array()<(low.array()-tolerance)).any() || (p.array()>(high.array()+tolerance)).any())return false;
+    }
+    if(ctl.stopcondition())return false;
+    interior.accessor.reset();interior.gridptr=std::move(cavity);
+    interior.mesh=std::move(result);interior.closing_distance=0.;
+    BOOST_LOG_TRIVIAL(info)<<"Native SLA internal lattice: rods="<<rods<<", pitch="<<pitch<<", width="<<width
+        <<", added internal material mm3="<<std::abs(old_volume)-std::abs(new_volume);
+    return true;
+}
+
 InteriorPtr generate_interior(const TriangleMesh &   mesh,
                               const HollowingConfig &hc,
                               const JobController &  ctl)
@@ -282,6 +359,13 @@ InteriorPtr generate_interior(const TriangleMesh &   mesh,
         if(!interior || !keep_largest_closed_cavity(*interior,ctl)) {
             if(ctl.stopcondition())return {};
             throw Slic3r::SlicingError(L("Cannot isolate a verified main hollow cavity. Use all cavities or repair the model."));
+        }
+    }
+    if(hc.lattice_enabled) {
+        if(ctl.stopcondition())return {};
+        if(!interior || !add_internal_lattice(*interior,hc,ctl)) {
+            if(ctl.stopcondition())return {};
+            throw Slic3r::SlicingError(L("Cannot build a verified internal lattice. Reduce the model or adjust the pitch and width."));
         }
     }
 

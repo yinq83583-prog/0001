@@ -41178,3 +41178,21 @@ msgstr "当前生成的空腔网格"
 
 msgid "Cannot isolate a verified main hollow cavity. Use all cavities or repair the model."
 msgstr "无法分离出经过验证的主掏空腔。请选择保留所有空腔或修复模型。"
+
+msgid "Open internal lattice"
+msgstr "开放式内部格栅"
+
+msgid "Lattice pitch (mm)"
+msgstr "格栅间距（mm）"
+
+msgid "Lattice strut width (mm)"
+msgstr "格栅杆宽度（mm）"
+
+msgid "Native X/Y/Z ribs are clipped to the hollow interior. Strut width must not exceed one third of the pitch. Check remaining drainage paths and supports after slicing; an open grid is not a flow or strength guarantee."
+msgstr "原生X/Y/Z加强杆裁切在掏空腔内部。杆宽不得超过间距的三分之一。切片后请复核排液路径和支撑；开放格栅并非排液或强度保证。"
+
+msgid "Lattice strut width must not exceed one third of pitch."
+msgstr "格栅杆宽不得超过间距的三分之一。"
+
+msgid "Cannot build a verified internal lattice. Reduce the model or adjust the pitch and width."
+msgstr "无法生成经过验证的内部格栅。请缩小模型或调整格栅间距、宽度。"

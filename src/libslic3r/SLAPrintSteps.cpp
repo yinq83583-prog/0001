@@ -163,7 +163,8 @@ void SLAPrint::Steps::hollow_model(SLAPrintObject &po)
     double thickness = po.m_config.hollowing_min_thickness.getFloat();
     double quality  = po.m_config.hollowing_quality.getFloat();
     double closing_d = po.m_config.hollowing_closing_distance.getFloat();
-    sla::HollowingConfig hlwcfg{thickness, quality, closing_d,true,po.m_config.hollowing_keep_largest_cavity.value};
+    sla::HollowingConfig hlwcfg{thickness,quality,closing_d,true,po.m_config.hollowing_keep_largest_cavity.value,
+        po.m_config.hollowing_lattice_enable.value,po.m_config.hollowing_lattice_pitch.value,po.m_config.hollowing_lattice_width.value};
 
     sla::JobController ctl;
     ctl.stopcondition = [this]() { return canceled(); };

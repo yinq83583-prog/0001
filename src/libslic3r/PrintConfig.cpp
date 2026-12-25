@@ -9837,6 +9837,21 @@ void PrintConfigDef::init_sla_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("hollowing_lattice_enable", coBool);
+    def->label = L("Open internal lattice");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("hollowing_lattice_pitch", coFloat);
+    def->label = L("Lattice pitch (mm)");
+    def->min=6;def->max=30;def->mode=comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(8.));
+
+    def = this->add("hollowing_lattice_width", coFloat);
+    def->label = L("Lattice strut width (mm)");
+    def->min=1;def->max=4;def->mode=comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.5));
+
     def = this->add("hollowing_min_thickness", coFloat);
     //def->label = L("");
     //def->category = L("");

@@ -842,8 +842,20 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto* preset_enabled=full.option<ConfigOptionBool>("hollowing_enable");
             const bool keep=local?local->value:(printed?printed->config().hollowing_keep_largest_cavity.value:(preset && preset->value));
             const bool active=enabled?enabled->value:(printed?printed->config().hollowing_enable.value:(preset_enabled && preset_enabled->value));
+            const auto* local_lattice=objects[size_t(index)]->config.get().option<ConfigOptionBool>("hollowing_lattice_enable");
+            const auto* preset_lattice=full.option<ConfigOptionBool>("hollowing_lattice_enable");
+            const bool lattice=local_lattice?local_lattice->value:(printed?printed->config().hollowing_lattice_enable.value:(preset_lattice && preset_lattice->value));
+            auto effective_float=[&](const char* key,double fallback,double printed_value) {
+                const auto* override=objects[size_t(index)]->config.get().option<ConfigOptionFloat>(key);
+                if(override)return override->value;
+                if(printed)return printed_value;
+                const auto* value=full.option<ConfigOptionFloat>(key);
+                return value?value->value:fallback;
+            };
+            const double pitch_before=effective_float("hollowing_lattice_pitch",8.,printed?printed->config().hollowing_lattice_pitch.value:8.);
+            const double width_before=effective_float("hollowing_lattice_width",1.5,printed?printed->config().hollowing_lattice_width.value:1.5);
             wxDialog dialog(this,wxID_ANY,_L("Hollow cavity options"),wxDefaultPosition,
-                FromDIP(wxSize(560,270)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                FromDIP(wxSize(560,470)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-main-cavity-dialog");
             auto* box=new wxBoxSizer(wxVERTICAL);
             auto* choice=new wxCheckBox(&dialog,wxID_ANY,_L("Keep only largest hollow cavity"));
@@ -851,6 +863,26 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             box->Add(choice,0,wxALL,FromDIP(10));
             auto* hint=new wxStaticText(&dialog,wxID_ANY,_L("When enabled, retain the largest verified closed cavity by volume and leave the other cavities solid. Unclear or nested cavity boundaries are refused. This applies to every instance of the selected object. Review existing drain holes after rebuilding."));
             hint->Wrap(FromDIP(510));box->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
+            auto* lattice_check=new wxCheckBox(&dialog,wxID_ANY,_L("Open internal lattice"));
+            lattice_check->SetName("entropy-sla-hollow-lattice");lattice_check->SetValue(lattice);
+            box->Add(lattice_check,0,wxALL,FromDIP(10));
+            auto* grid=new wxFlexGridSizer(2,2,FromDIP(6),FromDIP(8));
+            grid->AddGrowableCol(1,1);
+            auto* pitch=new wxSpinCtrlDouble(&dialog,wxID_ANY,wxEmptyString,wxDefaultPosition,wxDefaultSize,
+                wxSP_ARROW_KEYS,6.,30.,std::isfinite(pitch_before)?std::clamp(pitch_before,6.,30.):8.,.5);
+            pitch->SetDigits(1);pitch->SetName("entropy-sla-hollow-lattice-pitch");
+            auto* width=new wxSpinCtrlDouble(&dialog,wxID_ANY,wxEmptyString,wxDefaultPosition,wxDefaultSize,
+                wxSP_ARROW_KEYS,1.,4.,std::isfinite(width_before)?std::clamp(width_before,1.,4.):1.5,.1);
+            width->SetDigits(1);width->SetName("entropy-sla-hollow-lattice-width");
+            grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Lattice pitch (mm)")),0,wxALIGN_CENTER_VERTICAL);
+            grid->Add(pitch,1,wxEXPAND);
+            grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Lattice strut width (mm)")),0,wxALIGN_CENTER_VERTICAL);
+            grid->Add(width,1,wxEXPAND);
+            box->Add(grid,0,wxEXPAND|wxALL,FromDIP(10));
+            auto set_lattice_controls=[&](){pitch->Enable(lattice_check->GetValue());width->Enable(lattice_check->GetValue());};
+            lattice_check->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){set_lattice_controls();});set_lattice_controls();
+            auto* lattice_hint=new wxStaticText(&dialog,wxID_ANY,_L("Native X/Y/Z ribs are clipped to the hollow interior. Strut width must not exceed one third of the pitch. Check remaining drainage paths and supports after slicing; an open grid is not a flow or strength guarantee."));
+            lattice_hint->Wrap(FromDIP(510));box->Add(lattice_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
             if(printed && printed->is_step_done(slaposHollowing) && !printed->hollowed_interior_mesh().empty()) {
                 const auto& mesh=printed->hollowed_interior_mesh();
                 const auto status=_L("Current generated cavity mesh")+
@@ -862,12 +894,22 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(dialog.ShowModal()!=wxID_OK || !points_ready() ||
                !m_plater->get_selection().is_from_single_object() || m_plater->get_selection().get_object_idx()!=index ||
                size_t(index)>=objects.size() || objects[size_t(index)]->id()!=id)return;
-            const bool requested=choice->GetValue();
-            if(active && requested==keep)return;
+            const bool requested=choice->GetValue(),lattice_requested=lattice_check->GetValue();
+            const double new_pitch=pitch->GetValue(),new_width=width->GetValue();
+            if(lattice_requested && (!std::isfinite(new_pitch) || !std::isfinite(new_width) || new_width>new_pitch/3.)) {
+                wxMessageBox(_L("Lattice strut width must not exceed one third of pitch."),_L("Hollow cavity options"),wxOK|wxICON_WARNING,this);return;
+            }
+            if(active && requested==keep && lattice_requested==lattice &&
+               (!lattice_requested || (new_pitch==pitch_before && new_width==width_before)))return;
             auto& object=*objects[size_t(index)];
             m_plater->take_snapshot("SLA hollow cavity options");
             object.config.set_key_value("hollowing_enable",new ConfigOptionBool(true));
             object.config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(requested));
+            object.config.set_key_value("hollowing_lattice_enable",new ConfigOptionBool(lattice_requested));
+            if(lattice_requested) {
+                object.config.set_key_value("hollowing_lattice_pitch",new ConfigOptionFloat(new_pitch));
+                object.config.set_key_value("hollowing_lattice_width",new ConfigOptionFloat(new_width));
+            }
             m_plater->reslice_SLA_hollowing(object);
         });
         edit_points->Bind(wxEVT_UPDATE_UI, [this, edit_points, workspace, points_ready](wxUpdateUIEvent& event) {

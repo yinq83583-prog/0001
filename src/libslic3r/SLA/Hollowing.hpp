@@ -25,6 +25,9 @@ struct HollowingConfig
     double closing_distance = 0.5;
     bool enabled = true;
     bool keep_largest_cavity = false; // opt-in, leave other regions solid
+    bool lattice_enabled = false;      // opt-in open rectilinear internal reinforcement
+    double lattice_pitch = 8.;
+    double lattice_width = 1.5;
 };
 
 enum HollowingFlags { hfRemoveInsideTriangles = 0x1 };

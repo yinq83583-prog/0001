@@ -305,6 +305,71 @@ TEST_CASE("ModelObject SLA support point snapshots preserve edits independently"
 }
 
 
+TEST_CASE("SLA open internal lattice is clipped into the real hollow cavity and layer sections", "[Model][SLA]")
+{
+    const auto cube=make_cube(20,20,20);
+    sla::HollowingConfig cfg{1.5,.3,.5};
+    auto plain=sla::generate_interior(cube,cfg);
+    REQUIRE(plain);
+    const double plain_volume=std::abs(double(its_volume(sla::get_mesh(*plain))));
+    REQUIRE(plain_volume>0.);
+    CHECK(sla::get_distance(Vec3f(10,10,10),*plain)<0.);
+    cfg.lattice_enabled=true;cfg.lattice_pitch=8.;cfg.lattice_width=1.5;
+    auto reinforced=sla::generate_interior(cube,cfg);
+    REQUIRE(reinforced);
+    const auto& mesh=sla::get_mesh(*reinforced);
+    REQUIRE_FALSE(mesh.empty());
+    CHECK(its_num_open_edges(mesh)==0);
+    const double reinforced_volume=std::abs(double(its_volume(mesh)));
+    CHECK(reinforced_volume>0.);
+    CHECK(reinforced_volume<plain_volume);
+    // Center struts have become solid; a true cell away from all struts
+    // remains empty. The same SDF is used during native drilling.
+    CHECK(sla::get_distance(Vec3f(10,10,10),*reinforced)>0.);
+    CHECK(sla::get_distance(Vec3f(6,6,6),*reinforced)<0.);
+    const auto bb=bounding_box(mesh);
+    CHECK(bb.min.x()>0.f);CHECK(bb.max.x()<20.f);
+    cfg.lattice_pitch=6.;cfg.lattice_width=3.;
+    CHECK_THROWS(sla::generate_interior(cube,cfg));
+
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(TriangleMesh(cube),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(10.,10.,0.));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;options.supports_enable.value=false;options.pad_enable.value=false;
+    options.hollowing_enable.value=true;options.hollowing_min_thickness.value=1.5;
+    options.hollowing_quality.value=.3;options.hollowing_closing_distance.value=.5;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    REQUIRE_FALSE(options.hollowing_lattice_enable.value);
+    SLAPrint print;
+    auto slice=[&] {
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        PrintBase::TaskParams task;task.to_object_step=slaposSliceSupports;print.set_task(task);
+        print.process();print.finalize();
+        REQUIRE(print.objects().size()==1);
+        REQUIRE(print.is_step_done(slaposObjectSlice));
+        double area=0.;
+        for(const auto& record:print.objects().front()->get_slice_index())
+            for(const auto& p:record.get_slice(soModel))area+=p.area();
+        const double cavity=std::abs(double(its_volume(print.objects().front()->hollowed_interior_mesh())));
+        REQUIRE(cavity>0.);
+        return std::make_pair(area,cavity);
+    };
+    const auto baseline=slice();
+    object->config.set_key_value("hollowing_lattice_enable",new ConfigOptionBool(true));
+    object->config.set_key_value("hollowing_lattice_pitch",new ConfigOptionFloat(8.));
+    object->config.set_key_value("hollowing_lattice_width",new ConfigOptionFloat(1.5));
+    const auto with_grid=slice();
+    CHECK(with_grid.first>baseline.first);
+    CHECK(with_grid.second<baseline.second);
+    object->config.set_key_value("hollowing_lattice_enable",new ConfigOptionBool(false));
+    const auto restored=slice();
+    CHECK(restored.first==Catch::Approx(baseline.first));
+    CHECK(restored.second==Catch::Approx(baseline.second));
+}
+
 TEST_CASE("SLA main cavity option keeps the largest actual cavity and fills other regions", "[Model][SLA]")
 {
     auto large=make_cube(20,20,20);

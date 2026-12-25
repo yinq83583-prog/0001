@@ -1714,6 +1714,9 @@ bool SLAPrintObject::invalidate_state_by_config_options(const std::vector<t_conf
     for (const t_config_option_key &opt_key : opt_keys) {
         if (   opt_key == "hollowing_enable"
             || opt_key == "hollowing_keep_largest_cavity"
+            || opt_key == "hollowing_lattice_enable"
+            || opt_key == "hollowing_lattice_pitch"
+            || opt_key == "hollowing_lattice_width"
             || opt_key == "hollowing_min_thickness"
             || opt_key == "hollowing_quality"
             || opt_key == "hollowing_closing_distance"

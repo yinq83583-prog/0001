@@ -134,6 +134,11 @@ indexed_triangle_set grid_to_mesh(const openvdb::FloatGrid &grid,
     return ret;
 }
 
+void subtract_level_set_grid(openvdb::FloatGrid& base,openvdb::FloatGrid& subtrahend)
+{
+    openvdb::tools::csgDifference(base,subtrahend);
+}
+
 openvdb::FloatGrid::Ptr redistance_grid(const openvdb::FloatGrid &grid,
                                         double                    iso,
                                         double                    er,

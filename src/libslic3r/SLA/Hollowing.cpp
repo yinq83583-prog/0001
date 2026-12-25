@@ -137,8 +137,14 @@ static bool keep_largest_closed_cavity(Interior &interior,const JobController &c
 {
     if(interior.mesh.empty() || !interior.gridptr)return false;
     if(interior.mesh.indices.size()>2000000 || interior.mesh.vertices.size()>2000000)return false;
-    auto parts=its_split(interior.mesh);
-    if(parts.empty() || parts.size()>1024)return false;
+    // The regular lossless simplifier can leave zero-area collapsed faces
+    // in its welded output. Clean only a verification copy; do not change a
+    // single-cavity result or its original distance field.
+    auto verified=interior.mesh;
+    its_remove_degenerate_faces(verified);
+    its_compactify_vertices(verified);
+    auto parts=its_split(verified);
+    if(parts.empty() || parts.size()>1024){BOOST_LOG_TRIVIAL(warning)<<"Main cavity: no or too many mesh components";return false;}
     auto closed_wound=[](const indexed_triangle_set& mesh) {
         if(mesh.empty())return false;
         for(const auto& v:mesh.vertices)if(!v.allFinite())return false;
@@ -157,19 +163,54 @@ static bool keep_largest_closed_cavity(Interior &interior,const JobController &c
         for(const auto& edge:edges)if(edge.second.first!=2 || edge.second.second!=0)return false;
         return true;
     };
+    const auto mesh_bounds=[](const indexed_triangle_set& mesh) {
+        Vec3d lo=mesh.vertices.front().cast<double>(),hi=lo;
+        for(const auto& v:mesh.vertices) {const Vec3d p=v.cast<double>();lo=lo.cwiseMin(p);hi=hi.cwiseMax(p);}
+        return std::make_pair(lo,hi);
+    };
+    const double tolerance=2./interior.voxel_scale;
+    auto same_boundary=[&](const indexed_triangle_set& first,const indexed_triangle_set& second) {
+        if(first.empty() || second.empty())return false;
+        const double a=double(its_volume(first)),b=double(its_volume(second));
+        if(!std::isfinite(a) || !std::isfinite(b) || a*b<=0. ||
+           std::abs(a-b)>std::max(.05,std::abs(a)*.10))return false;
+        const auto x=mesh_bounds(first),y=mesh_bounds(second);
+        return (x.first-y.first).cwiseAbs().maxCoeff()<=tolerance &&
+               (x.second-y.second).cwiseAbs().maxCoeff()<=tolerance;
+    };
+    // If simplification created degenerate seams or disconnected fragments,
+    // the original native isosurface can prove that there is exactly one
+    // cavity and no physical change is needed. This fallback never chooses
+    // between multiple raw cavities and never changes the ordinary mesh/SDF.
+    auto verify_single_raw=[&]() {
+        if(ctl.stopcondition())return false;
+        auto raw=grid_to_mesh(*interior.gridptr,interior.closing_distance,0.);
+        if(raw.empty() || raw.indices.size()>2000000 || raw.vertices.size()>2000000) {
+            BOOST_LOG_TRIVIAL(warning)<<"Main cavity: original isosurface unavailable";return false;
+        }
+        its_merge_vertices(raw);its_remove_degenerate_faces(raw);its_compactify_vertices(raw);
+        if(its_number_of_patches(raw)==1 && closed_wound(raw) && same_boundary(verified,raw))
+            return true;
+        BOOST_LOG_TRIVIAL(warning)<<"Main cavity: simplified boundary could not be verified as a single original closed isosurface";
+        return false;
+    };
+    if(parts.size()==1) {
+        const double volume=double(its_volume(parts.front()));
+        if(closed_wound(parts.front()) && std::isfinite(volume) && std::abs(volume)>EPSILON)return true;
+        return verify_single_raw();
+    }
     size_t largest=0;double max_volume=0.,total_volume=0.;
     int sign=0;
     for(size_t i=0;i<parts.size();++i) {
         if(ctl.stopcondition())return false;
-        if(!closed_wound(parts[i]))return false;
+        if(!closed_wound(parts[i])){BOOST_LOG_TRIVIAL(warning)<<"Main cavity: disconnected boundary not closed and consistently wound, part="<<i;return verify_single_raw();}
         const double volume=its_volume(parts[i]);
-        if(!std::isfinite(volume) || std::abs(volume)<=EPSILON)return false;
+        if(!std::isfinite(volume) || std::abs(volume)<=EPSILON)return verify_single_raw();
         const int current_sign=volume<0.?-1:1;
-        if(sign && sign!=current_sign)return false;
+        if(sign && sign!=current_sign){BOOST_LOG_TRIVIAL(warning)<<"Main cavity: nested or oppositely wound boundary";return false;}
         sign=current_sign;total_volume+=std::abs(volume);
         if(std::abs(volume)>max_volume){largest=i;max_volume=std::abs(volume);}
     }
-    if(parts.size()==1)return true; // retain original mesh and grid byte-for-byte
     if(ctl.stopcondition())return false;
     // Rebuild the SDF of the exact chosen native cavity at zero isovalue.
     // Its original mesh remains the authoritative boundary for both the
@@ -186,16 +227,10 @@ static bool keep_largest_closed_cavity(Interior &interior,const JobController &c
     const double rebuilt_volume=std::abs(double(its_volume(check)));
     if(!std::isfinite(rebuilt_volume) || std::abs(rebuilt_volume-max_volume)>std::max(.05,max_volume*.10))
         return false;
-    const auto mesh_bounds=[](const indexed_triangle_set& mesh) {
-        Vec3d lo=mesh.vertices.front().cast<double>(),hi=lo;
-        for(const auto& v:mesh.vertices) {const Vec3d p=v.cast<double>();lo=lo.cwiseMin(p);hi=hi.cwiseMax(p);}
-        return std::make_pair(lo,hi);
-    };
     const auto expected=mesh_bounds(parts[largest]);
     // The grid must agree with the chosen cavity's location and scale to
     // within two native voxels, not merely have a similar volume.
     const auto actual=mesh_bounds(check);
-    const double tolerance=2./interior.voxel_scale;
     if((actual.first-expected.first).cwiseAbs().maxCoeff()>tolerance ||
        (actual.second-expected.second).cwiseAbs().maxCoeff()>tolerance)return false;
     interior.accessor.reset();

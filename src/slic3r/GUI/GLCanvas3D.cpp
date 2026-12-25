@@ -3586,6 +3586,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
 
     _render_sla_wall_risk_points();
     _render_sla_support_quality_markers();
+    _render_sla_member_inspection();
     _render_sla_cavity_outlines();
 
     // Draw the actual saved drain-hole mouths (physical radius) and axes
@@ -9972,6 +9973,7 @@ bool GLCanvas3D::_is_scene_cacheable() const
     if (!_is_scene_cache_enabled() || m_sla_wall_dirty || !m_sla_wall_points[0].empty() || !m_sla_wall_points[1].empty() ||
         m_sla_quality_dirty || !m_sla_quality_points[0].empty() || !m_sla_quality_points[1].empty() ||
         !m_sla_quality_points[2].empty() || !m_sla_quality_points[3].empty() ||
+        m_sla_member_dirty || !m_sla_member_lines.empty() ||
         m_sla_cavity_dirty || !m_sla_cavity_lines.empty() || !m_sla_cavity_volume_triangles.empty())
         return false;
 
@@ -13408,6 +13410,91 @@ void GLCanvas3D::_render_sla_support_quality_markers()
         shader->stop_using();
         if (depth) glsafe(::glEnable(GL_DEPTH_TEST));
         if (cull) glsafe(::glEnable(GL_CULL_FACE));
+    }
+}
+
+void GLCanvas3D::set_sla_member_inspection(size_t object_id,size_t instance_id,size_t stamp,Pointf3s lines)
+{
+    if(lines.size()!=74 || std::any_of(lines.begin(),lines.end(),[](const Vec3d& p){return !p.allFinite();})) {
+        clear_sla_member_inspection();return;
+    }
+    m_sla_member_object_id=object_id;
+    m_sla_member_instance_id=instance_id;
+    m_sla_member_stamp=stamp;
+    m_sla_member_lines=std::move(lines);
+    m_sla_member_dirty=true;
+    m_sla_member_rendered=0;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::clear_sla_member_inspection()
+{
+    if(m_sla_member_lines.empty() && !m_sla_member_dirty)return;
+    m_sla_member_lines.clear();
+    m_sla_member_object_id=m_sla_member_instance_id=m_sla_member_stamp=m_sla_member_rendered=0;
+    m_sla_member_dirty=true;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::_render_sla_member_inspection()
+{
+    m_sla_member_rendered=0;
+    if(m_sla_member_dirty) {
+        m_sla_member_model.reset();
+        m_sla_member_dirty=false;
+        if(!m_sla_member_lines.empty()) {
+            GLModel::Geometry data;
+            data.format={GLModel::Geometry::EPrimitiveType::Lines,GLModel::Geometry::EVertexLayout::P3};
+            data.color=ColorRGBA(1.f,.92f,.12f,1.f);
+            data.reserve_vertices(m_sla_member_lines.size());
+            data.reserve_indices(m_sla_member_lines.size());
+            for(size_t i=0;i+1<m_sla_member_lines.size();i+=2) {
+                const unsigned int id=static_cast<unsigned int>(data.vertices_count());
+                data.add_vertex(Vec3f(m_sla_member_lines[i].cast<float>()));
+                data.add_vertex(Vec3f(m_sla_member_lines[i+1].cast<float>()));
+                data.add_line(id,id+1);
+            }
+            if(!data.is_empty())m_sla_member_model.init_from(std::move(data));
+        }
+    }
+    if(m_sla_member_lines.empty())return;
+    if (m_canvas_type!=CanvasView3D || m_design_canvas || current_printer_technology()!=ptSLA ||
+        !m_model || !m_selection.is_from_single_instance()) {clear_sla_member_inspection(); return;}
+    const int idx=m_selection.get_object_idx(),instance=m_selection.get_instance_idx();
+    if (idx<0 || instance<0 || size_t(idx)>=m_model->objects.size()) {clear_sla_member_inspection(); return;}
+    const auto* object=m_model->objects[size_t(idx)];
+    if (object->id().id!=m_sla_member_object_id || size_t(instance)>=object->instances.size() ||
+        object->instances[size_t(instance)]->id().id!=m_sla_member_instance_id) {clear_sla_member_inspection(); return;}
+    auto* plater=wxGetApp().plater();
+    if (!m_process || m_process->running() || !plater || plater->is_background_process_update_scheduled()) return;
+    const auto* print=sla_print();
+    const auto* po=print?print->get_print_object_by_model_object_id(object->id()):nullptr;
+    if (!po || !po->is_step_done(slaposSupportTree) ||
+        po->step_state_with_timestamp(slaposSupportTree).timestamp!=m_sla_member_stamp) {
+        clear_sla_member_inspection(); return;
+    }
+    const GLVolume* visible=nullptr;
+    for (const auto* volume:m_volumes.volumes)
+        if (volume && volume->is_active && !volume->disabled && !volume->is_modifier && volume->volume_idx()>=0 &&
+            volume->object_idx()==idx && volume->instance_idx()==instance) {visible=volume; break;}
+    if (!visible || std::abs(po->trafo().linear().determinant())<1e-12) return;
+    Transform3d scene=visible->get_instance_transformation().get_matrix();
+    scene.translation().z()+=visible->get_sla_shift_z();
+    const Transform3d to_scene=scene*po->trafo().inverse();
+    if (!to_scene.matrix().allFinite()) return;
+    if(m_sla_member_model.is_initialized())if(auto* shader=wxGetApp().get_shader("flat")) {
+        const Camera& camera=plater->get_camera();
+        const bool depth=::glIsEnabled(GL_DEPTH_TEST);
+        glsafe(::glDisable(GL_DEPTH_TEST));
+        shader->start_using();
+        shader->set_uniform("view_model_matrix",camera.get_view_matrix()*to_scene);
+        shader->set_uniform("projection_matrix",camera.get_projection_matrix());
+        m_sla_member_model.render();
+        m_sla_member_rendered=m_sla_member_lines.size()/2;
+        shader->stop_using();
+        if(depth)glsafe(::glEnable(GL_DEPTH_TEST));
     }
 }
 

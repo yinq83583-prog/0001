@@ -1359,6 +1359,68 @@ TEST_CASE("SLA generated support members retain distinct bodies and joint envelo
 }
 
 
+TEST_CASE("SLA member inspection identifies actual source members and physical wire dimensions", "[Model][SLA]")
+{
+    using sla::SupportMember;
+    using sla::SupportMemberKind;
+    const SupportMember pillar{Vec3d(1,2,3),Vec3d(1,2,23),.5,.5,SupportMemberKind::Pillar};
+    const SupportMember cross{Vec3d(-9,2,13),Vec3d(11,2,13),.5,.5,SupportMemberKind::Bridge};
+    const SupportMember end{Vec3d(1,2,23),Vec3d(11,2,23),.4,.4,SupportMemberKind::Crossbridge};
+    const SupportMember taper{Vec3d(30,2,3),Vec3d(33,6,15),1.2,.4,SupportMemberKind::TaperedBridge};
+    auto invalid=pillar;invalid.end=invalid.start;
+    const auto report=sla::assess_support_member_clearance({invalid,pillar,cross,end,taper});
+    REQUIRE(report.inspections.size()==4);
+    CHECK(report.invalid_members==1);
+    CHECK(report.inspections[0].index==1);
+    CHECK(report.inspections[0].member.kind==SupportMemberKind::Pillar);
+    CHECK(report.inspections[0].body_pairs==1);
+    CHECK(report.inspections[0].end_pairs==1);
+    CHECK(report.inspections[1].body_pairs==1);
+    CHECK(report.inspections[2].end_pairs==1);
+    CHECK(report.inspections[3].index==4);
+    CHECK(report.inspections[3].body_pairs==0);
+    const auto& member=report.inspections[3].member;
+    CHECK((member.start-taper.start).norm()==0.);
+    CHECK((member.end-taper.end).norm()==0.);
+    CHECK(member.start_radius==taper.start_radius);
+    CHECK(member.end_radius==taper.end_radius);
+    const auto lines=sla::support_member_outline(member);
+    REQUIRE(lines.size()==74);
+    CHECK((lines[72]-taper.start).norm()==0.);
+    CHECK((lines[73]-taper.end).norm()==0.);
+    const Vec3d axis=(taper.end-taper.start).normalized();
+    for(size_t i=0;i<72;++i) {
+        const auto& p=lines[i];
+        const double t=(p-taper.start).dot(axis);
+        const bool first=std::abs(t)<1e-8;
+        CHECK(first || std::abs(t-(taper.end-taper.start).norm())<1e-8);
+        const Vec3d center=first?taper.start:taper.end;
+        CHECK_THAT((p-center).norm(),Catch::Matchers::WithinAbs(first?taper.start_radius:taper.end_radius,1e-8));
+    }
+    CHECK(sla::support_member_outline(invalid).empty());
+    std::vector<SupportMember> many;
+    for(int i=0;i<501;++i) {
+        auto m=pillar;
+        m.start.x()+=5.*i; m.end.x()+=5.*i;
+        many.push_back(m);
+    }
+    const auto capped=sla::assess_support_member_clearance(many);
+    CHECK(capped.valid_members==501);
+    REQUIRE(capped.inspections.size()==500);
+    CHECK(capped.inspections.back().index==499);
+    CHECK_FALSE(capped.limited);
+    // Actual tree metadata after mesh merge, not artificially generated UI samples.
+    sla::SupportTreeBuilder builder;
+    builder.add_pillar(Vec3d(0,0,0),20.,.5);
+    builder.add_bridge(Vec3d(-10,0,10),Vec3d(10,0,10),.5);
+    REQUIRE_FALSE(builder.merge_and_cleanup().indices.empty());
+    const auto built=builder.member_clearance_report();
+    REQUIRE(built.inspections.size()==2);
+    CHECK(built.inspections[0].body_pairs==1);
+    CHECK(built.inspections[1].body_pairs==1);
+    for(const auto& row:built.inspections) CHECK(sla::support_member_outline(row.member).size()==74);
+}
+
 TEST_CASE("SLA native print report keeps exposure and tilt times in physical layer order", "[Model][SLA]")
 {
     Model model;

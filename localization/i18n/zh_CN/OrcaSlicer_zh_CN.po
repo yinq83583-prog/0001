@@ -40824,3 +40824,33 @@ msgstr "按住 Ctrl+Alt 拖动或绘制闭合套索。平面模式单击可见�
 
 msgid "Mesh plane fill exceeded its work limit or could not verify the original surface. No points were added."
 msgstr "网格平面填充超出处理限额或无法验证原始表面，未新增支撑点。"
+
+msgid "Inspect a generated support member (read-only)"
+msgstr "检查单根已生成支撑构件（只读）"
+
+msgid "No member highlighted"
+msgstr "不高亮构件"
+
+msgid "Support pillar"
+msgstr "支撑柱"
+
+msgid "Support bridge"
+msgstr "连接杆"
+
+msgid "Support crossbridge"
+msgstr "交叉加强杆"
+
+msgid "Tapered support bridge"
+msgstr "变径连接杆"
+
+msgid "First 500 valid straight members; IDs change when the tree is rebuilt. Yellow wireframe is a physical-axis inspection, not a collision or strength proof."
+msgstr "显示前500根有效直杆；支撑树重建后编号会变化。黄色线框用于物理轴线检查，不代表碰撞或强度已验证。"
+
+msgid "Member axis length (mm)"
+msgstr "构件轴线长度（mm）"
+
+msgid "Endpoint diameters (mm)"
+msgstr "两端直径（mm）"
+
+msgid "Print-frame start / end (mm)"
+msgstr "打印坐标起点 / 终点（mm）"

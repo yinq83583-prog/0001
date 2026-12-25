@@ -1484,7 +1484,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 (!members.evaluated && printed->is_step_done(slaposSupportTree) && !printed->support_mesh().empty()) ||
                 report.overlap_scan_limited || !printed->is_step_done(slaposSupportTree) || printed->support_mesh().empty();
             wxDialog dialog(this, wxID_ANY, _L("Support quality check"), wxDefaultPosition,
-                FromDIP(wxSize(600,480)), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+                FromDIP(wxSize(680,620)), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-support-quality-dialog");
             auto* layout = new wxBoxSizer(wxVERTICAL);
             layout->Add(new wxStaticText(&dialog, wxID_ANY, warning ? _L("Review support geometry") :
@@ -1499,12 +1499,56 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             overlay->Enable(can_overlay && view && marker_count>0);
             overlay->SetValue(overlay->IsEnabled() && view->has_sla_support_quality_markers(object_id.id,instance_id));
             layout->Add(overlay,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* member_label=new wxStaticText(&dialog,wxID_ANY,_L("Inspect a generated support member (read-only)"));
+            layout->Add(member_label,0,wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
+            auto* member_choice=new wxChoice(&dialog,wxID_ANY);
+            member_choice->SetName("entropy-sla-support-member-choice");
+            member_choice->Append(_L("No member highlighted"));
+            auto kind_name=[](sla::SupportMemberKind kind)->wxString {
+                switch(kind) {
+                case sla::SupportMemberKind::Pillar:return _L("Support pillar");
+                case sla::SupportMemberKind::Bridge:return _L("Support bridge");
+                case sla::SupportMemberKind::Crossbridge:return _L("Support crossbridge");
+                case sla::SupportMemberKind::TaperedBridge:return _L("Tapered support bridge");
+                }
+                return _L("Unknown");
+            };
+            for(const auto& row:members.inspections)member_choice->Append(
+                wxString::Format("#%llu  ",static_cast<unsigned long long>(row.index+1))+kind_name(row.member.kind)+
+                wxString::Format("  %.3f mm",(row.member.end-row.member.start).norm()));
+            member_choice->SetSelection(0);
+            member_choice->Enable(can_overlay && view && !members.inspections.empty());
+            layout->Add(member_choice,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto* member_detail=new wxTextCtrl(&dialog,wxID_ANY,wxEmptyString,wxDefaultPosition,
+                FromDIP(wxSize(-1,100)),wxTE_MULTILINE|wxTE_READONLY|wxTE_DONTWRAP);
+            member_detail->SetName("entropy-sla-support-member-detail");
+            auto show_member=[&]() {
+                wxString value=_L("First 500 valid straight members; IDs change when the tree is rebuilt. Yellow wireframe is a physical-axis inspection, not a collision or strength proof.");
+                if(members.limited)value+="\n"+_L("Member clearance work limit reached; scan incomplete.");
+                const int n=member_choice->GetSelection();
+                if(n>0 && size_t(n-1)<members.inspections.size()) {
+                    const auto& row=members.inspections[size_t(n-1)];
+                    const auto& member=row.member;
+                    value=" #"+wxString::Format("%llu",static_cast<unsigned long long>(row.index+1))+" "+kind_name(member.kind)+"\n"+
+                        _L("Member axis length (mm)")+wxString::Format(": %.3f\n",(member.end-member.start).norm())+
+                        _L("Endpoint diameters (mm)")+wxString::Format(": %.3f / %.3f\n",2.*member.start_radius,2.*member.end_radius)+
+                        _L("Print-frame start / end (mm)")+wxString::Format(": (%.3f, %.3f, %.3f) / (%.3f, %.3f, %.3f)\n",
+                            member.start.x(),member.start.y(),member.start.z(),member.end.x(),member.end.y(),member.end.z())+
+                        _L("Suspected body proximity pairs")+wxString::Format(": %llu; ",static_cast<unsigned long long>(row.body_pairs))+
+                        _L("End-region or tapered envelope pairs")+wxString::Format(": %llu\n",static_cast<unsigned long long>(row.end_pairs))+value;
+                }
+                member_detail->ChangeValue(value);
+            };
+            member_choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){show_member();});
+            show_member();
+            layout->Add(member_detail,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             layout->Add(dialog.CreateButtonSizer(wxOK), 0, wxEXPAND | wxALL, FromDIP(8));
             dialog.SetSizer(layout);
             dialog.CentreOnParent();
             if(dialog.ShowModal()!=wxID_OK || !points_ready() || !view ||
                 view!=m_plater->get_view3D_canvas3D())return;
-            if(!overlay->GetValue()) {view->clear_sla_support_quality_markers();return;}
+            if(!overlay->GetValue())view->clear_sla_support_quality_markers();
+            if(member_choice->GetSelection()<=0)view->clear_sla_member_inspection();
             if(!can_overlay || !m_plater->get_selection().is_from_single_instance() ||
                 m_plater->get_selection().get_object_idx()!=index || m_plater->get_selection().get_instance_idx()!=instance ||
                 size_t(index)>=objects.size() || objects[size_t(index)]->id()!=object_id ||
@@ -1513,7 +1557,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto* current=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
             if(!current || !current->is_step_done(slaposSupportTree) ||
                 current->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
-            view->set_sla_support_quality_markers(object_id.id,instance_id,stamp,std::move(markers));
+            if(overlay->GetValue())view->set_sla_support_quality_markers(object_id.id,instance_id,stamp,std::move(markers));
+            const int chosen=member_choice->GetSelection();
+            if(chosen>0 && size_t(chosen-1)<members.inspections.size()) {
+                const auto lines=sla::support_member_outline(members.inspections[size_t(chosen-1)].member);
+                Pointf3s native_lines(lines.begin(),lines.end());
+                view->set_sla_member_inspection(object_id.id,instance_id,stamp,std::move(native_lines));
+            }
         });
 
         // Thickness screening uses the actual selected model's native

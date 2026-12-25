@@ -197,11 +197,20 @@ struct SupportMember {
     double start_radius = 0., end_radius = 0.;
     SupportMemberKind kind = SupportMemberKind::Pillar;
 };
+// Snapshot of one real generated straight member. IDs are local to the
+// current support tree revision and are not persistent object IDs.
+struct SupportMemberInspection {
+    size_t index = 0;
+    SupportMember member;
+    size_t body_pairs = 0, end_pairs = 0;
+};
+std::vector<Vec3d> support_member_outline(const SupportMember& member);
 struct SupportMemberClearanceReport {
     size_t members = 0, valid_members = 0, invalid_members = 0;
     size_t pillars = 0, bridges = 0, crossbridges = 0, tapered_bridges = 0;
     size_t candidate_pairs = 0, body_proximity_pairs = 0, end_region_pairs = 0;
     bool evaluated = false, limited = false;
+    std::vector<SupportMemberInspection> inspections; // first 500 valid, actual source order
 };
 SupportMemberClearanceReport assess_support_member_clearance(
     const std::vector<SupportMember>& members, size_t pair_limit = 500000);

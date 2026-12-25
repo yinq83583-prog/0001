@@ -812,6 +812,11 @@ private:
     std::array<GLModel,4> m_sla_quality_models;
     size_t m_sla_quality_object_id{0},m_sla_quality_instance_id{0},m_sla_quality_stamp{0},m_sla_quality_rendered{0};
     bool m_sla_quality_dirty{false};
+    Pointf3s m_sla_member_lines;
+    GLModel m_sla_member_model;
+    size_t m_sla_member_object_id{0},m_sla_member_instance_id{0},m_sla_member_stamp{0};
+    size_t m_sla_member_rendered{0};
+    bool m_sla_member_dirty{false};
     // Exact peak cross-section boundaries of enclosed cavity components.
     Pointf3s m_sla_cavity_lines;
     GLModel m_sla_cavity_model;
@@ -1191,6 +1196,10 @@ public:
              !m_sla_quality_points[2].empty() || !m_sla_quality_points[3].empty());
     }
     size_t sla_support_quality_rendered_count() const { return m_sla_quality_rendered; }
+    void set_sla_member_inspection(size_t object_id,size_t instance_id,size_t stamp,Pointf3s lines);
+    void clear_sla_member_inspection();
+    bool has_sla_member_inspection() const { return !m_sla_member_lines.empty(); }
+    size_t sla_member_inspection_rendered_lines() const { return m_sla_member_rendered; }
     void set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines,
         size_t volume_components=0,Pointf3s volume_triangles={});
     void clear_sla_cavity_outlines();
@@ -1757,6 +1766,7 @@ private:
     void _render_sla_island_overlay();
     void _render_sla_wall_risk_points();
     void _render_sla_support_quality_markers();
+    void _render_sla_member_inspection();
     void _render_sla_cavity_outlines();
     void _render_selection_sidebar_hints() { m_selection.render_sidebar_hints(m_sidebar_field, m_gizmos.get_uniform_scaling()); }
     //BBS: GUI refactor: adjust main toolbar position

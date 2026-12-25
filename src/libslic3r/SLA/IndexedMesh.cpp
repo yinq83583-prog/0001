@@ -625,6 +625,35 @@ double member_segment_distance_sq(const Vec3d& a, const Vec3d& b,
 
 } // namespace
 
+// Two physical endpoint rings, four generators and the actual axis.
+// Wire geometry is an inspection aid, not a substitute for the merged mesh.
+std::vector<Vec3d> support_member_outline(const SupportMember& member)
+{
+    const Vec3d delta=member.end-member.start;
+    const double length=delta.norm();
+    if(!member.start.allFinite() || !member.end.allFinite() || !std::isfinite(length) || length<=1e-9 ||
+        member.start.cwiseAbs().maxCoeff()>1.e7 || member.end.cwiseAbs().maxCoeff()>1.e7 ||
+        !std::isfinite(member.start_radius) || !std::isfinite(member.end_radius) ||
+        member.start_radius<=0. || member.end_radius<=0. ||
+        member.start_radius>1.e7 || member.end_radius>1.e7)return {};
+    const Vec3d axis=delta/length,u=axis.unitOrthogonal(),v=axis.cross(u);
+    std::vector<Vec3d> lines;
+    lines.reserve(74);
+    auto line=[&](const Vec3d& a,const Vec3d& b){lines.push_back(a);lines.push_back(b);};
+    auto direction=[&](int i)->Vec3d {
+        const double a=2.*PI*double(i)/16.;
+        return std::cos(a)*u+std::sin(a)*v;
+    };
+    for(int i=0;i<16;++i) {
+        const Vec3d a=direction(i),b=direction(i+1);
+        line(member.start+member.start_radius*a,member.start+member.start_radius*b);
+        line(member.end+member.end_radius*a,member.end+member.end_radius*b);
+        if(i%4==0)line(member.start+member.start_radius*a,member.end+member.end_radius*a);
+    }
+    line(member.start,member.end);
+    return lines;
+}
+
 SupportMemberClearanceReport assess_support_member_clearance(
     const std::vector<SupportMember>& members, size_t pair_limit)
 {
@@ -635,6 +664,7 @@ SupportMemberClearanceReport assess_support_member_clearance(
     struct Bounds { size_t index; Vec3d lo, hi; double length, max_r, min_r; };
     std::vector<Bounds> bounds;
     bounds.reserve(members.size());
+    std::vector<int> rows(members.size(),-1);
     for (size_t i=0; i<members.size(); ++i) {
         const auto& m=members[i];
         switch(m.kind) {
@@ -652,6 +682,11 @@ SupportMemberClearanceReport assess_support_member_clearance(
         const Vec3d hi=(m.start.cwiseMax(m.end).array()+r).matrix();
         if (!lo.allFinite() || !hi.allFinite()) { ++out.invalid_members; continue; }
         bounds.push_back({i,lo,hi,len,r,std::min(m.start_radius,m.end_radius)});
+        if(out.inspections.size()<500 && m.start.cwiseAbs().maxCoeff()<=1.e7 &&
+            m.end.cwiseAbs().maxCoeff()<=1.e7 && r<=1.e7) {
+            rows[i]=int(out.inspections.size());
+            out.inspections.push_back({i,m,0,0});
+        }
     }
     out.valid_members=bounds.size();
     std::sort(bounds.begin(),bounds.end(),[](const Bounds& a,const Bounds& b){
@@ -681,10 +716,14 @@ SupportMemberClearanceReport assess_support_member_clearance(
                 if (member_segment_distance_sq(ma.start+da,ma.end-da,
                     mb.start+db,mb.end-db)<radius*radius) {
                     ++out.body_proximity_pairs;
+                    if(rows[a.index]>=0)++out.inspections[size_t(rows[a.index])].body_pairs;
+                    if(rows[b.index]>=0)++out.inspections[size_t(rows[b.index])].body_pairs;
                     continue;
                 }
             }
             ++out.end_region_pairs;
+            if(rows[a.index]>=0)++out.inspections[size_t(rows[a.index])].end_pairs;
+            if(rows[b.index]>=0)++out.inspections[size_t(rows[b.index])].end_pairs;
         }
     }
     return out;

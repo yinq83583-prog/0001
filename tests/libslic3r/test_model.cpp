@@ -1557,6 +1557,88 @@ TEST_CASE("SLA generated support members retain distinct bodies and joint envelo
     CHECK(inner.findings.front().contained);
     CHECK(inner.containment_queries>0);
     CHECK_FALSE(inner.limited);
+
+    // The original straight-member report remains independent. Include all
+    // auxiliary components using the exact same native mesher as the tree.
+    sla::SupportTreeBuilder auxiliary;
+    const auto pid=auxiliary.add_pillar(Vec3d(0,0,0),20.,.5);
+    auxiliary.add_pillar_base(pid,2.,1.5);
+    auxiliary.add_junction(Vec3d(0,0,10),.8);
+    auxiliary.add_head(0,.5,.2,1.,.1,sla::DOWN,Vec3d(30,0,20));
+    auxiliary.add_head(1,.5,.2,1.,.1,sla::DOWN,Vec3d(50,0,20)).invalidate();
+    auxiliary.add_anchor(.5,.2,1.,.1,sla::DOWN,Vec3d(40,0,20));
+    REQUIRE_FALSE(auxiliary.merged_mesh(24).indices.empty());
+    REQUIRE_FALSE(auxiliary.merge_and_cleanup().indices.empty());
+    const auto ar=auxiliary.member_clearance_report();
+    const auto& ax=ar.auxiliary_mesh_review;
+    CHECK(ar.mesh_review.members==1);
+    CHECK(ar.mesh_review.reviewed_pairs==0);
+    CHECK(ax.straight==1);
+    CHECK(ax.heads==1);
+    CHECK(ax.junctions==1);
+    CHECK(ax.pedestals==1);
+    CHECK(ax.anchors==1);
+    CHECK(ax.pairs.evaluated);
+    CHECK_FALSE(ax.pairs.limited);
+    CHECK(ax.pairs.members==5);
+    CHECK(ax.pairs.valid_members==5);
+    CHECK(ax.mesh_triangles>0);
+    CHECK(ax.pairs.reviewed_pairs==2);
+    CHECK(ax.pairs.surface_pairs==2);
+    auto pair_found=[&](size_t a,size_t b) {
+        return std::any_of(ax.pairs.findings.begin(),ax.pairs.findings.end(),[&](const auto& f) {
+            return ((f.first==a && f.second==b)||(f.first==b && f.second==a)) &&
+                !f.contained && f.triangle_pairs>0;
+        });
+    };
+    CHECK(pair_found(0,2)); // true cylinder/sphere surface crossing
+    CHECK(pair_found(0,3)); // actual native base/top and pillar contact
+    sla::SupportTreeBuilder auxcopy(auxiliary);
+    CHECK(auxcopy.member_clearance_report().auxiliary_mesh_review.pairs.surface_pairs==2);
+    sla::SupportTreeBuilder auxmove(std::move(auxcopy));
+    CHECK(auxmove.member_clearance_report().auxiliary_mesh_review.heads==1);
+
+    // Native head and model anchor intersect one another at real geometry,
+    // even in a tree with no straight members.
+    sla::SupportTreeBuilder tips;
+    tips.add_head(0,.5,.2,1.,.1,sla::DOWN,Vec3d(0,0,20));
+    tips.add_anchor(.5,.2,1.,.1,sla::DOWN,Vec3d(.25,0,20));
+    REQUIRE_FALSE(tips.merged_mesh(24).indices.empty());
+    REQUIRE_FALSE(tips.merge_and_cleanup().indices.empty());
+    const auto tip_pairs=tips.member_clearance_report().auxiliary_mesh_review;
+    CHECK(tip_pairs.heads==1);
+    CHECK(tip_pairs.anchors==1);
+    CHECK(tip_pairs.pairs.reviewed_pairs==1);
+    CHECK(tip_pairs.pairs.surface_pairs==1);
+    CHECK_FALSE(tip_pairs.pairs.limited);
+
+    // Distinct actual native junction inside a larger closed pillar.
+    sla::SupportTreeBuilder auxnested;
+    auxnested.add_pillar(Vec3d(0,0,0),20.,3.);
+    auxnested.add_junction(Vec3d(0,0,10),.5);
+    REQUIRE_FALSE(auxnested.merged_mesh(24).indices.empty());
+    REQUIRE_FALSE(auxnested.merge_and_cleanup().indices.empty());
+    const auto axn=auxnested.member_clearance_report().auxiliary_mesh_review;
+    CHECK_FALSE(axn.pairs.limited);
+    CHECK(axn.pairs.reviewed_pairs==1);
+    CHECK(axn.pairs.surface_pairs==0);
+    CHECK(axn.pairs.contained_pairs==1);
+    REQUIRE(axn.pairs.findings.size()==1);
+    CHECK(axn.pairs.findings.front().contained);
+
+    // A real set of components beyond the memory budget is not reported as
+    // collision-free, and no partial result masquerades as a full review.
+    sla::SupportTreeBuilder many_aux;
+    for(size_t i=0;i<513;++i)
+        many_aux.add_junction(Vec3d(double(i)*3.,0,5),.2);
+    REQUIRE_FALSE(many_aux.merged_mesh(12).indices.empty());
+    REQUIRE_FALSE(many_aux.merge_and_cleanup().indices.empty());
+    const auto big=many_aux.member_clearance_report().auxiliary_mesh_review;
+    CHECK(big.junctions==513);
+    CHECK(big.pairs.evaluated);
+    CHECK(big.pairs.limited);
+    CHECK(big.pairs.reviewed_pairs==0);
+    CHECK(big.pairs.surface_pairs==0);
 }
 
 

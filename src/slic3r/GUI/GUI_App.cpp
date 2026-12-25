@@ -1739,6 +1739,14 @@ void GUI_App::post_init()
                                actual_mesh_review.valid_members==0)
                                 throw std::runtime_error("Actual straight-member mesh review unavailable or incomplete");
                             const auto expected_mesh_members=actual_mesh_review.valid_members,expected_mesh_pairs=actual_mesh_review.reviewed_pairs;
+                            const auto& aux=member_report.auxiliary_mesh_review;
+                            if(!aux.pairs.evaluated || aux.pairs.limited || aux.heads==0 || aux.pedestals==0 ||
+                               aux.pairs.reviewed_pairs==0 || aux.pairs.surface_pairs==0 || aux.mesh_triangles==0 ||
+                               aux.pairs.members!=aux.straight+aux.heads+aux.junctions+aux.pedestals+aux.anchors ||
+                               aux.pairs.valid_members+aux.pairs.invalid_members!=aux.pairs.members)
+                                throw std::runtime_error("Actual native support auxiliary component review unavailable or incomplete");
+                            const auto expected_aux_heads=aux.heads,expected_aux_bases=aux.pedestals,
+                                expected_aux_pairs=aux.pairs.reviewed_pairs,expected_aux_contacts=aux.pairs.surface_pairs;
                             if(member_report.inspections.empty())throw std::runtime_error("Actual generated member metadata missing");
                             const auto inspected=member_report.inspections.front();
                             const auto member_lines=sla::support_member_outline(inspected.member);
@@ -1750,7 +1758,8 @@ void GUI_App::post_init()
                             timer->Stop();
                             auto checked = std::make_shared<bool>(false);
                             auto member_checked=std::make_shared<bool>(false);
-                            CallAfter([checked, member_checked, inspected, expected_faces, expected_support_vertices, expected_model_vertices, expected_members, expected_markers, expected_mesh_members, expected_mesh_pairs] {
+                            CallAfter([checked, member_checked, inspected, expected_faces, expected_support_vertices, expected_model_vertices, expected_members, expected_markers, expected_mesh_members, expected_mesh_pairs,
+                                expected_aux_heads, expected_aux_bases, expected_aux_pairs, expected_aux_contacts] {
                                 auto* dialog = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
                                 if (!dialog) return;
                                 auto* details = dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-support-quality-report",dialog));
@@ -1774,6 +1783,15 @@ void GUI_App::post_init()
                                             wxString::Format(": %llu",static_cast<unsigned long long>(expected_mesh_members))) &&
                                         details->GetValue().Contains(_L("Actual member mesh pairs checked")+
                                             wxString::Format(": %llu",static_cast<unsigned long long>(expected_mesh_pairs))) &&
+                                        details->GetValue().Contains(_L("Generated support tip heads")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(expected_aux_heads))) &&
+                                        details->GetValue().Contains(_L("Generated individual bases")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(expected_aux_bases))) &&
+                                        details->GetValue().Contains(_L("Actual auxiliary mesh pairs checked")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(expected_aux_pairs))) &&
+                                        details->GetValue().Contains(_L("Auxiliary surface contact pairs")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(expected_aux_contacts))) &&
+                                        details->GetValue().Contains(_L("Review actual component pairs (first 100)")) &&
                                         details->GetValue().Contains(marker) &&
                                         details->GetValue().Contains(_L("Pairs outside the tip contact envelope")) &&
                                         details->GetValue().Contains(support_marker) && details->GetValue().Contains(model_marker);
@@ -1803,6 +1821,8 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA member clearance dialog reviewed members=" << expected_members;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: actual SLA member mesh dialog reviewed members=" << expected_mesh_members
                                 << ", mesh pairs=" << expected_mesh_pairs;
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: actual SLA auxiliary component review heads="
+                                << expected_aux_heads << ", bases=" << expected_aux_bases << ", pairs=" << expected_aux_pairs;
                             auto* quality_view=plater_->get_view3D_canvas3D();
                             if(!quality_view)throw std::runtime_error("Actual support quality marker view unavailable");
                             // render(true) only initializes the canvas. Force the actual scene pass

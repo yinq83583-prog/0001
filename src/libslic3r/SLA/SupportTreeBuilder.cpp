@@ -80,6 +80,10 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_crossbridges{std::move(o.m_crossbridges)}
     , m_pad{std::move(o.m_pad)}
     , m_completed_members{std::move(o.m_completed_members)}
+    , m_completed_heads{std::move(o.m_completed_heads)}
+    , m_completed_junctions{std::move(o.m_completed_junctions)}
+    , m_completed_pedestals{std::move(o.m_completed_pedestals)}
+    , m_completed_anchors{std::move(o.m_completed_anchors)}
     , m_member_metadata_ready{o.m_member_metadata_ready}
     , m_manual_links_requested{o.m_manual_links_requested}
     , m_manual_links_applied{o.m_manual_links_applied}
@@ -100,6 +104,10 @@ SupportTreeBuilder::SupportTreeBuilder(const SupportTreeBuilder &o)
     , m_crossbridges{o.m_crossbridges}
     , m_pad{o.m_pad}
     , m_completed_members{o.m_completed_members}
+    , m_completed_heads{o.m_completed_heads}
+    , m_completed_junctions{o.m_completed_junctions}
+    , m_completed_pedestals{o.m_completed_pedestals}
+    , m_completed_anchors{o.m_completed_anchors}
     , m_member_metadata_ready{o.m_member_metadata_ready}
     , m_manual_links_requested{o.m_manual_links_requested}
     , m_manual_links_applied{o.m_manual_links_applied}
@@ -121,6 +129,10 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_crossbridges = std::move(o.m_crossbridges);
     m_pad = std::move(o.m_pad);
     m_completed_members = std::move(o.m_completed_members);
+    m_completed_heads = std::move(o.m_completed_heads);
+    m_completed_junctions = std::move(o.m_completed_junctions);
+    m_completed_pedestals = std::move(o.m_completed_pedestals);
+    m_completed_anchors = std::move(o.m_completed_anchors);
     m_member_metadata_ready = o.m_member_metadata_ready;
     m_manual_links_requested=o.m_manual_links_requested;
     m_manual_links_applied=o.m_manual_links_applied;
@@ -143,6 +155,10 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_crossbridges = o.m_crossbridges;
     m_pad = o.m_pad;
     m_completed_members = o.m_completed_members;
+    m_completed_heads = o.m_completed_heads;
+    m_completed_junctions = o.m_completed_junctions;
+    m_completed_pedestals = o.m_completed_pedestals;
+    m_completed_anchors = o.m_completed_anchors;
     m_member_metadata_ready = o.m_member_metadata_ready;
     m_manual_links_requested=o.m_manual_links_requested;
     m_manual_links_applied=o.m_manual_links_applied;
@@ -276,7 +292,17 @@ const indexed_triangle_set &SupportTreeBuilder::merge_and_cleanup()
     // exist. Avoid trying to infer branches from the vertex-welded mesh.
     m_member_metadata_ready = m_meshcache_valid && !ctl().stopcondition();
     m_completed_members.clear();
+    m_completed_heads.clear();
+    m_completed_junctions.clear();
+    m_completed_pedestals.clear();
+    m_completed_anchors.clear();
     if (m_member_metadata_ready) {
+        // Same components as merged_mesh(): invalid heads were not meshed.
+        for (const auto& head : m_heads)
+            if (head.is_valid()) m_completed_heads.push_back(head);
+        m_completed_junctions=m_junctions;
+        m_completed_pedestals=m_pedestals;
+        m_completed_anchors=m_anchors;
         m_completed_members.reserve(m_pillars.size()+m_bridges.size()+m_crossbridges.size()+m_diffbridges.size());
         for (const auto& member : m_pillars)
             m_completed_members.push_back({member.startpoint(),member.endpoint(),
@@ -389,6 +415,104 @@ SupportMemberMeshReview review_member_mesh_pairs(const std::vector<SupportMember
     }
     return out;
 }
+// Check actual native auxiliary component surfaces against every other tree
+// component, including the straight members. The pad is a separate part.
+// Do not repeat the straight/straight pair review or classify intended joints
+// as failures. Bound memory, triangle work and containment queries explicitly.
+SupportAuxiliaryMeshReview review_auxiliary_mesh_pairs(
+    const std::vector<SupportMember>& straight,const std::vector<Head>& heads,
+    const std::vector<Junction>& junctions,const std::vector<Pedestal>& pedestals,
+    const std::vector<Anchor>& anchors,size_t steps)
+{
+    SupportAuxiliaryMeshReview result;
+    auto& out=result.pairs;
+    result.straight=straight.size(); result.heads=heads.size();
+    result.junctions=junctions.size(); result.pedestals=pedestals.size(); result.anchors=anchors.size();
+    out.members=straight.size()+heads.size()+junctions.size()+pedestals.size()+anchors.size();
+    out.evaluated=true;
+    if(out.members==straight.size())return result;
+    constexpr size_t component_limit=512,face_limit=600000,sweep_limit=500000,
+        pair_limit=1024,triangle_limit=1000000,containment_limit=200000;
+    if(out.members>component_limit || steps<3 || steps>90){out.limited=true;return result;}
+    struct Component { size_t source; indexed_triangle_set mesh; Eigen::AlignedBox<double,3> box; };
+    std::vector<Component> components; components.reserve(out.members);
+    size_t source=0;
+    auto point_valid=[](const Vec3d& v) { return v.allFinite() && v.cwiseAbs().maxCoeff()<=1.e6; };
+    auto radius_valid=[](double r) { return std::isfinite(r) && r>EPSILON && r<=1.e5; };
+    auto head_valid=[&](const Head& h) {
+        return point_valid(h.pos) && h.dir.allFinite() && std::abs(h.dir.norm()-1.)<1.e-3 &&
+            radius_valid(h.r_pin_mm) && radius_valid(h.r_back_mm) &&
+            std::isfinite(h.width_mm) && h.width_mm>=0. && h.width_mm<=1.e6 &&
+            std::isfinite(h.penetration_mm) && std::abs(h.penetration_mm)<=1.e6;
+    };
+    auto append=[&](indexed_triangle_set mesh) {
+        const size_t id=source++;
+        if(mesh.vertices.empty() || mesh.indices.empty()) {++out.invalid_members;return true;}
+        if(mesh.indices.size()>face_limit-result.mesh_triangles) {out.limited=true;return false;}
+        Eigen::AlignedBox<double,3> box;box.setEmpty();
+        for(const auto& v:mesh.vertices) {
+            if(!v.allFinite()){++out.invalid_members;return true;}
+            box.extend(v.cast<double>());
+        }
+        result.mesh_triangles+=mesh.indices.size();
+        components.push_back({id,std::move(mesh),box});
+        ++out.valid_members;return true;
+    };
+    for(const auto& m:straight) {
+        const double length=(m.start-m.end).norm();
+        if(!append(point_valid(m.start) && point_valid(m.end) && std::isfinite(length) && length>EPSILON &&
+            radius_valid(m.start_radius) && radius_valid(m.end_radius) ? native_member_mesh(m,steps):indexed_triangle_set{}))return result;
+    }
+    for(const auto& h:heads)
+        if(!append(head_valid(h)?get_mesh(h,steps):indexed_triangle_set{}))return result;
+    for(const auto& j:junctions)
+        if(!append(point_valid(j.pos) && radius_valid(j.r)?get_mesh(j,steps):indexed_triangle_set{}))return result;
+    for(const auto& p:pedestals)
+        if(!append(point_valid(p.pos) && radius_valid(p.height) && radius_valid(p.r_top) && radius_valid(p.r_bottom)?
+            get_mesh(p,steps):indexed_triangle_set{}))return result;
+    for(const auto& a:anchors)
+        if(!append(head_valid(a)?get_mesh(a,steps):indexed_triangle_set{}))return result;
+    std::sort(components.begin(),components.end(),[](const auto& a,const auto& b) {
+        return a.box.min().x()<b.box.min().x() || (a.box.min().x()==b.box.min().x() && a.source<b.source);
+    });
+    for(size_t i=0;i<components.size();++i) {
+        const auto& a=components[i];
+        for(size_t j=i+1;j<components.size() && components[j].box.min().x()<=a.box.max().x()+1.e-6;++j) {
+            if(out.sweep_pairs>=sweep_limit){out.limited=true;return result;}
+            ++out.sweep_pairs;
+            const auto& b=components[j];
+            if(a.source<straight.size() && b.source<straight.size())continue;
+            if((a.box.max()-b.box.min()).minCoeff() < -1.e-6 ||
+               (b.box.max()-a.box.min()).minCoeff() < -1.e-6)continue;
+            if(out.reviewed_pairs>=pair_limit || out.triangle_candidates>=triangle_limit ||
+               out.containment_queries>=containment_limit){out.limited=true;return result;}
+            const IndexedMesh index(a.mesh);
+            const auto surface=assess_support_mesh_intersections(index,{},b.mesh,0.,triangle_limit-out.triangle_candidates);
+            out.triangle_candidates+=surface.candidate_pairs;++out.reviewed_pairs;
+            if(surface.intersection_pairs) {
+                ++out.surface_pairs;
+                if(out.findings.size()<100)out.findings.push_back({a.source,b.source,surface.intersection_pairs,false});
+            }
+            if(surface.limited){out.limited=true;++out.uncertain_pairs;return result;}
+            if(!surface.evaluated || surface.invalid_faces){++out.uncertain_pairs;continue;}
+            if(!surface.intersection_pairs && (a.box.contains(b.box) || b.box.contains(a.box))) {
+                const size_t left=containment_limit-out.containment_queries;
+                if(left<2){out.limited=true;return result;}
+                const auto inside=assess_support_containment(index,{},b.mesh,0.,left/2);
+                const auto& x=inside.support_in_model;const auto& y=inside.model_in_support;
+                out.containment_queries+=x.geometric_queries+y.geometric_queries;
+                if(x.outside_tip || y.outside_tip) {
+                    ++out.contained_pairs;
+                    if(out.findings.size()<100)out.findings.push_back({a.source,b.source,0,true});
+                }
+                if(inside.reverse_unavailable || !x.evaluated || !y.evaluated || x.ambiguous || y.ambiguous ||
+                   x.invalid || y.invalid || x.limited || y.limited)++out.uncertain_pairs;
+                if(x.limited || y.limited){out.limited=true;return result;}
+            }
+        }
+    }
+    return result;
+}
 } // namespace
 
 SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
@@ -396,6 +520,8 @@ SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
     if (!m_member_metadata_ready) return {};
     auto report=assess_support_member_clearance(m_completed_members);
     report.mesh_review=review_member_mesh_pairs(m_completed_members,m_meshcache_steps);
+    report.auxiliary_mesh_review=review_auxiliary_mesh_pairs(m_completed_members,m_completed_heads,
+        m_completed_junctions,m_completed_pedestals,m_completed_anchors,m_meshcache_steps);
     report.manual_links_requested=m_manual_links_requested;
     report.manual_links_applied=m_manual_links_applied;
     report.crossbrace_suppressions_requested=m_suppressions_requested;

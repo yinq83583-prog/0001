@@ -238,6 +238,10 @@ class SupportTreeBuilder: public SupportTree {
 
     Pad m_pad;
     std::vector<SupportMember> m_completed_members;
+    std::vector<Head> m_completed_heads;
+    std::vector<Junction> m_completed_junctions;
+    std::vector<Pedestal> m_completed_pedestals;
+    std::vector<Anchor> m_completed_anchors;
     bool m_member_metadata_ready = false;
     size_t m_manual_links_requested=0,m_manual_links_applied=0;
     size_t m_suppressions_requested=0,m_suppressions_applied=0;

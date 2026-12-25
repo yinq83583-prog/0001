@@ -264,8 +264,17 @@ struct SupportMemberMeshReview {
     bool evaluated=false,limited=false;
     std::vector<SupportMemberMeshPairFinding> findings;
 };
+// Independent exact polygonal review of pairs involving an auxiliary tree
+// component. Straight-member pairs are already covered by mesh_review.
+// Pair indices: original straight-member source order, then valid heads,
+// junctions, pedestals and anchors in their original source order.
+struct SupportAuxiliaryMeshReview {
+    SupportMemberMeshReview pairs;
+    size_t straight=0,heads=0,junctions=0,pedestals=0,anchors=0,mesh_triangles=0;
+};
 struct SupportMemberClearanceReport {
     SupportMemberMeshReview mesh_review;
+    SupportAuxiliaryMeshReview auxiliary_mesh_review;
     size_t members = 0, valid_members = 0, invalid_members = 0;
     size_t pillars = 0, bridges = 0, crossbridges = 0, tapered_bridges = 0, manual_crossbridges = 0;
     size_t manual_links_requested=0, manual_links_applied=0;

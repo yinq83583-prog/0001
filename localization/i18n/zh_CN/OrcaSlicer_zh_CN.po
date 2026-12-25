@@ -41307,3 +41307,63 @@ msgstr "恢复全部被移除的加强杆"
 
 msgid "Choose one redundant crossbrace to remove or restore all, without another support edit."
 msgstr "请选择一根冗余加强杆移除或恢复全部，不要同时进行其他支撑编辑。"
+
+msgid "Native auxiliary support component overlap review"
+msgstr "原生辅助支撑构件网格相交复核"
+
+msgid "Generated support tip heads"
+msgstr "实际生成的支撑尖端"
+
+msgid "Generated junction spheres"
+msgstr "实际生成的连接球"
+
+msgid "Generated individual bases"
+msgstr "实际生成的独立柱底座"
+
+msgid "Generated model anchors"
+msgstr "实际生成的模型锚点"
+
+msgid "Actual auxiliary mesh pairs checked"
+msgstr "实际辅助构件网格复核对数"
+
+msgid "Auxiliary surface contact pairs"
+msgstr "辅助构件表面接触对数"
+
+msgid "Auxiliary containment pairs"
+msgstr "辅助构件包含对数"
+
+msgid "Uncertain auxiliary pairs"
+msgstr "辅助构件不确定对数"
+
+msgid "Invalid auxiliary review components"
+msgstr "无效复核构件"
+
+msgid "Auxiliary review mesh triangles"
+msgstr "辅助复核网格三角面数"
+
+msgid "Auxiliary component work limit reached; review incomplete."
+msgstr "辅助构件计算达到上限；复核未完成。"
+
+msgid "No auxiliary components were generated."
+msgstr "没有生成辅助构件。"
+
+msgid "Includes real tips, junctions, individual bases and anchors against each other and straight members. Normal tree joints are included, not classified as structural defects. The common pad and Boolean collision volume are not tested here."
+msgstr "包含真实尖端、连接球、独立底座、锚点彼此与直杆之间的复核。正常树状接头也计入，不判定为结构缺陷。此项不检验公共底筏或布尔碰撞体积。"
+
+msgid "Straight member"
+msgstr "直杆"
+
+msgid "Tip head"
+msgstr "支撑尖端"
+
+msgid "Junction sphere"
+msgstr "连接球"
+
+msgid "Individual base"
+msgstr "独立底座"
+
+msgid "Model anchor"
+msgstr "模型锚点"
+
+msgid "Review actual component pairs (first 100)"
+msgstr "查看实际构件对（前100对）"

@@ -1604,6 +1604,43 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             static_cast<unsigned long long>(pair.second+1))+
                             (pair.contained?_L("Containment"):_L("Surface contact"))+"\n";
                 }
+                const auto& aux=members.auxiliary_mesh_review;
+                const auto& ap=aux.pairs;
+                if(ap.evaluated) {
+                    message+="\n"+_L("Native auxiliary support component overlap review")+"\n";
+                    row(_L("Generated support tip heads"),aux.heads);
+                    row(_L("Generated junction spheres"),aux.junctions);
+                    row(_L("Generated individual bases"),aux.pedestals);
+                    row(_L("Generated model anchors"),aux.anchors);
+                    row(_L("Actual auxiliary mesh pairs checked"),ap.reviewed_pairs);
+                    row(_L("Auxiliary surface contact pairs"),ap.surface_pairs);
+                    row(_L("Auxiliary containment pairs"),ap.contained_pairs);
+                    row(_L("Uncertain auxiliary pairs"),ap.uncertain_pairs);
+                    row(_L("Invalid auxiliary review components"),ap.invalid_members);
+                    row(_L("Auxiliary review mesh triangles"),aux.mesh_triangles);
+                    if(ap.limited)message+=_L("Auxiliary component work limit reached; review incomplete.")+"\n";
+                    if(ap.members==aux.straight)
+                        message+=_L("No auxiliary components were generated.")+"\n";
+                    else
+                        message+=_L("Includes real tips, junctions, individual bases and anchors against each other and straight members. Normal tree joints are included, not classified as structural defects. The common pad and Boolean collision volume are not tested here.")+"\n";
+                    auto component_label=[&](size_t i)->wxString {
+                        auto label=[](const wxString& kind,size_t index) {
+                            return kind+wxString::Format(" #%llu",static_cast<unsigned long long>(index+1));
+                        };
+                        if(i<aux.straight)return label(_L("Straight member"),i);
+                        i-=aux.straight;
+                        if(i<aux.heads)return label(_L("Tip head"),i);
+                        i-=aux.heads;
+                        if(i<aux.junctions)return label(_L("Junction sphere"),i);
+                        i-=aux.junctions;
+                        if(i<aux.pedestals)return label(_L("Individual base"),i);
+                        return label(_L("Model anchor"),i-aux.pedestals);
+                    };
+                    if(!ap.findings.empty())message+=_L("Review actual component pairs (first 100)")+"\n";
+                    for(const auto& pair:ap.findings)
+                        message+=component_label(pair.first)+" / "+component_label(pair.second)+": "+
+                            (pair.contained?_L("Containment"):_L("Surface contact"))+"\n";
+                }
             } else if (printed->is_step_done(slaposSupportTree) && !printed->support_mesh().empty())
                 message += "\n" + _L("Generated support member metadata unavailable.") + "\n";
             message += _L("Maximum tip-to-surface distance") + wxString::Format(": %.3f mm\n", report.worst_surface_distance_mm);
@@ -1638,6 +1675,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 members.crossbrace_suppressions_requested ||
                 members.mesh_review.surface_pairs || members.mesh_review.contained_pairs || members.mesh_review.uncertain_pairs ||
                 members.mesh_review.invalid_members || members.mesh_review.limited ||
+                members.auxiliary_mesh_review.pairs.surface_pairs || members.auxiliary_mesh_review.pairs.contained_pairs ||
+                members.auxiliary_mesh_review.pairs.uncertain_pairs || members.auxiliary_mesh_review.pairs.invalid_members ||
+                members.auxiliary_mesh_review.pairs.limited ||
                 (!members.evaluated && printed->is_step_done(slaposSupportTree) && !printed->support_mesh().empty()) ||
                 report.overlap_scan_limited || !printed->is_step_done(slaposSupportTree) || printed->support_mesh().empty();
             wxDialog dialog(this, wxID_ANY, _L("Support quality check"), wxDefaultPosition,

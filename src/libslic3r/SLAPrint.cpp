@@ -1093,6 +1093,26 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
             report.temporary_pocket_peak_z_mm=layers[i].z_mm;
         }
     }
+    if (report.temporary_pocket_peak_layer) {
+        constexpr size_t max_peak_regions=100,max_peak_vertices=100000;
+        size_t vertices=0;
+        for (size_t i=0;i<nodes.size();++i) {
+            const auto& node=nodes[i];
+            if (!node.unvented_at_layer || node.layer_id+1!=report.temporary_pocket_peak_layer ||
+                !groups[root(i)].exterior) continue;
+            const auto& poly=node.section.peak_section;
+            size_t count=poly.contour.points.size();
+            for (const auto& hole:poly.holes) count+=hole.points.size();
+            if (count<3 || count>max_peak_vertices-vertices ||
+                report.temporary_pocket_peak_outlines.size()>=max_peak_regions) {
+                report.temporary_pocket_outlines_limited=true;
+                report.temporary_pocket_peak_outlines.clear();
+                break;
+            }
+            vertices+=count;
+            report.temporary_pocket_peak_outlines.push_back(poly);
+        }
+    }
     std::vector<const Component*> enclosed;
     for (const auto& group:groups) {
         if (!group.finding.sections) continue;

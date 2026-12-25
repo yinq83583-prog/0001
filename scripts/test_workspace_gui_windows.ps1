@@ -184,6 +184,8 @@ try {
                 $log -notmatch 'Workspace smoke: stale SLA cavity volumes cleared after geometry reslice' -or
                 $log -notmatch 'Workspace smoke: real SLA open cup suction screening, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: SLA temporary pocket risk cleared on real solid reslice' -or
+                $log -notmatch 'Workspace smoke: real SLA peak suction pocket outlines rendered, sections=[1-9]' -or
+                $log -notmatch 'Workspace smoke: SLA peak suction pocket outlines invalidated on real solid reslice' -or
                 $log -notmatch 'Workspace smoke: real SLA tapered drain hole placed, entry=4, end=2' -or
                 $log -notmatch 'Workspace smoke: native SLA tapered cutter and entry slices verified, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA matching tapered plug plate created, base=[1-9].*, tip=[1-9]' -or

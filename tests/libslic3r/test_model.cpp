@@ -2158,12 +2158,16 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(top.temporary_pocket_peak_area_mm2==Catch::Approx(36.));
     CHECK(top.temporary_pocket_peak_layer==2);
     CHECK(top.temporary_pocket_peak_z_mm==Catch::Approx(1.5));
+    REQUIRE(top.temporary_pocket_peak_outlines.size()==1);
+    CHECK_FALSE(top.temporary_pocket_outlines_limited);
+    CHECK(top.temporary_pocket_peak_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.));
     const auto bottom=scan({&hollow,&hollow,&solid});
     REQUIRE(bottom.evaluated);
     CHECK(bottom.enclosed_components==0);
     CHECK(bottom.exterior_connected_inner_sections==2);
     CHECK(bottom.temporary_pocket_sections==0);
     CHECK(bottom.temporary_pocket_peak_layer==0);
+    CHECK(bottom.temporary_pocket_peak_outlines.empty());
     const auto vent=scan({&solid,&hollow,&side,&hollow,&solid});
     REQUIRE(vent.evaluated);
     CHECK(vent.enclosed_components==0);
@@ -2295,6 +2299,8 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(opened.temporary_pocket_peak_area_mm2==Catch::Approx(36.).margin(.02));
     CHECK(opened.temporary_pocket_peak_layer==5);
     CHECK(opened.temporary_pocket_peak_z_mm==Catch::Approx(2.25).margin(.01));
+    REQUIRE(opened.temporary_pocket_peak_outlines.size()==1);
+    CHECK(opened.temporary_pocket_peak_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.).margin(.02));
 }
 
 TEST_CASE("SLA enclosed cavity peak outlines preserve islands and display limits", "[Model][SLA]")
@@ -2317,6 +2323,15 @@ TEST_CASE("SLA enclosed cavity peak outlines preserve islands and display limits
     REQUIRE(peak.holes.size()==1);
     CHECK_FALSE(peak.contains(Point(scaled(5.),scaled(5.)),false));
     CHECK(peak.contains(Point(scaled(3.),scaled(3.)),false));
+    const auto open=analyze_sla_cavities({{&solid,.5,1.},{&hollow,1.5,1.}});
+    REQUIRE(open.evaluated);
+    CHECK(open.enclosed_components==0);
+    CHECK(open.temporary_pocket_peak_area_mm2==Catch::Approx(32.));
+    REQUIRE(open.temporary_pocket_peak_outlines.size()==1);
+    const auto& open_peak=open.temporary_pocket_peak_outlines.front();
+    REQUIRE(open_peak.holes.size()==1);
+    CHECK_FALSE(open_peak.contains(Point(scaled(5.),scaled(5.)),false));
+    CHECK(open_peak.contains(Point(scaled(3.),scaled(3.)),false));
     // 101 disconnected voids: classify all, show whole contours for the largest 100.
     ExPolygon board=rect(0,0,40,40),perforated=board;
     for (size_t i=0;i<101;++i) {
@@ -2327,6 +2342,13 @@ TEST_CASE("SLA enclosed cavity peak outlines preserve islands and display limits
     const auto bounded=analyze_sla_cavities({{&full,.5,1.},{&many,1.5,1.},{&full,2.5,1.}});
     REQUIRE(bounded.evaluated);
     CHECK(bounded.enclosed_components==101);
+    const auto open_many=analyze_sla_cavities({{&full,.5,1.},{&many,1.5,1.}});
+    REQUIRE(open_many.evaluated);
+    CHECK(open_many.temporary_pocket_sections==101);
+    CHECK(open_many.temporary_pocket_layers==1);
+    CHECK(open_many.temporary_pocket_peak_area_mm2==Catch::Approx(101.));
+    CHECK(open_many.temporary_pocket_outlines_limited);
+    CHECK(open_many.temporary_pocket_peak_outlines.empty());
     CHECK(bounded.outlines_limited);
     REQUIRE(bounded.outline_sections==100);
     REQUIRE(bounded.findings.size()==100);

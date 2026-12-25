@@ -134,6 +134,10 @@ struct SLACavityReport {
     size_t temporary_pocket_sections = 0, temporary_pocket_layers = 0;
     size_t temporary_pocket_peak_layer = 0; // one-based, zero if none
     double temporary_pocket_peak_area_mm2 = 0., temporary_pocket_peak_z_mm = 0.;
+    // All exact unvented regions at the reported peak, including holes.
+    // Empty on budget overflow (never display a misleading partial peak).
+    ExPolygons temporary_pocket_peak_outlines;
+    bool temporary_pocket_outlines_limited = false;
     bool evaluated = false, limited = false, invalid_layers = false;
     std::vector<SLACavityFinding> findings; // largest 100 enclosed components
     size_t outline_sections = 0;

@@ -822,6 +822,10 @@ private:
     GLModel m_sla_cavity_model;
     Pointf3s m_sla_cavity_volume_triangles;
     GLModel m_sla_cavity_volume_model;
+    // Exact sections at the maximum temporary-pocket area, separately colored.
+    Pointf3s m_sla_pocket_lines;
+    GLModel m_sla_pocket_model;
+    size_t m_sla_pocket_sections{0},m_sla_pocket_rendered{0};
     size_t m_sla_cavity_volume_components{0},m_sla_cavity_volume_rendered{0};
     size_t m_sla_cavity_object_id{0},m_sla_cavity_instance_id{0},m_sla_cavity_stamp{0};
     size_t m_sla_cavity_sections{0},m_sla_cavity_rendered{0};
@@ -1201,13 +1205,18 @@ public:
     bool has_sla_member_inspection() const { return !m_sla_member_lines.empty(); }
     size_t sla_member_inspection_rendered_lines() const { return m_sla_member_rendered; }
     void set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines,
-        size_t volume_components=0,Pointf3s volume_triangles={});
+        size_t volume_components=0,Pointf3s volume_triangles={},
+        size_t pocket_sections=0,Pointf3s pocket_lines={});
     void clear_sla_cavity_outlines();
     bool has_sla_cavity_outlines(size_t object_id,size_t instance_id) const {
         return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_cavity_lines.empty();
     }
     size_t sla_cavity_rendered_count() const { return m_sla_cavity_rendered; }
     size_t sla_cavity_volume_rendered_count() const { return m_sla_cavity_volume_rendered; }
+    size_t sla_pocket_rendered_count() const { return m_sla_pocket_rendered; }
+    bool has_sla_pocket_outlines(size_t object_id,size_t instance_id) const {
+        return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_pocket_lines.empty();
+    }
     bool has_sla_cavity_volumes(size_t object_id,size_t instance_id) const {
         return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_cavity_volume_triangles.empty();
     }

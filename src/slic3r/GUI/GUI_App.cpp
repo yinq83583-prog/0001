@@ -2432,7 +2432,9 @@ void GUI_App::post_init()
                                 cup.temporary_pocket_sections!=cup.temporary_pocket_layers ||
                                 cup.temporary_pocket_sections!=cup.exterior_connected_inner_sections ||
                                 std::abs(cup.temporary_pocket_peak_area_mm2-36.)>.5 ||
-                                !cup.temporary_pocket_peak_layer || cup.temporary_pocket_peak_layer>cup.layers)
+                                !cup.temporary_pocket_peak_layer || cup.temporary_pocket_peak_layer>cup.layers ||
+                                cup.temporary_pocket_peak_outlines.size()!=1 || cup.temporary_pocket_outlines_limited ||
+                                std::abs(cup.temporary_pocket_peak_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR-cup.temporary_pocket_peak_area_mm2)>.01)
                                 throw std::runtime_error("Actual open cup did not produce layer-order unvented native sections");
                             plater_->select_all();
                             auto* button=wxWindow::FindWindowByName("entropy-sla-wall-thickness",mainframe);
@@ -2441,7 +2443,8 @@ void GUI_App::post_init()
                             timer->Stop();
                             auto checked=std::make_shared<bool>(false);
                             CallAfter([checked,sections=cup.temporary_pocket_sections,layers=cup.temporary_pocket_layers,
-                                       area=cup.temporary_pocket_peak_area_mm2,peak=cup.temporary_pocket_peak_layer,z=cup.temporary_pocket_peak_z_mm] {
+                                       area=cup.temporary_pocket_peak_area_mm2,peak=cup.temporary_pocket_peak_layer,z=cup.temporary_pocket_peak_z_mm,
+                                       outlines=cup.temporary_pocket_peak_outlines.size()] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));
                                 if (!dialog) return;
                                 auto* scan=wxWindow::FindWindowByName("entropy-sla-cavity-scan",dialog);
@@ -2458,6 +2461,16 @@ void GUI_App::post_init()
                                         message.Contains(_L("Peak unvented cross-sectional area")+wxString::Format(": %.3f mm²",area)) &&
                                         message.Contains(_L("Peak model layer and Z")+
                                             wxString::Format(": %llu | %.3f mm",static_cast<unsigned long long>(peak),z));
+                                    auto* toggle=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-pocket-outlines",dialog));
+                                    if (!toggle || !toggle->IsEnabled()) *checked=false;
+                                    else {
+                                        toggle->SetValue(true);
+                                        wxCommandEvent overlay(wxEVT_CHECKBOX,toggle->GetId());
+                                        overlay.SetEventObject(toggle); overlay.SetInt(1);
+                                        toggle->GetEventHandler()->ProcessEvent(overlay);
+                                        *checked=*checked && detail->GetValue().Contains(_L("Available peak suction pocket outlines")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(outlines)));
+                                    }
                                 }
                                 dialog->EndModal(wxID_OK);
                             });
@@ -2466,6 +2479,13 @@ void GUI_App::post_init()
                             if (!*checked) throw std::runtime_error("Actual SLA suction screening report did not present native open cup data");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA open cup suction screening, layers=" << cup.temporary_pocket_layers
                                 << ", peak area=" << cup.temporary_pocket_peak_area_mm2;
+                            auto* view=plater_->get_view3D_canvas3D();
+                            if (!view || !view->has_sla_pocket_outlines(object->id().id,object->instances.front()->id().id))
+                                throw std::runtime_error("Real SLA suction outline checkbox did not create the peak overlay");
+                            view->enable_render(true);view->render(true);
+                            if (view->sla_pocket_rendered_count()!=cup.temporary_pocket_peak_outlines.size())
+                                throw std::runtime_error("Actual GL suction pocket peak overlay did not render");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA peak suction pocket outlines rendered, sections=" << view->sla_pocket_rendered_count();
                             *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
                             // Restore the original solid fixture and check all
                             // original cavity invalidation and drain tests.
@@ -2495,12 +2515,15 @@ void GUI_App::post_init()
                             plater_->select_all();
                             view->enable_render(true); view->render(true);
                             if (view->sla_cavity_rendered_count() || view->sla_cavity_volume_rendered_count() ||
+                                view->sla_pocket_rendered_count() ||
                                 view->has_sla_cavity_outlines(object->id().id,object->instances.front()->id().id) ||
-                                view->has_sla_cavity_volumes(object->id().id,object->instances.front()->id().id))
+                                view->has_sla_cavity_volumes(object->id().id,object->instances.front()->id().id) ||
+                                view->has_sla_pocket_outlines(object->id().id,object->instances.front()->id().id))
                                 throw std::runtime_error("Stale cavity outlines survived an actual geometry reslice");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: stale SLA cavity outlines cleared after geometry reslice";
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: stale SLA cavity volumes cleared after geometry reslice";
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: SLA temporary pocket risk cleared on real solid reslice";
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: SLA peak suction pocket outlines invalidated on real solid reslice";
                             // Actual tapered placement on the 10mm solid cube,
                             // after all existing cavity and through-hole checks.
                             auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);

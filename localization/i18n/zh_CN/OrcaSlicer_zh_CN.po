@@ -41244,3 +41244,12 @@ msgstr "峰值模型层及 Z 高度"
 
 msgid "These sections eventually connect to exterior but had no positive-area vent in the model layers already built. The lower model boundary is treated as open; platform, pad and support obstruction is not modeled. Fully enclosed cavities are counted separately. This is a geometric screen, not a suction force or flow calculation."
 msgstr "这些截面最终与外部连通，但在已经打印的模型层中暂时没有正面积连通的排气路径。下边界按开放处理，不计算平台、底筏和支撑的阻挡。完全封闭空腔单独统计。此项仅为几何风险筛查，不是吸附力或流体仿真。"
+
+msgid "Show peak temporary suction pockets in 3D (amber X-ray)"
+msgstr "三维显示峰值暂时吸杯区域（橙色透视轮廓）"
+
+msgid "Available peak suction pocket outlines"
+msgstr "可显示的峰值吸杯轮廓数"
+
+msgid "The entire peak outline was omitted by the display budget; the risk counts and area are unchanged."
+msgstr "超过显示预算，已省略整个峰值轮廓；风险数量与面积不受影响。"

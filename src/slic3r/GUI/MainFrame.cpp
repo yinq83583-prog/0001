@@ -2189,6 +2189,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* volume_legend=new wxStaticText(&dialog,wxID_ANY,_L("Translucent violet: actual complete enclosed slice-stack boundary, within the display budget. Missing components are not marked safe. Not a fluid simulation."));
             volume_legend->Wrap(FromDIP(640));
             layout->Add(volume_legend,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto* show_pocket=new wxCheckBox(&dialog,wxID_ANY,_L("Show peak temporary suction pockets in 3D (amber X-ray)"));
+            show_pocket->SetName("entropy-sla-pocket-outlines");
+            show_pocket->Enable(one_instance && view);
+            show_pocket->SetValue(one_instance && view && view->has_sla_pocket_outlines(object_id.id,instance_id));
+            layout->Add(show_pocket,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,
                 wxTE_MULTILINE|wxTE_READONLY|wxTE_DONTWRAP);
             detail->SetName("entropy-sla-wall-detail");
@@ -2265,7 +2270,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if (show->GetValue()) run();
                 else if (m_plater) if (auto* canvas=m_plater->get_view3D_canvas3D()) canvas->clear_sla_wall_risk_points();
             });
-            auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,detail]() {
+            auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,show_pocket,detail]() {
                 auto* canvas=m_plater?m_plater->get_view3D_canvas3D():nullptr;
                 if (canvas) canvas->clear_sla_cavity_outlines();
                 if (!m_plater || m_plater->printer_technology()!=ptSLA ||
@@ -2297,6 +2302,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     message+="\n"+_L("Layer-order suction pocket screening")+"\n";
                     count(_L("Temporarily unvented interior sections"),report.temporary_pocket_sections);
                     count(_L("Layers with temporarily unvented pockets"),report.temporary_pocket_layers);
+                    count(_L("Available peak suction pocket outlines"),report.temporary_pocket_peak_outlines.size());
+                    if (report.temporary_pocket_outlines_limited)
+                        message+=_L("The entire peak outline was omitted by the display budget; the risk counts and area are unchanged.")+"\n";
                     if (report.temporary_pocket_peak_layer) {
                         message+=_L("Peak unvented cross-sectional area")+wxString::Format(": %.3f mm²\n",report.temporary_pocket_peak_area_mm2);
                         message+=_L("Peak model layer and Z")+wxString::Format(": %llu | %.3f mm\n",
@@ -2311,34 +2319,41 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         if(report.volumes_limited)message+=_L("Some entire cavity volumes were omitted by the geometry budget; the cavity count is unchanged.")+"\n";
                     }
                     if (canvas && instance_id && ((show_cavity->GetValue() && report.outline_sections) ||
-                        (show_volume->GetValue() && report.volume_components))) {
+                        (show_volume->GetValue() && report.volume_components) ||
+                        (show_pocket->GetValue() && !report.temporary_pocket_peak_outlines.empty()))) {
                         const auto& selection=m_plater->get_selection();
                         const auto& current=m_plater->model().objects;
                         const int oi=selection.get_object_idx(),ii=selection.get_instance_idx();
                         if (selection.is_from_single_instance() && oi>=0 && ii>=0 && size_t(oi)<current.size() &&
                             current[size_t(oi)]->id()==object_id && size_t(ii)<current[size_t(oi)]->instances.size() &&
                             current[size_t(oi)]->instances[size_t(ii)]->id().id==instance_id) {
-                            Pointf3s lines,volume_triangles;
+                            Pointf3s lines,volume_triangles,pocket_lines;
+                            auto append=[](Pointf3s& target,const Polygon& ring,double z) {
+                                for (size_t j=0;j<ring.points.size();++j) {
+                                    const auto& a=ring.points[j];
+                                    const auto& b=ring.points[(j+1)%ring.points.size()];
+                                    target.emplace_back(unscaled<double>(a.x()),unscaled<double>(a.y()),z);
+                                    target.emplace_back(unscaled<double>(b.x()),unscaled<double>(b.y()),z);
+                                }
+                            };
                             for (const auto& finding:report.findings) {
-                                auto append=[&](const Polygon& ring) {
-                                    for (size_t j=0;j<ring.points.size();++j) {
-                                        const auto& a=ring.points[j];
-                                        const auto& b=ring.points[(j+1)%ring.points.size()];
-                                        lines.emplace_back(unscaled<double>(a.x()),unscaled<double>(a.y()),finding.peak_z_mm);
-                                        lines.emplace_back(unscaled<double>(b.x()),unscaled<double>(b.y()),finding.peak_z_mm);
-                                    }
-                                };
                                 if(show_cavity->GetValue()) {
-                                    append(finding.peak_section.contour);
-                                    for (const auto& ring:finding.peak_section.holes) append(ring);
+                                    append(lines,finding.peak_section.contour,finding.peak_z_mm);
+                                    for (const auto& ring:finding.peak_section.holes) append(lines,ring,finding.peak_z_mm);
                                 }
                                 if(show_volume->GetValue())volume_triangles.insert(volume_triangles.end(),
                                     finding.volume_triangles.begin(),finding.volume_triangles.end());
                             }
+                            if (show_pocket->GetValue())
+                                for (const auto& poly:report.temporary_pocket_peak_outlines) {
+                                    append(pocket_lines,poly.contour,report.temporary_pocket_peak_z_mm);
+                                    for (const auto& ring:poly.holes) append(pocket_lines,ring,report.temporary_pocket_peak_z_mm);
+                                }
                             canvas->set_sla_cavity_outlines(object_id.id,instance_id,
                                 po->step_state_with_timestamp(slaposObjectSlice).timestamp,
                                 show_cavity->GetValue()?report.outline_sections:0,std::move(lines),
-                                show_volume->GetValue()?report.volume_components:0,std::move(volume_triangles));
+                                show_volume->GetValue()?report.volume_components:0,std::move(volume_triangles),
+                                show_pocket->GetValue()?report.temporary_pocket_peak_outlines.size():0,std::move(pocket_lines));
                         }
                     }
                     message+=_L("Estimated enclosed void volume")+wxString::Format(": %.4f mL\n",report.enclosed_volume_mm3/1000.);
@@ -2360,6 +2375,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             cavities->Bind(wxEVT_BUTTON,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_cavity->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_volume->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
+            show_pocket->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             dialog.SetSizer(layout);
             run();
             dialog.CentreOnParent();

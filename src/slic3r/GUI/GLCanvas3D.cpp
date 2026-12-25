@@ -13501,11 +13501,14 @@ void GLCanvas3D::_render_sla_member_inspection()
 }
 
 void GLCanvas3D::set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines,
-    size_t volume_components,Pointf3s volume_triangles)
+    size_t volume_components,Pointf3s volume_triangles,size_t pocket_sections,Pointf3s pocket_lines)
 {
-    if ((!sections && !volume_components) || lines.size()%2 || lines.size()>200000 ||
+    if ((!sections && !volume_components && !pocket_sections) || lines.size()%2 || lines.size()>200000 ||
         volume_triangles.size()%3 || volume_triangles.size()>450000 ||
-        (sections>0)!=!lines.empty() || (volume_components>0)!=!volume_triangles.empty()) {
+        pocket_lines.size()%2 || pocket_lines.size()>200000 || pocket_sections>100 ||
+        (sections>0)!=!lines.empty() || (volume_components>0)!=!volume_triangles.empty() ||
+        (pocket_sections>0)!=!pocket_lines.empty() ||
+        std::any_of(pocket_lines.begin(),pocket_lines.end(),[](const Vec3d& p){return !p.allFinite();})) {
         clear_sla_cavity_outlines(); return;
     }
     m_sla_cavity_object_id=object_id;
@@ -13515,17 +13518,21 @@ void GLCanvas3D::set_sla_cavity_outlines(size_t object_id,size_t instance_id,siz
     m_sla_cavity_lines=std::move(lines);
     m_sla_cavity_volume_components=volume_components;
     m_sla_cavity_volume_triangles=std::move(volume_triangles);
+    m_sla_pocket_sections=pocket_sections;
+    m_sla_pocket_lines=std::move(pocket_lines);
     m_sla_cavity_dirty=true;
-    m_sla_cavity_rendered=m_sla_cavity_volume_rendered=0;
+    m_sla_cavity_rendered=m_sla_cavity_volume_rendered=m_sla_pocket_rendered=0;
     m_scene_cache.invalidate();
     set_as_dirty();
 }
 
 void GLCanvas3D::clear_sla_cavity_outlines()
 {
-    if (m_sla_cavity_lines.empty() && m_sla_cavity_volume_triangles.empty() && !m_sla_cavity_dirty) return;
+    if (m_sla_cavity_lines.empty() && m_sla_cavity_volume_triangles.empty() && m_sla_pocket_lines.empty() && !m_sla_cavity_dirty) return;
     m_sla_cavity_lines.clear();
     m_sla_cavity_volume_triangles.clear();
+    m_sla_pocket_lines.clear();
+    m_sla_pocket_sections=m_sla_pocket_rendered=0;
     m_sla_cavity_volume_components=m_sla_cavity_volume_rendered=0;
     m_sla_cavity_object_id=m_sla_cavity_instance_id=m_sla_cavity_stamp=m_sla_cavity_sections=m_sla_cavity_rendered=0;
     m_sla_cavity_dirty=true;
@@ -13535,10 +13542,11 @@ void GLCanvas3D::clear_sla_cavity_outlines()
 
 void GLCanvas3D::_render_sla_cavity_outlines()
 {
-    m_sla_cavity_rendered=m_sla_cavity_volume_rendered=0;
+    m_sla_cavity_rendered=m_sla_cavity_volume_rendered=m_sla_pocket_rendered=0;
     if (m_sla_cavity_dirty) {
         m_sla_cavity_model.reset();
         m_sla_cavity_volume_model.reset();
+        m_sla_pocket_model.reset();
         m_sla_cavity_dirty=false;
         if (!m_sla_cavity_lines.empty()) {
             GLModel::Geometry data;
@@ -13554,6 +13562,20 @@ void GLCanvas3D::_render_sla_cavity_outlines()
             }
             if (!data.is_empty()) m_sla_cavity_model.init_from(std::move(data));
         }
+        if (!m_sla_pocket_lines.empty()) {
+            GLModel::Geometry data;
+            data.format={GLModel::Geometry::EPrimitiveType::Lines,GLModel::Geometry::EVertexLayout::P3};
+            data.color=ColorRGBA(1.f,.50f,.08f,1.f);
+            data.reserve_vertices(m_sla_pocket_lines.size());
+            data.reserve_indices(m_sla_pocket_lines.size());
+            for (size_t i=0;i+1<m_sla_pocket_lines.size();i+=2) {
+                const unsigned int idx=static_cast<unsigned int>(data.vertices_count());
+                data.add_vertex(Vec3f(m_sla_pocket_lines[i].cast<float>()));
+                data.add_vertex(Vec3f(m_sla_pocket_lines[i+1].cast<float>()));
+                data.add_line(idx,idx+1);
+            }
+            if (!data.is_empty()) m_sla_pocket_model.init_from(std::move(data));
+        }
         if (!m_sla_cavity_volume_triangles.empty()) {
             GLModel::Geometry data;
             data.format={GLModel::Geometry::EPrimitiveType::Triangles,GLModel::Geometry::EVertexLayout::P3};
@@ -13568,7 +13590,7 @@ void GLCanvas3D::_render_sla_cavity_outlines()
             if(!data.is_empty())m_sla_cavity_volume_model.init_from(std::move(data));
         }
     }
-    if (m_sla_cavity_lines.empty() && m_sla_cavity_volume_triangles.empty()) return;
+    if (m_sla_cavity_lines.empty() && m_sla_cavity_volume_triangles.empty() && m_sla_pocket_lines.empty()) return;
     if (m_canvas_type!=CanvasView3D || m_design_canvas || current_printer_technology()!=ptSLA ||
         !m_model || !m_selection.is_from_single_instance()) {clear_sla_cavity_outlines(); return;}
     const int idx=m_selection.get_object_idx(),instance=m_selection.get_instance_idx();
@@ -13619,6 +13641,10 @@ void GLCanvas3D::_render_sla_cavity_outlines()
         if (m_sla_cavity_model.is_initialized()) {
             m_sla_cavity_model.render();
             m_sla_cavity_rendered=m_sla_cavity_sections;
+        }
+        if (m_sla_pocket_model.is_initialized()) {
+            m_sla_pocket_model.render();
+            m_sla_pocket_rendered=m_sla_pocket_sections;
         }
         shader->stop_using();
         if (depth) glsafe(::glEnable(GL_DEPTH_TEST));

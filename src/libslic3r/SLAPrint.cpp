@@ -223,6 +223,23 @@ std::vector<ObjectID> SLAPrint::print_object_ids() const
     return out;
 }
 
+bool SLAPrint::set_plate_context(const Point& origin,std::optional<std::vector<ObjectID>> instance_ids)
+{
+    if(instance_ids) {
+        std::sort(instance_ids->begin(),instance_ids->end());
+        instance_ids->erase(std::unique(instance_ids->begin(),instance_ids->end()),instance_ids->end());
+    }
+    std::scoped_lock<std::mutex> lock(this->state_mutex());
+    if(m_plate_origin==origin && m_plate_instance_ids==instance_ids)return false;
+    // Changing plate invalidates the merged layers and raster of the old
+    // plate before any caller can export them. Native model IDs and original
+    // world-space instance transforms are not mutated.
+    invalidate_step(slapsMergeSlicesAndEval);
+    m_plate_origin=origin;
+    m_plate_instance_ids=std::move(instance_ids);
+    return true;
+}
+
 SLAPrint::ApplyStatus SLAPrint::apply(const Model &model, DynamicPrintConfig config, bool extruder_applied)
 {
 #ifdef _DEBUG
@@ -490,6 +507,12 @@ SLAPrint::ApplyStatus SLAPrint::apply(const Model &model, DynamicPrintConfig con
         }
 
         std::vector<SLAPrintObject::Instance> new_instances = sla_instances(model_object);
+        if(m_plate_instance_ids) {
+            const auto& ids=*m_plate_instance_ids;
+            new_instances.erase(std::remove_if(new_instances.begin(),new_instances.end(),[&](const auto& instance) {
+                return !std::binary_search(ids.begin(),ids.end(),instance.instance_id);
+            }),new_instances.end());
+        }
         if (it_print_object_status != print_object_status.end() && it_print_object_status->status != PrintObjectStatus::Deleted) {
             // The SLAPrintObject is already there.
             if (new_instances.empty()) {

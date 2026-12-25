@@ -776,7 +776,27 @@ Print::ApplyStatus BackgroundSlicingProcess::apply(const Model& model, const Dyn
     // Per-plate FFF overrides must not leak into resin configuration.
     if (m_print->technology() == ptFFF && m_current_plate)
         new_config.apply(*m_current_plate->config());
+    bool plate_changed=false;
+    if(m_print->technology()==ptSLA) {
+        Point origin(0,0);
+        std::optional<std::vector<ObjectID>> selected;
+        if(m_current_plate) {
+            const Vec3d world=m_current_plate->get_origin();
+            origin=Point::new_scale(world.x(),world.y());
+            selected.emplace();
+            for(size_t oi=0;oi<model.objects.size();++oi) {
+                const auto* object=model.objects[oi];
+                for(size_t ii=0;ii<object->instances.size();++ii)
+                    if(m_current_plate->contain_instance(int(oi),int(ii)))
+                        selected->push_back(object->instances[ii]->id());
+            }
+            BOOST_LOG_TRIVIAL(debug)<<"SLA selected plate "<<m_current_plate->get_index()<<" origin="
+                <<world.x()<<","<<world.y()<<" instances="<<selected->size();
+        }
+        plate_changed=m_sla_print->set_plate_context(origin,std::move(selected));
+    }
     Print::ApplyStatus invalidated = m_print->apply(model, new_config);
+    if(plate_changed)invalidated=PrintBase::APPLY_STATUS_INVALIDATED;
 
     // Orca: prevent resetting under gcode viewer mode
     if (invalidated != PrintBase::APPLY_STATUS_UNCHANGED) {

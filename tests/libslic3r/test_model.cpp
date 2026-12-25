@@ -3064,3 +3064,73 @@ TEST_CASE("SLA generic platform matches the LCD and off-screen geometry cannot p
         CHECK(double(max_y+1)==Catch::Approx(480.-unscaled<double>(box.min.x())*480./120.).margin(2.));
     }
 }
+
+
+
+TEST_CASE("SLA selected plate preserves world geometry but exports local LCD exposures only","[Model][SLA]")
+{
+    Model model;
+    auto* first=model.add_object();
+    first->add_volume(make_cube(10,10,2),ModelVolumeType::MODEL_PART,false);
+    auto* first_instance=first->add_instance();
+    first_instance->set_offset(Vec3d(25,25,0));
+    auto* second=model.add_object();
+    second->add_volume(make_cube(10,10,2),ModelVolumeType::MODEL_PART,false);
+    auto* second_instance=second->add_instance();
+    second_instance->set_offset(Vec3d(175,25,0));
+    const auto id1=first_instance->id(),id2=second_instance->id();
+    const auto origin2=Point::new_scale(150.,0.);
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;options.supports_enable.value=false;
+    options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    auto apply=[&]{
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        print.set_task(PrintBase::TaskParams{});
+    };
+    REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{id1}));
+    apply();REQUIRE_NOTHROW(print.process());print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    REQUIRE(print.get_print_object_by_model_object_id(first->id())!=nullptr);
+    CHECK(print.get_print_object_by_model_object_id(second->id())==nullptr);
+    const auto count=print.print_layers().size();
+    REQUIRE(count>0);
+    std::vector<std::vector<uint8_t>> pixels;
+    for(size_t i=0;i<count;++i) {
+        const auto original=print.exposure_layer(i);
+        REQUIRE(original.size()>0);
+        const auto* bytes=static_cast<const uint8_t*>(original.data());
+        pixels.emplace_back(bytes,bytes+original.size());
+    }
+    REQUIRE(print.set_plate_context(origin2,std::vector<ObjectID>{id2}));
+    CHECK_FALSE(print.exposure_stack_ready());
+    apply();REQUIRE_NOTHROW(print.process());print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    CHECK(print.plate_origin()==origin2);
+    CHECK(print.get_print_object_by_model_object_id(first->id())==nullptr);
+    REQUIRE(print.get_print_object_by_model_object_id(second->id())!=nullptr);
+    REQUIRE(print.print_layers().size()==count);
+    // The preview polygons remain in the shared scene's world frame.
+    const auto& polys=print.print_layers().front().transformed_slices();
+    REQUIRE_FALSE(polys.empty());
+    CHECK(unscaled<double>(polys.front().contour.bounding_box().min.x())>150.);
+    // The physically identical object on the next plate produces the
+    // same original encoded LCD images, not blank off-screen images.
+    for(size_t i=0;i<count;++i) {
+        const auto actual=print.exposure_layer(i);
+        REQUIRE(actual.size()==pixels[i].size());
+        CHECK(std::equal(pixels[i].begin(),pixels[i].end(),static_cast<const uint8_t*>(actual.data())));
+    }
+    CHECK(first_instance->get_offset().isApprox(Vec3d(25,25,0)));
+    CHECK(second_instance->get_offset().isApprox(Vec3d(175,25,0)));
+    REQUIRE(print.set_plate_context(origin2,std::vector<ObjectID>{}));
+    apply();
+    CHECK(print.empty());
+    CHECK_FALSE(print.exposure_stack_ready());
+    CHECK(print.exposure_layer(0).size()==0);
+}

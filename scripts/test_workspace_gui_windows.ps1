@@ -135,6 +135,7 @@ try {
             }
             if ($log -notmatch 'Workspace smoke: SLA STL imported, objects=[1-9]' -or
                 $log -notmatch 'PASS four GUI transitions with two plates and SLA STL import and LCD export' -or
+                $log -notmatch 'Workspace smoke: native SLA selected plate origin matched, plate=[0-9]' -or
                 $log -notmatch 'Workspace smoke: native island report and layer jump completed, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: red island geometry presented, regions=[1-9]' -or
                 $log -notmatch 'Workspace smoke: SLA geometry ZIP completed' -or
@@ -218,7 +219,7 @@ try {
     $diagnostic = Read-WorkspaceLog
     if ($diagnostic) {
         Write-Host '--- GUI stage markers ---'
-        ($diagnostic -split "\r?\n" | Where-Object { $_ -match 'Workspace smoke:' } | Select-Object -Last 20) | ForEach-Object { Write-Host $_ }
+        ($diagnostic -split "\r?\n" | Where-Object { $_ -match 'Workspace smoke:|SLA exposure bounds:|SLA selected plate|SLA platform|SLA model or supports extend outside|All generated LCD exposure layers are black|SlicingError' } | Select-Object -Last 40) | ForEach-Object { Write-Host $_ }
         Write-Host '--- GUI log tail ---'
         ($diagnostic -split "\r?\n" | Select-Object -Last 100) | ForEach-Object { Write-Host $_ }
     }

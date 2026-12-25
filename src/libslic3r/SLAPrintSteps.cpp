@@ -1012,15 +1012,19 @@ void SLAPrint::Steps::rasterize()
         throw Slic3r::SlicingError(L("Invalid physical LCD exposure dimensions."));
     const coord_t max_x=scaled<coord_t>(display_w),max_y=scaled<coord_t>(display_h);
     const coord_t tolerance=scaled<coord_t>(.01);
+    const Point plate_origin=m_print->m_plate_origin;
+    const Point to_lcd(-plate_origin.x(),-plate_origin.y());
     for(const auto& layer:m_print->m_printer_input) {
         for(const auto& poly:layer.transformed_slices()) {
             if(poly.contour.points.empty())continue;
             const auto bbox=poly.contour.bounding_box();
-            if(bbox.min.x()<-tolerance || bbox.min.y()<-tolerance ||
-                bbox.max.x()>max_x+tolerance || bbox.max.y()>max_y+tolerance) {
-                BOOST_LOG_TRIVIAL(error)<<"SLA exposure bounds: geometry "<<unscaled<double>(bbox.min.x())<<","<<unscaled<double>(bbox.min.y())
-                    <<" to "<<unscaled<double>(bbox.max.x())<<","<<unscaled<double>(bbox.max.y())
-                    <<" mm; LCD "<<display_w<<" x "<<display_h<<" mm";
+            const Point low=bbox.min+to_lcd,high=bbox.max+to_lcd;
+            if(low.x()<-tolerance || low.y()<-tolerance ||
+                high.x()>max_x+tolerance || high.y()>max_y+tolerance) {
+                BOOST_LOG_TRIVIAL(error)<<"SLA exposure bounds: local geometry "<<unscaled<double>(low.x())<<","<<unscaled<double>(low.y())
+                    <<" to "<<unscaled<double>(high.x())<<","<<unscaled<double>(high.y())
+                    <<" mm; LCD "<<display_w<<" x "<<display_h<<" mm; plate origin "
+                    <<unscaled<double>(plate_origin.x())<<","<<unscaled<double>(plate_origin.y());
                 throw Slic3r::SlicingError(L("SLA model or supports extend outside the LCD exposure area. Reposition the model or check printer dimensions."));
             }
         }
@@ -1045,14 +1049,20 @@ void SLAPrint::Steps::rasterize()
 
     // procedure to process one height level. This will run in parallel
     auto lvlfn =
-        [this, &slck, increment, &dstatus, &pst]
+        [this, &slck, increment, &dstatus, &pst, to_lcd]
         (sla::RasterBase& raster, size_t idx)
     {
         PrintLayer& printlayer = m_print->m_printer_input[idx];
         if(canceled()) return;
 
-        for (const ExPolygon& poly : printlayer.transformed_slices())
-            raster.draw(poly);
+        for (const ExPolygon& poly : printlayer.transformed_slices()) {
+            if(to_lcd==Point(0,0))raster.draw(poly);
+            else {
+                ExPolygon local=poly;
+                local.translate(to_lcd);
+                raster.draw(local);
+            }
+        }
 
         // Status indication guarded with the spinlock
         {

@@ -9,6 +9,7 @@
 #include <memory>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include "ObjectID.hpp"
 #include <vector>
 #include "ExPolygon.hpp"
@@ -597,6 +598,10 @@ public:
     // List of existing PrintObject IDs, to remove notifications for non-existent IDs.
     std::vector<ObjectID> print_object_ids() const override;
     ApplyStatus         apply(const Model &model, DynamicPrintConfig config, bool extruder_applied = false) override;
+    // Selected GUI plate: keep native object coordinates in the scene's world
+    // frame, but raster in the selected physical LCD's local frame.
+    bool set_plate_context(const Point& origin,std::optional<std::vector<ObjectID>> instance_ids);
+    const Point& plate_origin() const { return m_plate_origin; }
     void                set_task(const TaskParams &params) override;
     void                process(long long *time_cost_with_cache = nullptr, bool use_cache = false) override;
     void                finalize() override;
@@ -716,6 +721,8 @@ private:
 
     // Ready-made data for rasterization.
     std::vector<PrintLayer>         m_printer_input;
+    Point                          m_plate_origin=Point(0,0);
+    std::optional<std::vector<ObjectID>> m_plate_instance_ids;
 
     // The archive object which collects the raster images after slicing
     SLAArchive                     *m_printer = nullptr;

@@ -3025,6 +3025,14 @@ void GUI_App::post_init()
                     }
                     plater_->update();
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: SLA STL imported, objects=" << plater_->model().objects.size();
+                    const auto* imported=plater_->model().objects.front();
+                    auto* plate=plater_->get_partplate_list().get_curr_plate();
+                    if(plate && !imported->instances.empty()) {
+                        const auto world=imported->instances.front()->get_offset();
+                        const auto origin=plate->get_origin();
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA import plate="<<plate->get_index()<<", member="<<plate->contain_instance(0,0)
+                            <<", world XY="<<world.x()<<","<<world.y()<<", plate origin="<<origin.x()<<","<<origin.y();
+                    }
                 }
                 if (*model_wait_ticks < 8) {
                     canvas->enable_render(true);
@@ -3069,6 +3077,10 @@ void GUI_App::post_init()
                 try {
                     auto* island_button = wxWindow::FindWindowByName("entropy-sla-island-check", mainframe);
                     if (island_button) island_button->UpdateWindowUI();
+                    auto* plate=plater_->get_partplate_list().get_curr_plate();
+                    if(!plate || plater_->sla_print().plate_origin()!=Point::new_scale(plate->get_origin().x(),plate->get_origin().y()))
+                        throw std::runtime_error("Native LCD raster uses the wrong selected plate origin");
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: native SLA selected plate origin matched, plate="<<plate->get_index();
                     const auto islands = plater_->sla_print().island_report();
                     if (!island_button || !island_button->IsEnabled() ||
                         islands.checked_layers != plater_->sla_print().print_layers().size() ||

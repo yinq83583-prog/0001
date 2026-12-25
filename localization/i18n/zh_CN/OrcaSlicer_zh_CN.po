@@ -41442,3 +41442,33 @@ msgstr "辅助复核扫掠对数"
 
 msgid "Distant components are rejected by conservative physical bounds without constructing their meshes. Triangle work counts generated candidate meshes, including repeated generation after cache eviction."
 msgstr "远离的构件通过保守物理包络排除，不创建其网格。三角面工作统计实际生成的候选网格，包括缓存淘汰后的重复生成。"
+
+msgid "Check GOO archive"
+msgstr "检查 GOO 文件"
+
+msgid "Read-only GOO V3.0 8-bit exposure integrity and original layer preview. Not a machine compatibility guarantee."
+msgstr "只读检查 GOO V3.0 八位灰度曝光完整性和原始层图像；不保证机器兼容。"
+
+msgid "Select GOO exposure archive"
+msgstr "选择 GOO 曝光文件"
+
+msgid "Validating GOO layer framing, checksums and pixel runs..."
+msgstr "正在检查 GOO 层边界、校验和与像素游程……"
+
+msgid "GOO archive integrity"
+msgstr "GOO 文件完整性"
+
+msgid "Supported GOO format"
+msgstr "支持的 GOO 格式"
+
+msgid "GOO platform dimensions"
+msgstr "GOO 平台尺寸"
+
+msgid "File framing, RLE bounds, layer checksum and footer verified. This is read-only format inspection, not printer or safety validation."
+msgstr "已验证文件边界、RLE 范围、逐层校验和及尾标。仅为只读格式检查，不是打印机兼容或安全验收。"
+
+msgid "View exposure layer"
+msgstr "查看曝光层"
+
+msgid "GOO archive validation failed"
+msgstr "GOO 文件验证失败"

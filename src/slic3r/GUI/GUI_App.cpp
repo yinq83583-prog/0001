@@ -10,6 +10,8 @@
 #include "BackgroundSlicingProcess.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Format/SL1.hpp"
+#include "libslic3r/Format/GOO.hpp"
+#include <cstring>
 #include "libslic3r/Zipper.hpp"
 #include <stdexcept>
 #include <wx/choicdlg.h>
@@ -2012,6 +2014,87 @@ void GUI_App::post_init()
                                object->sla_support_points!=*repair_points || object->sla_drain_holes!=*original_drain_edit)
                                 throw std::runtime_error("One undo did not remove SLA Boolean result plate without altering inputs");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo removed SLA Boolean result plate and preserved inputs";
+                            // Independent GOO V3.0 framing and RLE fixture, not
+                            // an exported or certified printer-ready file.
+                            auto fixture=[] {
+        std::vector<uint8_t> bytes(195477,0);
+        const std::array<uint8_t,8> magic={7,0,0,0,0x44,0x4c,0x50,0};
+        auto put16=[](std::vector<uint8_t>& buf,size_t off,unsigned v){buf[off]=uint8_t(v>>8);buf[off+1]=uint8_t(v);};
+        auto put32=[](std::vector<uint8_t>& buf,size_t off,uint32_t v){for(size_t i=0;i<4;++i)buf[off+i]=uint8_t(v>>(24-8*i));};
+        auto putfloat=[&](std::vector<uint8_t>& buf,size_t off,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(buf,off,v);};
+        std::memcpy(bytes.data(),"V3.0",4);std::copy(magic.begin(),magic.end(),bytes.begin()+4);
+        std::memcpy(bytes.data()+92,"GOO test fixture",16);
+        bytes[27106]=13;bytes[27107]=10;bytes[195308]=13;bytes[195309]=10;
+        put32(bytes,195310,2);put16(bytes,195314,4);put16(bytes,195316,2);bytes[195318]=1;
+        putfloat(bytes,195320,4.f);putfloat(bytes,195324,2.f);putfloat(bytes,195328,20.f);
+        putfloat(bytes,195332,.05f);putfloat(bytes,195336,3.f);putfloat(bytes,195369,20.f);
+        put32(bytes,195373,1);put16(bytes,195441,255);put16(bytes,195443,255);
+        put32(bytes,195470,195477);bytes[195474]=1;
+        auto layer=[&](float z,float exposure,const std::vector<uint8_t>& rle) {
+            std::vector<uint8_t> def(70,0);putfloat(def,6,z);putfloat(def,10,exposure);put16(def,62,255);
+            def[64]=13;def[65]=10;put32(def,66,uint32_t(rle.size()));
+            bytes.insert(bytes.end(),def.begin(),def.end());bytes.insert(bytes.end(),rle.begin(),rle.end());
+            bytes.push_back(13);bytes.push_back(10);
+        };
+        // Independent literal bytes: black 2, gray128 x2, +1, -1, white 2.
+        layer(.05f,20.f,{0x55,0x02,0x42,0x80,0x81,0xa1,0xc2,0x57});
+        layer(.10f,3.f,{0x55,0x08,0xf7});
+        bytes.insert(bytes.end(),3,0);bytes.insert(bytes.end(),magic.begin(),magic.end());
+        return bytes;
+    };
+                            const auto bytes=fixture();
+                            wxString model_path;
+                            if(!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model_path))
+                                throw std::runtime_error("Missing actual GOO inspection fixture path");
+                            const auto file=into_path(model_path).parent_path()/"workspace-goo-smoke.goo";
+                            {
+                                std::ofstream out(std::filesystem::u8path(file.string()),std::ios::binary);
+                                out.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
+                                if(!out)throw std::runtime_error("GOO smoke fixture could not be written");
+                            }
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-goo-check",mainframe);
+                            if(button)button->UpdateWindowUI();
+                            if(!button || !button->IsEnabled() || !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_INSPECT",from_path(file)))
+                                throw std::runtime_error("Actual GOO inspection button unavailable");
+                            timer->Stop();
+                            auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-goo-dialog"));
+                                if(!dialog)return;
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-goo-detail",dialog));
+                                auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-goo-preview",dialog));
+                                auto* spin=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-goo-layer",dialog));
+                                auto* show=wxWindow::FindWindowByName("entropy-sla-goo-layer-show",dialog);
+                                auto image_matches=[&](const std::array<unsigned,8>& expected) {
+                                    if(!preview || !preview->GetBitmap().IsOk())return false;
+                                    const auto image=preview->GetBitmap().ConvertToImage();
+                                    if(image.GetWidth()!=4 || image.GetHeight()!=2)return false;
+                                    for(int i=0;i<8;++i)if(image.GetRed(i%4,i/4)!=expected[size_t(i)] ||
+                                        image.GetGreen(i%4,i/4)!=expected[size_t(i)] || image.GetBlue(i%4,i/4)!=expected[size_t(i)])return false;
+                                    return true;
+                                };
+                                if(detail && spin && show &&
+                                    detail->GetValue().Contains(_L("Verified exposure layers")+": 2 / 2") &&
+                                    detail->GetValue().Contains(_L("Exposure image dimensions")+": 4 x 2") &&
+                                    image_matches({0,0,128,128,129,128,255,255})) {
+                                    spin->SetValue(2);
+                                    wxCommandEvent event(wxEVT_BUTTON,show->GetId());event.SetEventObject(show);
+                                    show->GetEventHandler()->ProcessEvent(event);
+                                    *checked=image_matches({0,0,0,0,0,0,0,0});
+                                }
+                                dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                            });
+                            const auto count_before=plater_->model().objects.size();
+                            const auto plate_before=plater_->get_partplate_list().get_curr_plate_index();
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            std::ifstream source(std::filesystem::u8path(file.string()),std::ios::binary);
+                            const std::vector<uint8_t> after((std::istreambuf_iterator<char>(source)),std::istreambuf_iterator<char>());
+                            if(!*checked || after!=bytes || find_object()!=object ||
+                               plater_->model().objects.size()!=count_before ||
+                               plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
+                                throw std::runtime_error("Actual GOO archive preview did not match original pixels or changed the file/project");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real GOO V3.0 read-only archive layer preview checked, layers=2";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

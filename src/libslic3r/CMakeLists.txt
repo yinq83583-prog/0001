@@ -234,6 +234,8 @@ set(lisbslic3r_sources
     Format/objparser.hpp
     Format/SL1.cpp
     Format/SL1.hpp
+    Format/GOO.cpp
+    Format/GOO.hpp
     Format/STEP.cpp
     Format/STEP.hpp
     Format/STL.cpp

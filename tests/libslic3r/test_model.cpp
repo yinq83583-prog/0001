@@ -29,6 +29,8 @@
 #include <limits>
 #include <cstdio>
 #include "libslic3r/Format/SL1.hpp"
+#include "libslic3r/Format/GOO.hpp"
+#include <cstring>
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/LayerTimeSmooth.hpp"
@@ -171,6 +173,98 @@ TEST_CASE("SLA validated solid Boolean keeps all physical result components", "[
     CHECK(no_overlap.empty);
     auto open=a.its;open.indices.pop_back();
     CHECK_FALSE(MeshBoolean::sla_validated_boolean(TriangleMesh(open),b,SLABooleanOperation::Union).valid);
+}
+
+TEST_CASE("GOO V3.0 inspection checks real binary runs and retains original grayscale values", "[Model][SLA]")
+{
+    auto fixture=[] {
+        std::vector<uint8_t> bytes(195477,0);
+        const std::array<uint8_t,8> magic={7,0,0,0,0x44,0x4c,0x50,0};
+        auto put16=[](std::vector<uint8_t>& buf,size_t off,unsigned v){buf[off]=uint8_t(v>>8);buf[off+1]=uint8_t(v);};
+        auto put32=[](std::vector<uint8_t>& buf,size_t off,uint32_t v){for(size_t i=0;i<4;++i)buf[off+i]=uint8_t(v>>(24-8*i));};
+        auto putfloat=[&](std::vector<uint8_t>& buf,size_t off,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(buf,off,v);};
+        std::memcpy(bytes.data(),"V3.0",4);std::copy(magic.begin(),magic.end(),bytes.begin()+4);
+        std::memcpy(bytes.data()+92,"GOO test fixture",16);
+        bytes[27106]=13;bytes[27107]=10;bytes[195308]=13;bytes[195309]=10;
+        put32(bytes,195310,2);put16(bytes,195314,4);put16(bytes,195316,2);bytes[195318]=1;
+        putfloat(bytes,195320,4.f);putfloat(bytes,195324,2.f);putfloat(bytes,195328,20.f);
+        putfloat(bytes,195332,.05f);putfloat(bytes,195336,3.f);putfloat(bytes,195369,20.f);
+        put32(bytes,195373,1);put16(bytes,195441,255);put16(bytes,195443,255);
+        put32(bytes,195470,195477);bytes[195474]=1;
+        auto layer=[&](float z,float exposure,const std::vector<uint8_t>& rle) {
+            std::vector<uint8_t> def(70,0);putfloat(def,6,z);putfloat(def,10,exposure);put16(def,62,255);
+            def[64]=13;def[65]=10;put32(def,66,uint32_t(rle.size()));
+            bytes.insert(bytes.end(),def.begin(),def.end());bytes.insert(bytes.end(),rle.begin(),rle.end());
+            bytes.push_back(13);bytes.push_back(10);
+        };
+        // Independent literal bytes: black 2, gray128 x2, +1, -1, white 2.
+        layer(.05f,20.f,{0x55,0x02,0x42,0x80,0x81,0xa1,0xc2,0x57});
+        layer(.10f,3.f,{0x55,0x08,0xf7});
+        bytes.insert(bytes.end(),3,0);bytes.insert(bytes.end(),magic.begin(),magic.end());
+        return bytes;
+    };
+    auto bytes=fixture();
+    auto write=[](const std::string& filename,const std::vector<uint8_t>& data) {
+        std::ofstream out(std::filesystem::u8path(filename),std::ios::binary);
+        out.write(reinterpret_cast<const char*>(data.data()),std::streamsize(data.size()));
+        REQUIRE(bool(out));
+    };
+    ScopedTemporaryFile good(".goo");write(good.string(),bytes);
+    const auto report=inspect_goo_file(good.string());
+    CHECK(report.version=="V3.0");
+    REQUIRE(report.layers.size()==2);
+    CHECK(report.declared_layers==2);
+    CHECK(report.width==4);
+    CHECK(report.height==2);
+    CHECK(report.mirror_x);
+    CHECK_FALSE(report.mirror_y);
+    CHECK(report.black==10);
+    CHECK(report.gray==4);
+    CHECK(report.white==2);
+    CHECK(report.layers[0].z==Catch::Approx(.05));
+    CHECK(report.layers[0].exposure==Catch::Approx(20.));
+    CHECK(report.layers[1].exposure==Catch::Approx(3.));
+    const auto first=read_goo_layer(good.string(),report,0);
+    CHECK((first.pixels==std::vector<uint8_t>{0,0,128,128,129,128,255,255}));
+    const auto second=read_goo_layer(good.string(),report,1);
+    CHECK((second.pixels==std::vector<uint8_t>(8,0)));
+    const auto canceled=inspect_goo_file(good.string(),[](size_t n,size_t){return n<1;});
+    CHECK(canceled.canceled);
+    CHECK_THROWS(read_goo_layer(good.string(),canceled,0));
+    CHECK_THROWS(read_goo_layer(good.string(),report,2));
+
+    auto corrupt=bytes;corrupt[195477+70+2]^=1;
+    ScopedTemporaryFile bad(".goo");write(bad.string(),corrupt);
+    CHECK_THROWS(inspect_goo_file(bad.string())); // checksum
+    corrupt=bytes;corrupt[195477+70+1]=0x03;corrupt[195477+70+7]=0x56;
+    write(bad.string(),corrupt);CHECK_THROWS(inspect_goo_file(bad.string())); // checksum valid, pixel overrun
+    corrupt=bytes;corrupt[195477+70+1]=0x01;corrupt[195477+70+7]=0x58;
+    write(bad.string(),corrupt);CHECK_THROWS(inspect_goo_file(bad.string())); // incomplete image
+    corrupt=bytes;corrupt.back()^=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_goo_file(bad.string()));
+    corrupt=bytes;corrupt.pop_back();write(bad.string(),corrupt);CHECK_THROWS(inspect_goo_file(bad.string()));
+    corrupt=bytes;corrupt[195474]=0;write(bad.string(),corrupt);CHECK_THROWS(inspect_goo_file(bad.string()));
+    // Long runs use the low nibble plus big-endian length bytes.
+    auto long_run=bytes;
+    long_run.resize(195477+70);
+    auto put16=[](std::vector<uint8_t>& b,size_t off,unsigned v){b[off]=uint8_t(v>>8);b[off+1]=uint8_t(v);};
+    auto put32=[](std::vector<uint8_t>& b,size_t off,uint32_t v){for(size_t i=0;i<4;++i)b[off+i]=uint8_t(v>>(24-8*i));};
+    put32(long_run,195310,1);put16(long_run,195314,2048);put16(long_run,195316,513);
+    // 1,050,624 pixels = 0x100800. Three high-byte length, low nibble zero.
+    const std::vector<uint8_t> payload={0x55,0x30,0x01,0x00,0x80,0x4e};
+    put32(long_run,195477+66,uint32_t(payload.size()));
+    long_run.insert(long_run.end(),payload.begin(),payload.end());
+    long_run.push_back(13);long_run.push_back(10);
+    long_run.insert(long_run.end(),bytes.end()-11,bytes.end());
+    ScopedTemporaryFile large(".goo");write(large.string(),long_run);
+    const auto big=inspect_goo_file(large.string());
+    CHECK(big.black==1050624);
+    CHECK(big.gray==0);
+    CHECK(big.white==0);
+    REQUIRE(big.layers.size()==1);
+    const auto original=read_goo_layer(large.string(),big,0);
+    CHECK(original.pixels.size()==1050624);
+    CHECK(std::all_of(original.pixels.begin(),original.pixels.end(),[](uint8_t v){return v==0;}));
+
 }
 
 // convex_hull_2d does not clip geometry below the bed, so these cases avoid

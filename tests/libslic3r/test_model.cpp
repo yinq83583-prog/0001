@@ -1610,6 +1610,23 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     CHECK_FALSE(sla::make_manual_crossbrace(decoded[0],pa,pb,PI/4,20.,5.).has_value());
     auto level=decoded[0];level.second_height=level.first_height;
     CHECK_FALSE(sla::make_manual_crossbrace(level,pa,pb,PI/4,20.,1.).has_value());
+    auto edited=decoded;
+    REQUIRE(sla::add_manual_crossbrace_link(edited,{*ka,*kb,24,78,90}));
+    const auto before_edit=sla::serialize_manual_crossbrace_links(edited);
+    CHECK_FALSE(sla::replace_manual_crossbrace_link(edited,0,{*kb,*ka,78,24,70}));
+    CHECK_FALSE(sla::replace_manual_crossbrace_link(edited,2,{*ka,*kb,20,80,70}));
+    CHECK_FALSE(sla::replace_manual_crossbrace_link(edited,0,{*ka,*ka,20,80,70}));
+    CHECK(sla::serialize_manual_crossbrace_links(edited)==before_edit);
+    REQUIRE(sla::replace_manual_crossbrace_link(edited,0,{*kb,*ka,80,22,70}));
+    REQUIRE(edited.size()==2);
+    CHECK(edited[0].first==*ka);CHECK(edited[0].first_height==22);
+    CHECK(edited[0].second_height==80);CHECK(edited[0].diameter_percent==70);
+    CHECK(edited[1].first_height==24);CHECK(edited[1].diameter_percent==90);
+    const auto moved=sla::make_manual_crossbrace(edited[0],pa,pb,PI/4,20.,1.);
+    REQUIRE(moved);
+    CHECK((moved->start-Vec3d(6,0,16.)).norm()<1.e-8);
+    CHECK((moved->end-Vec3d(0,0,4.4)).norm()<1.e-8);
+    CHECK(moved->start_radius==Catch::Approx(.35));
 
     auto cube=make_cube(20,20,4);
     sla::SupportPoints contacts{sla::SupportPoint(Vec3f(6,10,0),.4f,false),
@@ -1660,6 +1677,32 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     CHECK(actual->member.start_radius==Catch::Approx(desired->start_radius));
     CHECK(its_volume(linked->retrieve_mesh(sla::MeshType::Support))>
         its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
+    auto revised=cfg.manual_crossbrace_links.front();
+    const auto original_spec=revised;
+    if(revised.first_height<revised.second_height)--revised.first_height;else --revised.second_height;
+    revised.diameter_percent=70;
+    REQUIRE(sla::replace_manual_crossbrace_link(cfg.manual_crossbrace_links,0,revised));
+    auto revised_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));
+    REQUIRE(revised_tree);
+    const auto revised_report=revised_tree->member_clearance_report();
+    REQUIRE(revised_report.manual_links_applied==1);
+    CHECK(revised_report.manual_crossbridges==1);
+    CHECK(revised_report.crossbridges==baseline.crossbridges);
+    const auto revised_member=std::find_if(revised_report.inspections.begin(),revised_report.inspections.end(),[](const auto& row){
+        return row.member.kind==SupportMemberKind::ManualCrossbridge;
+    });
+    REQUIRE(revised_member!=revised_report.inspections.end());
+    CHECK(revised_member->member.start_radius==Catch::Approx(actual->member.start_radius*0.875));
+    CHECK((revised_member->member.end-actual->member.end).norm()>1.e-3);
+    CHECK(its_volume(revised_tree->retrieve_mesh(sla::MeshType::Support))<
+        its_volume(linked->retrieve_mesh(sla::MeshType::Support)));
+    std::vector<sla::ManualCrossbraceLink> roundtrip;
+    REQUIRE(sla::parse_manual_crossbrace_links(sla::serialize_manual_crossbrace_links(cfg.manual_crossbrace_links),roundtrip));
+    REQUIRE(roundtrip.size()==1);
+    CHECK(roundtrip[0].diameter_percent==70);
+    CHECK(roundtrip[0].first_height==revised.first_height);
+    CHECK(roundtrip[0].second_height==revised.second_height);
+    REQUIRE(sla::replace_manual_crossbrace_link(cfg.manual_crossbrace_links,0,original_spec));
     cfg.manual_crossbrace_links[0].first[0]+=100;cfg.manual_crossbrace_links[0].first[3]+=100;
     auto unmatched=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));
     REQUIRE(unmatched);

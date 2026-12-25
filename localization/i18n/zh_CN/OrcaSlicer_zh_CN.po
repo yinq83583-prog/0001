@@ -40927,8 +40927,11 @@ msgstr "直径相对较细支撑柱（%）"
 msgid "Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."
 msgstr "高度10–90%，直径50–100%。原生支撑树匹配真实柱轴线，并检查斜率、长度、底座净空及模型包络。未匹配或受阻时不生成。重建后请查看实际生成数量；这不是强度保证。"
 
-msgid "Choose distinct pillars and valid heights and diameter, or a stored link to remove."
-msgstr "请选择两根不同的柱、有效高度和直径，或选择已保存连杆移除。"
+msgid "Choose distinct pillars and valid heights and diameter to add or edit a link, or select a stored link to remove."
+msgstr "请选择两根不同的柱、有效高度和直径以添加或编辑连杆，或选择已保存连杆移除。"
+
+msgid "Edit stored link"
+msgstr "编辑已保存连杆"
 
 msgid "Support brush: curved patch"
 msgstr "支撑画笔：曲面区域"

@@ -761,6 +761,17 @@ bool add_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,Manua
     return true;
 }
 
+bool replace_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,size_t index,ManualCrossbraceLink spec)
+{
+    if(index>=entries.size() || entries.size()>32)return false;
+    auto next=entries;
+    next.erase(next.begin()+index);
+    if(!add_manual_crossbrace_link(next,spec))return false;
+    const auto replacement=next.back();next.pop_back();
+    next.insert(next.begin()+index,replacement);
+    entries.swap(next);return true;
+}
+
 bool parse_manual_crossbrace_links(const std::string& value,std::vector<ManualCrossbraceLink>& out)
 {
     if(value.empty()){out.clear();return true;}

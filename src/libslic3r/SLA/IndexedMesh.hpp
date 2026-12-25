@@ -233,6 +233,8 @@ struct ManualCrossbraceLink {
 bool parse_manual_crossbrace_links(const std::string& value,std::vector<ManualCrossbraceLink>& out);
 std::string serialize_manual_crossbrace_links(const std::vector<ManualCrossbraceLink>& entries);
 bool add_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink spec);
+// Atomic replacement: preserve the original on invalid/duplicate requests and list order.
+bool replace_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,size_t index,ManualCrossbraceLink spec);
 std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& spec,
     const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z);
 bool crossbrace_envelope_clear(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,

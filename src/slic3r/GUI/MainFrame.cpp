@@ -1648,6 +1648,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         static_cast<unsigned long long>(i+1),row.first[0]/1000.,row.first[1]/1000.,row.first_height,
                         row.second[0]/1000.,row.second[1]/1000.,row.second_height));
                 }
+                for(size_t i=0;i<manual_links.size();++i) {
+                    const auto& row=manual_links[i];
+                    operation->Append(_L("Edit stored link")+wxString::Format(" #%llu  (%.2f, %.2f) %d%% / (%.2f, %.2f) %d%%, %d%%",
+                        static_cast<unsigned long long>(i+1),row.first[0]/1000.,row.first[1]/1000.,row.first_height,
+                        row.second[0]/1000.,row.second[1]/1000.,row.second_height,row.diameter_percent));
+                }
                 operation->SetSelection(available_pillars.size()>=2?0:1);
                 box->Add(operation,0,wxEXPAND|wxALL,FromDIP(8));
                 auto* grid=new wxFlexGridSizer(2,FromDIP(6),FromDIP(6));grid->AddGrowableCol(1,1);
@@ -1672,8 +1678,27 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* hint=new wxStaticText(&edit,wxID_ANY,_L("Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."));
                 hint->Wrap(FromDIP(550));box->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
                 auto show_operation=[&]() {
-                    const bool add=operation->GetSelection()==0 && available_pillars.size()>=2;
-                    first->Enable(add);second->Enable(add);first_height->Enable(add);second_height->Enable(add);diameter->Enable(add);
+                    const int op=operation->GetSelection();
+                    const int count=int(manual_links.size());
+                    const bool modifying=op>count && op<=2*count;
+                    const bool editable=(op==0 || modifying) && available_pillars.size()>=2;
+                    if(modifying) {
+                        const auto& link=manual_links[size_t(op-count-1)];
+                        auto find_pillar=[&](const sla::CrossbraceAxisKey& key)->int {
+                            for(size_t i=0;i<available_pillars.size();++i)
+                                if(available_pillars[i].key==key)return int(i);
+                            return wxNOT_FOUND;
+                        };
+                        first->SetSelection(find_pillar(link.first));second->SetSelection(find_pillar(link.second));
+                        first_height->ChangeValue(wxString::Format("%d",link.first_height));
+                        second_height->ChangeValue(wxString::Format("%d",link.second_height));
+                        diameter->ChangeValue(wxString::Format("%d",link.diameter_percent));
+                    } else if(op==0) {
+                        first->SetSelection(available_pillars.size()>=2?0:wxNOT_FOUND);
+                        second->SetSelection(available_pillars.size()>=2?1:wxNOT_FOUND);
+                        first_height->ChangeValue("23");second_height->ChangeValue("79");diameter->ChangeValue("80");
+                    }
+                    first->Enable(editable);second->Enable(editable);first_height->Enable(editable);second_height->Enable(editable);diameter->Enable(editable);
                 };
                 operation->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){show_operation();});show_operation();
                 box->Add(edit.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
@@ -1682,17 +1707,22 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto next=manual_links;
                 const int op=operation->GetSelection();
                 bool valid=false;
-                if(op>0 && size_t(op-1)<next.size()){next.erase(next.begin()+op-1);valid=true;}
-                else if(op==0) {
+                const int count=int(next.size());
+                if(op>0 && op<=count){next.erase(next.begin()+op-1);valid=true;}
+                else if(op==0 || (op>count && op<=2*count)) {
                     const int a=first->GetSelection(),b=second->GetSelection();
                     long ha=0,hb=0,d=0;
                     if(a>=0 && b>=0 && a!=b && size_t(a)<available_pillars.size() && size_t(b)<available_pillars.size() &&
                         first_height->GetValue().ToLong(&ha) && second_height->GetValue().ToLong(&hb) &&
                         diameter->GetValue().ToLong(&d) && ha>=10 && ha<=90 && hb>=10 && hb<=90 && d>=50 && d<=100)
-                        valid=sla::add_manual_crossbrace_link(next,{available_pillars[size_t(a)].key,available_pillars[size_t(b)].key,int(ha),int(hb),int(d)});
+                    {
+                        const sla::ManualCrossbraceLink spec{available_pillars[size_t(a)].key,available_pillars[size_t(b)].key,int(ha),int(hb),int(d)};
+                        valid=op==0?sla::add_manual_crossbrace_link(next,spec):
+                            sla::replace_manual_crossbrace_link(next,size_t(op-count-1),spec);
+                    }
                 }
                 if(!valid) {
-                    wxMessageBox(_L("Choose distinct pillars and valid heights and diameter, or a stored link to remove."),
+                    wxMessageBox(_L("Choose distinct pillars and valid heights and diameter to add or edit a link, or select a stored link to remove."),
                         _L("Manual pillar connections"),wxOK|wxICON_WARNING,&dialog);return;
                 }
                 pending_links=sla::serialize_manual_crossbrace_links(next);dialog.EndModal(wxID_OK);

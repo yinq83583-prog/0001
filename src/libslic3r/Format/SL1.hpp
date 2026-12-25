@@ -7,6 +7,9 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
 
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLA/RasterBase.hpp"
@@ -61,6 +64,21 @@ public:
     }
 };
     
+// Strict, read-only inspection of the numbered native SL1 raster archive.
+struct SL1Inspection {
+    size_t expected_layers=0,checked_layers=0,width=0,height=0;
+    uint64_t encoded_bytes=0,black_pixels=0,gray_pixels=0,white_pixels=0;
+    double layer_height=0.,exposure_seconds=0.,initial_exposure_seconds=0.;
+    bool portrait=false,mirror_x=false,mirror_y=false,canceled=false;
+    std::string job_name;
+};
+
+// The callback sees the original encoded layer bytes in physical layer order.
+// They are not retained by the inspector. Cancellation never reports success.
+SL1Inspection inspect_sl1_archive(const std::string& filename,
+    std::function<bool(size_t,size_t)> progress={},
+    std::function<void(size_t,const std::vector<uint8_t>&)> layer_visitor={});
+
 ConfigSubstitutions import_sla_archive(const std::string &zipfname, DynamicPrintConfig &out);
 
 ConfigSubstitutions import_sla_archive(

@@ -19636,7 +19636,22 @@ void Plater::export_gcode(bool prefer_removable)
     }
 
     fs::path output_path;
-    {
+    bool smoke_path_selected=false;
+    // Only the explicit Windows GUI regression can replace the OS-native
+    // save dialog. The actual button, validation, export scheduling and
+    // background writer below remain identical to normal operation.
+    wxString smoke_flag,smoke_output,smoke_model;
+    if(printer_technology()==ptSLA && wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke_flag) &&
+        smoke_flag=="1" && wxGetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_OUTPUT",&smoke_output) &&
+        wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&smoke_model)) {
+        wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_OUTPUT");
+        const auto requested=into_path(smoke_output);
+        if(requested.parent_path()==into_path(smoke_model).parent_path() &&
+            requested.filename()=="workspace-native-smoke.sl1" && !fs::exists(requested)) {
+            output_path=requested;smoke_path_selected=true;
+        }
+    }
+    if(!smoke_path_selected) {
         std::string ext = default_output_file.extension().string();
         wxFileDialog dlg(this, (printer_technology() == ptFFF) ? _L("Save G-code file as:") : _L("Save SLA file as:"),
             start_dir,

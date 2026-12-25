@@ -20,6 +20,7 @@
 #include <wx/filehistory.h>
 #include "slic3r/GUI/BBLTopbar.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Format/SL1.hpp"
 #include <boost/lexical_cast.hpp>
 #include <optional>
 #include "slic3r/GUI/GLToolbar.hpp"
@@ -1759,6 +1760,74 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const auto lines=sla::support_member_outline(members.inspections[size_t(chosen-1)].member);
                 Pointf3s native_lines(lines.begin(),lines.end());
                 view->set_sla_member_inspection(object_id.id,instance_id,stamp,std::move(native_lines));
+            }
+        });
+
+
+        // Native read-only archive validation is separate from reconstructing
+        // a mesh from thresholded exposure images. No model or plate changes.
+        auto* sl1_check=new wxButton(workspace,wxID_ANY,_L("Check SL1 archive"));
+        sl1_check->SetName("entropy-sla-archive-check");
+        workspace_sizer->Add(sl1_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        sl1_check->Bind(wxEVT_UPDATE_UI,[this,sl1_check,workspace](wxUpdateUIEvent& evt) {
+            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
+            if(sl1_check->IsShown()!=visible){sl1_check->Show(visible);workspace->Layout();}
+            evt.Enable(visible && !m_plater->background_process().running() && !m_plater->is_export_gcode_scheduled());
+        });
+        sl1_check->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) {
+            if(!m_plater || m_plater->printer_technology()!=ptSLA || m_plater->background_process().running())return;
+            wxString path,smoke_flag,smoke_path,smoke_model;
+            bool smoke=false;
+            if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke_flag) && smoke_flag=="1" &&
+                wxGetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_INSPECT",&smoke_path) &&
+                wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&smoke_model)) {
+                wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_INSPECT");
+                const auto requested=into_path(smoke_path);
+                if(requested.parent_path()==into_path(smoke_model).parent_path() &&
+                    requested.filename()=="workspace-native-smoke.sl1") {path=smoke_path;smoke=true;}
+            }
+            if(path.empty()) {
+                wxFileDialog file(this,_L("Select native SL1 archive"),"","","SL1 (*.sl1)|*.sl1",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                if(file.ShowModal()!=wxID_OK)return;
+                path=file.GetPath();
+            }
+            try {
+                const std::string utf8_path=path.ToUTF8().data();
+                SL1Inspection result;
+                if(smoke)result=inspect_sl1_archive(utf8_path);
+                else {
+                    wxProgressDialog progress(_L("Check SL1 archive"),_L("Validating numbered exposure layers..."),100,this,
+                        wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);
+                    result=inspect_sl1_archive(utf8_path,[&](size_t i,size_t total) {
+                        return progress.Update(int(i*100/total),_L("Validating numbered exposure layers...")+
+                            wxString::Format(" %llu / %llu",static_cast<unsigned long long>(i),static_cast<unsigned long long>(total)));
+                    });
+                }
+                if(result.canceled)return;
+                wxDialog dialog(this,wxID_ANY,_L("SL1 archive integrity"),wxDefaultPosition,FromDIP(wxSize(530,380)),
+                    wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                dialog.SetName("entropy-sla-archive-check-dialog");
+                auto* content=new wxBoxSizer(wxVERTICAL);
+                wxString details=_L("All declared exposure layers passed validation.");
+                details<<"\n"<<_L("Verified exposure layers")<<wxString::Format(": %llu / %llu",
+                    static_cast<unsigned long long>(result.checked_layers),static_cast<unsigned long long>(result.expected_layers));
+                details<<"\n"<<_L("Exposure image dimensions")<<wxString::Format(": %llu x %llu",
+                    static_cast<unsigned long long>(result.width),static_cast<unsigned long long>(result.height));
+                details<<"\n"<<_L("Layer height / normal / initial exposure")<<wxString::Format(": %.4f mm / %.3f s / %.3f s",
+                    result.layer_height,result.exposure_seconds,result.initial_exposure_seconds);
+                details<<"\n"<<_L("Display orientation")<<": "<<(result.portrait?_L("Portrait"):_L("Landscape"));
+                details<<"\n"<<_L("Mirror X / Y")<<wxString::Format(": %d / %d",int(result.mirror_x),int(result.mirror_y));
+                details<<"\n"<<_L("Black / gray / white pixels")<<wxString::Format(": %llu / %llu / %llu",
+                    static_cast<unsigned long long>(result.black_pixels),static_cast<unsigned long long>(result.gray_pixels),
+                    static_cast<unsigned long long>(result.white_pixels));
+                details<<"\n\n"<<_L("Read-only inspection of strict numbered native SL1 files. No model is imported, no pixels are changed, and printer compatibility is not verified.");
+                auto* detail=new wxTextCtrl(&dialog,wxID_ANY,details,wxDefaultPosition,wxDefaultSize,wxTE_MULTILINE|wxTE_READONLY);
+                detail->SetName("entropy-sla-archive-check-detail");
+                content->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
+                content->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
+                dialog.SetSizer(content);dialog.CentreOnParent();dialog.ShowModal();
+            } catch(const std::exception& e) {
+                wxMessageBox(from_u8(e.what()),_L("SL1 archive validation failed"),wxOK|wxICON_ERROR,this);
             }
         });
 

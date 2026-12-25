@@ -615,6 +615,24 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
         }
         CHECK(png_count == count);
         CHECK(exposes_pixels);
+        size_t checked=0;
+        const auto inspected=inspect_sl1_archive(tmp.string(),{},[&](size_t i,const std::vector<uint8_t>& bytes) {
+            CHECK(i==checked++);
+            const auto exposure=print.exposure_layer(i);
+            REQUIRE(exposure.size()==bytes.size());
+            CHECK(std::equal(bytes.begin(),bytes.end(),static_cast<const uint8_t*>(exposure.data())));
+        });
+        CHECK_FALSE(inspected.canceled);
+        CHECK(inspected.checked_layers==count);
+        CHECK(inspected.expected_layers==count);
+        CHECK(inspected.width==size_t(width));CHECK(inspected.height==size_t(height));
+        CHECK(inspected.exposure_seconds==Catch::Approx(print.material_config().exposure_time.getFloat()));
+        CHECK(inspected.initial_exposure_seconds==Catch::Approx(print.material_config().initial_exposure_time.getFloat()));
+        CHECK(inspected.layer_height==Catch::Approx(print.default_object_config().layer_height.getFloat()));
+        CHECK(inspected.portrait==(options.display_orientation.value==sladoPortrait));
+        CHECK(inspected.mirror_x==options.display_mirror_x.value);
+        CHECK(inspected.mirror_y==options.display_mirror_y.value);
+        CHECK(inspected.white_pixels+inspected.gray_pixels>0);
     };
     check_archive(200, 160);
 
@@ -2888,4 +2906,84 @@ TEST_CASE("SLA curved topology fill follows smooth manifold faces without crossi
     bool reached_third=false;
     for(const auto& q:bounded.positions){CHECK(q.x()<=end_x+1.e-5);if(q.x()>10.)reached_third=true;}
     CHECK(reached_third);
+}
+
+
+
+TEST_CASE("SL1 strict archive inspection preserves original gray exposure bytes and rejects damaged stacks","[Model][SLA]")
+{
+    const std::string config="jobDir = job\nnumFast = 3\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 3\nexpTimeFirst = 20\n";
+    const std::string profile="display_pixels_x = 2\ndisplay_pixels_y = 3\ndisplay_width = 20\ndisplay_height = 30\n"
+        "display_orientation = portrait\ndisplay_mirror_x = 1\ndisplay_mirror_y = 0\n"
+        "layer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 3\ninitial_exposure_time = 20\n";
+    const std::array<std::array<uint8_t,6>,4> pixels={{{0,32,255,0,127,255},
+        {255,0,0,128,0,255},{0,0,0,0,0,0},{64,128,192,255,0,255}}};
+    std::vector<std::vector<uint8_t>> encoded;
+    for(const auto& row:pixels) {
+        const auto img=sla::PNGRasterEncoder{}(row.data(),3,2,1);
+        REQUIRE(img.size()>0);
+        const auto* ptr=static_cast<const uint8_t*>(img.data());
+        encoded.emplace_back(ptr,ptr+img.size());
+    }
+    auto write=[&](const std::string& path,const std::vector<int>& order,
+        const std::vector<std::vector<uint8_t>>& images,const std::string& metadata,
+        bool duplicate=false) {
+        Zipper zip(path,Zipper::NO_COMPRESSION);
+        zip.add_entry("config.ini");zip<<config;
+        zip.add_entry("prusaslicer.ini");zip<<metadata;
+        for(int i:order) {
+            const std::string name="job0000"+std::to_string(i)+".png";
+            zip.add_entry(name,images[size_t(i)].data(),images[size_t(i)].size());
+        }
+        if(duplicate)zip.add_entry("JOB00000.PNG",images.front().data(),images.front().size());
+        // A thumbnail must never be interpreted as an exposure layer.
+        zip.add_entry("thumbnail/thumbnail3x2.png",encoded[0].data(),encoded[0].size());
+        zip.finalize();
+    };
+    ScopedTemporaryFile good(".sl1");write(good.string(),{2,0,3,1},encoded,profile);
+    size_t visited=0;
+    const auto inspected=inspect_sl1_archive(good.string(),{},[&](size_t layer,const std::vector<uint8_t>& bytes) {
+        REQUIRE(layer==visited++);CHECK(bytes==encoded[layer]);
+        png::ImageGreyscale decoded{};
+        REQUIRE(png::decode_png(png::ReadBuf{bytes.data(),bytes.size()},decoded));
+        CHECK(std::equal(pixels[layer].begin(),pixels[layer].end(),decoded.buf.begin()));
+    });
+    CHECK(visited==4);CHECK(inspected.checked_layers==4);CHECK(inspected.expected_layers==4);
+    CHECK(inspected.width==3);CHECK(inspected.height==2);CHECK(inspected.portrait);
+    CHECK(inspected.mirror_x);CHECK_FALSE(inspected.mirror_y);
+    CHECK(inspected.layer_height==Catch::Approx(.05));
+    CHECK(inspected.exposure_seconds==Catch::Approx(3.));
+    CHECK(inspected.initial_exposure_seconds==Catch::Approx(20.));
+    CHECK(inspected.white_pixels==6);CHECK(inspected.gray_pixels==6);CHECK(inspected.black_pixels==12);
+    size_t canceled_visited=0;
+    const auto canceled=inspect_sl1_archive(good.string(),[](size_t i,size_t){return i<1;},
+        [&](size_t,const std::vector<uint8_t>&){++canceled_visited;});
+    CHECK(canceled.canceled);CHECK(canceled.checked_layers==1);CHECK(canceled_visited==1);
+    ScopedTemporaryFile missing(".sl1");write(missing.string(),{0,2,3},encoded,profile);
+    CHECK_THROWS_AS(inspect_sl1_archive(missing.string()),FileIOError);
+    ScopedTemporaryFile last(".sl1");write(last.string(),{0,1,2},encoded,profile);
+    CHECK_THROWS_AS(inspect_sl1_archive(last.string()),FileIOError);
+    ScopedTemporaryFile duplicate(".sl1");write(duplicate.string(),{0,1,2,3},encoded,profile,true);
+    CHECK_THROWS_AS(inspect_sl1_archive(duplicate.string()),FileIOError);
+    auto damaged=encoded;damaged[2].back()^=0xff; // corrupt IEND CRC, not just header
+    ScopedTemporaryFile corrupt(".sl1");write(corrupt.string(),{0,1,2,3},damaged,profile);
+    CHECK_THROWS_AS(inspect_sl1_archive(corrupt.string()),FileIOError);
+    auto undecodable=encoded;undecodable[2][0]=0;
+    ScopedTemporaryFile undecodable_file(".sl1");write(undecodable_file.string(),{0,1,2,3},undecodable,profile);
+    indexed_triangle_set reconstructed;
+    DynamicPrintConfig imported_profile;
+    CHECK_THROWS_AS(import_sla_archive(undecodable_file.string(),Vec2i32(2,2),reconstructed,imported_profile),FileIOError);
+    CHECK(reconstructed.indices.empty());
+    auto wrong=encoded;
+    const uint8_t incorrect[8]={0,32,255,0,0,127,255,0};
+    const auto img=sla::PNGRasterEncoder{}(incorrect,4,2,1);
+    REQUIRE(img.size()>0);
+    const auto* ptr=static_cast<const uint8_t*>(img.data());
+    wrong[1].assign(ptr,ptr+img.size());
+    ScopedTemporaryFile dimensions(".sl1");write(dimensions.string(),{0,1,2,3},wrong,profile);
+    CHECK_THROWS_AS(inspect_sl1_archive(dimensions.string()),FileIOError);
+    auto metadata=profile;
+    metadata.replace(metadata.find("exposure_time = 3"),17,"exposure_time = 4");
+    ScopedTemporaryFile inconsistent(".sl1");write(inconsistent.string(),{0,1,2,3},encoded,metadata);
+    CHECK_THROWS_AS(inspect_sl1_archive(inconsistent.string()),FileIOError);
 }

@@ -40941,3 +40941,99 @@ msgstr "按住 Ctrl+Alt 拖动或绘制闭合轮廓。平面及曲面模式单�
 
 msgid "Curved patch fill exceeded its work limit or could not verify the original surface. No points were added."
 msgstr "曲面区域填充超过工作量限制或无法验证原始表面，未添加支撑点。"
+
+msgid "Check SL1 archive"
+msgstr "检查 SL1 打印档案"
+
+msgid "Select native SL1 archive"
+msgstr "选择原生 SL1 打印档案"
+
+msgid "Validating numbered exposure layers..."
+msgstr "正在验证编号曝光层…"
+
+msgid "SL1 archive integrity"
+msgstr "SL1 档案完整性"
+
+msgid "All declared exposure layers passed validation."
+msgstr "档案声明的所有曝光层均通过验证。"
+
+msgid "Verified exposure layers"
+msgstr "已验证曝光层数"
+
+msgid "Exposure image dimensions"
+msgstr "曝光图像尺寸"
+
+msgid "Layer height / normal / initial exposure"
+msgstr "层高 / 正常曝光 / 底层曝光"
+
+msgid "Display orientation"
+msgstr "显示方向"
+
+msgid "Mirror X / Y"
+msgstr "X / Y 轴镜像"
+
+msgid "Black / gray / white pixels"
+msgstr "黑色 / 灰度 / 白色像素"
+
+msgid "Read-only inspection of strict numbered native SL1 files. No model is imported, no pixels are changed, and printer compatibility is not verified."
+msgstr "只读检查严格编号的原生 SL1 文件。不导入模型、不改变像素，不代表已验证打印机兼容性。"
+
+msgid "SL1 archive validation failed"
+msgstr "SL1 档案验证失败"
+
+msgid "SL1 entry size is invalid or exceeds the inspection limit."
+msgstr "SL1 条目大小无效或超出检查限额。"
+
+msgid "SL1 ZIP entry is corrupt or cannot be read."
+msgstr "SL1 ZIP 条目损坏或无法读取。"
+
+msgid "SL1 INI metadata is invalid."
+msgstr "SL1 INI 元数据无效。"
+
+msgid "SL1 metadata is missing or invalid: "
+msgstr "SL1 元数据缺失或无效："
+
+msgid "Cannot open SL1 ZIP archive."
+msgstr "无法打开 SL1 ZIP 档案。"
+
+msgid "SL1 archive entry count is invalid or exceeds the inspection limit."
+msgstr "SL1 档案条目数无效或超出检查限额。"
+
+msgid "SL1 archive contains duplicate entry names."
+msgstr "SL1 档案包含重复条目名称。"
+
+msgid "SL1 strict inspection requires config.ini and prusaslicer.ini."
+msgstr "SL1 严格检查需要 config.ini 和 prusaslicer.ini。"
+
+msgid "SL1 metadata has an invalid job name."
+msgstr "SL1 元数据中的作业名称无效。"
+
+msgid "SL1 metadata layer count is invalid."
+msgstr "SL1 元数据中的层数无效。"
+
+msgid "SL1 exposure metadata is invalid or inconsistent."
+msgstr "SL1 曝光元数据无效或不一致。"
+
+msgid "SL1 display metadata is invalid or exceeds the inspection limit."
+msgstr "SL1 显示元数据无效或超出检查限额。"
+
+msgid "SL1 decoded pixel count exceeds the inspection limit."
+msgstr "SL1 解码像素总数超出检查限额。"
+
+msgid "SL1 layer filename does not match the numbered job sequence."
+msgstr "SL1 层文件名与作业编号序列不匹配。"
+
+msgid "SL1 layer index is duplicate or outside the declared count."
+msgstr "SL1 层编号重复或超出声明层数。"
+
+msgid "SL1 archive has missing exposure layers."
+msgstr "SL1 档案缺少曝光层。"
+
+msgid "SL1 encoded size exceeds the inspection limit."
+msgstr "SL1 编码大小超出检查限额。"
+
+msgid "SL1 exposure PNG is corrupt, not 8-bit grayscale, or has incorrect dimensions. Layer: "
+msgstr "SL1 曝光 PNG 损坏、不是 8 位灰度图或尺寸不正确。层："
+
+msgid "Cannot decode SLA exposure layer: "
+msgstr "无法解码 SLA 曝光层："

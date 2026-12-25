@@ -9,6 +9,7 @@
 #include "GUI_Utils.hpp"
 #include "BackgroundSlicingProcess.hpp"
 #include "libslic3r/SLAPrint.hpp"
+#include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Zipper.hpp"
 #include <stdexcept>
 #include <wx/choicdlg.h>
@@ -1276,13 +1277,14 @@ void GUI_App::post_init()
         auto drain_surface_outward=std::make_shared<Vec3d>(Vec3d::Zero());
         auto through_depth = std::make_shared<double>(0.);
         auto individual_brace_axis=std::make_shared<std::optional<sla::CrossbraceAxisKey>>();
+        auto sl1_preview_bytes=std::make_shared<std::vector<std::vector<uint8_t>>>();
         auto repair_object_id = std::make_shared<size_t>(0);
         if (*expected != ptSLA) {
             BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL expected SLA at first GUI initialization";
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, repair_points, repair_object_id, original_drain_edit, drain_surface_outward, through_depth, individual_brace_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, repair_points, repair_object_id, original_drain_edit, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -1476,8 +1478,17 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Brush did not restore all original contacts with one undo");
                             if(*repair_stage==50) {
                                 BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original curved patch contact set";
-                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
-                                timer->Stop();return;
+                                // Real full LCD slice with a deliberately offset
+                                // support and pad, not just an inspection ZIP.
+                                const auto bb=object->raw_mesh().bounding_box();
+                                const auto c=(bb.min+bb.max)*.5;
+                                *repair_points={sla::SupportPoint(Vec3f(float(c.x()-2.),float(c.y()+1.),float(bb.min.z())),.4f,false)};
+                                object->replace_sla_support_points(*repair_points);
+                                object->config.set_key_value("pad_enable",new ConfigOptionBool(true));
+                                object->config.set_key_value("pad_around_object",new ConfigOptionBool(false));
+                                object->config.set_key_value("support_object_elevation",new ConfigOptionFloat(5.));
+                                *repair_stamp=plater_->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
+                                *repair_stage=51;plater_->reslice();return;
                             }
                             if (*repair_stage == 6)
                                 BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original brush contact set";
@@ -1490,6 +1501,103 @@ void GUI_App::post_init()
                             *repair_stage=*repair_stage==15?35:*repair_stage==37?16:*repair_stage+1;
                             plater_->reslice_SLA_supports(*object);
                             return;
+                        }
+                        if(*repair_stage==51) {
+                            auto& print=plater_->sla_print();
+                            if(!print.exposure_stack_ready() || print.step_state_with_timestamp(slapsRasterize).timestamp==*repair_stamp)return;
+                            auto* object=find_object();
+                            const auto* printed=object?print.get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || printed->support_mesh().empty() || printed->pad_mesh().empty())
+                                throw std::runtime_error("Native SL1 GUI fixture lacks actual supports or pad");
+                            const size_t layers=print.print_layers().size();
+                            if(!layers || !plater_->focus_sla_preview_layer(layers/2))throw std::runtime_error("Native SL1 preview unavailable");
+                            sl1_preview_bytes->clear();
+                            uint64_t total_bytes=0;
+                            for(size_t i=0;i<layers;++i) {
+                                const auto raster=print.exposure_layer(i);
+                                const auto* data=static_cast<const uint8_t*>(raster.data());
+                                if(!raster.size() || !data || (total_bytes+=raster.size())>128ull*1024*1024)
+                                    throw std::runtime_error("Native SL1 GUI fixture exposure bytes exceed smoke budget");
+                                sl1_preview_bytes->emplace_back(data,data+raster.size());
+                            }
+                            auto* button=wxWindow::FindWindowByName("entropy-workspace-print",mainframe);
+                            if(button)button->UpdateWindowUI();
+                            if(!button || !button->IsEnabled())throw std::runtime_error("Actual SLA export button unavailable");
+                            wxString model_path;
+                            if(!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model_path))
+                                throw std::runtime_error("Missing SL1 GUI fixture path");
+                            const auto file=into_path(model_path).parent_path()/"workspace-native-smoke.sl1";
+                            if(boost::filesystem::exists(file) || !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_OUTPUT",from_path(file)))
+                                throw std::runtime_error("Native SL1 GUI output path unavailable");
+                            *repair_stage=52;
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            wxString unused;
+                            if(wxGetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_OUTPUT",&unused))
+                                throw std::runtime_error("Actual SLA export button did not enter native file export");
+                            return;
+                        }
+                        if(*repair_stage==52) {
+                            if(plater_->is_export_gcode_scheduled())return;
+                            const auto& print=plater_->sla_print();
+                            wxString model_path;
+                            if(!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model_path))
+                                throw std::runtime_error("Missing SL1 GUI fixture path");
+                            const auto file=into_path(model_path).parent_path()/"workspace-native-smoke.sl1";
+                            if(!boost::filesystem::exists(file) || !boost::filesystem::file_size(file) || !print.exposure_stack_ready())
+                                throw std::runtime_error("Actual SL1 button did not finish a native archive");
+                            size_t compared=0;
+                            const auto result=inspect_sl1_archive(file.string(),{},[&](size_t i,const std::vector<uint8_t>& bytes) {
+                                if(i!=compared || i>=sl1_preview_bytes->size() || bytes!=(*sl1_preview_bytes)[i])
+                                    throw std::runtime_error("Actual SL1 export changed original preview exposure bytes or ordering");
+                                const auto current=print.exposure_layer(i);
+                                if(current.size()!=bytes.size() || !std::equal(bytes.begin(),bytes.end(),static_cast<const uint8_t*>(current.data())))
+                                    throw std::runtime_error("Actual SL1 export differs from completed preview");
+                                ++compared;
+                            });
+                            const auto& cfg=print.printer_config();
+                            const bool portrait=cfg.display_orientation.value==sladoPortrait;
+                            auto* object=find_object();
+                            if(!object || compared!=sl1_preview_bytes->size() || result.checked_layers!=compared ||
+                                result.canceled || result.expected_layers!=compared || result.portrait!=portrait ||
+                                result.width!=size_t(portrait?cfg.display_pixels_y.value:cfg.display_pixels_x.value) ||
+                                result.height!=size_t(portrait?cfg.display_pixels_x.value:cfg.display_pixels_y.value) ||
+                                result.mirror_x!=cfg.display_mirror_x.value || result.mirror_y!=cfg.display_mirror_y.value ||
+                                std::abs(result.exposure_seconds-print.material_config().exposure_time.getFloat())>1.e-6 ||
+                                std::abs(result.initial_exposure_seconds-print.material_config().initial_exposure_time.getFloat())>1.e-6 ||
+                                !result.white_pixels || !result.black_pixels)
+                                throw std::runtime_error("Actual SL1 metadata or physical raster dimensions differ from native slice");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA export button wrote SL1, matched preview layers="<<compared;
+                            sl1_preview_bytes->clear();
+                            auto* check=wxWindow::FindWindowByName("entropy-sla-archive-check",mainframe);
+                            if(check)check->UpdateWindowUI();
+                            if(!check || !check->IsEnabled() || !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_INSPECT",from_path(file)))
+                                throw std::runtime_error("Actual SL1 archive inspection button unavailable");
+                            timer->Stop();
+                            auto verified=std::make_shared<bool>(false);
+                            CallAfter([verified,compared,result] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-archive-check-dialog"));
+                                if(!dialog)return;
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-archive-check-detail",dialog));
+                                if(detail)*verified=detail->GetValue().Contains(_L("Verified exposure layers")+
+                                    wxString::Format(": %llu / %llu",static_cast<unsigned long long>(compared),static_cast<unsigned long long>(compared))) &&
+                                    detail->GetValue().Contains(_L("Black / gray / white pixels")+
+                                    wxString::Format(": %llu / %llu / %llu",static_cast<unsigned long long>(result.black_pixels),
+                                        static_cast<unsigned long long>(result.gray_pixels),static_cast<unsigned long long>(result.white_pixels)));
+                                dialog->EndModal(wxID_OK);
+                            });
+                            const auto stamp=print.step_state_with_timestamp(slapsRasterize).timestamp;
+                            const auto plate=plater_->get_partplate_list().get_curr_plate_index();
+                            const auto old_points=object->sla_support_points;
+                            wxCommandEvent click(wxEVT_BUTTON,check->GetId());click.SetEventObject(check);
+                            check->GetEventHandler()->ProcessEvent(click);
+                            if(!*verified || find_object()!=object || object->sla_support_points!=old_points ||
+                                plater_->get_partplate_list().get_curr_plate_index()!=plate ||
+                                print.step_state_with_timestamp(slapsRasterize).timestamp!=stamp || !print.exposure_stack_ready())
+                                throw std::runtime_error("Actual SL1 inspection dialog failed or modified sliced model/plate");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual read-only SL1 inspection dialog matched layers="<<compared;
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
+                            timer->Stop();return;
                         }
                         if (*repair_stage == 16) {
                             auto* object = find_object();

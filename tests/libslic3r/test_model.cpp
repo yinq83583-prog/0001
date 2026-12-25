@@ -342,7 +342,7 @@ TEST_CASE("SLA main cavity option keeps the largest actual cavity and fills othe
 
     Model model;
     auto* object=model.add_object();
-    object->add_volume(combined,ModelVolumeType::MODEL_PART,false);
+    object->add_volume(std::move(combined),ModelVolumeType::MODEL_PART,false);
     object->add_instance()->set_offset(Vec3d(10.,10.,0.));
     SLAFullPrintConfig options;
     options.printer_technology.value=ptSLA;

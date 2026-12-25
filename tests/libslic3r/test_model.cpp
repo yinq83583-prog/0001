@@ -2727,7 +2727,8 @@ TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual sli
     REQUIRE(hole->tapered());
     CHECK(hole->radius==Catch::Approx(3.));
     CHECK(hole->end_radius==Catch::Approx(1.));
-    CHECK_FALSE(sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,8.,20.,0.,2.).has_value());
+    CHECK(sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,8.,20.,0.,2.).has_value());
+    CHECK_FALSE(sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,2.,60.,0.,2.).has_value());
     CHECK_FALSE(sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,.5,0.,0.,2.).has_value());
     CHECK_FALSE(sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,8.,0.,0.,8.).has_value());
     sla::DrainHole local(Vec3f::Zero(),Vec3f::UnitZ(),3.f,8.f);
@@ -2751,7 +2752,11 @@ TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual sli
     REQUIRE(pins.has_value());
     CHECK(pins->entries.front().radius_mm==Catch::Approx(std::cos(PI/32.)-.15));
     const auto cube_mesh=make_cube(20,20,20);
-    CHECK_FALSE(sla::reorient_drain_holes(cube_mesh,Transform3d::Identity(),{*hole},{true},20.,0.).has_value());
+    const auto angled=sla::reorient_drain_holes(cube_mesh,Transform3d::Identity(),{*hole},{true},20.,0.);
+    REQUIRE(angled.has_value());CHECK(angled->front().end_radius==hole->end_radius);
+    CHECK(angled->front().height==hole->height);CHECK(angled->front().pos==hole->pos);
+    auto steep=*hole;steep.height=2.;
+    CHECK_FALSE(sla::reorient_drain_holes(cube_mesh,Transform3d::Identity(),{steep},{true},60.,0.).has_value());
     const auto reoriented=sla::reorient_drain_holes(cube_mesh,Transform3d::Identity(),{*hole},{true},0.,0.);
     REQUIRE(reoriented.has_value());
     CHECK(reoriented->front().end_radius==Catch::Approx(1.));
@@ -2795,6 +2800,77 @@ TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual sli
     CHECK(checked==16);
 }
 
+
+TEST_CASE("SLA tilted taper clears tangent cap and preserves actual oblique frustum sections", "[Model][SLA]")
+{
+    const double cosine=std::cos(30.*PI/180.),sine=std::sin(30.*PI/180.);
+    const auto extension=sla::tapered_drain_cap_extension(3.,1.,8.,cosine);
+    REQUIRE(extension);
+    CHECK(*extension==Catch::Approx((cosine+3.*sine)/(cosine-.25*sine)));
+    CHECK(*extension*cosine-(3.+.25*(*extension))*sine>=cosine-1.e-8);
+    CHECK_FALSE(sla::tapered_drain_cap_extension(3.,1.,2.,.5).has_value());
+    CHECK_FALSE(sla::tapered_drain_cap_extension(15.,.25,15.,.5).has_value());
+    const auto hole=sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,8.,30.,0.,2.);
+    REQUIRE(hole);
+    REQUIRE(hole->tapered());
+    CHECK(hole->normal.cast<double>().isApprox(Vec3d(sine,0.,-cosine),1.e-6));
+    CHECK(hole->radius==Catch::Approx(3.));
+    CHECK(hole->end_radius==Catch::Approx(1.));
+    CHECK(hole->height==Catch::Approx(8.));
+    const auto mesh=make_cube(20,20,20);
+    const sla::IndexedMesh surface(mesh);
+    const auto actual_extension=sla::verified_tapered_drain_entry_extension(surface,*hole);
+    REQUIRE(actual_extension);CHECK(*actual_extension==Catch::Approx(*extension));
+    Model model;
+    auto* object=model.add_object();object->add_volume(mesh,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    object->sla_drain_holes={*hole};
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;options.supports_enable.value=false;options.pad_enable.value=false;
+    options.hollowing_enable.value=false;options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+    REQUIRE(print.exposure_stack_ready());REQUIRE(print.objects().size()==1);
+    const auto* po=print.objects().front();
+    const auto cutters=po->transformed_drainhole_points();
+    REQUIRE(cutters.size()==1);
+    const auto& cutter=cutters.front();
+    const Vec3d anchor=po->trafo()*hole->pos.cast<double>(),axis=cutter.normal.cast<double>();
+    CHECK(cutter.height==Catch::Approx(8.+*extension).margin(.001));
+    CHECK(cutter.radius==Catch::Approx(3.+.25*(*extension)).margin(.001));
+    CHECK(cutter.end_radius==Catch::Approx(1.));
+    CHECK((cutter.pos.cast<double>()+axis*double(cutter.height)).isApprox(anchor+axis*8.,1.e-5));
+    CHECK((anchor-cutter.pos.cast<double>()).isApprox(axis*(*extension),1.e-5));
+    // Independently intersect the original 32 physical tapered side edges
+    // with each complete horizontal section and check its polygon area.
+    const auto rotation=Eigen::Quaterniond::FromTwoVectors(Vec3d::UnitZ(),axis.normalized());
+    size_t checked=0;
+    for(const auto& record:po->get_slice_index()) {
+        std::vector<Vec3d> ring;
+        for(int i=0;i<32;++i) {
+            const double phi=2.*PI*i/32.;
+            const Vec3d radial=rotation*Vec3d(std::cos(phi),std::sin(phi),0.);
+            const Vec3d a=anchor+3.*radial,b=anchor+8.*axis+radial;
+            const double t=(record.slice_level()-a.z())/(b.z()-a.z());
+            if(t<=.001 || t>=.999){ring.clear();break;}
+            ring.push_back(a+t*(b-a));
+        }
+        if(ring.size()!=32)continue;
+        double area=0.;
+        for(size_t i=0;i<ring.size();++i){const auto& a=ring[i];const auto& b=ring[(i+1)%ring.size()];area+=a.x()*b.y()-b.x()*a.y();}
+        const auto& section=record.get_slice(soModel);
+        REQUIRE(section.size()==1);REQUIRE(section.front().holes.size()==1);
+        const double real_area=std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(real_area==Catch::Approx(std::abs(area)*.5).margin(.18));
+        ++checked;
+    }
+    CHECK(checked>=6);
+    CHECK(object->sla_drain_holes.front()==*hole);
+}
 
 TEST_CASE("SLA matching tapered plugs use the actual insertion-length profile", "[Model][SLA]")
 {
@@ -2888,7 +2964,13 @@ TEST_CASE("SLA explicit hole profile edit preserves anchors and axes atomically"
     CHECK(taper.radius==Catch::Approx(3.));CHECK(taper.end_radius==Catch::Approx(1.));
     CHECK(taper.height==Catch::Approx(8.));CHECK(edit->back()==*b);
     CHECK(original.front()==*a);
-    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{true,true},6.,2.,8.).has_value()); // oblique selected
+    const auto batch=sla::edit_drain_hole_profiles(mesh,pose,original,{true,true},6.,2.,8.);
+    REQUIRE(batch.has_value());
+    CHECK(batch->back().pos==b->pos);CHECK(batch->back().normal==b->normal);
+    CHECK(batch->back().end_radius==Catch::Approx(1.));
+    const auto steep=sla::drain_hole_from_surface(pose,Vec3d(14,14,20),Vec3d::UnitZ(),4.,4.,60.,0.);
+    REQUIRE(steep.has_value());
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,{*a,*steep},{true,true},6.,2.,2.).has_value());
     CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{true,false},6.,.4,8.).has_value());
     CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{true,false},6.,2.,1.).has_value());
     CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{true,false},6.,8.,8.).has_value());

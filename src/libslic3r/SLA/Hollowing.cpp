@@ -372,6 +372,33 @@ InteriorPtr generate_interior(const TriangleMesh &   mesh,
     return interior;
 }
 
+std::optional<double> tapered_drain_cap_extension(double entry_radius,double inner_radius,double depth,
+    double inward_cosine,double anchor_outward_offset)
+{
+    if(!std::isfinite(entry_radius) || !std::isfinite(inner_radius) || !std::isfinite(depth) ||
+       !std::isfinite(inward_cosine) || !std::isfinite(anchor_outward_offset) ||
+       entry_radius<=0. || inner_radius<=0. || inner_radius>entry_radius || depth<=0. ||
+       inward_cosine<.5-1.e-5 || inward_cosine>1.+1.e-5 || std::abs(anchor_outward_offset)>.21)
+        return std::nullopt;
+    const double cosine=std::clamp(inward_cosine,.5,1.);
+    const double sine=std::sqrt(std::max(0.,1.-cosine*cosine));
+    const double slope=(entry_radius-inner_radius)/depth;
+    if(!std::isfinite(slope) || slope>1.+1.e-5)return std::nullopt;
+    // The cap grows by slope*extension as it is moved outward.
+    // min signed cap distance = offset + extension*cos - (radius+slope*extension)*sin.
+    // Require the historical one axial millimeter clearance projected onto
+    // the actual original tangent plane. If slope*tan(theta)>=1, a wider
+    // cap would always intersect that plane: reject instead of guessing.
+    const double denominator=cosine-slope*sine;
+    if(denominator<=1.e-5)return std::nullopt;
+    const double extension=std::max(double(HoleStickOutLength),
+        (double(HoleStickOutLength)*cosine+entry_radius*sine-anchor_outward_offset)/denominator);
+    const double outer_radius=entry_radius+slope*extension;
+    if(!std::isfinite(extension) || extension>50. || !std::isfinite(outer_radius) || outer_radius>45.)
+        return std::nullopt;
+    return extension;
+}
+
 std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_scene,
                                                 const Vec3d &scene_position,
                                                 const Vec3d &scene_outward_normal,
@@ -386,7 +413,7 @@ std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_sc
         !std::isfinite(tilt_degrees) || tilt_degrees < 0. || tilt_degrees > 60. ||
         !std::isfinite(azimuth_degrees) || azimuth_degrees < 0. || azimuth_degrees > 360. ||
         !std::isfinite(end_diameter) || end_diameter<0. ||
-        (end_diameter>0. && (end_diameter<.5 || end_diameter>diameter || (diameter-end_diameter)*.5>depth || tilt_degrees>1e-8)))
+        (end_diameter>0. && (end_diameter<.5 || end_diameter>diameter || (diameter-end_diameter)*.5>depth)))
         return std::nullopt;
 
     const Vec3d pos = object_to_scene.inverse() * scene_position;
@@ -411,7 +438,10 @@ std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_sc
     if (!local_pos.allFinite() || !local_axis.allFinite())
         return std::nullopt;
     DrainHole hole(local_pos, local_axis, float(diameter * 0.5), float(depth));
-    if(end_diameter>0. && end_diameter<diameter)hole.end_radius=float(end_diameter*.5);
+    if(end_diameter>0. && end_diameter<diameter) {
+        hole.end_radius=float(end_diameter*.5);
+        if(!tapered_drain_cap_extension(hole.radius,hole.end_radius,hole.height,std::cos(tilt)))return std::nullopt;
+    }
     return hole;
 }
 
@@ -522,7 +552,7 @@ std::optional<DrainHoles> reorient_drain_holes(const TriangleMesh& local_mesh,
     for (size_t i=0;i<original.size();++i) {
         if (!selected[i]) continue;
         const auto& hole=original[i];
-        if(!hole.valid_taper() || (hole.tapered() && tilt_degrees>1e-8))return std::nullopt;
+        if(!hole.valid_taper())return std::nullopt;
         const Vec3d anchor=object_to_scene*hole.pos.cast<double>();
         if (!anchor.allFinite()) return std::nullopt;
         int face=-1;
@@ -532,8 +562,10 @@ std::optional<DrainHoles> reorient_drain_holes(const TriangleMesh& local_mesh,
             return std::nullopt;
         const Vec3d outward=surface.normal_by_face_id(face);
         auto edited=drain_hole_from_surface(object_to_scene,anchor,outward,
-            double(hole.radius)*2.,double(hole.height),tilt_degrees,azimuth_degrees);
+            double(hole.radius)*2.,double(hole.height),tilt_degrees,azimuth_degrees,double(hole.end_radius)*2.);
         if (!edited) return std::nullopt;
+        if(hole.tapered() && !tapered_drain_cap_extension(hole.radius,hole.end_radius,hole.height,
+            std::cos(tilt_degrees*PI/180.),(anchor-closest).dot(outward)))return std::nullopt;
         // Do not silently move the original or change the hole dimensions,
         // including float rounding introduced by a round-trip transform.
         edited->pos=hole.pos;
@@ -566,12 +598,17 @@ std::optional<DrainHoles> edit_drain_hole_profiles(const TriangleMesh& local_mes
     for(size_t i=0;i<original.size();++i) {
         if(!selected[i])continue;
         auto& h=result[i];
-        const Vec3d old_axis=object_to_scene.linear()*h.normal.cast<double>();
-        const Vec3d expected_axis=object_to_scene.linear()*(*normal_holes)[i].normal.cast<double>();
+        const auto normal_matrix=object_to_scene.linear().inverse().transpose().eval();
+        const Vec3d old_axis=normal_matrix*h.normal.cast<double>();
+        const Vec3d expected_axis=normal_matrix*(*normal_holes)[i].normal.cast<double>();
         if(!old_axis.allFinite() || !expected_axis.allFinite() ||
-            old_axis.squaredNorm()<1e-12 || expected_axis.squaredNorm()<1e-12 ||
-            (tapered && old_axis.normalized().dot(expected_axis.normalized())<.99999))
+            old_axis.squaredNorm()<1e-12 || expected_axis.squaredNorm()<1e-12)
             return std::nullopt;
+        // Original anchor verification already allows <=0.2 mm picking
+        // offset. Use its worst inward offset here; native slicing will
+        // verify the exact physical tangent plane again.
+        if(tapered && !tapered_drain_cap_extension(entry_diameter*.5,inner_diameter*.5,depth,
+            old_axis.normalized().dot(expected_axis.normalized()),-.2))return std::nullopt;
         h.radius=float(entry_diameter*.5);
         h.end_radius=tapered?float(inner_diameter*.5):0.f;
         h.height=float(depth);
@@ -579,6 +616,21 @@ std::optional<DrainHoles> edit_drain_hole_profiles(const TriangleMesh& local_mes
         if(!h.valid_taper())return std::nullopt;
     }
     return result;
+}
+
+std::optional<double> verified_tapered_drain_entry_extension(const IndexedMesh& surface,const DrainHole& hole)
+{
+    if(!hole.tapered() || !hole.valid_taper() || !hole.pos.allFinite() ||
+       !hole.normal.allFinite() || hole.normal.squaredNorm()<1e-12f)return std::nullopt;
+    const Vec3d center=hole.pos.cast<double>();
+    int face=-1;Vec3d closest=Vec3d::Zero();
+    const double dist=surface.squared_distance(center,face,closest);
+    if(face<0 || !std::isfinite(dist) || dist>.2*.2)return std::nullopt;
+    const Vec3d outward=surface.normal_by_face_id(face);
+    if(!outward.allFinite() || outward.squaredNorm()<1.e-12)return std::nullopt;
+    const Vec3d n=outward.normalized();
+    return tapered_drain_cap_extension(hole.radius,hole.end_radius,hole.height,
+        -hole.normal.cast<double>().normalized().dot(n),(center-closest).dot(n));
 }
 
 double drain_hole_entry_extension(const IndexedMesh& surface,const DrainHole& hole)

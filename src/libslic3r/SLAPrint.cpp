@@ -2065,7 +2065,12 @@ sla::DrainHoles SLAPrintObject::transformed_drainhole_points() const
         // Now shift the hole a bit above the object and make it deeper to
         // compensate for it. This is to avoid problems when the hole is placed
         // on (nearly) flat surface.
-        const float extension=entry_surface ? float(sla::drain_hole_entry_extension(*entry_surface,hl)) : sla::HoleStickOutLength;
+        float extension=sla::HoleStickOutLength;
+        if(hl.tapered()) {
+            const auto checked=entry_surface?sla::verified_tapered_drain_entry_extension(*entry_surface,hl):std::optional<double>{};
+            if(!checked)throw Slic3r::SlicingError(L("Tapered drain hole cannot clear the original surface. Reduce its tilt or taper and reslice."));
+            extension=float(*checked);
+        } else if(entry_surface)extension=float(sla::drain_hole_entry_extension(*entry_surface,hl));
         // Extrapolate the frustum only over the added outer cap. The
         // saved entry and inner end radii remain exact at their planes.
         if(hl.tapered()) hl.radius+=(hl.radius-hl.end_radius)*extension/hl.height;

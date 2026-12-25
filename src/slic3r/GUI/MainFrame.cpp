@@ -1159,7 +1159,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* hint=new wxStaticText(&action,wxID_ANY,_L("Each selected hole uses its original surface normal; azimuth follows projected scene X. Positions and dimensions stay unchanged. Object-level changes affect all copies."));
                 hint->Wrap(FromDIP(510));
                 layout->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
-                auto* profile_hint=new wxStaticText(&action,wxID_ANY,_L("Profile replacement sets the same manual entry, inner diameter and depth for all checked holes, preserving anchors and axes. Tapers require a normal hole. Zero inner diameter restores a cylinder. Recheck through holes after changing their depth."));
+                auto* profile_hint=new wxStaticText(&action,wxID_ANY,_L("Profile replacement sets the same manual entry, inner diameter and depth for all checked holes, preserving anchors and axes. Tapers require verified outer cap clearance. Zero inner diameter restores a cylinder. Recheck through holes after changing their depth."));
                 profile_hint->Wrap(FromDIP(550));
                 layout->Add(profile_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
                 layout->Add(action.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
@@ -1243,7 +1243,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* through_hint=new wxStaticText(&config,wxID_ANY,_L("Automatic depth is calculated at the clicked original surface for this instance. It can pass through multiple shells of this object. All copies share the saved depth; check the resulting slice."));
                 through_hint->Wrap(FromDIP(420));
                 layout->Add(through_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
-                auto* taper_hint=new wxStaticText(&config,wxID_ANY,_L("Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Use normal placement and manual depth. Older versions cannot preserve tapered hole metadata."));
+                auto* taper_hint=new wxStaticText(&config,wxID_ANY,_L("Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Manual depth and tilt are supported when the widening outer cap can clear the surface. Older versions cannot preserve tapered hole metadata."));
                 taper_hint->Wrap(FromDIP(450));layout->Add(taper_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
                 auto* hint=new wxStaticText(&config,wxID_ANY,_L("Azimuth zero follows projected scene X (scene Y when parallel to the surface normal). Hold Ctrl+Shift and click to place the configured hole."));
                 hint->Wrap(FromDIP(410));
@@ -1264,8 +1264,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     return;
                 }
                 if (!std::isfinite(inner) || inner<0. || (inner>0. &&
-                    (inner<.5 || inner>diameter || (diameter-inner)*.5>depth || angle>1e-8))) {
-                    wxMessageBox(_L("Invalid tapered hole: use normal placement, manual depth and inner diameter between 0.5 and entry diameter, with slope at most 45 degrees."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
+                    (inner<.5 || inner>diameter || (diameter-inner)*.5>depth ||
+                     (inner<diameter && !sla::tapered_drain_cap_extension(diameter*.5,inner*.5,depth,
+                        std::cos(angle*0.017453292519943295)))))) {
+                    wxMessageBox(_L("Invalid tapered hole or outer cap clearance. Reduce the tilt or taper, use manual depth and a valid inner diameter."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
                     return;
                 }
                 canvas->set_sla_drain_dimensions(diameter,depth);
@@ -1298,8 +1300,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 if (!updated) {
                     BOOST_LOG_TRIVIAL(info) << "SLA drain edit: original surface reorientation rejected";
-                    wxMessageBox(op==4?_L("Invalid hole profile, anchor or axis. No holes were changed. Tapered profiles require normal holes, inner diameter 0.5 mm or greater, and slope at most 45 degrees."):
-                        _L("Selected hole anchors or source mesh could not be verified. No holes were changed."),
+                    wxMessageBox(op==4?_L("Invalid hole profile, anchor, axis or outer cap clearance. No holes were changed. Inner diameter must be at least 0.5 mm and slope at most 45 degrees."):
+                        _L("Selected hole anchors, source mesh or tapered outer cap clearance could not be verified. No holes were changed."),
                         _L("Drain holes"),wxOK|wxICON_WARNING,this);
                     return;
                 }
@@ -1344,6 +1346,33 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }
             if (updated == original) return;
             auto* object = objects[size_t(index)];
+            if(op==1) {
+                std::vector<bool> tapers(updated.size(),false);
+                for(size_t i=0;i<updated.size();++i)tapers[i]=selected[i] && updated[i].tapered();
+                if(std::any_of(tapers.begin(),tapers.end(),[](bool v){return v;})) {
+                    if(instance<0 || size_t(instance)>=object->instances.size() ||
+                       m_plater->get_selection().get_instance_idx()!=instance) {
+                        wxMessageBox(_L("Select a single model instance to define physical hole directions."),
+                            _L("Drain holes"),wxOK|wxICON_WARNING,this);return;
+                    }
+                    const auto transform=object->instances[size_t(instance)]->get_matrix();
+                    const auto normals=sla::reorient_drain_holes(object->raw_mesh(),transform,updated,tapers,0.,0.);
+                    bool safe=normals.has_value();
+                    if(safe) {
+                        const auto normal_matrix=transform.linear().inverse().transpose().eval();
+                        for(size_t i=0;i<updated.size();++i)if(tapers[i]) {
+                            const Vec3d a=normal_matrix*updated[i].normal.cast<double>();
+                            const Vec3d n=normal_matrix*(*normals)[i].normal.cast<double>();
+                            if(!a.allFinite() || !n.allFinite() || a.squaredNorm()<1.e-12 || n.squaredNorm()<1.e-12 ||
+                               !sla::tapered_drain_cap_extension(updated[i].radius,updated[i].end_radius,updated[i].height,
+                                  a.normalized().dot(n.normalized()),-.2)) {safe=false;break;}
+                        }
+                    }
+                    if(!safe) {
+                        wxMessageBox(_L("Resizing would make a tapered hole invalid. No holes were changed."),_L("Drain holes"),wxOK|wxICON_WARNING,this);return;
+                    }
+                }
+            }
             m_plater->take_snapshot(op == 2 ? "Delete SLA drain holes" : "Resize SLA drain holes");
             object->sla_drain_holes = std::move(updated);
             m_plater->reslice_SLA_hollowing(*object);

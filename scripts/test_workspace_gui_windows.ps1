@@ -189,6 +189,8 @@ try {
                 $log -notmatch 'Workspace smoke: restored original SLA taper baseline sliced after undo' -or
                 $log -notmatch 'Workspace smoke: real SLA hole profile replaced, entry=5, end=1.5, depth=5' -or
                 $log -notmatch 'Workspace smoke: native SLA edited hole profile resliced, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real tilted SLA taper edit and native frustum sections verified, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored normal native SLA taper after tilted edit' -or
                 $log -notmatch 'Workspace smoke: one undo restored original SLA hole profile' -or
                 $log -notmatch 'Workspace smoke: one undo restored original tapered drain holes' -or
                 $log -notmatch 'Workspace smoke: real SLA crossbrace diameter regenerated, widened=[1-9]' -or

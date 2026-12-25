@@ -1276,6 +1276,7 @@ void GUI_App::post_init()
         auto lattice_area_before=std::make_shared<double>(0.);
         auto repair_points = std::make_shared<sla::SupportPoints>();
         auto original_drain_edit = std::make_shared<sla::DrainHoles>();
+        auto tilted_taper_before=std::make_shared<sla::DrainHoles>();
         // The actual STL fixture is a tetrahedron, not a box. Retain the
         // selected original facet's local normal as independent ground truth.
         auto drain_surface_outward=std::make_shared<Vec3d>(Vec3d::Zero());
@@ -1288,7 +1289,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -2666,8 +2667,117 @@ void GUI_App::post_init()
                             }
                             if(!checked)throw std::runtime_error("No actual edited SLA entry layer checked");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: native SLA edited hole profile resliced, layers="<<checked;
-                            if(!plater_->can_undo())throw std::runtime_error("SLA profile replacement is not undoable");
-                            *repair_stage=33;plater_->undo();return;
+                            *tilted_taper_before=object->sla_drain_holes;
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            plater_->select_all();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
+                            if(button)button->UpdateWindowUI();
+                            if(!button || !button->IsEnabled())throw std::runtime_error("Tapered hole reorientation action unavailable");
+                            timer->Stop();
+                            auto chosen=std::make_shared<bool>(false);
+                            CallAfter([chosen] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-action"));
+                                if(!dialog)return;
+                                auto* operation=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-drain-operation",dialog));
+                                auto* select=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-drain-select",dialog));
+                                auto* tilt=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-reorient-tilt",dialog));
+                                auto* az=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-reorient-azimuth",dialog));
+                                auto* ok=dialog->FindWindow(wxID_OK);
+                                if(!operation || !select || !tilt || !az || !ok || select->GetCount()!=1){
+                                    dialog->EndModal(wxID_CANCEL);return;
+                                }
+                                operation->SetSelection(3);
+                                wxCommandEvent change(wxEVT_CHOICE,operation->GetId());change.SetEventObject(operation);change.SetInt(3);
+                                operation->GetEventHandler()->ProcessEvent(change);
+                                if(!tilt->IsEnabled() || !az->IsEnabled() || !select->IsEnabled() || ok->IsEnabled()){
+                                    dialog->EndModal(wxID_CANCEL);return;
+                                }
+                                select->Check(0,true);
+                                wxCommandEvent check(wxEVT_CHECKLISTBOX,select->GetId());check.SetEventObject(select);check.SetInt(0);
+                                select->GetEventHandler()->ProcessEvent(check);
+                                tilt->SetValue("25");az->SetValue("0");
+                                if(!ok->IsEnabled()){dialog->EndModal(wxID_CANCEL);return;}
+                                wxCommandEvent accept(wxEVT_BUTTON,wxID_OK);accept.SetEventObject(ok);
+                                ok->GetEventHandler()->ProcessEvent(accept);
+                                *chosen=dialog->GetReturnCode()==wxID_OK;
+                                if(!*chosen && dialog->IsModal())dialog->EndModal(wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            object=find_object();
+                            if(!*chosen || !object || object->sla_drain_holes.size()!=1)
+                                throw std::runtime_error("Actual tapered reorientation GUI did not apply");
+                            const auto& old=tilted_taper_before->front();
+                            const auto& edited=object->sla_drain_holes.front();
+                            if(edited.pos!=old.pos || edited.radius!=old.radius || edited.end_radius!=old.end_radius ||
+                               edited.height!=old.height || edited.normal.isApprox(old.normal,1.e-5f))
+                                throw std::runtime_error("Taper rotation altered physical dimensions or did not rotate");
+                            *repair_stage=180;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==180 || *repair_stage==182) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposObjectSlice) ||
+                               printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp)return;
+                            const auto cutters=printed->transformed_drainhole_points();
+                            if(cutters.size()!=1 || object->sla_drain_holes.size()!=1 ||
+                               printed->model_object()->sla_drain_holes!=object->sla_drain_holes)
+                                throw std::runtime_error("Native tilted taper cutter unavailable");
+                            const auto& saved=object->sla_drain_holes.front();
+                            const auto& cutter=cutters.front();
+                            if(*repair_stage==182) {
+                                if(object->sla_drain_holes!=*tilted_taper_before ||
+                                   std::abs(cutter.radius-2.85f)>1.e-4 || std::abs(cutter.end_radius-.75f)>1.e-4 ||
+                                   std::abs(cutter.height-6.f)>1.e-4)
+                                    throw std::runtime_error("Tilt undo did not restore actual edited normal taper");
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored normal native SLA taper after tilted edit";
+                                if(!plater_->can_undo())throw std::runtime_error("SLA profile replacement is not undoable");
+                                *repair_stage=33;plater_->undo();return;
+                            }
+                            const Vec3d anchor=printed->trafo()*saved.pos.cast<double>();
+                            const Vec3d axis=cutter.normal.cast<double>();
+                            const double cosine=-axis.z(),sine=std::sqrt(std::max(0.,1.-cosine*cosine));
+                            const double e=double(cutter.height)-double(saved.height);
+                            const double k=double(saved.radius-saved.end_radius)/double(saved.height);
+                            if(std::abs(cosine-std::cos(25.*PI/180.))>1.e-5 ||
+                               std::abs(cutter.radius-(saved.radius+k*e))>1.e-4 ||
+                               std::abs(cutter.end_radius-saved.end_radius)>1.e-5 ||
+                               e*cosine-double(cutter.radius)*sine<cosine-.005 ||
+                               !(cutter.pos.cast<double>()+axis*double(cutter.height)).isApprox(anchor+axis*double(saved.height),1.e-5))
+                                throw std::runtime_error("Actual oblique frustum cap clearance or depth is wrong");
+                            const auto rotation=Eigen::Quaterniond::FromTwoVectors(Vec3d::UnitZ(),axis.normalized());
+                            size_t checked=0;
+                            for(const auto& record:printed->get_slice_index()) {
+                                std::vector<Vec3d> ring;
+                                for(int i=0;i<32;++i) {
+                                    const double phi=2.*PI*i/32.;
+                                    const Vec3d radial=rotation*Vec3d(std::cos(phi),std::sin(phi),0.);
+                                    const Vec3d a=anchor+double(saved.radius)*radial,
+                                        b=anchor+double(saved.height)*axis+double(saved.end_radius)*radial;
+                                    const double t=(record.slice_level()-a.z())/(b.z()-a.z());
+                                    if(t<=.001 || t>=.999){ring.clear();break;}
+                                    ring.push_back(a+t*(b-a));
+                                }
+                                if(ring.size()!=32)continue;
+                                double area=0.;
+                                for(size_t i=0;i<ring.size();++i){const auto& a=ring[i];const auto& b=ring[(i+1)%ring.size()];area+=a.x()*b.y()-b.x()*a.y();}
+                                const auto& section=record.get_slice(soModel);
+                                if(section.size()!=1 || section.front().holes.size()!=1 ||
+                                   std::abs(std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR-std::abs(area)*.5)>.4)
+                                    throw std::runtime_error("Actual tilted taper layer does not match independent side-edge intersection");
+                                ++checked;
+                            }
+                            if(!checked)throw std::runtime_error("No complete oblique tapered section verified");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real tilted SLA taper edit and native frustum sections verified, layers="<<checked;
+                            if(!plater_->can_undo())throw std::runtime_error("Tilted taper not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            *repair_stage=181;plater_->undo();return;
+                        }
+                        if(*repair_stage==181) {
+                            auto* object=find_object();
+                            if(!object || object->sla_drain_holes!=*tilted_taper_before)
+                                throw std::runtime_error("Tilt undo failed to restore exact saved taper");
+                            *repair_stage=182;plater_->reslice_SLA_hollowing(*object);return;
                         }
                         if(*repair_stage==33) {
                             auto* object=find_object();

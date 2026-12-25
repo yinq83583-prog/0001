@@ -41196,3 +41196,21 @@ msgstr "格栅杆宽不得超过间距的三分之一。"
 
 msgid "Cannot build a verified internal lattice. Reduce the model or adjust the pitch and width."
 msgstr "无法生成经过验证的内部格栅。请缩小模型或调整格栅间距、宽度。"
+
+msgid "Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Manual depth and tilt are supported when the widening outer cap can clear the surface. Older versions cannot preserve tapered hole metadata."
+msgstr "锥孔向内收窄（内径至少0.5mm，锥度不超过45°）。外端扩宽后仍能越过表面时支持手动深度及斜向放置。旧版本无法保留锥孔元数据。"
+
+msgid "Invalid tapered hole or outer cap clearance. Reduce the tilt or taper, use manual depth and a valid inner diameter."
+msgstr "锥孔或外端净空无效。请减小倾角或锥度，使用手动深度及有效内径。"
+
+msgid "Profile replacement sets the same manual entry, inner diameter and depth for all checked holes, preserving anchors and axes. Tapers require verified outer cap clearance. Zero inner diameter restores a cylinder. Recheck through holes after changing their depth."
+msgstr "轮廓替换统一设置勾选孔的手动入口、内径和深度，保留锚点和轴线。锥孔须经外端净空验证。内径为0时恢复圆孔。修改深度后请复核贯穿孔。"
+
+msgid "Invalid hole profile, anchor, axis or outer cap clearance. No holes were changed. Inner diameter must be at least 0.5 mm and slope at most 45 degrees."
+msgstr "孔型、锚点、轴线或外端净空无效，未修改任何孔。内径至少0.5mm，锥度不超过45°。"
+
+msgid "Selected hole anchors, source mesh or tapered outer cap clearance could not be verified. No holes were changed."
+msgstr "无法验证所选孔的锚点、原始网格或锥孔外端净空，未修改任何孔。"
+
+msgid "Tapered drain hole cannot clear the original surface. Reduce its tilt or taper and reslice."
+msgstr "锥孔外端无法完全越过原始表面。请减小其倾角或锥度后重新切片。"

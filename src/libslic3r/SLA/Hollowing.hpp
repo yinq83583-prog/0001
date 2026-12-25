@@ -128,13 +128,19 @@ std::optional<DrainHoles> reorient_drain_holes(const TriangleMesh& local_mesh,
 
 // Explicit profile replacement for a selected batch. Manual physical dimensions,
 // unchanged anchors and axes; convergent profiles require a verified original
-// surface-normal axis for the selected physical instance. Zero inner diameter
+// surface and a finite outward cap clearance for the selected physical instance. Zero inner diameter
 // restores a cylinder. Reject the entire batch on invalid geometry or sizes.
 std::optional<DrainHoles> edit_drain_hole_profiles(const TriangleMesh& local_mesh,
     const Transform3d& object_to_scene,const DrainHoles& original,
     const std::vector<bool>& selected,double entry_diameter,double inner_diameter,double depth);
 
 class IndexedMesh;
+// Required axial extension of a tapered cutter, accounting for the widening
+// outer radius. No value if a finite bounded cap cannot clear the tangent
+// plane at the saved anchor. Dimensions are physical print millimeters.
+std::optional<double> tapered_drain_cap_extension(double entry_radius,double inner_radius,double depth,
+    double inward_cosine,double anchor_outward_offset=0.);
+std::optional<double> verified_tapered_drain_entry_extension(const IndexedMesh& surface,const DrainHole& hole);
 // For a valid anchored oblique cylinder, extend the entry cap outward
 // enough to clear the local tangent plane, retaining its inward endpoint.
 // Imported/off-surface or extreme directions retain the historical default.

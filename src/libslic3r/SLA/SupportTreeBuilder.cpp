@@ -14,6 +14,8 @@
 #include <cassert>
 #include <cstddef>
 #include <algorithm>
+#include <map>
+#include <memory>
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/SLA/SupportTree.hpp"
 
@@ -431,14 +433,15 @@ SupportAuxiliaryMeshReview review_auxiliary_mesh_pairs(
     out.members=straight.size()+heads.size()+junctions.size()+pedestals.size()+anchors.size();
     out.evaluated=true;
     if(out.members==straight.size())return result;
-    constexpr size_t component_limit=512,face_limit=600000,sweep_limit=500000,
-        pair_limit=1024,triangle_limit=1000000,containment_limit=200000;
+    constexpr size_t component_limit=10000,cache_face_limit=600000,face_work_limit=5000000,
+        cache_component_limit=64,sweep_limit=500000,pair_limit=1024,triangle_limit=1000000,containment_limit=200000;
     if(out.members>component_limit || steps<3 || steps>90){out.limited=true;return result;}
-    struct Component {
-        size_t source; indexed_triangle_set mesh; Eigen::AlignedBox<double,3> box;
-        bool valid_faces=true;
-    };
-    std::vector<Component> components; components.reserve(out.members);
+
+    // Broad phase from conservative physical component envelopes. Building
+    // every sphere/pinhead mesh first forced even distant sparse trees to
+    // stop at 512 components. Only actual overlapping candidates are meshed.
+    struct Bounds { size_t source; Vec3d lo,hi; };
+    std::vector<Bounds> bounds;bounds.reserve(out.members);
     size_t source=0;
     auto point_valid=[](const Vec3d& v) { return v.allFinite() && v.cwiseAbs().maxCoeff()<=1.e6; };
     auto radius_valid=[](double r) { return std::isfinite(r) && r>EPSILON && r<=1.e5; };
@@ -448,63 +451,115 @@ SupportAuxiliaryMeshReview review_auxiliary_mesh_pairs(
             std::isfinite(h.width_mm) && h.width_mm>=0. && h.width_mm<=1.e6 &&
             std::isfinite(h.penetration_mm) && std::abs(h.penetration_mm)<=1.e6;
     };
-    auto append=[&](indexed_triangle_set mesh) {
+    auto append_bounds=[&](bool valid,const Vec3d& a,const Vec3d& b,double radius) {
         const size_t id=source++;
-        if(mesh.vertices.empty() || mesh.indices.empty()) {++out.invalid_members;return true;}
-        if(mesh.indices.size()>face_limit-result.mesh_triangles) {out.limited=true;return false;}
-        Eigen::AlignedBox<double,3> box;box.setEmpty();
-        for(const auto& v:mesh.vertices) {
-            if(!v.allFinite()){++out.invalid_members;return true;}
-            box.extend(v.cast<double>());
+        if(!valid || !a.allFinite() || !b.allFinite() || !std::isfinite(radius)) {
+            ++out.invalid_members;return;
         }
-        // Keep actual source vertices even if a native aggregate has a
-        // degenerate face (e.g. a sphere seam). Such a component cannot be
-        // trusted as a containment target. Its real vertices may still be
-        // detected inside a different valid component.
-        bool valid_faces=true;
-        for(const auto& f:mesh.indices) {
+        // Conservative float rotation/translation rounding and a little
+        // extra margin for native facet closure. Not a collision assertion.
+        const double margin=.0001+8.e-6*(a.cwiseAbs().maxCoeff()+b.cwiseAbs().maxCoeff()+(a-b).norm()+radius);
+        bounds.push_back({id,(a.cwiseMin(b).array()-radius-margin).matrix(),
+                            (a.cwiseMax(b).array()+radius+margin).matrix()});
+    };
+    for(const auto& m:straight) {
+        const double length=(m.start-m.end).norm();
+        append_bounds(point_valid(m.start) && point_valid(m.end) && std::isfinite(length) &&
+            length>EPSILON && radius_valid(m.start_radius) && radius_valid(m.end_radius),
+            m.start,m.end,std::max(m.start_radius,m.end_radius));
+    }
+    auto add_head=[&](const Head& h) {
+        // Native pinhead axial extent before the direction rotation is
+        // [-fullwidth, penetration] relative to its surface anchor.
+        append_bounds(head_valid(h),h.pos+h.dir*h.fullwidth(),h.pos-h.dir*h.penetration_mm,
+            std::max(h.r_pin_mm,h.r_back_mm));
+    };
+    for(const auto& h:heads)add_head(h);
+    for(const auto& j:junctions)append_bounds(point_valid(j.pos)&&radius_valid(j.r),j.pos,j.pos,j.r);
+    for(const auto& p:pedestals)append_bounds(point_valid(p.pos)&&radius_valid(p.height)&&radius_valid(p.r_top)&&radius_valid(p.r_bottom),
+        p.pos,p.pos+Vec3d(0,0,p.height),std::max(p.r_bottom,p.r_top));
+    for(const auto& a:anchors)add_head(a);
+    out.valid_members=bounds.size();
+    if(bounds.empty())return result;
+    Vec3d lo=bounds.front().lo,hi=bounds.front().hi;
+    for(const auto& b:bounds){lo=lo.cwiseMin(b.lo);hi=hi.cwiseMax(b.hi);}
+    Eigen::Index axis=0;(hi-lo).maxCoeff(&axis);
+    std::sort(bounds.begin(),bounds.end(),[axis](const auto& a,const auto& b) {
+        return a.lo[axis]<b.lo[axis] || (a.lo[axis]==b.lo[axis] && a.source<b.source);
+    });
+
+    struct MeshData {
+        indexed_triangle_set mesh;
+        Eigen::AlignedBox<double,3> box;
+        bool usable=false,valid_faces=true;
+    };
+    std::map<size_t,std::shared_ptr<MeshData>> cache;
+    size_t cache_faces=0;
+    std::vector<unsigned char> built(out.members,0);
+    auto generate=[&](size_t id)->indexed_triangle_set {
+        if(id<straight.size())return native_member_mesh(straight[id],steps);
+        id-=straight.size();
+        if(id<heads.size())return get_mesh(heads[id],steps);
+        id-=heads.size();
+        if(id<junctions.size())return get_mesh(junctions[id],steps);
+        id-=junctions.size();
+        if(id<pedestals.size())return get_mesh(pedestals[id],steps);
+        return get_mesh(anchors[id-pedestals.size()],steps);
+    };
+    auto acquire=[&](size_t id)->std::shared_ptr<MeshData> {
+        const auto prior=cache.find(id);
+        if(prior!=cache.end())return prior->second;
+        auto data=std::make_shared<MeshData>();
+        data->mesh=generate(id);
+        const auto& mesh=data->mesh;
+        if(mesh.indices.size()>face_work_limit-result.mesh_triangles){out.limited=true;return {};}
+        result.mesh_triangles+=mesh.indices.size();
+        const bool first_time=!built[id];
+        if(first_time){built[id]=1;++result.meshed_components;}
+        data->box.setEmpty();
+        data->usable=!mesh.vertices.empty() && !mesh.indices.empty();
+        if(data->usable)for(const auto& v:mesh.vertices) {
+            if(!v.allFinite()){data->usable=false;break;}
+            data->box.extend(v.cast<double>());
+        }
+        if(data->usable)for(const auto& f:mesh.indices) {
             if((f.array()<0).any() || size_t(f.maxCoeff())>=mesh.vertices.size()) {
-                ++out.invalid_members;return true;
+                data->usable=false;break;
             }
             const Vec3d a=mesh.vertices[size_t(f[0])].cast<double>();
             const Vec3d b=mesh.vertices[size_t(f[1])].cast<double>();
             const Vec3d c=mesh.vertices[size_t(f[2])].cast<double>();
-            if((b-a).cross(c-a).squaredNorm()<=1.e-24)valid_faces=false;
+            if((b-a).cross(c-a).squaredNorm()<=1.e-24)data->valid_faces=false;
         }
-        result.mesh_triangles+=mesh.indices.size();
-        components.push_back({id,std::move(mesh),box,valid_faces});
-        ++out.valid_members;return true;
+        if(first_time && !data->usable)++result.invalid_mesh_components;
+        // Existing pair handles are shared_ptrs and remain alive if the
+        // bounded cache is released before acquiring the second mesh.
+        if(cache.size()>=cache_component_limit || mesh.indices.size()>cache_face_limit-cache_faces) {
+            cache.clear();cache_faces=0;
+        }
+        if(mesh.indices.size()<=cache_face_limit) {
+            cache.emplace(id,data);cache_faces+=mesh.indices.size();
+        }
+        return data;
     };
-    for(const auto& m:straight) {
-        const double length=(m.start-m.end).norm();
-        if(!append(point_valid(m.start) && point_valid(m.end) && std::isfinite(length) && length>EPSILON &&
-            radius_valid(m.start_radius) && radius_valid(m.end_radius) ? native_member_mesh(m,steps):indexed_triangle_set{}))return result;
-    }
-    for(const auto& h:heads)
-        if(!append(head_valid(h)?get_mesh(h,steps):indexed_triangle_set{}))return result;
-    for(const auto& j:junctions)
-        if(!append(point_valid(j.pos) && radius_valid(j.r)?get_mesh(j,steps):indexed_triangle_set{}))return result;
-    for(const auto& p:pedestals)
-        if(!append(point_valid(p.pos) && radius_valid(p.height) && radius_valid(p.r_top) && radius_valid(p.r_bottom)?
-            get_mesh(p,steps):indexed_triangle_set{}))return result;
-    for(const auto& a:anchors)
-        if(!append(head_valid(a)?get_mesh(a,steps):indexed_triangle_set{}))return result;
-    std::sort(components.begin(),components.end(),[](const auto& a,const auto& b) {
-        return a.box.min().x()<b.box.min().x() || (a.box.min().x()==b.box.min().x() && a.source<b.source);
-    });
-    for(size_t i=0;i<components.size();++i) {
-        const auto& a=components[i];
-        for(size_t j=i+1;j<components.size() && components[j].box.min().x()<=a.box.max().x()+1.e-6;++j) {
+    for(size_t i=0;i<bounds.size();++i) {
+        const auto& a=bounds[i];
+        for(size_t j=i+1;j<bounds.size() && bounds[j].lo[axis]<=a.hi[axis];++j) {
             if(out.sweep_pairs>=sweep_limit){out.limited=true;return result;}
             ++out.sweep_pairs;
-            const auto& b=components[j];
+            const auto& b=bounds[j];
             if(a.source<straight.size() && b.source<straight.size())continue;
-            if((a.box.max()-b.box.min()).minCoeff() < -1.e-6 ||
-               (b.box.max()-a.box.min()).minCoeff() < -1.e-6)continue;
+            if((a.hi-b.lo).minCoeff()<0. || (b.hi-a.lo).minCoeff()<0.)continue;
             if(out.reviewed_pairs>=pair_limit || out.triangle_candidates>=triangle_limit ||
                out.containment_queries>=containment_limit){out.limited=true;return result;}
-            const IndexedMesh index(a.mesh);
-            const auto surface=assess_support_mesh_intersections(index,{},b.mesh,0.,triangle_limit-out.triangle_candidates);
+            const auto ma=acquire(a.source),mb=acquire(b.source);
+            if(!ma || !mb){out.limited=true;return result;}
+            if(!ma->usable || !mb->usable){++out.reviewed_pairs;++out.uncertain_pairs;continue;}
+            // Actual tight AABBs before triangle-level confirmation.
+            if((ma->box.max()-mb->box.min()).minCoeff() < -1.e-6 ||
+               (mb->box.max()-ma->box.min()).minCoeff() < -1.e-6)continue;
+            const IndexedMesh index(ma->mesh);
+            const auto surface=assess_support_mesh_intersections(index,{},mb->mesh,0.,triangle_limit-out.triangle_candidates);
             out.triangle_candidates+=surface.candidate_pairs;++out.reviewed_pairs;
             if(surface.intersection_pairs) {
                 ++out.surface_pairs;
@@ -512,19 +567,16 @@ SupportAuxiliaryMeshReview review_auxiliary_mesh_pairs(
             }
             if(surface.limited){out.limited=true;++out.uncertain_pairs;return result;}
             if(!surface.evaluated){++out.uncertain_pairs;continue;}
-            bool uncertain=surface.invalid_faces || !a.valid_faces || !b.valid_faces;
-            if(!surface.intersection_pairs &&
-               ((a.valid_faces && a.box.contains(b.box)) || (b.valid_faces && b.box.contains(a.box)))) {
+            bool uncertain=surface.invalid_faces || !ma->valid_faces || !mb->valid_faces;
+            const bool ab=ma->valid_faces && ma->box.contains(mb->box);
+            const bool ba=mb->valid_faces && mb->box.contains(ma->box);
+            if(!surface.intersection_pairs && (ab || ba)) {
                 const size_t left=containment_limit-out.containment_queries;
                 if(left<2){out.limited=true;return result;}
-                const auto inside=assess_support_containment(index,{},b.mesh,0.,left/2);
+                const auto inside=assess_support_containment(index,{},mb->mesh,0.,left/2);
                 const auto& x=inside.support_in_model;const auto& y=inside.model_in_support;
                 out.containment_queries+=x.geometric_queries+y.geometric_queries;
-                // A source vertex inside a valid target is a real risk even
-                // if the source's own surface is degenerate. Never use its
-                // unreliable reverse ray tests to assert a containment risk.
-                if((a.valid_faces && a.box.contains(b.box) && x.outside_tip) ||
-                   (b.valid_faces && b.box.contains(a.box) && y.outside_tip)) {
+                if((ab && x.outside_tip) || (ba && y.outside_tip)) {
                     ++out.contained_pairs;
                     if(out.findings.size()<100)out.findings.push_back({a.source,b.source,0,true});
                 }

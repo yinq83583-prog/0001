@@ -41427,3 +41427,18 @@ msgstr "布尔结果没有实体体积，已保留原件。"
 
 msgid "No result plate created. Check printable area and plate limit."
 msgstr "未创建结果盘，请检查可打印范围与打印盘数量限制。"
+
+msgid "Auxiliary broad-phase valid descriptors"
+msgstr "辅助复核有效几何描述数"
+
+msgid "Auxiliary components actually meshed"
+msgstr "实际生成复核网格的构件数"
+
+msgid "Invalid generated component meshes"
+msgstr "无效的实际构件网格"
+
+msgid "Auxiliary review swept pairs"
+msgstr "辅助复核扫掠对数"
+
+msgid "Distant components are rejected by conservative physical bounds without constructing their meshes. Triangle work counts generated candidate meshes, including repeated generation after cache eviction."
+msgstr "远离的构件通过保守物理包络排除，不创建其网格。三角面工作统计实际生成的候选网格，包括缓存淘汰后的重复生成。"

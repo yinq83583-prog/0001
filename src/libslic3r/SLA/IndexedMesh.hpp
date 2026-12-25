@@ -271,6 +271,7 @@ struct SupportMemberMeshReview {
 struct SupportAuxiliaryMeshReview {
     SupportMemberMeshReview pairs;
     size_t straight=0,heads=0,junctions=0,pedestals=0,anchors=0,mesh_triangles=0;
+    size_t meshed_components=0,invalid_mesh_components=0;
 };
 struct SupportMemberClearanceReport {
     SupportMemberMeshReview mesh_review;

@@ -2056,11 +2056,14 @@ void GUI_App::post_init()
                             const auto& aux=member_report.auxiliary_mesh_review;
                             if(!aux.pairs.evaluated || aux.pairs.limited || aux.heads==0 || aux.pedestals==0 ||
                                aux.pairs.reviewed_pairs==0 || aux.pairs.surface_pairs==0 || aux.mesh_triangles==0 ||
+                               aux.meshed_components==0 || aux.meshed_components>aux.pairs.members ||
+                               aux.pairs.sweep_pairs==0 ||
                                aux.pairs.members!=aux.straight+aux.heads+aux.junctions+aux.pedestals+aux.anchors ||
                                aux.pairs.valid_members+aux.pairs.invalid_members!=aux.pairs.members)
                                 throw std::runtime_error("Actual native support auxiliary component review unavailable or incomplete");
                             const auto expected_aux_heads=aux.heads,expected_aux_bases=aux.pedestals,
-                                expected_aux_pairs=aux.pairs.reviewed_pairs,expected_aux_contacts=aux.pairs.surface_pairs;
+                                expected_aux_pairs=aux.pairs.reviewed_pairs,expected_aux_contacts=aux.pairs.surface_pairs,
+                                expected_aux_meshed=aux.meshed_components,expected_aux_sweep=aux.pairs.sweep_pairs;
                             if(member_report.inspections.empty())throw std::runtime_error("Actual generated member metadata missing");
                             const auto inspected=member_report.inspections.front();
                             const auto member_lines=sla::support_member_outline(inspected.member);
@@ -2073,7 +2076,8 @@ void GUI_App::post_init()
                             auto checked = std::make_shared<bool>(false);
                             auto member_checked=std::make_shared<bool>(false);
                             CallAfter([checked, member_checked, inspected, expected_faces, expected_support_vertices, expected_model_vertices, expected_members, expected_markers, expected_mesh_members, expected_mesh_pairs,
-                                expected_aux_heads, expected_aux_bases, expected_aux_pairs, expected_aux_contacts] {
+                                expected_aux_heads, expected_aux_bases, expected_aux_pairs, expected_aux_contacts,
+                                expected_aux_meshed,expected_aux_sweep] {
                                 auto* dialog = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
                                 if (!dialog) return;
                                 auto* details = dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-support-quality-report",dialog));
@@ -2105,6 +2109,10 @@ void GUI_App::post_init()
                                             wxString::Format(": %llu",static_cast<unsigned long long>(expected_aux_pairs))) &&
                                         details->GetValue().Contains(_L("Auxiliary surface contact pairs")+
                                             wxString::Format(": %llu",static_cast<unsigned long long>(expected_aux_contacts))) &&
+                                        details->GetValue().Contains(_L("Auxiliary components actually meshed")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(expected_aux_meshed))) &&
+                                        details->GetValue().Contains(_L("Auxiliary review swept pairs")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(expected_aux_sweep))) &&
                                         details->GetValue().Contains(_L("Review actual component pairs (first 100)")) &&
                                         details->GetValue().Contains(marker) &&
                                         details->GetValue().Contains(_L("Pairs outside the tip contact envelope")) &&
@@ -2137,6 +2145,8 @@ void GUI_App::post_init()
                                 << ", mesh pairs=" << expected_mesh_pairs;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: actual SLA auxiliary component review heads="
                                 << expected_aux_heads << ", bases=" << expected_aux_bases << ", pairs=" << expected_aux_pairs;
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA auxiliary lazy meshes="<<expected_aux_meshed
+                                <<", swept pairs="<<expected_aux_sweep;
                             auto* quality_view=plater_->get_view3D_canvas3D();
                             if(!quality_view)throw std::runtime_error("Actual support quality marker view unavailable");
                             // render(true) only initializes the canvas. Force the actual scene pass

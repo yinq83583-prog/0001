@@ -1771,7 +1771,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     row(_L("Auxiliary containment pairs"),ap.contained_pairs);
                     row(_L("Uncertain auxiliary pairs"),ap.uncertain_pairs);
                     row(_L("Invalid auxiliary review components"),ap.invalid_members);
+                    row(_L("Auxiliary broad-phase valid descriptors"),ap.valid_members);
+                    row(_L("Auxiliary components actually meshed"),aux.meshed_components);
+                    row(_L("Invalid generated component meshes"),aux.invalid_mesh_components);
+                    row(_L("Auxiliary review swept pairs"),ap.sweep_pairs);
                     row(_L("Auxiliary review mesh triangles"),aux.mesh_triangles);
+                    message+=_L("Distant components are rejected by conservative physical bounds without constructing their meshes. Triangle work counts generated candidate meshes, including repeated generation after cache eviction.")+"\n";
                     if(ap.limited)message+=_L("Auxiliary component work limit reached; review incomplete.")+"\n";
                     if(ap.members==aux.straight)
                         message+=_L("No auxiliary components were generated.")+"\n";
@@ -1831,6 +1836,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 members.mesh_review.invalid_members || members.mesh_review.limited ||
                 members.auxiliary_mesh_review.pairs.surface_pairs || members.auxiliary_mesh_review.pairs.contained_pairs ||
                 members.auxiliary_mesh_review.pairs.uncertain_pairs || members.auxiliary_mesh_review.pairs.invalid_members ||
+                members.auxiliary_mesh_review.invalid_mesh_components ||
                 members.auxiliary_mesh_review.pairs.limited ||
                 (!members.evaluated && printed->is_step_done(slaposSupportTree) && !printed->support_mesh().empty()) ||
                 report.overlap_scan_limited || !printed->is_step_done(slaposSupportTree) || printed->support_mesh().empty();

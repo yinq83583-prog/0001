@@ -1755,8 +1755,8 @@ TEST_CASE("SLA generated support members retain distinct bodies and joint envelo
     REQUIRE(axn.pairs.findings.size()==1);
     CHECK(axn.pairs.findings.front().contained);
 
-    // A real set of components beyond the memory budget is not reported as
-    // collision-free, and no partial result masquerades as a full review.
+    // Previously 513 real sparse junctions exceeded the eager mesh budget.
+    // The conservative sweep now completes without remeshing distant spheres.
     sla::SupportTreeBuilder many_aux;
     for(size_t i=0;i<513;++i)
         many_aux.add_junction(Vec3d(double(i)*3.,0,5),.2);
@@ -1765,9 +1765,41 @@ TEST_CASE("SLA generated support members retain distinct bodies and joint envelo
     const auto big=many_aux.member_clearance_report().auxiliary_mesh_review;
     CHECK(big.junctions==513);
     CHECK(big.pairs.evaluated);
-    CHECK(big.pairs.limited);
+    CHECK_FALSE(big.pairs.limited);
+    CHECK(big.pairs.valid_members==513);
     CHECK(big.pairs.reviewed_pairs==0);
     CHECK(big.pairs.surface_pairs==0);
+    CHECK(big.meshed_components==0);
+    CHECK(big.mesh_triangles==0);
+
+    // A genuine pair after the old cutoff still gets the actual native
+    // surface evaluation, not a broad-phase-only answer.
+    sla::SupportTreeBuilder far_contact;
+    far_contact.add_pillar(Vec3d(1536,0,0),10.,.1);
+    for(size_t i=0;i<513;++i)
+        far_contact.add_junction(Vec3d(double(i)*3.,0,5),.2);
+    REQUIRE_FALSE(far_contact.merged_mesh(12).indices.empty());
+    REQUIRE_FALSE(far_contact.merge_and_cleanup().indices.empty());
+    const auto far_result=far_contact.member_clearance_report().auxiliary_mesh_review;
+    CHECK_FALSE(far_result.pairs.limited);
+    CHECK(far_result.pairs.valid_members==514);
+    CHECK(far_result.pairs.reviewed_pairs==1);
+    CHECK(far_result.pairs.surface_pairs==1);
+    CHECK(far_result.meshed_components==2);
+    REQUIRE(far_result.pairs.findings.size()==1);
+    CHECK((far_result.pairs.findings.front().first==513 || far_result.pairs.findings.front().second==513));
+
+    // A dense real case is still explicitly incomplete at a work budget.
+    sla::SupportTreeBuilder dense;
+    for(size_t i=0;i<50;++i)dense.add_junction(Vec3d(0,0,5),.5);
+    REQUIRE_FALSE(dense.merged_mesh(12).indices.empty());
+    REQUIRE_FALSE(dense.merge_and_cleanup().indices.empty());
+    const auto dense_result=dense.member_clearance_report().auxiliary_mesh_review;
+    CHECK(dense_result.pairs.evaluated);
+    CHECK(dense_result.pairs.limited);
+    CHECK(dense_result.pairs.reviewed_pairs>0);
+    CHECK(dense_result.pairs.surface_pairs>0);
+    CHECK(dense_result.meshed_components<=50);
 }
 
 

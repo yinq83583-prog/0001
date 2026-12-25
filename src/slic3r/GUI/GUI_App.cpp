@@ -14,6 +14,8 @@
 #include <stdexcept>
 #include <wx/choicdlg.h>
 #include <wx/choice.h>
+#include <wx/spinctrl.h>
+#include <wx/statbmp.h>
 #include <wx/checklst.h>
 #include <wx/checkbox.h>
 #include "BBLTopbar.hpp"
@@ -1603,7 +1605,7 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual SL1 archive inspection button unavailable");
                             timer->Stop();
                             auto verified=std::make_shared<bool>(false);
-                            CallAfter([verified,compared,result] {
+                            CallAfter([verified,compared,result,file] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-archive-check-dialog"));
                                 if(!dialog)return;
                                 auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-archive-check-detail",dialog));
@@ -1612,6 +1614,45 @@ void GUI_App::post_init()
                                     detail->GetValue().Contains(_L("Black / gray / white pixels")+
                                     wxString::Format(": %llu / %llu / %llu",static_cast<unsigned long long>(result.black_pixels),
                                         static_cast<unsigned long long>(result.gray_pixels),static_cast<unsigned long long>(result.white_pixels)));
+                                try {
+                                    auto* next=wxWindow::FindWindowByName("entropy-sla-archive-next-layer",dialog);
+                                    auto* spin=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-archive-layer-number",dialog));
+                                    auto* bitmap=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-archive-layer-image",dialog));
+                                    auto* layer_detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-archive-layer-detail",dialog));
+                                    auto* save=wxWindow::FindWindowByName("entropy-sla-archive-layer-save",dialog);
+                                    if(!*verified || !next || !next->IsEnabled() || !spin || spin->GetValue()!=1 ||
+                                        !bitmap || !layer_detail || !save)throw std::runtime_error("Actual SL1 layer controls unavailable");
+                                    wxCommandEvent advance(wxEVT_BUTTON,next->GetId());advance.SetEventObject(next);
+                                    next->GetEventHandler()->ProcessEvent(advance);
+                                    const auto original=read_sl1_original_layer(file.string(),result,1);
+                                    const auto shown=bitmap->GetBitmap().ConvertToImage();
+                                    if(spin->GetValue()!=2 || !shown.IsOk() || !save->IsEnabled() ||
+                                        !layer_detail->GetValue().Contains(_L("Original exposure layer")+wxString::Format(": 2 / %llu",
+                                            static_cast<unsigned long long>(compared))))
+                                        throw std::runtime_error("Actual SL1 layer navigation or image unavailable");
+                                    const int w=shown.GetWidth(),h=shown.GetHeight();
+                                    if(w<=0 || h<=0 || w>440 || h>300)
+                                        throw std::runtime_error("Actual SL1 preview bounds invalid");
+                                    for(int y=0;y<h;++y)for(int x=0;x<w;++x) {
+                                        const size_t sx=size_t((double(x)+.5)*original.width/w);
+                                        const size_t sy=size_t((double(y)+.5)*original.height/h);
+                                        const auto value=original.pixels[sy*original.width+sx];
+                                        if(shown.GetRed(x,y)!=value || shown.GetGreen(x,y)!=value || shown.GetBlue(x,y)!=value)
+                                            throw std::runtime_error("Actual SL1 preview is not the original grayscale layer");
+                                    }
+                                    const auto dest=file.parent_path()/"workspace-original-layer-smoke.png";
+                                    if(boost::filesystem::exists(dest) || !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_LAYER_OUTPUT",from_path(dest)))
+                                        throw std::runtime_error("Original SL1 layer fixture output unavailable");
+                                    wxCommandEvent save_click(wxEVT_BUTTON,save->GetId());save_click.SetEventObject(save);
+                                    save->GetEventHandler()->ProcessEvent(save_click);
+                                    std::ifstream input(std::filesystem::u8path(dest.string()),std::ios::binary);
+                                    if(!input)throw std::runtime_error("Original SL1 exposure PNG not written");
+                                    const std::vector<uint8_t> saved((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
+                                    if(saved!=original.encoded)throw std::runtime_error("Original SL1 exposure PNG bytes changed");
+                                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: original SL1 layer preview and byte-identical PNG save verified, layer=2";
+                                } catch(const std::exception& e) {
+                                    BOOST_LOG_TRIVIAL(error)<<"Original SL1 layer GUI check: "<<e.what();*verified=false;
+                                }
                                 dialog->EndModal(wxID_OK);
                             });
                             const auto stamp=print.step_state_with_timestamp(slapsRasterize).timestamp;

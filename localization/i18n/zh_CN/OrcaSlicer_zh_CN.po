@@ -41038,6 +41038,45 @@ msgstr "SL1 曝光 PNG 损坏、不是 8 位灰度图或尺寸不正确。层：
 msgid "Cannot decode SLA exposure layer: "
 msgstr "无法解码 SLA 曝光层："
 
+msgid "Previous layer"
+msgstr "上一层"
+
+msgid "Next layer"
+msgstr "下一层"
+
+msgid "Save original exposure PNG"
+msgstr "另存原始曝光 PNG"
+
+msgid "Display is scaled only. Saved PNG uses the original encoded bytes."
+msgstr "显示图像仅缩放预览。保存 PNG 使用原始编码字节。"
+
+msgid "Original exposure layer"
+msgstr "原始曝光层"
+
+msgid "Original encoded PNG bytes"
+msgstr "原始 PNG 编码字节数"
+
+msgid "Cannot read the original exposure layer."
+msgstr "无法读取原始曝光层。"
+
+msgid "Original exposure PNG saved without changes."
+msgstr "原始曝光 PNG 已无损保存。"
+
+msgid "Cannot read SL1 archive file information."
+msgstr "无法读取 SL1 档案文件信息。"
+
+msgid "SL1 archive changed after inspection. Check it again."
+msgstr "SL1 档案在检查后发生变化，请重新检查。"
+
+msgid "Choose a new PNG filename. Existing files are not overwritten."
+msgstr "请选择新的 PNG 文件名，不覆盖现有文件。"
+
+msgid "Cannot write original SL1 exposure PNG."
+msgstr "无法写入原始 SL1 曝光 PNG。"
+
+msgid "Cannot safely create the new PNG. Choose a new local filename on a supported filesystem."
+msgstr "无法安全创建新 PNG，请在支持的本地文件系统选择新文件名。"
+
 msgid "Invalid physical LCD exposure dimensions."
 msgstr "实际 LCD 曝光尺寸无效。"
 

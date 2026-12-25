@@ -34,6 +34,8 @@
 #include <optional>
 #include <limits>
 #include <iterator>
+#include <filesystem>
+#include <fstream>
 
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/I18N.hpp"
@@ -324,6 +326,22 @@ std::vector<ExPolygons> extract_slices_from_sla_archive(
 
 namespace {
 
+std::pair<uint64_t,int64_t> sl1_file_stamp(const std::string& filename)
+{
+    std::error_code ec;
+    const auto path=std::filesystem::u8path(filename);
+    const auto size=std::filesystem::file_size(path,ec);
+    if(ec)throw FileIOError(I18N::translate("Cannot read SL1 archive file information."));
+    const auto time=std::filesystem::last_write_time(path,ec);
+    if(ec)throw FileIOError(I18N::translate("Cannot read SL1 archive file information."));
+    return {uint64_t(size),int64_t(time.time_since_epoch().count())};
+}
+
+bool same_sl1_stamp(const std::string& file,const SL1Inspection& inspection)
+{
+    return sl1_file_stamp(file)==std::make_pair(inspection.archive_size,inspection.archive_write_stamp);
+}
+
 // Read by numeric ZIP index, never by a potentially ambiguous file name.
 std::vector<uint8_t> read_sl1_entry(mz_zip_archive& zip,mz_uint index,uint64_t limit)
 {
@@ -398,6 +416,8 @@ SL1Inspection inspect_sl1_archive(const std::string& filename,
     std::function<void(size_t,const std::vector<uint8_t>&)> layer_visitor)
 {
     SL1Inspection result;
+    const auto stamp=sl1_file_stamp(filename);
+    result.archive_size=stamp.first;result.archive_write_stamp=stamp.second;
     struct Reader {
         mz_zip_archive zip{};
         ~Reader(){if(zip.m_pState)close_zip_reader(&zip);}
@@ -481,6 +501,7 @@ SL1Inspection inspect_sl1_archive(const std::string& filename,
     }
     if(layers.size()!=result.expected_layers)
         throw FileIOError(I18N::translate("SL1 archive has missing exposure layers."));
+    result.layers.reserve(result.expected_layers);
     for(size_t i=0;i<result.expected_layers;++i) {
         if(progress && !progress(i,result.expected_layers)){result.canceled=true;return result;}
         const auto it=layers.find(i);
@@ -495,16 +516,82 @@ SL1Inspection inspect_sl1_archive(const std::string& filename,
             image.cols!=result.width || image.rows!=result.height ||
             image.buf.size()!=result.width*result.height)
             throw FileIOError(I18N::translate("SL1 exposure PNG is corrupt, not 8-bit grayscale, or has incorrect dimensions. Layer: ")+std::to_string(i+1));
+        SL1LayerInspection layer;
+        layer.encoded_bytes=bytes.size();layer.crc=uint32_t(mz_crc32(0,bytes.data(),bytes.size()));
         for(const auto pixel:image.buf) {
-            if(pixel==0)++result.black_pixels;
-            else if(pixel==255)++result.white_pixels;
-            else ++result.gray_pixels;
+            if(pixel==0)++layer.black_pixels;
+            else if(pixel==255)++layer.white_pixels;
+            else ++layer.gray_pixels;
         }
+        result.black_pixels+=layer.black_pixels;result.gray_pixels+=layer.gray_pixels;result.white_pixels+=layer.white_pixels;
         if(layer_visitor)layer_visitor(i,bytes);
+        result.layers.push_back(layer);
         result.encoded_bytes+=bytes.size();++result.checked_layers;
     }
+    if(!same_sl1_stamp(filename,result))throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
     if(progress && !progress(result.expected_layers,result.expected_layers))result.canceled=true;
     return result;
+}
+
+
+SL1OriginalLayer read_sl1_original_layer(const std::string& filename,const SL1Inspection& inspection,size_t layer)
+{
+    if(inspection.canceled || !inspection.expected_layers || inspection.checked_layers!=inspection.expected_layers ||
+        inspection.layers.size()!=inspection.expected_layers || layer>=inspection.layers.size() ||
+        !inspection.width || !inspection.height || inspection.width>32768 || inspection.height>32768 ||
+        uint64_t(inspection.width)*inspection.height>128ull*1024*1024 || !same_sl1_stamp(filename,inspection))
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    struct Reader {
+        mz_zip_archive zip{};
+        ~Reader(){if(zip.m_pState)close_zip_reader(&zip);}
+    } reader;
+    if(!open_zip_reader(&reader.zip,filename))
+        throw FileIOError(I18N::translate("Cannot open SL1 ZIP archive."));
+    const auto name=inspection.job_name+string_printf("%.5d",int(layer))+".png";
+    const int index=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);
+    mz_zip_archive_file_stat info{};
+    if(index<0 || !mz_zip_reader_file_stat(&reader.zip,mz_uint(index),&info) ||
+        name!=info.m_filename || info.m_uncomp_size!=inspection.layers[layer].encoded_bytes)
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    auto bytes=read_sl1_entry(reader.zip,mz_uint(index),128ull*1024*1024);
+    png::ImageGreyscale image{};
+    if(uint32_t(mz_crc32(0,bytes.data(),bytes.size()))!=inspection.layers[layer].crc ||
+        !complete_sl1_grayscale_png(bytes,inspection.width,inspection.height) ||
+        !png::decode_png(png::ReadBuf{bytes.data(),bytes.size()},image) ||
+        image.cols!=inspection.width || image.rows!=inspection.height ||
+        image.buf.size()!=inspection.width*inspection.height || !same_sl1_stamp(filename,inspection))
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    return {image.cols,image.rows,std::move(bytes),std::move(image.buf)};
+}
+
+void save_sl1_original_layer(const std::string& filename,const SL1Inspection& inspection,size_t layer,
+    const std::string& destination)
+{
+    const auto image=read_sl1_original_layer(filename,inspection,layer);
+    const auto path=std::filesystem::u8path(destination);
+    std::error_code ec;
+    if(path.extension()!=".png" || std::filesystem::exists(path,ec) || ec)
+        throw FileIOError(I18N::translate("Choose a new PNG filename. Existing files are not overwritten."));
+    // Write a sibling temporary image, then create the destination atomically
+    // without replacing an existing file. A failed commit leaves no output.
+    const auto temp=path.parent_path()/std::filesystem::u8path(boost::filesystem::unique_path("sl1-layer-%%%%-%%%%-%%%%.tmp").string());
+    if(std::filesystem::exists(temp,ec) || ec)
+        throw FileIOError(I18N::translate("Cannot write original SL1 exposure PNG."));
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup(){std::error_code ec;std::filesystem::remove(path,ec);}
+    } cleanup{temp};
+    {
+        std::ofstream out(temp,std::ios::binary|std::ios::trunc);
+        if(!out)throw FileIOError(I18N::translate("Cannot write original SL1 exposure PNG."));
+        out.write(reinterpret_cast<const char*>(image.encoded.data()),std::streamsize(image.encoded.size()));
+        out.close();
+        if(!out)throw FileIOError(I18N::translate("Cannot write original SL1 exposure PNG."));
+    }
+    if(!same_sl1_stamp(filename,inspection))
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    std::filesystem::create_hard_link(temp,path,ec);
+    if(ec)throw FileIOError(I18N::translate("Cannot safely create the new PNG. Choose a new local filename on a supported filesystem."));
 }
 
 ConfigSubstitutions import_sla_archive(const std::string &zipfname, DynamicPrintConfig &out)

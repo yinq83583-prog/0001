@@ -35,6 +35,8 @@
 #include <string>
 #include <sstream>
 #include <locale>
+#include <filesystem>
+#include <fstream>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ObjectID.hpp"
@@ -2955,10 +2957,29 @@ TEST_CASE("SL1 strict archive inspection preserves original gray exposure bytes 
     CHECK(inspected.exposure_seconds==Catch::Approx(3.));
     CHECK(inspected.initial_exposure_seconds==Catch::Approx(20.));
     CHECK(inspected.white_pixels==6);CHECK(inspected.gray_pixels==6);CHECK(inspected.black_pixels==12);
+    REQUIRE(inspected.layers.size()==4);
+    CHECK(inspected.layers[2].black_pixels==6);CHECK(inspected.layers[2].white_pixels==0);
+    for(size_t i=0;i<4;++i) {
+        const auto original=read_sl1_original_layer(good.string(),inspected,i);
+        CHECK(original.encoded==encoded[i]);CHECK(original.width==3);CHECK(original.height==2);
+        CHECK(original.pixels==std::vector<uint8_t>(pixels[i].begin(),pixels[i].end()));
+    }
+    ScopedTemporaryFile saved(".png");
+    REQUIRE_NOTHROW(save_sl1_original_layer(good.string(),inspected,1,saved.string()));
+    auto read_saved=[&](){
+        std::ifstream in(std::filesystem::u8path(saved.string()),std::ios::binary);
+        REQUIRE(bool(in));
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>());
+    };
+    CHECK(read_saved()==encoded[1]);
+    CHECK_THROWS_AS(save_sl1_original_layer(good.string(),inspected,0,saved.string()),FileIOError);
+    CHECK(read_saved()==encoded[1]);
+    CHECK_THROWS_AS(read_sl1_original_layer(good.string(),inspected,4),FileIOError);
     size_t canceled_visited=0;
     const auto canceled=inspect_sl1_archive(good.string(),[](size_t i,size_t){return i<1;},
         [&](size_t,const std::vector<uint8_t>&){++canceled_visited;});
     CHECK(canceled.canceled);CHECK(canceled.checked_layers==1);CHECK(canceled_visited==1);
+    CHECK_THROWS_AS(read_sl1_original_layer(good.string(),canceled,0),FileIOError);
     ScopedTemporaryFile missing(".sl1");write(missing.string(),{0,2,3},encoded,profile);
     CHECK_THROWS_AS(inspect_sl1_archive(missing.string()),FileIOError);
     ScopedTemporaryFile last(".sl1");write(last.string(),{0,1,2},encoded,profile);
@@ -2986,8 +3007,15 @@ TEST_CASE("SL1 strict archive inspection preserves original gray exposure bytes 
     metadata.replace(metadata.find("exposure_time = 3"),17,"exposure_time = 4");
     ScopedTemporaryFile inconsistent(".sl1");write(inconsistent.string(),{0,1,2,3},encoded,metadata);
     CHECK_THROWS_AS(inspect_sl1_archive(inconsistent.string()),FileIOError);
+    {
+        std::ofstream change(std::filesystem::u8path(good.string()),std::ios::binary|std::ios::app);
+        REQUIRE(bool(change));change.put('x');
+    }
+    CHECK_THROWS_AS(read_sl1_original_layer(good.string(),inspected,1),FileIOError);
+    ScopedTemporaryFile stale(".png");
+    CHECK_THROWS_AS(save_sl1_original_layer(good.string(),inspected,1,stale.string()),FileIOError);
+    CHECK_FALSE(boost::filesystem::exists(stale.path()));
 }
-
 
 
 TEST_CASE("SLA generic platform matches the LCD and off-screen geometry cannot produce black jobs","[Model][SLA]")
@@ -3064,7 +3092,6 @@ TEST_CASE("SLA generic platform matches the LCD and off-screen geometry cannot p
         CHECK(double(max_y+1)==Catch::Approx(480.-unscaled<double>(box.min.x())*480./120.).margin(2.));
     }
 }
-
 
 
 TEST_CASE("SLA selected plate preserves world geometry but exports local LCD exposures only","[Model][SLA]")

@@ -68,6 +68,8 @@
 #include <wx/settings.h>
 #include <wx/textentry.h>
 #include <wx/spinctrl.h>
+#include <wx/statbmp.h>
+#include <wx/image.h>
 #include <wx/notebook.h>
 #include <wx/listbook.h>
 #include <wx/simplebook.h>
@@ -1804,7 +1806,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     });
                 }
                 if(result.canceled)return;
-                wxDialog dialog(this,wxID_ANY,_L("SL1 archive integrity"),wxDefaultPosition,FromDIP(wxSize(530,380)),
+                wxDialog dialog(this,wxID_ANY,_L("SL1 archive integrity"),wxDefaultPosition,FromDIP(wxSize(890,580)),
                     wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 dialog.SetName("entropy-sla-archive-check-dialog");
                 auto* content=new wxBoxSizer(wxVERTICAL);
@@ -1823,9 +1825,95 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 details<<"\n\n"<<_L("Read-only inspection of strict numbered native SL1 files. No model is imported, no pixels are changed, and printer compatibility is not verified.");
                 auto* detail=new wxTextCtrl(&dialog,wxID_ANY,details,wxDefaultPosition,wxDefaultSize,wxTE_MULTILINE|wxTE_READONLY);
                 detail->SetName("entropy-sla-archive-check-detail");
-                content->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
+                auto* row=new wxBoxSizer(wxHORIZONTAL);
+                auto* image_box=new wxBoxSizer(wxVERTICAL);
+                auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);
+                preview->SetName("entropy-sla-archive-layer-image");
+                image_box->Add(preview,0,wxALIGN_CENTER|wxALL,FromDIP(8));
+                auto* layer_detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(440,90)),
+                    wxTE_MULTILINE|wxTE_READONLY);
+                layer_detail->SetName("entropy-sla-archive-layer-detail");
+                image_box->Add(layer_detail,0,wxEXPAND|wxALL,FromDIP(4));
+                auto* navigation=new wxBoxSizer(wxHORIZONTAL);
+                auto* previous=new wxButton(&dialog,wxID_ANY,_L("Previous layer"));
+                auto* next=new wxButton(&dialog,wxID_ANY,_L("Next layer"));
+                next->SetName("entropy-sla-archive-next-layer");
+                auto* spin=new wxSpinCtrl(&dialog,wxID_ANY,"1",wxDefaultPosition,FromDIP(wxSize(100,-1)),
+                    wxSP_ARROW_KEYS|wxTE_PROCESS_ENTER,1,int(result.checked_layers),1);
+                spin->SetName("entropy-sla-archive-layer-number");
+                navigation->Add(previous,0,wxRIGHT,FromDIP(4));
+                navigation->Add(spin,0,wxRIGHT,FromDIP(4));
+                navigation->Add(next,0,wxRIGHT,FromDIP(4));
+                image_box->Add(navigation,0,wxALIGN_CENTER|wxALL,FromDIP(4));
+                auto* save=new wxButton(&dialog,wxID_ANY,_L("Save original exposure PNG"));
+                save->SetName("entropy-sla-archive-layer-save");
+                image_box->Add(save,0,wxEXPAND|wxALL,FromDIP(4));
+                auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Display is scaled only. Saved PNG uses the original encoded bytes."));
+                status->Wrap(FromDIP(440));image_box->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
+                row->Add(image_box,0,wxEXPAND|wxALL,FromDIP(4));
+                row->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
+                content->Add(row,1,wxEXPAND);
+                auto show_layer=[&] {
+                    const int selected=spin->GetValue();
+                    previous->Enable(selected>1);next->Enable(size_t(selected)<result.checked_layers);
+                    try {
+                        const auto image=read_sl1_original_layer(utf8_path,result,size_t(selected-1));
+                        const double scale=std::min({1.,440./double(image.width),300./double(image.height)});
+                        const int w=std::max(1,int(std::floor(image.width*scale)));
+                        const int h=std::max(1,int(std::floor(image.height*scale)));
+                        wxImage scaled_image(w,h,false);
+                        if(!scaled_image.IsOk())throw std::runtime_error("SL1 preview allocation failed");
+                        auto* rgb=scaled_image.GetData();
+                        for(int y=0;y<h;++y)for(int x=0;x<w;++x) {
+                            const size_t sx=(size_t(2*x+1)*image.width)/size_t(2*w);
+                            const size_t sy=(size_t(2*y+1)*image.height)/size_t(2*h);
+                            const uint8_t pixel=image.pixels[sy*image.width+sx];
+                            const size_t at=(size_t(y)*size_t(w)+size_t(x))*3;
+                            rgb[at]=rgb[at+1]=rgb[at+2]=pixel;
+                        }
+                        preview->SetBitmap(wxBitmap(scaled_image));
+                        const auto& stats=result.layers[size_t(selected-1)];
+                        layer_detail->SetValue(_L("Original exposure layer")+wxString::Format(": %d / %llu\n",selected,
+                            static_cast<unsigned long long>(result.checked_layers))+
+                            _L("Black / gray / white pixels")+wxString::Format(": %llu / %llu / %llu\n",
+                                static_cast<unsigned long long>(stats.black_pixels),static_cast<unsigned long long>(stats.gray_pixels),
+                                static_cast<unsigned long long>(stats.white_pixels))+
+                            _L("Original encoded PNG bytes")+wxString::Format(": %llu",static_cast<unsigned long long>(stats.encoded_bytes)));
+                        save->Enable(true);
+                        status->SetLabel(_L("Display is scaled only. Saved PNG uses the original encoded bytes."));
+                    } catch(const std::exception& e) {
+                        preview->SetBitmap(wxNullBitmap);layer_detail->SetValue(from_u8(e.what()));save->Enable(false);
+                        status->SetLabel(_L("Cannot read the original exposure layer."));
+                    }
+                    dialog.Layout();
+                };
+                previous->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){spin->SetValue(std::max(1,spin->GetValue()-1));show_layer();});
+                next->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){spin->SetValue(std::min(int(result.checked_layers),spin->GetValue()+1));show_layer();});
+                spin->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){show_layer();});
+                spin->Bind(wxEVT_TEXT_ENTER,[&](wxCommandEvent&){show_layer();});
+                save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
+                    wxString dest,smoke_save;
+                    if(smoke && wxGetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_LAYER_OUTPUT",&smoke_save)) {
+                        wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_LAYER_OUTPUT");
+                        const auto requested=into_path(smoke_save);
+                        if(requested.parent_path()==into_path(path).parent_path() &&
+                            requested.filename()=="workspace-original-layer-smoke.png")dest=smoke_save;
+                    }
+                    if(dest.empty()) {
+                        wxFileDialog chooser(&dialog,_L("Save original exposure PNG"),"",
+                            wxString::Format("exposure-%05d.png",spin->GetValue()),"PNG (*.png)|*.png",wxFD_SAVE);
+                        if(chooser.ShowModal()!=wxID_OK)return;
+                        dest=chooser.GetPath();
+                    }
+                    try {
+                        save_sl1_original_layer(utf8_path,result,size_t(spin->GetValue()-1),std::string(dest.ToUTF8().data()));
+                        status->SetLabel(_L("Original exposure PNG saved without changes."));
+                    } catch(const std::exception& e) {
+                        wxMessageBox(from_u8(e.what()),_L("Save original exposure PNG"),wxOK|wxICON_ERROR,&dialog);
+                    }
+                });
                 content->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
-                dialog.SetSizer(content);dialog.CentreOnParent();dialog.ShowModal();
+                dialog.SetSizer(content);show_layer();dialog.CentreOnParent();dialog.ShowModal();
             } catch(const std::exception& e) {
                 wxMessageBox(from_u8(e.what()),_L("SL1 archive validation failed"),wxOK|wxICON_ERROR,this);
             }

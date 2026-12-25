@@ -41493,3 +41493,30 @@ msgstr "已按模板设置保存并验证 GOO 文件；使用前仍需在目标�
 
 msgid "GOO conversion canceled. No output created."
 msgstr "GOO 转换已取消，未创建输出。"
+
+msgid "Check CTB v2"
+msgstr "检查 CTB v2"
+
+msgid "Read-only unencrypted CTB v2 exposure preview. Encrypted files and other versions are not supported."
+msgstr "只读预览未加密 CTB v2 曝光图。暂不支持加密文件及其他版本。"
+
+msgid "Select unencrypted CTB v2 archive"
+msgstr "选择未加密 CTB v2 文件"
+
+msgid "Validating CTB section offsets and exposure runs..."
+msgstr "正在验证 CTB 区段偏移与曝光数据…"
+
+msgid "CTB v2 archive integrity"
+msgstr "CTB v2 文件完整性"
+
+msgid "Unencrypted CTB v2"
+msgstr "未加密 CTB v2"
+
+msgid "Platform dimensions"
+msgstr "成型平台尺寸"
+
+msgid "Section bounds and full 7-bit exposure runs verified. CTB v2 has no stored layer checksum; this is not printer compatibility or safety validation."
+msgstr "已验证区段边界与完整 7 位曝光数据。CTB v2 无层校验和；本检查不是目标打印机兼容性或安全性验证。"
+
+msgid "CTB archive validation failed"
+msgstr "CTB 文件验证失败"

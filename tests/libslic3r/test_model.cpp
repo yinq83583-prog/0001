@@ -30,6 +30,7 @@
 #include <cstdio>
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
+#include "libslic3r/Format/CTB.hpp"
 #include <cstring>
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -307,6 +308,74 @@ TEST_CASE("GOO V3.0 inspection checks real binary runs and retains original gray
     CHECK_FALSE(boost::filesystem::exists(mismatch.path()));
 
 
+}
+
+TEST_CASE("Unencrypted CTB v2 verifies offsets and exact seven-bit exposure runs", "[Model][SLA]")
+{
+    auto fixture=[] {
+        std::vector<uint8_t> bytes(230,0);
+        auto put16=[](std::vector<uint8_t>& b,size_t o,unsigned v){b[o]=uint8_t(v);b[o+1]=uint8_t(v>>8);};
+        auto put32=[](std::vector<uint8_t>& b,size_t o,uint32_t v){for(size_t i=0;i<4;++i)b[o+i]=uint8_t(v>>(8*i));};
+        auto putfloat=[&](std::vector<uint8_t>& b,size_t o,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(b,o,v);};
+        put32(bytes,0,0x12fd0086);put32(bytes,4,2);
+        putfloat(bytes,8,4.f);putfloat(bytes,12,2.f);putfloat(bytes,16,20.f);
+        putfloat(bytes,28,.1f);putfloat(bytes,32,.05f);putfloat(bytes,36,3.f);putfloat(bytes,40,20.f);putfloat(bytes,44,1.f);
+        put32(bytes,48,1);put32(bytes,52,4);put32(bytes,56,2);put32(bytes,64,112);put32(bytes,68,2);put32(bytes,72,184);
+        put32(bytes,80,1);put32(bytes,92,1);put16(bytes,96,255);put16(bytes,98,255);
+        auto layer=[&](size_t off,float z,float exp,uint32_t addr,uint32_t len){
+            putfloat(bytes,off,z);putfloat(bytes,off+4,exp);putfloat(bytes,off+8,1.f);
+            put32(bytes,off+12,addr);put32(bytes,off+16,len);put32(bytes,off+24,36);
+        };
+        layer(112,.05f,20.f,220,8);layer(148,.1f,3.f,228,2);
+        // Small actual RGB565 RLE15 preview: four white pixels.
+        put32(bytes,184,2);put32(bytes,188,2);put32(bytes,192,216);put32(bytes,196,4);
+        put16(bytes,216,0xffff);put16(bytes,218,0x3003);
+        // CTB RLE7: code2 x2, white, black, code64 x2, code1, white.
+        const std::array<uint8_t,10> rle={0x82,2,0x7f,0,0xc0,2,1,0x7f,0x80,8};
+        std::copy(rle.begin(),rle.end(),bytes.begin()+220);
+        return bytes;
+    };
+    const auto original=fixture();
+    auto write=[](const std::string& filename,const std::vector<uint8_t>& data) {
+        std::ofstream out(std::filesystem::u8path(filename),std::ios::binary);
+        out.write(reinterpret_cast<const char*>(data.data()),std::streamsize(data.size()));
+        REQUIRE(bool(out));
+    };
+    ScopedTemporaryFile good(".ctb");write(good.string(),original);
+    const auto report=inspect_ctb_v2(good.string());
+    REQUIRE(report.layers.size()==2);
+    CHECK(report.width==4);CHECK(report.height==2);
+    CHECK(report.mirrored);CHECK(report.previews==1);
+    CHECK(report.black==9);CHECK(report.gray==5);CHECK(report.white==2);
+    CHECK(report.layers[0].z==Catch::Approx(.05));
+    CHECK(report.layers[0].exposure==Catch::Approx(20.));
+    CHECK((read_ctb_v2_layer(good.string(),report,0).pixels==std::vector<uint8_t>{5,5,255,0,129,129,3,255}));
+    CHECK((read_ctb_v2_layer(good.string(),report,1).pixels==std::vector<uint8_t>(8,0)));
+    auto canceled=inspect_ctb_v2(good.string(),[](size_t i,size_t){return i<1;});
+    CHECK(canceled.canceled);CHECK_THROWS(read_ctb_v2_layer(good.string(),canceled,0));
+    CHECK_THROWS(read_ctb_v2_layer(good.string(),report,2));
+    ScopedTemporaryFile bad(".ctb");
+    auto corrupt=original;corrupt[100]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // encryption
+    corrupt=original;corrupt[4]=3;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // other version
+    corrupt=original;corrupt[92]=2;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // AA records
+    corrupt=original;corrupt[124]=112;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // layer overlaps table
+    corrupt=original;corrupt[221]=3;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // overrun
+    corrupt=original;corrupt[221]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // incomplete
+    corrupt=original;corrupt[221]=0xf0;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // invalid run prefix
+    corrupt=original;corrupt[218]=0x04;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // thumbnail overrun
+    corrupt=original;corrupt.pop_back();write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // truncation
+    // Real 4-byte (28-bit) run length: a 2048 x 513 all-black exposure.
+    auto large=original;large.resize(148);
+    auto put32=[](std::vector<uint8_t>& b,size_t o,uint32_t v){for(size_t i=0;i<4;++i)b[o+i]=uint8_t(v>>(8*i));};
+    put32(large,52,2048);put32(large,56,513);put32(large,68,1);put32(large,72,0);
+    put32(large,124,148);put32(large,128,5);
+    const std::array<uint8_t,5> rle={0x80,0xe0,0x10,0x08,0x00};large.insert(large.end(),rle.begin(),rle.end());
+    ScopedTemporaryFile big(".ctb");write(big.string(),large);
+    const auto checked=inspect_ctb_v2(big.string());
+    CHECK(checked.black==1050624);
+    CHECK(checked.gray==0);CHECK(checked.white==0);
+    const auto img=read_ctb_v2_layer(big.string(),checked,0);
+    CHECK(img.pixels.size()==1050624);
 }
 
 // convex_hull_2d does not clip geometry below the bed, so these cases avoid

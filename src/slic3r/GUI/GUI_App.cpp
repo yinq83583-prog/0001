@@ -2133,6 +2133,77 @@ void GUI_App::post_init()
                             const std::vector<uint8_t> original_after((std::istreambuf_iterator<char>(source_after)),std::istreambuf_iterator<char>());
                             if(original_after!=original_sl1)throw std::runtime_error("GOO template export changed its source SL1 archive");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real GOO template export matched two original SL1 exposure layers";
+                            auto ctb_fixture=[] {
+        std::vector<uint8_t> bytes(230,0);
+        auto put16=[](std::vector<uint8_t>& b,size_t o,unsigned v){b[o]=uint8_t(v);b[o+1]=uint8_t(v>>8);};
+        auto put32=[](std::vector<uint8_t>& b,size_t o,uint32_t v){for(size_t i=0;i<4;++i)b[o+i]=uint8_t(v>>(8*i));};
+        auto putfloat=[&](std::vector<uint8_t>& b,size_t o,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(b,o,v);};
+        put32(bytes,0,0x12fd0086);put32(bytes,4,2);
+        putfloat(bytes,8,4.f);putfloat(bytes,12,2.f);putfloat(bytes,16,20.f);
+        putfloat(bytes,28,.1f);putfloat(bytes,32,.05f);putfloat(bytes,36,3.f);putfloat(bytes,40,20.f);putfloat(bytes,44,1.f);
+        put32(bytes,48,1);put32(bytes,52,4);put32(bytes,56,2);put32(bytes,64,112);put32(bytes,68,2);put32(bytes,72,184);
+        put32(bytes,80,1);put32(bytes,92,1);put16(bytes,96,255);put16(bytes,98,255);
+        auto layer=[&](size_t off,float z,float exp,uint32_t addr,uint32_t len){
+            putfloat(bytes,off,z);putfloat(bytes,off+4,exp);putfloat(bytes,off+8,1.f);
+            put32(bytes,off+12,addr);put32(bytes,off+16,len);put32(bytes,off+24,36);
+        };
+        layer(112,.05f,20.f,220,8);layer(148,.1f,3.f,228,2);
+        // Small actual RGB565 RLE15 preview: four white pixels.
+        put32(bytes,184,2);put32(bytes,188,2);put32(bytes,192,216);put32(bytes,196,4);
+        put16(bytes,216,0xffff);put16(bytes,218,0x3003);
+        // CTB RLE7: code2 x2, white, black, code64 x2, code1, white.
+        const std::array<uint8_t,10> rle={0x82,2,0x7f,0,0xc0,2,1,0x7f,0x80,8};
+        std::copy(rle.begin(),rle.end(),bytes.begin()+220);
+        return bytes;
+    };
+                            const auto ctb_bytes=ctb_fixture();
+                            const auto ctb_file=file.parent_path()/"workspace-ctb-smoke.ctb";
+                            {
+                                std::ofstream out(std::filesystem::u8path(ctb_file.string()),std::ios::binary);
+                                out.write(reinterpret_cast<const char*>(ctb_bytes.data()),std::streamsize(ctb_bytes.size()));
+                                if(!out)throw std::runtime_error("CTB smoke fixture could not be written");
+                            }
+                            auto* ctb_button=wxWindow::FindWindowByName("entropy-sla-ctb-check",mainframe);
+                            if(ctb_button)ctb_button->UpdateWindowUI();
+                            if(!ctb_button || !ctb_button->IsEnabled() ||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT",from_path(ctb_file)))
+                                throw std::runtime_error("Actual CTB inspection button unavailable");
+                            auto ctb_checked=std::make_shared<bool>(false);
+                            CallAfter([ctb_checked] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-ctb-dialog"));
+                                if(!dialog)return;
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-ctb-detail",dialog));
+                                auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-ctb-preview",dialog));
+                                auto* spin=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-ctb-layer",dialog));
+                                auto* show=wxWindow::FindWindowByName("entropy-sla-ctb-layer-show",dialog);
+                                auto image_matches=[&](const std::array<unsigned,8>& expected) {
+                                    if(!preview || !preview->GetBitmap().IsOk())return false;
+                                    const auto image=preview->GetBitmap().ConvertToImage();
+                                    if(image.GetWidth()!=4 || image.GetHeight()!=2)return false;
+                                    for(int i=0;i<8;++i)if(image.GetRed(i%4,i/4)!=expected[size_t(i)] ||
+                                        image.GetGreen(i%4,i/4)!=expected[size_t(i)] || image.GetBlue(i%4,i/4)!=expected[size_t(i)])return false;
+                                    return true;
+                                };
+                                if(detail && spin && show &&
+                                    detail->GetValue().Contains(_L("Verified exposure layers")+": 2 / 2") &&
+                                    detail->GetValue().Contains(_L("Exposure image dimensions")+": 4 x 2") &&
+                                    image_matches({5,5,255,0,129,129,3,255})) {
+                                    spin->SetValue(2);
+                                    wxCommandEvent event(wxEVT_BUTTON,show->GetId());event.SetEventObject(show);
+                                    show->GetEventHandler()->ProcessEvent(event);
+                                    *ctb_checked=image_matches({0,0,0,0,0,0,0,0});
+                                }
+                                dialog->EndModal(*ctb_checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent ctb_click(wxEVT_BUTTON,ctb_button->GetId());ctb_click.SetEventObject(ctb_button);
+                            ctb_button->GetEventHandler()->ProcessEvent(ctb_click);
+                            std::ifstream ctb_source(std::filesystem::u8path(ctb_file.string()),std::ios::binary);
+                            const std::vector<uint8_t> ctb_after((std::istreambuf_iterator<char>(ctb_source)),std::istreambuf_iterator<char>());
+                            if(!*ctb_checked || ctb_after!=ctb_bytes || find_object()!=object ||
+                               plater_->model().objects.size()!=count_before ||
+                               plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
+                                throw std::runtime_error("Actual CTB archive preview did not match original pixels or changed the file/project");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real unencrypted CTB v2 read-only archive layer preview checked, layers=2";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

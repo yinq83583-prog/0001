@@ -22,6 +22,7 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
+#include "libslic3r/Format/CTB.hpp"
 #include <boost/lexical_cast.hpp>
 #include <optional>
 #include "slic3r/GUI/GLToolbar.hpp"
@@ -2192,6 +2193,93 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         // Native read-only archive validation is separate from reconstructing
         // a mesh from thresholded exposure images. No model or plate changes.
+        auto* ctb_check=new wxButton(workspace,wxID_ANY,_L("Check CTB v2"));
+        ctb_check->SetName("entropy-sla-ctb-check");
+        ctb_check->SetToolTip(_L("Read-only unencrypted CTB v2 exposure preview. Encrypted files and other versions are not supported."));
+        workspace_sizer->Add(ctb_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        ctb_check->Bind(wxEVT_UPDATE_UI,[this,ctb_check,workspace](wxUpdateUIEvent& evt) {
+            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
+            if(ctb_check->IsShown()!=visible){ctb_check->Show(visible);workspace->Layout();}
+            evt.Enable(visible);
+        });
+        ctb_check->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) {
+            if(!m_plater || m_plater->printer_technology()!=ptSLA)return;
+            std::string path;bool smoke_mode=false;
+            wxString smoke,requested,model_path;
+            if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke) && smoke=="1" &&
+               wxGetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT",&requested) &&
+               wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model_path)) {
+                wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT");
+                const auto fixture=into_path(requested);
+                if(fixture.parent_path()==into_path(model_path).parent_path() &&
+                   fixture.filename()=="workspace-ctb-smoke.ctb"){path=into_u8(requested);smoke_mode=true;}
+            }
+            if(path.empty()) {
+                wxFileDialog file(this,_L("Select unencrypted CTB v2 archive"),"","","CTB (*.ctb)|*.ctb",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                if(file.ShowModal()!=wxID_OK)return;
+                path=into_u8(file.GetPath());
+            }
+            try {
+                CtbInspection inspected;
+                if(smoke_mode)inspected=inspect_ctb_v2(path);
+                else {
+                    wxProgressDialog progress(_L("Check CTB v2"),_L("Validating CTB section offsets and exposure runs..."),
+                        100,this,wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);
+                    inspected=inspect_ctb_v2(path,[&](size_t done,size_t count){return progress.Update(int(100*done/count));});
+                }
+                if(inspected.canceled)return;
+                wxDialog dialog(this,wxID_ANY,_L("CTB v2 archive integrity"),wxDefaultPosition,FromDIP(wxSize(880,570)),
+                    wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                dialog.SetName("entropy-sla-ctb-dialog");
+                auto* layout=new wxBoxSizer(wxVERTICAL);
+                wxString report=_L("Unencrypted CTB v2")+
+                    "\n"+_L("Verified exposure layers")+wxString::Format(": %llu / %u\n",static_cast<unsigned long long>(inspected.layers.size()),inspected.layer_count)+
+                    _L("Exposure image dimensions")+wxString::Format(": %u x %u\n",inspected.width,inspected.height)+
+                    _L("Platform dimensions")+wxString::Format(": %.3f x %.3f x %.3f mm\n",inspected.platform_x,inspected.platform_y,inspected.platform_z)+
+                    _L("Layer height")+wxString::Format(": %.4f mm\n",inspected.layer_height)+
+                    _L("Black / gray / white pixels")+wxString::Format(": %llu / %llu / %llu\n",static_cast<unsigned long long>(inspected.black),
+                        static_cast<unsigned long long>(inspected.gray),static_cast<unsigned long long>(inspected.white))+
+                    _L("Section bounds and full 7-bit exposure runs verified. CTB v2 has no stored layer checksum; this is not printer compatibility or safety validation.");
+                auto* detail=new wxTextCtrl(&dialog,wxID_ANY,report,wxDefaultPosition,FromDIP(wxSize(820,150)),wxTE_MULTILINE|wxTE_READONLY);
+                detail->SetName("entropy-sla-ctb-detail");layout->Add(detail,0,wxALL|wxEXPAND,FromDIP(8));
+                auto* row=new wxBoxSizer(wxHORIZONTAL);
+                auto* spin=new wxSpinCtrl(&dialog,wxID_ANY,"1",wxDefaultPosition,wxDefaultSize,wxSP_ARROW_KEYS,1,int(inspected.layers.size()),1);
+                spin->SetName("entropy-sla-ctb-layer");
+                auto* show=new wxButton(&dialog,wxID_ANY,_L("View exposure layer"));show->SetName("entropy-sla-ctb-layer-show");
+                auto* layer_info=new wxStaticText(&dialog,wxID_ANY,"");
+                row->Add(spin,0,wxALL,FromDIP(4));row->Add(show,0,wxALL,FromDIP(4));row->Add(layer_info,1,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+                layout->Add(row,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
+                auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-ctb-preview");
+                layout->Add(preview,1,wxALIGN_CENTER|wxALL,FromDIP(8));
+                layout->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
+                dialog.SetSizer(layout);
+                auto render_layer=[&] {
+                    try {
+                        const size_t index=size_t(spin->GetValue()-1);
+                        const auto image=read_ctb_v2_layer(path,inspected,index);
+                        const double scale=std::min(1.,420./std::max(image.width,image.height));
+                        const int w=std::max(1,int(image.width*scale)),h=std::max(1,int(image.height*scale));
+                        wxImage shown(w,h);auto* rgb=shown.GetData();
+                        for(int y=0;y<h;++y)for(int x=0;x<w;++x) {
+                            const size_t sy=std::min<size_t>(image.height-1,size_t((y+.5)*image.height/h));
+                            const size_t sx=std::min<size_t>(image.width-1,size_t((x+.5)*image.width/w));
+                            const auto v=image.pixels[sy*image.width+sx];
+                            rgb[3*(y*w+x)]=rgb[3*(y*w+x)+1]=rgb[3*(y*w+x)+2]=v;
+                        }
+                        preview->SetBitmap(wxBitmap(shown));
+                        const auto& line=inspected.layers[index];
+                        layer_info->SetLabel(wxString::Format("Z %.4f mm | %.3f s | %llu / %llu / %llu",
+                            line.z,line.exposure,static_cast<unsigned long long>(line.black),
+                            static_cast<unsigned long long>(line.gray),static_cast<unsigned long long>(line.white)));
+                        dialog.Layout();
+                    }catch(const std::exception& e) {
+                        preview->SetBitmap(wxNullBitmap);layer_info->SetLabel(from_u8(e.what()));dialog.Layout();
+                    }
+                };
+                show->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){render_layer();});
+                render_layer();dialog.ShowModal();
+            }catch(const std::exception& e) {wxMessageBox(from_u8(e.what()),_L("CTB archive validation failed"),wxOK|wxICON_ERROR,this);}
+        });
         auto* goo_check=new wxButton(workspace,wxID_ANY,_L("Check GOO archive"));
         goo_check->SetName("entropy-sla-goo-check");
         goo_check->SetToolTip(_L("Read-only GOO V3.0 8-bit exposure integrity and original layer preview. Not a machine compatibility guarantee."));

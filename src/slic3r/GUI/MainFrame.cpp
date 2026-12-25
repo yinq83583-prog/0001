@@ -160,6 +160,7 @@
 #include <slic3r/GUI/CreatePresetsDialog.hpp>
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/CutUtils.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 #include "slic3r/GUI/IdleScheduler.hpp"
@@ -820,6 +821,68 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 m_plater->get_ui_job_worker().is_idle() &&
                 !m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false);
         };
+        auto* precise_cut=new wxButton(workspace,wxID_ANY,_L("Precise SLA cut"));
+        precise_cut->SetName("entropy-sla-precise-cut");
+        precise_cut->SetToolTip(_L("Split one closed model into two parts at an exact height above its lowest point."));
+        workspace_sizer->Add(precise_cut,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        auto cut_ready=[this,points_ready]() {
+            if(!points_ready() || !m_plater->get_selection().is_single_full_instance())return false;
+            const int i=m_plater->get_selection().get_object_idx();
+            const auto& objects=m_plater->model().objects;
+            if(i<0 || size_t(i)>=objects.size())return false;
+            const auto* o=objects[size_t(i)];
+            return o && o->instances.size()==1 && o->volumes.size()==1 &&
+                o->volumes.front()->is_model_part() && o->cut_connectors.empty();
+        };
+        precise_cut->Bind(wxEVT_UPDATE_UI,[this,workspace,precise_cut,cut_ready](wxUpdateUIEvent& e) {
+            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
+            if(precise_cut->IsShown()!=visible){precise_cut->Show(visible);workspace->Layout();}
+            e.Enable(cut_ready());
+        });
+        precise_cut->Bind(wxEVT_BUTTON,[this,cut_ready](wxCommandEvent&) {
+            if(!cut_ready())return;
+            const int index=m_plater->get_selection().get_object_idx();
+            auto& objects=m_plater->model().objects;
+            const auto* original=objects[size_t(index)];
+            const auto id=original->id(),vid=original->volumes.front()->id();
+            const auto pose=original->instances.front()->get_matrix();
+            const auto box=original->instance_bounding_box(0);
+            if(!box.defined || box.size().z()<=.02)return;
+            wxDialog dialog(this,wxID_ANY,_L("Precise SLA cut"),wxDefaultPosition,wxDefaultSize,
+                wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-precise-cut-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* desc=new wxStaticText(&dialog,wxID_ANY,
+                _L("Cut the original closed model, not the support tree, pad or hollowing preview. Both cut pieces are retained. Manual support contacts, drain holes and individual support-member edits are cleared on the new geometry; normal process settings remain. Arrange the pieces before slicing."));
+            desc->Wrap(FromDIP(430));layout->Add(desc,0,wxALL|wxEXPAND,FromDIP(8));
+            layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Height above model lowest point (mm)")+
+                wxString::Format(": 0.01 - %.3f",box.size().z()-.01)),0,wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
+            auto* height=new wxTextCtrl(&dialog,wxID_ANY,wxString::Format("%.3f",box.size().z()*.5));
+            height->SetName("entropy-sla-precise-cut-height");layout->Add(height,0,wxALL|wxEXPAND,FromDIP(8));
+            layout->Add(dialog.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxALL|wxEXPAND,FromDIP(8));
+            dialog.SetSizerAndFit(layout);
+            if(dialog.ShowModal()!=wxID_OK)return;
+            double h=0.;
+            if(!height->GetValue().ToDouble(&h) || !std::isfinite(h) || h<=.01 || h>=box.size().z()-.01) {
+                wxMessageBox(_L("Enter a height strictly inside the selected model."),_L("Precise SLA cut"),wxOK|wxICON_INFORMATION,this);return;
+            }
+            if(!cut_ready() || m_plater->get_selection().get_object_idx()!=index ||
+               size_t(index)>=objects.size() || objects[size_t(index)]->id()!=id ||
+               objects[size_t(index)]->volumes.front()->id()!=vid ||
+               !objects[size_t(index)]->instances.front()->get_matrix().matrix().isApprox(pose.matrix()))return;
+            try {
+                wxBusyCursor busy;
+                auto result=sla_precise_horizontal_cut(*objects[size_t(index)],h);
+                if(!result.valid) {
+                    wxMessageBox(_L("The native cut did not produce two closed, finite-volume pieces with matching total volume. The original model was not changed."),
+                        _L("Precise SLA cut"),wxOK|wxICON_WARNING,this);return;
+                }
+                Plater::TakeSnapshot snapshot(m_plater,"Precise SLA horizontal cut");
+                m_plater->apply_cut_object_to_model(size_t(index),result.pieces);
+            } catch(const std::exception& e) {
+                wxMessageBox(_L("Native SLA cut failed")+": "+from_u8(e.what()),_L("Precise SLA cut"),wxOK|wxICON_WARNING,this);
+            }
+        });
         auto* main_cavity=new wxButton(workspace,wxID_ANY,_L("Hollow cavity options"));
         main_cavity->SetName("entropy-sla-main-cavity");
         workspace_sizer->Add(main_cavity,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));

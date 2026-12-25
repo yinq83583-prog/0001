@@ -41373,3 +41373,24 @@ msgstr "SLA：按住 Alt 单击真实可见模型表面（包括凹槽内侧）�
 
 msgid "SLA: Alt-click two visible model points for direct distance and XYZ dimensions. A third Alt-click starts a new measurement."
 msgstr "SLA：按住 Alt 依次单击两个真实可见模型点，直接测量距离和 XYZ 尺寸。第三次单击开始新的测量。"
+
+msgid "Precise SLA cut"
+msgstr "SLA 精确切割"
+
+msgid "Split one closed model into two parts at an exact height above its lowest point."
+msgstr "按距模型最低点的精确高度，将一个闭合模型切成两个独立零件。"
+
+msgid "Cut the original closed model, not the support tree, pad or hollowing preview. Both cut pieces are retained. Manual support contacts, drain holes and individual support-member edits are cleared on the new geometry; normal process settings remain. Arrange the pieces before slicing."
+msgstr "切割原始闭合模型，而不是支撑、底筏或掏空预览。保留两个切件。新几何清除手动支撑点、排液孔和单根支撑杆编辑，保留常规工艺设置。切片前请排列零件。"
+
+msgid "Height above model lowest point (mm)"
+msgstr "距模型最低点的高度（mm）"
+
+msgid "Enter a height strictly inside the selected model."
+msgstr "请输入位于模型内部的有效高度。"
+
+msgid "The native cut did not produce two closed, finite-volume pieces with matching total volume. The original model was not changed."
+msgstr "原生切割未产生两个闭合、有限且总体积匹配的切件。原模型未更改。"
+
+msgid "Native SLA cut failed"
+msgstr "原生 SLA 切割失败"

@@ -1879,6 +1879,64 @@ void GUI_App::post_init()
                                current->step_state_with_timestamp(slaposSupportTree).timestamp!=tree_stamp)
                                 throw std::runtime_error("SLA direct measurement altered actual model or support geometry");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: SLA measurement reset and left model and support geometry unchanged";
+                            // Now split the original cup with the native exact
+                            // cut UI. Geometry-bound SLA support/drain edits
+                            // must not be duplicated onto the changed parts.
+                            object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString("v1 1 0 0 0 1000 0 1000 125"));
+                            object->config.set_key_value("support_crossbrace_suppressions",new ConfigOptionString("v1 1 0 0 0 1000 0 1000"));
+                            object->config.set_key_value("support_manual_crossbrace_links",new ConfigOptionString("v1 1 0 0 0 0 0 2000 3000 0 0 3000 0 2000 30 70 80"));
+                            object->sla_drain_holes.emplace_back(Vec3f(5,5,0),Vec3f(0,0,1),.5f,1.f);
+                            *original_drain_edit=object->sla_drain_holes;
+                            *repair_before=plater_->model().objects.size();
+                            std::set<size_t> previous;
+                            for(const auto* o:plater_->model().objects)previous.insert(o->id().id);
+                            auto* cut=wxWindow::FindWindowByName("entropy-sla-precise-cut",mainframe);
+                            plater_->select_all();
+                            if(cut)cut->UpdateWindowUI();
+                            if(!cut || !cut->IsEnabled())throw std::runtime_error("Actual SLA precise cut button unavailable");
+                            timer->Stop();
+                            auto configured=std::make_shared<bool>(false);
+                            CallAfter([configured] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-precise-cut-dialog"));
+                                if(!dialog)return;
+                                auto* height=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-precise-cut-height",dialog));
+                                if(height){height->SetValue("5");*configured=true;}
+                                dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent cut_click(wxEVT_BUTTON,cut->GetId());cut_click.SetEventObject(cut);
+                            cut->GetEventHandler()->ProcessEvent(cut_click);
+                            if(!*configured || find_object() || plater_->model().objects.size()!=*repair_before+1)
+                                throw std::runtime_error("Actual precise SLA cut did not produce two independent model pieces");
+                            std::vector<double> cut_volumes;
+                            for(const auto* part:plater_->model().objects)if(!previous.count(part->id().id)) {
+                                const auto mesh=part->mesh();
+                                if(its_num_open_edges(mesh.its)!=0 || !part->sla_support_points.empty() ||
+                                   !part->sla_drain_holes.empty() || part->sla_points_status!=sla::PointsStatus::NoPoints)
+                                    throw std::runtime_error("Actual SLA cut piece is open or retains outdated manual geometry");
+                                for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links"}) {
+                                    const auto* opt=part->config.get().option<ConfigOptionString>(key);
+                                    if(!opt || !opt->value.empty())throw std::runtime_error("Cut piece retained stale support-member axis config");
+                                }
+                                cut_volumes.push_back(std::abs(its_volume(mesh.its)));
+                            }
+                            std::sort(cut_volumes.begin(),cut_volumes.end());
+                            if(cut_volumes.size()!=2 || std::abs(cut_volumes[0]-320.)>.05 || std::abs(cut_volumes[1]-392.)>.05)
+                                throw std::runtime_error("Actual cut did not conserve the original cup and internal void geometry");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real precise SLA horizontal cut produced two closed pieces, volume=712";
+                            if(!plater_->can_undo())throw std::runtime_error("Actual precise SLA cut not undoable");
+                            *repair_stage=212;plater_->undo();timer->Start(1800);return;
+                        }
+                        if(*repair_stage==212) {
+                            auto* object=find_object();
+                            if(!object || plater_->model().objects.size()!=*repair_before ||
+                               object->sla_support_points!=*repair_points || object->sla_drain_holes!=*original_drain_edit ||
+                               std::abs(std::abs(its_volume(object->mesh().its))-712.)>.05)
+                                throw std::runtime_error("One undo did not restore the original SLA model and manual edit metadata");
+                            for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links"}) {
+                                const auto* opt=object->config.get().option<ConfigOptionString>(key);
+                                if(!opt || opt->value.empty())throw std::runtime_error("Cut undo lost original support-member config");
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original SLA cut model and manual metadata";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

@@ -17,6 +17,7 @@
 #include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/LayOnFace.hpp"
+#include "libslic3r/CutUtils.hpp"
 #include "libslic3r/Measure.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
@@ -87,6 +88,56 @@ TEST_CASE("SLA direct surface measurements use actual physical points", "[Model]
     CHECK((distance.to-distance.from).norm()==Catch::Approx((b-a).norm()).margin(1.e-6));
     REQUIRE(result.distance_xyz.has_value());
     CHECK(result.distance_xyz->norm()==Catch::Approx((b-a).norm()).margin(1.e-6));
+}
+
+TEST_CASE("SLA precise native horizontal cut conserves transformed volume and invalidates stale geometry edits", "[Model][SLA]")
+{
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(make_cube(10,10,10));
+    auto* instance=object->add_instance();
+    Transform3d pose=Transform3d::Identity();
+    pose.linear()=Vec3d(2.,1.,1.5).asDiagonal();
+    pose.translation()=Vec3d(30,20,4);
+    instance->set_transformation(Geometry::Transformation(pose));
+    object->replace_sla_support_points({sla::SupportPoint(Vec3f(3,4,0),.4f,false)});
+    object->sla_drain_holes.emplace_back(Vec3f(5,5,0),Vec3f(0,0,1),.5f,2.f);
+    object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString("v1 1 0 0 0 1000 0 1000 125"));
+    object->config.set_key_value("support_crossbrace_suppressions",new ConfigOptionString("v1 1 0 0 0 1000 0 1000"));
+    object->config.set_key_value("support_manual_crossbrace_links",new ConfigOptionString("v1 1 0 0 0 0 0 2000 3000 0 0 3000 0 2000 30 70 80"));
+    object->config.set_key_value("hollowing_enable",new ConfigOptionBool(true));
+    const auto points=object->sla_support_points;
+    const auto holes=object->sla_drain_holes;
+    const auto cut=sla_precise_horizontal_cut(*object,6.);
+    REQUIRE(cut.valid);
+    REQUIRE(cut.pieces.size()==2);
+    CHECK(cut.original_volume==Catch::Approx(3000.).margin(.02));
+    CHECK(cut.pieces_volume==Catch::Approx(3000.).margin(.02));
+    std::vector<double> volumes;
+    for(const auto* part:cut.pieces) {
+        const auto mesh=part->mesh();
+        volumes.push_back(std::abs(its_volume(mesh.its)));
+        CHECK(its_num_open_edges(mesh.its)==0);
+        CHECK(part->sla_support_points.empty());
+        CHECK(part->sla_drain_holes.empty());
+        CHECK(part->sla_points_status==sla::PointsStatus::NoPoints);
+        for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links"}) {
+            const auto* opt=part->config.get().option<ConfigOptionString>(key);
+            REQUIRE(opt);
+            CHECK(opt->value.empty());
+        }
+        CHECK(part->config.get().option<ConfigOptionBool>("hollowing_enable")->value);
+    }
+    std::sort(volumes.begin(),volumes.end());
+    CHECK(volumes[0]==Catch::Approx(1200.).margin(.02));
+    CHECK(volumes[1]==Catch::Approx(1800.).margin(.02));
+    CHECK(object->sla_support_points==points);
+    CHECK(object->sla_drain_holes==holes);
+    CHECK(object->instances.front()->get_matrix().matrix().isApprox(pose.matrix()));
+    CHECK_FALSE(sla_precise_horizontal_cut(*object,0.).valid);
+    CHECK_FALSE(sla_precise_horizontal_cut(*object,15.).valid);
+    object->add_instance();
+    CHECK_FALSE(sla_precise_horizontal_cut(*object,6.).valid);
 }
 
 // convex_hull_2d does not clip geometry below the bed, so these cases avoid

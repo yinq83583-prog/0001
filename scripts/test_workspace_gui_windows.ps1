@@ -161,6 +161,8 @@ try {
                 $log -notmatch 'Workspace smoke: one undo restored actual SLA surface orientation' -or
                 $log -notmatch 'Workspace smoke: real elevated SLA surface measurement distance=3\.[0-9]+' -or
                 $log -notmatch 'Workspace smoke: SLA measurement reset and left model and support geometry unchanged' -or
+                $log -notmatch 'Workspace smoke: real precise SLA horizontal cut produced two closed pieces, volume=712' -or
+                $log -notmatch 'Workspace smoke: one undo restored original SLA cut model and manual metadata' -or
                 $log -notmatch 'Workspace smoke: native manual rod surface contact found in actual support mesh pairs' -or
                 $log -notmatch 'Workspace smoke: real SLA support quality markers presented, markers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: stale SLA support quality markers cleared after drilling' -or

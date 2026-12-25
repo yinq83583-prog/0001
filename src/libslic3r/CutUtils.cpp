@@ -790,5 +790,51 @@ float Cut::calculate_groove_width (const Cut::Groove& groove, const float m_radi
     return float(2.0 * slot_outer_x_max);
 }
 
+SLAPreciseCutResult sla_precise_horizontal_cut(const ModelObject& object,double height_from_lowest)
+{
+    SLAPreciseCutResult result;
+    constexpr size_t max_faces=1000000,max_vertices=2000000;
+    if(object.volumes.size()!=1 || object.instances.size()!=1 || !object.volumes.front()->is_model_part() ||
+       !object.cut_connectors.empty() || !std::isfinite(height_from_lowest))return result;
+    const auto& input=object.volumes.front()->mesh().its;
+    auto valid_mesh=[&](const indexed_triangle_set& mesh) {
+        if(mesh.indices.empty() || mesh.vertices.empty() || mesh.indices.size()>max_faces ||
+           mesh.vertices.size()>max_vertices)return false;
+        for(const auto& v:mesh.vertices)
+            if(!v.allFinite() || v.cwiseAbs().maxCoeff()>1.e6)return false;
+        for(const auto& f:mesh.indices)
+            if((f.array()<0).any() || size_t(f.maxCoeff())>=mesh.vertices.size())return false;
+        return its_num_open_edges(mesh)==0;
+    };
+    if(!valid_mesh(input))return result;
+    const TriangleMesh physical=object.mesh();
+    if(!valid_mesh(physical.its))return result;
+    const auto bounds=physical.bounding_box();
+    if(!bounds.defined || height_from_lowest<=.01 || height_from_lowest>=bounds.size().z()-.01)return result;
+    result.original_volume=std::abs(its_volume(physical.its));
+    if(!std::isfinite(result.original_volume) || result.original_volume<=1.e-6)return result;
+    const Vec3d offset=object.instances.front()->get_offset();
+    const auto cut_matrix=Geometry::translation_transform((bounds.min.z()+height_from_lowest)*Vec3d::UnitZ()-offset);
+    result.owner=std::make_unique<Cut>(&object,0,cut_matrix,
+        ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower | ModelObjectCutAttribute::InvalidateCutInfo);
+    const auto& pieces=result.owner->perform_with_plane();
+    if(pieces.size()!=2)return result;
+    for(const auto* piece:pieces) {
+        if(!piece || piece->instances.size()!=1 || piece->volumes.empty())return result;
+        const TriangleMesh mesh=piece->mesh();
+        if(!valid_mesh(mesh.its))return result;
+        const double volume=std::abs(its_volume(mesh.its));
+        if(!std::isfinite(volume) || volume<=1.e-6)return result;
+        result.pieces_volume+=volume;
+    }
+    // This is an independent actual mesh-volume/closed-edge acceptance,
+    // not a guarantee that arbitrary self-intersecting input is repairable.
+    if(std::abs(result.pieces_volume-result.original_volume)>std::max(.02,result.original_volume*.005))
+        return result;
+    result.pieces=pieces;
+    result.valid=true;
+    return result;
+}
+
 } // namespace Slic3r
 

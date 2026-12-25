@@ -6,6 +6,7 @@
 #include "Model.hpp"
 
 #include <optional>
+#include <memory>
 #include <vector>
 
 namespace Slic3r {
@@ -70,6 +71,17 @@ public:
 
     static float calculate_groove_width(const Cut::Groove& groove, const float m_radius);
     }; // namespace Cut
+
+// Safe horizontal split of one closed model-part instance. This works on
+// the raw model, not the generated SLA support/pad or hollowed mesh.
+// The result owns the actual native cut object and its two pieces.
+struct SLAPreciseCutResult {
+    std::unique_ptr<Cut> owner;
+    ModelObjectPtrs pieces;
+    double original_volume=0.,pieces_volume=0.;
+    bool valid=false;
+};
+SLAPreciseCutResult sla_precise_horizontal_cut(const ModelObject& object,double height_from_lowest);
 
 } // namespace Slic3r
 

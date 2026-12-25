@@ -2249,6 +2249,8 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     // How the pillars are bridged together
     ((ConfigOptionEnum<SLAPillarConnectionMode>, support_pillar_connection_mode))
+    // Opt-in diameter multiplier for generated straight crossbraces only.
+    ((ConfigOptionInt, support_crossbrace_diameter_percent))
 
     // Generate only ground facing supports
     ((ConfigOptionBool, support_buildplate_only))

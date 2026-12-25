@@ -2434,9 +2434,111 @@ void GUI_App::post_init()
                             if(!object || !object->sla_drain_holes.empty())
                                 throw std::runtime_error("One undo did not restore original tapered hole state");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original tapered drain holes";
-                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
-                            timer->Stop();
+                            // New real two-contact fixture on the underside of the
+                            // existing solid cube. Exercise tree generation, not
+                            // merely the configuration field.
+                            const auto bb=object->raw_mesh().bounding_box();
+                            const auto center=(bb.min+bb.max)*.5;
+                            const float z=float(bb.min.z());
+                            *repair_points={sla::SupportPoint(Vec3f(float(center.x()-2.5),float(center.y()),z),.4f,false),
+                                sla::SupportPoint(Vec3f(float(center.x()+2.5),float(center.y()),z),.4f,false)};
+                            object->replace_sla_support_points(*repair_points);
+                            object->config.set_key_value("supports_enable",new ConfigOptionBool(true));
+                            object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("support_buildplate_only",new ConfigOptionBool(true));
+                            object->config.set_key_value("support_object_elevation",new ConfigOptionFloat(18.));
+                            object->config.set_key_value("support_pillar_diameter",new ConfigOptionFloat(1.));
+                            object->config.set_key_value("support_head_front_diameter",new ConfigOptionFloat(.8));
+                            object->config.set_key_value("support_pillar_connection_mode",new ConfigOptionEnum<SLAPillarConnectionMode>(slapcmCross));
+                            object->config.set_key_value("support_max_pillar_link_distance",new ConfigOptionFloat(10.));
+                            object->config.set_key_value("support_crossbrace_diameter_percent",new ConfigOptionInt(100));
+                            const auto* printed=plater_->sla_print().get_print_object_by_model_object_id(object->id());
+                            *repair_stamp=printed?printed->step_state_with_timestamp(slaposSupportTree).timestamp:0;
+                            *repair_stage=38;
+                            plater_->select_all();plater_->reslice_SLA_supports(*object);
                             return;
+                        }
+                        if(*repair_stage==38) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            if(report.pillars<2 || report.crossbridges==0 || report.inspections.empty())
+                                throw std::runtime_error("Real brace baseline tree has no crossbraces");
+                            *repair_before=report.crossbridges;
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                            plater_->select_all();
+                            if(quality)quality->UpdateWindowUI();
+                            if(!quality || !quality->IsEnabled())throw std::runtime_error("Brace configuration quality dialog unavailable");
+                            timer->Stop();
+                            auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                if(!dialog)return;
+                                auto* apply=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-brace-apply",dialog));
+                                auto* percent=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-brace-percent",dialog));
+                                if(apply && apply->IsEnabled() && percent && percent->GetValue()=="100") {
+                                    apply->SetValue(true);
+                                    wxCommandEvent event(wxEVT_CHECKBOX,apply->GetId());
+                                    event.SetEventObject(apply);event.SetInt(1);
+                                    apply->GetEventHandler()->ProcessEvent(event);
+                                    if(percent->IsEnabled()) {
+                                        percent->SetValue("150");*checked=true;
+                                    }
+                                }
+                                dialog->EndModal(wxID_OK);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);
+                            quality->GetEventHandler()->ProcessEvent(click);
+                            if(!*checked)throw std::runtime_error("Actual crossbrace percentage dialog not exercised");
+                            const auto* local=object->config.get().option<ConfigOptionInt>("support_crossbrace_diameter_percent");
+                            if(!local || local->getInt()!=150 || object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Crossbrace change lost original points or did not set local config");
+                            *repair_stage=39;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==39) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            size_t widened=0;
+                            for(const auto& row:report.inspections)if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
+                                std::abs(row.member.start_radius-.75)<1.e-5 && std::abs(row.member.end_radius-.75)<1.e-5)++widened;
+                            if(!widened || report.crossbridges!=*repair_before || printed->support_mesh().empty() ||
+                                printed->config().support_crossbrace_diameter_percent.getInt()!=150)
+                                throw std::runtime_error("Native tree did not regenerate with actual increased crossbrace diameter");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA crossbrace diameter regenerated, widened="<<widened;
+                            if(!plater_->can_undo())throw std::runtime_error("Crossbrace setting is not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            *repair_stage=40;plater_->undo();return;
+                        }
+                        if(*repair_stage==40) {
+                            auto* object=find_object();
+                            if(!object || object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Crossbrace undo changed original support contacts");
+                            const auto* local=object->config.get().option<ConfigOptionInt>("support_crossbrace_diameter_percent");
+                            if(!local || local->getInt()!=100)throw std::runtime_error("Crossbrace undo did not restore nominal width");
+                            *repair_stage=41;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==41) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            if(!report.crossbridges || report.crossbridges!=*repair_before ||
+                                printed->config().support_crossbrace_diameter_percent.getInt()!=100)
+                                throw std::runtime_error("Nominal support tree not restored after crossbrace undo");
+                            for(const auto& row:report.inspections)
+                                if(row.member.kind==sla::SupportMemberKind::Crossbridge && row.member.start_radius>.5+1.e-5)
+                                    throw std::runtime_error("Widened brace survived undo regeneration");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored nominal SLA crossbrace tree";
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
+                            timer->Stop();return;
                         }
                         auto& print = plater_->sla_print();
                         if (!print.exposure_stack_ready() ||

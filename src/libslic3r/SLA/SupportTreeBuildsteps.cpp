@@ -377,25 +377,31 @@ bool SupportTreeBuildsteps::interconnect(const Pillar &pillar,
     // results in a cross connection between the pillars.
     Vec3d sj = supper, ej = slower; sj(Z) = startz; ej(Z) = sj(Z) + zstep;
 
+    // Preserve the original accepted route. Only increase the radius if
+    // conservative model-envelope screening and the existing native route
+    // clearance both accept it. Otherwise retain the original crossbrace.
+    auto add_clear_crossbrace=[&](const Vec3d& from,const Vec3d& to) {
+        if(!(bridge_mesh_distance(from,dirv(from,to),pillar.r)>=bridge_distance))return false;
+        double radius=pillar.r;
+        if(m_cfg.crossbrace_diameter_percent>100) {
+            const double proposed=clear_crossbrace_radius(m_mesh,from,to,pillar.r,
+                m_cfg.crossbrace_diameter_percent,m_cfg.safety_distance_mm);
+            if(proposed>pillar.r && bridge_mesh_distance(from,dirv(from,to),proposed)>=bridge_distance)
+                radius=proposed;
+        }
+        m_builder.add_crossbridge(from,to,radius);
+        return true;
+    };
     // TODO: This is a workaround to not have a faulty last bridge
     while(ej(Z) >= eupper(Z) /*endz*/) {
-        if(bridge_mesh_distance(sj, dirv(sj, ej), pillar.r) >= bridge_distance)
-        {
-            m_builder.add_crossbridge(sj, ej, pillar.r);
-            was_connected = true;
-        }
+        if(add_clear_crossbrace(sj,ej))was_connected=true;
 
         // double bridging: (crosses)
         if(docrosses) {
             Vec3d sjback(ej(X), ej(Y), sj(Z));
             Vec3d ejback(sj(X), sj(Y), ej(Z));
             if (sjback(Z) <= slower(Z) && ejback(Z) >= eupper(Z) &&
-                bridge_mesh_distance(sjback, dirv(sjback, ejback),
-                                      pillar.r) >= bridge_distance) {
-                // need to check collision for the cross stick
-                m_builder.add_crossbridge(sjback, ejback, pillar.r);
-                was_connected = true;
-            }
+                add_clear_crossbrace(sjback,ejback))was_connected=true;
         }
 
         sj.swap(ej);

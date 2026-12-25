@@ -1484,7 +1484,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 (!members.evaluated && printed->is_step_done(slaposSupportTree) && !printed->support_mesh().empty()) ||
                 report.overlap_scan_limited || !printed->is_step_done(slaposSupportTree) || printed->support_mesh().empty();
             wxDialog dialog(this, wxID_ANY, _L("Support quality check"), wxDefaultPosition,
-                FromDIP(wxSize(680,620)), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+                FromDIP(wxSize(680,700)), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-support-quality-dialog");
             auto* layout = new wxBoxSizer(wxVERTICAL);
             layout->Add(new wxStaticText(&dialog, wxID_ANY, warning ? _L("Review support geometry") :
@@ -1542,6 +1542,26 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             member_choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){show_member();});
             show_member();
             layout->Add(member_detail,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            // This is an explicit object-level request to regenerate the
+            // whole tree. Inspecting a member never changes its geometry.
+            auto* apply_braces=new wxCheckBox(&dialog,wxID_ANY,_L("Apply crossbrace width and regenerate selected object's supports"));
+            apply_braces->SetName("entropy-sla-brace-apply");
+            apply_braces->Enable(can_overlay && view);
+            layout->Add(apply_braces,0,wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
+            const int original_brace_percent=printed->config().support_crossbrace_diameter_percent.getInt();
+            auto* brace_row=new wxBoxSizer(wxHORIZONTAL);
+            brace_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Crossbrace diameter (%)")),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(8));
+            auto* brace_percent=new wxTextCtrl(&dialog,wxID_ANY,wxString::Format("%d",original_brace_percent),
+                wxDefaultPosition,FromDIP(wxSize(80,-1)));
+            brace_percent->SetName("entropy-sla-brace-percent");
+            brace_percent->Enable(false);
+            brace_row->Add(brace_percent,0,wxRIGHT,FromDIP(8));
+            brace_row->Add(new wxStaticText(&dialog,wxID_ANY,"100 – 150"),0,wxALIGN_CENTER_VERTICAL);
+            layout->Add(brace_row,0,wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
+            auto* brace_hint=new wxStaticText(&dialog,wxID_ANY,_L("Enlarge generated crossbraces only where the model clearance allows it; blocked braces keep the nominal diameter. Inspect actual sizes after regeneration. Copies of the same object share this setting."));
+            brace_hint->Wrap(FromDIP(610));
+            layout->Add(brace_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            apply_braces->Bind(wxEVT_CHECKBOX,[=](wxCommandEvent&){brace_percent->Enable(apply_braces->GetValue());});
             layout->Add(dialog.CreateButtonSizer(wxOK), 0, wxEXPAND | wxALL, FromDIP(8));
             dialog.SetSizer(layout);
             dialog.CentreOnParent();
@@ -1557,6 +1577,23 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto* current=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
             if(!current || !current->is_step_done(slaposSupportTree) ||
                 current->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
+            if(apply_braces->GetValue()) {
+                long percent=0;
+                if(!brace_percent->GetValue().ToLong(&percent) || percent<100 || percent>150) {
+                    wxMessageBox(_L("Enter a crossbrace diameter from 100 to 150 percent."),
+                        _L("Support quality check"),wxOK|wxICON_WARNING,this);
+                    return;
+                }
+                if(percent!=original_brace_percent) {
+                    auto* target=objects[size_t(index)];
+                    m_plater->take_snapshot("SLA crossbrace diameter");
+                    target->config.set_key_value("support_crossbrace_diameter_percent",new ConfigOptionInt(int(percent)));
+                    view->clear_sla_support_quality_markers();
+                    view->clear_sla_member_inspection();
+                    m_plater->reslice_SLA_supports(*target);
+                    return;
+                }
+            }
             if(overlay->GetValue())view->set_sla_support_quality_markers(object_id.id,instance_id,stamp,std::move(markers));
             const int chosen=member_choice->GetSelection();
             if(chosen>0 && size_t(chosen-1)<members.inspections.size()) {

@@ -40854,3 +40854,18 @@ msgstr "两端直径（mm）"
 
 msgid "Print-frame start / end (mm)"
 msgstr "打印坐标起点 / 终点（mm）"
+
+msgid "Crossbrace diameter (%)"
+msgstr "交叉加强杆直径（%）"
+
+msgid "Enlarge generated crossbraces only where the model clearance allows it; blocked braces keep the nominal diameter."
+msgstr "仅在模型净空允许处加粗生成的交叉加强杆；受阻的加强杆保留原直径。"
+
+msgid "Apply crossbrace width and regenerate selected object's supports"
+msgstr "应用交叉加强杆直径并重新生成所选对象的支撑"
+
+msgid "Enlarge generated crossbraces only where the model clearance allows it; blocked braces keep the nominal diameter. Inspect actual sizes after regeneration. Copies of the same object share this setting."
+msgstr "仅在模型净空允许处加粗交叉加强杆；受阻的保留原直径。重新生成后检查实际尺寸。同一对象的副本共享该设置。"
+
+msgid "Enter a crossbrace diameter from 100 to 150 percent."
+msgstr "请输入100%至150%的交叉加强杆直径。"

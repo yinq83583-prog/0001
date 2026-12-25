@@ -205,6 +205,10 @@ struct SupportMemberInspection {
     size_t body_pairs = 0, end_pairs = 0;
 };
 std::vector<Vec3d> support_member_outline(const SupportMember& member);
+// Conservative opt-in expansion: no triangle bounding-box may overlap
+// the enlarged segment envelope. If unsure, keep the nominal radius.
+double clear_crossbrace_radius(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
+    double nominal_radius,int diameter_percent,double safety_mm);
 struct SupportMemberClearanceReport {
     size_t members = 0, valid_members = 0, invalid_members = 0;
     size_t pillars = 0, bridges = 0, crossbridges = 0, tapered_bridges = 0;

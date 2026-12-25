@@ -625,6 +625,51 @@ double member_segment_distance_sq(const Vec3d& a, const Vec3d& b,
 
 } // namespace
 
+// Conservatively extend only a nominal crossbrace that already passed the
+// ordinary routing test. Treat additional model-envelope uncertainty as blocked.
+double clear_crossbrace_radius(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
+    double nominal_radius,int diameter_percent,double safety_mm)
+{
+    if(diameter_percent<=100 || diameter_percent>150 || !std::isfinite(nominal_radius) ||
+        nominal_radius<=0. || !std::isfinite(safety_mm) || safety_mm<0. ||
+        !start.allFinite() || !end.allFinite() || (end-start).norm()<=1.e-9)return nominal_radius;
+    const auto* mesh=model.get_triangle_mesh();
+    if(!mesh || mesh->indices.empty() || mesh->vertices.empty())return nominal_radius;
+    const double requested=nominal_radius*double(diameter_percent)*.01;
+    const double envelope=requested+safety_mm;
+    if(!std::isfinite(envelope) || envelope>1.e4 || start.cwiseAbs().maxCoeff()>1.e6 ||
+        end.cwiseAbs().maxCoeff()>1.e6)return nominal_radius;
+    // Subdivide the diagonal into bounded boxes to avoid rejecting empty
+    // regions far from the axis. These boxes cover the entire expanded
+    // segment capsule, including both end caps. Reject any BVH overlap;
+    // no sparse ray acceptance can override a possible surface contact.
+    const double length=(end-start).norm();
+    const size_t n=size_t(std::ceil(length/std::max(envelope,0.25)));
+    if(!n || n>256)return nominal_radius;
+    const Vec3d axis=end-start;
+    for(size_t i=0;i<n;++i) {
+        const Vec3d a=start+(double(i)/n)*axis,b=start+(double(i+1)/n)*axis;
+        const double fuzz=1.e-5+4.*std::numeric_limits<float>::epsilon()*
+            std::max({1.,a.cwiseAbs().maxCoeff(),b.cwiseAbs().maxCoeff(),envelope});
+        const Vec3f lo=(a.cwiseMin(b).array()-envelope-fuzz).matrix().cast<float>();
+        const Vec3f hi=(a.cwiseMax(b).array()+envelope+fuzz).matrix().cast<float>();
+        bool possible=false;
+        model.visit_intersecting_faces(lo,hi,[&](size_t){possible=true;return false;});
+        if(possible)return nominal_radius;
+    }
+    // A closed body could wholly contain an envelope without intersecting
+    // its surface. Check two independent ray signs at its actual center.
+    // This still assumes consistent mesh orientation, not a strength proof.
+    const Vec3d center=(start+end)*.5;
+    const Vec3d dirs[]={Vec3d(1.,.173,.291).normalized(),Vec3d(-.211,1.,.419).normalized()};
+    for(const auto& dir:dirs) {
+        const auto hit=model.query_ray_hit(center,dir);
+        if(hit.is_hit() && (hit.is_inside() || !std::isfinite(hit.distance()) ||
+            !hit.normal().allFinite() || std::abs(hit.normal().dot(dir))<1.e-5))return nominal_radius;
+    }
+    return requested;
+}
+
 // Two physical endpoint rings, four generators and the actual axis.
 // Wire geometry is an inspection aid, not a substitute for the merged mesh.
 std::vector<Vec3d> support_member_outline(const SupportMember& member)

@@ -1421,6 +1421,70 @@ TEST_CASE("SLA member inspection identifies actual source members and physical w
     for(const auto& row:built.inspections) CHECK(sla::support_member_outline(row.member).size()==74);
 }
 
+TEST_CASE("SLA generated crossbrace expansion preserves accepted routes and checks actual model envelope", "[Model][SLA]")
+{
+    auto cube=make_cube(20,20,4);
+    sla::IndexedMesh mesh(cube.its);
+    // Genuine triangle BVH clearance, surface-envelope rejection and complete
+    // containment rejection even when no triangle intersects a segment box.
+    CHECK(sla::clear_crossbrace_radius(mesh,Vec3d(4,10,-4),Vec3d(12,10,-8),.5,150,.5)==Catch::Approx(.75));
+    CHECK(sla::clear_crossbrace_radius(mesh,Vec3d(4,10,-.8),Vec3d(12,10,-.8),.5,150,.5)==Catch::Approx(.5));
+    CHECK(sla::clear_crossbrace_radius(mesh,Vec3d(5,10,2),Vec3d(10,10,2),.2,150,.2)==Catch::Approx(.2));
+    CHECK(sla::clear_crossbrace_radius(mesh,Vec3d(4,10,-4),Vec3d(12,10,-8),.5,100,.5)==Catch::Approx(.5));
+    CHECK(sla::clear_crossbrace_radius(mesh,Vec3d(4,10,-4),Vec3d(4,10,-4),.5,150,.5)==Catch::Approx(.5));
+
+    sla::SupportPoints contacts{sla::SupportPoint(Vec3f(6,10,0),.4f,false),
+        sla::SupportPoint(Vec3f(12,10,0),.4f,false)};
+    sla::SupportTreeConfig config;
+    config.object_elevation_mm=18.;
+    config.head_front_radius_mm=.4;
+    config.head_back_radius_mm=.5;
+    config.head_width_mm=1.;
+    config.head_penetration_mm=.25;
+    config.pillar_connection_mode=sla::PillarConnectionMode::cross;
+    config.ground_facing_only=true;
+    config.max_pillar_link_distance_mm=10.;
+    auto original=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));
+    REQUIRE(original);
+    const auto old=original->member_clearance_report();
+    REQUIRE(old.pillars>=2);
+    REQUIRE(old.crossbridges>0);
+    config.crossbrace_diameter_percent=150;
+    auto strong=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));
+    REQUIRE(strong);
+    const auto report=strong->member_clearance_report();
+    CHECK(report.pillars==old.pillars);
+    CHECK(report.crossbridges==old.crossbridges);
+    size_t enlarged=0;
+    for(const auto& row:report.inspections) {
+        const auto& member=row.member;
+        if(member.kind==sla::SupportMemberKind::Pillar)
+            CHECK(member.start_radius==Catch::Approx(.5));
+        if(member.kind==sla::SupportMemberKind::Crossbridge && member.start_radius>.5+1.e-6) {
+            ++enlarged;
+            CHECK(member.start_radius==Catch::Approx(.75));
+            CHECK(member.end_radius==Catch::Approx(.75));
+            CHECK(sla::clear_crossbrace_radius(mesh,member.start,member.end,.5,150,.5)==Catch::Approx(.75));
+        }
+    }
+    REQUIRE(enlarged>0);
+    const auto& original_mesh=original->retrieve_mesh(sla::MeshType::Support);
+    const auto& strong_mesh=strong->retrieve_mesh(sla::MeshType::Support);
+    REQUIRE_FALSE(original_mesh.indices.empty());
+    REQUIRE_FALSE(strong_mesh.indices.empty());
+    CHECK(its_volume(strong_mesh)>its_volume(original_mesh)+.01);
+    const std::vector<float> levels{-15.f,-13.f,-11.f,-9.f,-7.f,-5.f};
+    const auto before=original->slice(levels,0.f),after=strong->slice(levels,0.f);
+    REQUIRE(before.size()==levels.size());
+    REQUIRE(after.size()==levels.size());
+    double before_area=0.,after_area=0.;
+    for(size_t i=0;i<levels.size();++i) {
+        for(const auto& poly:before[i])before_area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+        for(const auto& poly:after[i])after_area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+    }
+    CHECK(after_area>before_area+.01);
+}
+
 TEST_CASE("SLA native print report keeps exposure and tilt times in physical layer order", "[Model][SLA]")
 {
     Model model;

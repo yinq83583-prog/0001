@@ -9601,6 +9601,14 @@ void PrintConfigDef::init_sla_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SLAPillarConnectionMode>(slapcmDynamic));
 
+    def = this->add("support_crossbrace_diameter_percent", coInt);
+    def->label = L("Crossbrace diameter (%)");
+    def->tooltip = L("Enlarge generated crossbraces only where the model clearance allows it; blocked braces keep the nominal diameter.");
+    def->min = 100;
+    def->max = 150;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(100));
+
     def = this->add("support_buildplate_only", coBool);
     //def->label = L("");
     //def->category = L("");

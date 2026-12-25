@@ -41037,3 +41037,15 @@ msgstr "SL1 曝光 PNG 损坏、不是 8 位灰度图或尺寸不正确。层：
 
 msgid "Cannot decode SLA exposure layer: "
 msgstr "无法解码 SLA 曝光层："
+
+msgid "Invalid physical LCD exposure dimensions."
+msgstr "实际 LCD 曝光尺寸无效。"
+
+msgid "SLA model or supports extend outside the LCD exposure area. Reposition the model or check printer dimensions."
+msgstr "SLA 模型或支撑超出 LCD 曝光范围。请重新摆放模型或检查打印机尺寸。"
+
+msgid "Cannot decode generated LCD exposure image."
+msgstr "无法解码生成的 LCD 曝光图像。"
+
+msgid "All generated LCD exposure layers are black. Check the platform and model position."
+msgstr "生成的 LCD 曝光层全部为黑色，请检查平台尺寸和模型位置。"

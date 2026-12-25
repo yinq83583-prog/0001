@@ -49,6 +49,7 @@
 #include "Polygon.hpp"
 #include "PrintConfig.hpp"
 #include "SLA/IndexedMesh.hpp"
+#include "PNGReadWrite.hpp"
 
 namespace Slic3r::sla { struct Interior; }
 
@@ -1001,6 +1002,31 @@ void SLAPrint::Steps::rasterize()
         }))
         throw Slic3r::SlicingError(L("SLA rasterization requires a printer and printable layers."));
 
+    // The native rasterizer uses a zero-based physical LCD rectangle.
+    // Refuse to clip actual geometry or create apparently complete black
+    // archives from an oversized/stale FFF platform or off-screen placement.
+    const double display_w=m_print->m_printer_config.display_width.getFloat();
+    const double display_h=m_print->m_printer_config.display_height.getFloat();
+    if(!std::isfinite(display_w) || !std::isfinite(display_h) || display_w<=0. || display_h<=0. ||
+        display_w>1.e5 || display_h>1.e5)
+        throw Slic3r::SlicingError(L("Invalid physical LCD exposure dimensions."));
+    const coord_t max_x=scaled<coord_t>(display_w),max_y=scaled<coord_t>(display_h);
+    const coord_t tolerance=scaled<coord_t>(.01);
+    for(const auto& layer:m_print->m_printer_input) {
+        for(const auto& poly:layer.transformed_slices()) {
+            if(poly.contour.points.empty())continue;
+            const auto bbox=poly.contour.bounding_box();
+            if(bbox.min.x()<-tolerance || bbox.min.y()<-tolerance ||
+                bbox.max.x()>max_x+tolerance || bbox.max.y()>max_y+tolerance) {
+                BOOST_LOG_TRIVIAL(error)<<"SLA exposure bounds: geometry "<<unscaled<double>(bbox.min.x())<<","<<unscaled<double>(bbox.min.y())
+                    <<" to "<<unscaled<double>(bbox.max.x())<<","<<unscaled<double>(bbox.max.y())
+                    <<" mm; LCD "<<display_w<<" x "<<display_h<<" mm";
+                throw Slic3r::SlicingError(L("SLA model or supports extend outside the LCD exposure area. Reposition the model or check printer dimensions."));
+            }
+        }
+        throw_if_canceled();
+    }
+
     // coefficient to map the rasterization state (0-99) to the allocated
     // portion (slot) of the process state
     double sd = (100 - max_objstatus) / 100.0;
@@ -1049,6 +1075,19 @@ void SLAPrint::Steps::rasterize()
     throw_if_canceled();
     if (!m_print->m_printer->has_complete_layers(m_print->m_printer_input.size()))
         throw Slic3r::SlicingError(L("SLA layer images are incomplete. Slice the entire plate before exporting."));
+    // Having a nonempty PNG buffer does not mean that it exposes any pixels.
+    // Check the actual generated raster bytes, stopping at the first lit
+    // pixel; a fully black stack must never be marked as a completed job.
+    bool lit=false;
+    for(size_t i=0;i<m_print->m_printer_input.size() && !lit;++i) {
+        throw_if_canceled();
+        const auto* layer=m_print->m_printer->layer_view(i);
+        png::ImageGreyscale image{};
+        if(!layer || !png::decode_png(png::ReadBuf{layer->data(),layer->size()},image))
+            throw Slic3r::SlicingError(L("Cannot decode generated LCD exposure image."));
+        lit=std::any_of(image.buf.begin(),image.buf.end(),[](uint8_t px){return px!=0;});
+    }
+    if(!lit)throw Slic3r::SlicingError(L("All generated LCD exposure layers are black. Check the platform and model position."));
 }
 
 std::string SLAPrint::Steps::label(SLAPrintObjectStep step)

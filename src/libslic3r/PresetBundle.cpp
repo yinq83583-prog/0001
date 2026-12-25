@@ -530,6 +530,14 @@ PresetBundle::PresetBundle()
     this->printers.add_default_preset(Preset::sla_printer_options(),
         static_cast<const SLAPrinterConfig &>(SLAFullPrintConfig::defaults()), "Generic SLA-LCD (preview)");
     this->printers.default_preset(1).printer_technology_ref() = ptSLA;
+    // The FFF printable_area default is 200 x 200 mm, but the LCD
+    // default is 120 x 68 mm. The generic resin preset must not inherit
+    // a platform larger than its physical exposure window.
+    auto& resin_default=this->printers.default_preset(1).config;
+    const double lcd_width=resin_default.opt_float("display_width");
+    const double lcd_height=resin_default.opt_float("display_height");
+    resin_default.option<ConfigOptionPoints>("printable_area",true)->values=
+        {Vec2d(0.,0.),Vec2d(lcd_width,0.),Vec2d(lcd_width,lcd_height),Vec2d(0.,lcd_height)};
     for (size_t i = 0; i < 2; ++i) {
         Preset &preset = this->printers.default_preset(i);
         for (const char *key : {"printer_settings_id", "printer_model", "printer_variant", "thumbnails"})

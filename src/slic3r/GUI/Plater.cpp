@@ -21985,12 +21985,22 @@ void Plater::set_bed_shape() const
         const auto *texture = resin.option<ConfigOptionString>("bed_custom_texture");
         const auto *model = resin.option<ConfigOptionString>("bed_custom_model");
         Pointfs shape = area ? area->values : Pointfs{};
-        if (shape.size() < 3) {
-            const auto *width = resin.option<ConfigOptionFloat>("display_width");
-            const auto *depth = resin.option<ConfigOptionFloat>("display_height");
-            if (width && depth && width->value > 0. && depth->value > 0.)
-                shape = {Vec2d(0., 0.), Vec2d(width->value, 0.), Vec2d(width->value, depth->value), Vec2d(0., depth->value)};
-        }
+        const auto *width = resin.option<ConfigOptionFloat>("display_width");
+        const auto *depth = resin.option<ConfigOptionFloat>("display_height");
+        const bool display_valid=width && depth && std::isfinite(width->value) && std::isfinite(depth->value) &&
+            width->value>0. && depth->value>0.;
+        if(display_valid) {
+            // Preserve custom in-bounds printable polygons. Older generic
+            // resin profiles sometimes inherited the FFF bed, whose center
+            // is outside the LCD. Never show that fictitious exposure area.
+            if(shape.size()<3 || std::any_of(shape.begin(),shape.end(),[&](const auto& point) {
+                return !point.allFinite() || point.x()<0. || point.y()<0. ||
+                    point.x()>width->value || point.y()>depth->value;
+            })) {
+                BOOST_LOG_TRIVIAL(warning)<<"SLA platform differs from LCD dimensions, using actual exposure window "<<width->value<<" x "<<depth->value;
+                shape={Vec2d(0.,0.),Vec2d(width->value,0.),Vec2d(width->value,depth->value),Vec2d(0.,depth->value)};
+            }
+        } else shape.clear();
         if (shape.size() >= 3 && height && height->value > 0.) {
             set_bed_shape(shape, {}, {}, height->value, {}, {},
                           texture && !texture->value.empty() ? texture->value : texture_filename,

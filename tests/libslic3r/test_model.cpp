@@ -2987,3 +2987,80 @@ TEST_CASE("SL1 strict archive inspection preserves original gray exposure bytes 
     ScopedTemporaryFile inconsistent(".sl1");write(inconsistent.string(),{0,1,2,3},encoded,metadata);
     CHECK_THROWS_AS(inspect_sl1_archive(inconsistent.string()),FileIOError);
 }
+
+
+
+TEST_CASE("SLA generic platform matches the LCD and off-screen geometry cannot produce black jobs","[Model][SLA]")
+{
+    PresetBundle bundle;
+    const auto& generic=bundle.printers.default_preset(1).config;
+    const auto* area=generic.option<ConfigOptionPoints>("printable_area");
+    REQUIRE(area);REQUIRE(area->values.size()==4);
+    const double w=generic.opt_float("display_width"),h=generic.opt_float("display_height");
+    CHECK(area->values[0].isApprox(Vec2d(0,0)));
+    CHECK(area->values[1].isApprox(Vec2d(w,0)));
+    CHECK(area->values[2].isApprox(Vec2d(w,h)));
+    CHECK(area->values[3].isApprox(Vec2d(0,h)));
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(make_cube(10,10,2),ModelVolumeType::MODEL_PART,false);
+    auto* instance=object->add_instance();
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=120.;options.display_height.value=68.;
+    options.display_pixels_x.value=480;options.display_pixels_y.value=136;
+    options.display_orientation.value=sladoPortrait;
+    options.display_mirror_x.value=true;options.display_mirror_y.value=false;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    // Reproduce the old generic profile inheriting the 200 x 200 FFF bed
+    // while the actual LCD is 120 x 68.
+    options.printable_area.values={Vec2d(0,0),Vec2d(200,0),Vec2d(200,200),Vec2d(0,200)};
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    auto process=[&] {
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        print.set_task(PrintBase::TaskParams{});
+        print.process();
+    };
+    SECTION("Entire model outside the physical LCD") {
+        instance->set_offset(Vec3d(100,100,0));
+        CHECK_THROWS_AS(process(),SlicingError);
+        print.finalize();
+        CHECK_FALSE(print.exposure_stack_ready());
+        ScopedTemporaryFile rejected(".sl1");
+        CHECK_THROWS_AS(archive.export_print(rejected.string(),print),SlicingError);
+        CHECK_FALSE(boost::filesystem::exists(rejected.path()));
+    }
+    SECTION("A partly outside model is not silently clipped") {
+        instance->set_offset(Vec3d(30,64,0));
+        CHECK_THROWS_AS(process(),SlicingError);
+        print.finalize();
+        CHECK_FALSE(print.exposure_stack_ready());
+    }
+    SECTION("A model placed on the real LCD produces physical exposure") {
+        instance->set_offset(Vec3d(30,25,0));
+        REQUIRE_NOTHROW(process());print.finalize();
+        REQUIRE(print.exposure_stack_ready());
+        const auto first=print.exposure_layer(0);
+        png::ImageGreyscale image{};
+        REQUIRE(png::decode_png(png::ReadBuf{first.data(),first.size()},image));
+        CHECK(image.cols==136);CHECK(image.rows==480);
+        CHECK(std::any_of(image.buf.begin(),image.buf.end(),[](uint8_t v){return v==255;}));
+        CHECK(std::any_of(image.buf.begin(),image.buf.end(),[](uint8_t v){return v==0;}));
+        REQUIRE_FALSE(print.print_layers().front().transformed_slices().empty());
+        const auto box=print.print_layers().front().transformed_slices().front().contour.bounding_box();
+        size_t min_x=image.cols,min_y=image.rows,max_x=0,max_y=0;
+        for(size_t y=0;y<image.rows;++y)for(size_t x=0;x<image.cols;++x)if(image.get(y,x)) {
+            min_x=std::min(min_x,x);max_x=std::max(max_x,x);
+            min_y=std::min(min_y,y);max_y=std::max(max_y,y);
+        }
+        // The portrait orientation swaps physical X/Y, then mirror_y
+        // (true for user mirror_y=false) flips the raster rows. Distinct
+        // pixel pitches ensure the original wrong axis-pitch mapping fails.
+        CHECK(double(min_x)==Catch::Approx(unscaled<double>(box.min.y())*136./68.).margin(2.));
+        CHECK(double(max_x+1)==Catch::Approx(unscaled<double>(box.max.y())*136./68.).margin(2.));
+        CHECK(double(min_y)==Catch::Approx(480.-unscaled<double>(box.max.x())*480./120.).margin(2.));
+        CHECK(double(max_y+1)==Catch::Approx(480.-unscaled<double>(box.min.x())*480./120.).margin(2.));
+    }
+}

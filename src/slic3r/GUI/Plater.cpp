@@ -19201,9 +19201,22 @@ bool Plater::focus_sla_preview_layer(size_t layer)
     if (printer_technology() != ptSLA || background_process().running() ||
         is_background_process_update_scheduled() || !sla_print().exposure_stack_ready() ||
         layer >= sla_print().print_layers().size()) return false;
-    if (!is_preview_shown())
+    if (!is_preview_shown()) {
         wxGetApp().mainframe->select_tab(TAB_ID_PREVIEW);
-    return is_preview_shown() && p->preview->focus_sla_layer(layer);
+        // A Prepare-only native reslice can leave the selected tab name and
+        // the shared Plater's current panel out of sync. Activate the real
+        // preview panel without initiating a second slice in that case.
+        if (!is_preview_shown())
+            select_view_3D("Preview", true);
+    }
+    // Tab activation can schedule slicing. Never focus a stale raster.
+    if (!is_preview_shown() || background_process().running() ||
+        is_background_process_update_scheduled() || !sla_print().exposure_stack_ready()) return false;
+    if (p->preview->focus_sla_layer(layer)) return true;
+    // The completed raster may have been produced while Prepare was visible.
+    // Synchronize the actual preview's layer slider and exposure source.
+    p->preview->reload_print();
+    return p->preview->focus_sla_layer(layer);
 }
 bool Plater::show_sla_island_layers(const std::vector<size_t>& layers, double min_area, size_t focus_layer)
 {

@@ -1488,7 +1488,7 @@ void GUI_App::post_init()
                                 object->config.set_key_value("pad_around_object",new ConfigOptionBool(false));
                                 object->config.set_key_value("support_object_elevation",new ConfigOptionFloat(5.));
                                 *repair_stamp=plater_->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
-                                *repair_stage=51;plater_->reslice();return;
+                                *repair_stage=51;plater_->reslice();mainframe->select_tab(TAB_ID_PREVIEW);return;
                             }
                             if (*repair_stage == 6)
                                 BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original brush contact set";
@@ -1510,7 +1510,17 @@ void GUI_App::post_init()
                             if(!object || !printed || printed->support_mesh().empty() || printed->pad_mesh().empty())
                                 throw std::runtime_error("Native SL1 GUI fixture lacks actual supports or pad");
                             const size_t layers=print.print_layers().size();
-                            if(!layers || !plater_->focus_sla_preview_layer(layers/2))throw std::runtime_error("Native SL1 preview unavailable");
+                            if(!layers)throw std::runtime_error("Native SL1 exposure stack is empty");
+                            if(!plater_->focus_sla_preview_layer(layers/2)) {
+                                // Selecting the real Preview tab can itself
+                                // schedule slicing. Wait for the new actual
+                                // raster, never accept a stale preview.
+                                if(plater_->background_process().running() ||
+                                    plater_->is_background_process_update_scheduled() || !print.exposure_stack_ready())return;
+                                throw std::runtime_error("Native SL1 preview unavailable after actual refresh");
+                            }
+                            if(!plater_->is_preview_shown())
+                                throw std::runtime_error("Native SL1 preview panel did not activate");
                             sl1_preview_bytes->clear();
                             uint64_t total_bytes=0;
                             for(size_t i=0;i<layers;++i) {

@@ -41541,3 +41541,18 @@ msgstr "未加密 CTB v2 曝光预览和精确模板导出。暂不支持加密�
 
 msgid "The SL1 contains gray values not exactly representable in CTB v2 (7-bit). No lossy conversion was performed."
 msgstr "SL1 含 CTB v2（7 位）无法精确表达的灰度值，未进行有损转换。"
+
+msgid "Split one closed model with an exact horizontal or inclined physical plane."
+msgstr "使用精确水平或倾斜实体平面切割一个封闭模型。"
+
+msgid "Plane tilt from horizontal (0–90°)"
+msgstr "切割平面相对水平面倾角（0–90°）"
+
+msgid "Plane azimuth from +X (0–360°)"
+msgstr "平面法向方位角（从 +X 起，0–360°）"
+
+msgid "Distance from the lowest projection along the plane normal (mm)"
+msgstr "沿切割平面法线距模型最小投影距离（mm）"
+
+msgid "Enter valid plane angles."
+msgstr "请输入有效的平面角度。"

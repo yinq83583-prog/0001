@@ -11,6 +11,7 @@
 #include <wx/checkbox.h>
 #include <wx/textdlg.h>
 #include <cmath>
+#include <limits>
 #include <wx/msgdlg.h>
 #include "slic3r/GUI/Event.hpp"
 #include <wx/gdicmn.h>
@@ -826,7 +827,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         };
         auto* precise_cut=new wxButton(workspace,wxID_ANY,_L("Precise SLA cut"));
         precise_cut->SetName("entropy-sla-precise-cut");
-        precise_cut->SetToolTip(_L("Split one closed model into two parts at an exact height above its lowest point."));
+        precise_cut->SetToolTip(_L("Split one closed model with an exact horizontal or inclined physical plane."));
         workspace_sizer->Add(precise_cut,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         auto cut_ready=[this,points_ready]() {
             if(!points_ready() || !m_plater->get_selection().is_single_full_instance())return false;
@@ -851,6 +852,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto pose=original->instances.front()->get_matrix();
             const auto box=original->instance_bounding_box(0);
             if(!box.defined || box.size().z()<=.02)return;
+            const auto physical=original->mesh();
+            if(physical.its.vertices.empty() || physical.its.vertices.size()>2000000)return;
             wxDialog dialog(this,wxID_ANY,_L("Precise SLA cut"),wxDefaultPosition,wxDefaultSize,
                 wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-precise-cut-dialog");
@@ -858,15 +861,46 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* desc=new wxStaticText(&dialog,wxID_ANY,
                 _L("Cut the original closed model, not the support tree, pad or hollowing preview. Both cut pieces are retained. Manual support contacts, drain holes and individual support-member edits are cleared on the new geometry; normal process settings remain. Arrange the pieces before slicing."));
             desc->Wrap(FromDIP(430));layout->Add(desc,0,wxALL|wxEXPAND,FromDIP(8));
-            layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Height above model lowest point (mm)")+
-                wxString::Format(": 0.01 - %.3f",box.size().z()-.01)),0,wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
+            auto* angle_grid=new wxFlexGridSizer(2,FromDIP(8),FromDIP(8));
+            angle_grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Plane tilt from horizontal (0–90°)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* tilt=new wxTextCtrl(&dialog,wxID_ANY,"0");tilt->SetName("entropy-sla-precise-cut-tilt");
+            angle_grid->Add(tilt,1,wxEXPAND);
+            angle_grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Plane azimuth from +X (0–360°)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* azimuth=new wxTextCtrl(&dialog,wxID_ANY,"0");azimuth->SetName("entropy-sla-precise-cut-azimuth");
+            angle_grid->Add(azimuth,1,wxEXPAND);angle_grid->AddGrowableCol(1);
+            layout->Add(angle_grid,0,wxALL|wxEXPAND,FromDIP(8));
+            auto* range=new wxStaticText(&dialog,wxID_ANY,"");
+            layout->Add(range,0,wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
             auto* height=new wxTextCtrl(&dialog,wxID_ANY,wxString::Format("%.3f",box.size().z()*.5));
             height->SetName("entropy-sla-precise-cut-height");layout->Add(height,0,wxALL|wxEXPAND,FromDIP(8));
+            auto calculate=[&](Vec3d& normal,double& span) {
+                double t=0.,a=0.;
+                if(!tilt->GetValue().ToDouble(&t) || !azimuth->GetValue().ToDouble(&a) ||
+                    !std::isfinite(t)||!std::isfinite(a)||t<0.||t>90.||a<0.||a>360.)return false;
+                const double radians=std::acos(-1.)/180.;
+                const double r=t*radians,q=a*radians;
+                normal=Vec3d(std::sin(r)*std::cos(q),std::sin(r)*std::sin(q),std::cos(r));
+                double lo=std::numeric_limits<double>::infinity(),hi=-lo;
+                for(const auto& point:physical.its.vertices){
+                    if(!point.allFinite())return false;
+                    const double z=normal.dot(point.cast<double>());lo=std::min(lo,z);hi=std::max(hi,z);
+                }
+                span=hi-lo;return std::isfinite(span)&&span>.02;
+            };
+            auto update_range=[&]{
+                Vec3d normal;double span=0.;
+                range->SetLabel(calculate(normal,span)?_L("Distance from the lowest projection along the plane normal (mm)")+
+                    wxString::Format(": 0.01 - %.3f",span-.01):_L("Enter valid plane angles."));
+                range->Wrap(FromDIP(430));dialog.Layout();
+            };
+            tilt->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update_range();});
+            azimuth->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update_range();});
+            update_range();
             layout->Add(dialog.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxALL|wxEXPAND,FromDIP(8));
             dialog.SetSizerAndFit(layout);
             if(dialog.ShowModal()!=wxID_OK)return;
-            double h=0.;
-            if(!height->GetValue().ToDouble(&h) || !std::isfinite(h) || h<=.01 || h>=box.size().z()-.01) {
+            double h=0.,span=0.;Vec3d normal;
+            if(!calculate(normal,span) || !height->GetValue().ToDouble(&h) || !std::isfinite(h) || h<=.01 || h>=span-.01) {
                 wxMessageBox(_L("Enter a height strictly inside the selected model."),_L("Precise SLA cut"),wxOK|wxICON_INFORMATION,this);return;
             }
             if(!cut_ready() || m_plater->get_selection().get_object_idx()!=index ||
@@ -875,12 +909,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                !objects[size_t(index)]->instances.front()->get_matrix().matrix().isApprox(pose.matrix()))return;
             try {
                 wxBusyCursor busy;
-                auto result=sla_precise_horizontal_cut(*objects[size_t(index)],h);
+                auto result=sla_precise_plane_cut(*objects[size_t(index)],normal,h);
                 if(!result.valid) {
                     wxMessageBox(_L("The native cut did not produce two closed, finite-volume pieces with matching total volume. The original model was not changed."),
                         _L("Precise SLA cut"),wxOK|wxICON_WARNING,this);return;
                 }
-                Plater::TakeSnapshot snapshot(m_plater,"Precise SLA horizontal cut");
+                Plater::TakeSnapshot snapshot(m_plater,"Precise SLA plane cut");
                 m_plater->apply_cut_object_to_model(size_t(index),result.pieces);
             } catch(const std::exception& e) {
                 wxMessageBox(_L("Native SLA cut failed")+": "+from_u8(e.what()),_L("Precise SLA cut"),wxOK|wxICON_WARNING,this);

@@ -138,6 +138,38 @@ TEST_CASE("SLA precise native horizontal cut conserves transformed volume and in
     CHECK(object->sla_support_points==points);
     CHECK(object->sla_drain_holes==holes);
     CHECK(object->instances.front()->get_matrix().matrix().isApprox(pose.matrix()));
+    const Vec3d diagonal=Vec3d(1.,0.,1.).normalized();
+    const double middle=(20.+15.)/(2.*std::sqrt(2.));
+    const auto inclined=sla_precise_plane_cut(*object,diagonal,middle);
+    REQUIRE(inclined.valid);REQUIRE(inclined.pieces.size()==2);
+    double low=std::numeric_limits<double>::infinity();
+    const auto original_physical=object->mesh();
+    for(const auto& v:original_physical.its.vertices)low=std::min(low,diagonal.dot(v.cast<double>()));
+    int positive=0,negative=0;
+    for(const auto* part:inclined.pieces) {
+        const auto mesh=part->mesh();
+        CHECK(its_num_open_edges(mesh.its)==0);
+        CHECK(std::abs(its_volume(mesh.its))==Catch::Approx(1500.).margin(.05));
+        double lo=std::numeric_limits<double>::infinity(),hi=-lo;size_t cap=0;
+        for(const auto& v:mesh.its.vertices){
+            const double d=diagonal.dot(v.cast<double>())-(low+middle);
+            lo=std::min(lo,d);hi=std::max(hi,d);if(std::abs(d)<.005)++cap;
+        }
+        if(lo>=-.005 && hi>.005)++positive;
+        if(hi<=.005 && lo<-.005)++negative;
+        CHECK(cap>=3);
+        CHECK(part->sla_support_points.empty());CHECK(part->sla_drain_holes.empty());
+    }
+    CHECK(positive==1);CHECK(negative==1);
+    const auto vertical=sla_precise_plane_cut(*object,Vec3d::UnitX(),5.);
+    REQUIRE(vertical.valid);
+    std::vector<double> split;
+    for(const auto* part:vertical.pieces)split.push_back(std::abs(its_volume(part->mesh().its)));
+    std::sort(split.begin(),split.end());REQUIRE(split.size()==2);
+    CHECK(split[0]==Catch::Approx(750.).margin(.05));CHECK(split[1]==Catch::Approx(2250.).margin(.05));
+    CHECK_FALSE(sla_precise_plane_cut(*object,Vec3d::Zero(),5.).valid);
+    CHECK_FALSE(sla_precise_plane_cut(*object,diagonal,100.).valid);
+    CHECK(object->sla_support_points==points);CHECK(object->sla_drain_holes==holes);
     CHECK_FALSE(sla_precise_horizontal_cut(*object,0.).valid);
     CHECK_FALSE(sla_precise_horizontal_cut(*object,15.).valid);
     object->add_instance();

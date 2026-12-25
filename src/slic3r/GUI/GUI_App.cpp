@@ -73,6 +73,7 @@
 #include <boost/none.hpp>
 #include <cstring>
 #include <cmath>
+#include <limits>
 #include <climits>
 #include <cctype>
 #include <cstdio>
@@ -1940,6 +1941,56 @@ void GUI_App::post_init()
                                 if(!opt || opt->value.empty())throw std::runtime_error("Cut undo lost original support-member config");
                             }
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original SLA cut model and manual metadata";
+                            *repair_stage=215;return;
+                        }
+                        if(*repair_stage==215) {
+                            auto* object=find_object();
+                            if(!object)return;
+                            plater_->select_all();
+                            auto* cut=wxWindow::FindWindowByName("entropy-sla-precise-cut",mainframe);
+                            if(cut)cut->UpdateWindowUI();
+                            if(!cut || !cut->IsEnabled())return;
+                            const auto physical=object->mesh();
+                            double lo=std::numeric_limits<double>::infinity(),hi=-lo;
+                            for(const auto& p:physical.its.vertices){lo=std::min(lo,double(p.x()));hi=std::max(hi,double(p.x()));}
+                            const double distance=(hi-lo)*.5;
+                            std::set<size_t> previous;
+                            for(const auto* o:plater_->model().objects)previous.insert(o->id().id);
+                            timer->Stop();
+                            auto configured=std::make_shared<bool>(false);
+                            CallAfter([configured,distance] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-precise-cut-dialog"));
+                                if(!dialog)return;
+                                auto* height=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-precise-cut-height",dialog));
+                                auto* tilt=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-precise-cut-tilt",dialog));
+                                auto* azimuth=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-precise-cut-azimuth",dialog));
+                                if(height&&tilt&&azimuth){tilt->SetValue("90");azimuth->SetValue("0");height->SetValue(wxString::Format("%.6f",distance));*configured=true;}
+                                dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,cut->GetId());click.SetEventObject(cut);
+                            cut->GetEventHandler()->ProcessEvent(click);
+                            if(!*configured || find_object() || plater_->model().objects.size()!=*repair_before+1)
+                                throw std::runtime_error("Actual vertical SLA cut did not produce two pieces");
+                            std::vector<double> volumes;
+                            for(const auto* part:plater_->model().objects)if(!previous.count(part->id().id)) {
+                                const auto mesh=part->mesh();
+                                if(its_num_open_edges(mesh.its)!=0 || !part->sla_support_points.empty() || !part->sla_drain_holes.empty())
+                                    throw std::runtime_error("Vertical cut produced open pieces or stale geometry");
+                                volumes.push_back(std::abs(its_volume(mesh.its)));
+                            }
+                            if(volumes.size()!=2 || std::abs(volumes[0]-356.)>.05 || std::abs(volumes[1]-356.)>.05)
+                                throw std::runtime_error("Actual 90-degree SLA plane did not split the symmetric cup evenly");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA vertical plane cut produced two 356 mm3 pieces";
+                            if(!plater_->can_undo())throw std::runtime_error("Actual vertical cut not undoable");
+                            *repair_stage=216;plater_->undo();timer->Start(1800);return;
+                        }
+                        if(*repair_stage==216) {
+                            auto* object=find_object();
+                            if(!object || plater_->model().objects.size()!=*repair_before ||
+                                object->sla_support_points!=*repair_points || object->sla_drain_holes!=*original_drain_edit ||
+                                std::abs(std::abs(its_volume(object->mesh().its))-712.)>.05)
+                                throw std::runtime_error("Vertical cut undo did not restore original SLA data");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original SLA vertical cut model";
                             // Two actual overlapping raw model parts: intersection
                             // must retain the true 5 x 8 x 9 mm solid (360 mm³).
                             auto* v=object->volumes.front();v->set_mesh(make_cube(10,10,10));

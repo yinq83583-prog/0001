@@ -1,5 +1,6 @@
 
 #include "CutUtils.hpp"
+#include <limits>
 #include "Geometry.hpp"
 #include "Point.hpp"
 #include "TriangleMesh.hpp"
@@ -790,12 +791,14 @@ float Cut::calculate_groove_width (const Cut::Groove& groove, const float m_radi
     return float(2.0 * slot_outer_x_max);
 }
 
-SLAPreciseCutResult sla_precise_horizontal_cut(const ModelObject& object,double height_from_lowest)
+SLAPreciseCutResult sla_precise_plane_cut(const ModelObject& object,const Vec3d& direction,double height_from_lowest)
 {
     SLAPreciseCutResult result;
     constexpr size_t max_faces=1000000,max_vertices=2000000;
     if(object.volumes.size()!=1 || object.instances.size()!=1 || !object.volumes.front()->is_model_part() ||
-       !object.cut_connectors.empty() || !std::isfinite(height_from_lowest))return result;
+       !object.cut_connectors.empty() || !std::isfinite(height_from_lowest) || !direction.allFinite() ||
+       !std::isfinite(direction.squaredNorm()) || direction.squaredNorm()<1.e-12)return result;
+    const Vec3d normal=direction.normalized();
     const auto& input=object.volumes.front()->mesh().its;
     auto valid_mesh=[&](const indexed_triangle_set& mesh) {
         if(mesh.indices.empty() || mesh.vertices.empty() || mesh.indices.size()>max_faces ||
@@ -810,15 +813,26 @@ SLAPreciseCutResult sla_precise_horizontal_cut(const ModelObject& object,double 
     const TriangleMesh physical=object.mesh();
     if(!valid_mesh(physical.its))return result;
     const auto bounds=physical.bounding_box();
-    if(!bounds.defined || height_from_lowest<=.01 || height_from_lowest>=bounds.size().z()-.01)return result;
+    if(!bounds.defined)return result;
+    double lowest=std::numeric_limits<double>::infinity(),highest=-lowest;
+    for(const auto& point:physical.its.vertices){const double z=normal.dot(point.cast<double>());lowest=std::min(lowest,z);highest=std::max(highest,z);}
+    if(height_from_lowest<=.01 || height_from_lowest>=highest-lowest-.01)return result;
+    const double plane=lowest+height_from_lowest;
     result.original_volume=std::abs(its_volume(physical.its));
     if(!std::isfinite(result.original_volume) || result.original_volume<=1.e-6)return result;
     const Vec3d offset=object.instances.front()->get_offset();
-    const auto cut_matrix=Geometry::translation_transform((bounds.min.z()+height_from_lowest)*Vec3d::UnitZ()-offset);
+    Transform3d cut_matrix=Transform3d::Identity();
+    cut_matrix.linear()=Eigen::Quaterniond::FromTwoVectors(Vec3d::UnitZ(),normal).toRotationMatrix();
+    if(normal.isApprox(Vec3d::UnitZ(),1.e-12))cut_matrix.translation()=normal*plane-offset;
+    else {
+        const Vec3d center=(bounds.min+bounds.max)*.5;
+        cut_matrix.translation()=center+normal*(plane-normal.dot(center))-offset;
+    }
     result.owner=std::make_unique<Cut>(&object,0,cut_matrix,
         ModelObjectCutAttribute::KeepUpper | ModelObjectCutAttribute::KeepLower | ModelObjectCutAttribute::InvalidateCutInfo);
     const auto& pieces=result.owner->perform_with_plane();
     if(pieces.size()!=2)return result;
+    bool seen_positive=false,seen_negative=false;
     for(const auto* piece:pieces) {
         if(!piece || piece->instances.size()!=1 || piece->volumes.empty())return result;
         const TriangleMesh mesh=piece->mesh();
@@ -826,7 +840,32 @@ SLAPreciseCutResult sla_precise_horizontal_cut(const ModelObject& object,double 
         const double volume=std::abs(its_volume(mesh.its));
         if(!std::isfinite(volume) || volume<=1.e-6)return result;
         result.pieces_volume+=volume;
+        // The two physical meshes must occupy opposite half-spaces and
+        // actually meet the requested cut plane; volume alone is not enough.
+        double lo=std::numeric_limits<double>::infinity(),hi=-lo;
+        size_t cap_vertices=0;
+        const double tolerance=std::max(.005,8.*std::numeric_limits<float>::epsilon()*
+            std::max(bounds.min.cwiseAbs().maxCoeff(),bounds.max.cwiseAbs().maxCoeff()));
+        for(const auto& v:mesh.its.vertices) {
+            const double d=normal.dot(v.cast<double>())-plane;
+            lo=std::min(lo,d);hi=std::max(hi,d);
+            if(std::abs(d)<=tolerance)++cap_vertices;
+        }
+        if(cap_vertices<3)return result;
+        bool cap_face=false;
+        for(const auto& f:mesh.its.indices) {
+            const Vec3d a=mesh.its.vertices[size_t(f[0])].cast<double>();
+            const Vec3d b=mesh.its.vertices[size_t(f[1])].cast<double>();
+            const Vec3d c=mesh.its.vertices[size_t(f[2])].cast<double>();
+            if(std::abs(normal.dot(a)-plane)<=tolerance && std::abs(normal.dot(b)-plane)<=tolerance &&
+               std::abs(normal.dot(c)-plane)<=tolerance && (b-a).cross(c-a).squaredNorm()>1.e-12){cap_face=true;break;}
+        }
+        if(!cap_face)return result;
+        if(lo>=-tolerance && hi>tolerance && !seen_positive)seen_positive=true;
+        else if(hi<=tolerance && lo< -tolerance && !seen_negative)seen_negative=true;
+        else return result;
     }
+    if(!seen_positive || !seen_negative)return result;
     // This is an independent actual mesh-volume/closed-edge acceptance,
     // not a guarantee that arbitrary self-intersecting input is repairable.
     if(std::abs(result.pieces_volume-result.original_volume)>std::max(.02,result.original_volume*.005))
@@ -834,6 +873,11 @@ SLAPreciseCutResult sla_precise_horizontal_cut(const ModelObject& object,double 
     result.pieces=pieces;
     result.valid=true;
     return result;
+}
+
+SLAPreciseCutResult sla_precise_horizontal_cut(const ModelObject& object,double height_from_lowest)
+{
+    return sla_precise_plane_cut(object,Vec3d::UnitZ(),height_from_lowest);
 }
 
 } // namespace Slic3r

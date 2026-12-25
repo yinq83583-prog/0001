@@ -81,6 +81,9 @@ struct SLAPreciseCutResult {
     double original_volume=0.,pieces_volume=0.;
     bool valid=false;
 };
+// Physical world-space normal and distance from the actual minimum projected
+// model vertex; no bounding-box-only inference. Both half-spaces verified.
+SLAPreciseCutResult sla_precise_plane_cut(const ModelObject& object,const Vec3d& normal,double height_from_lowest);
 SLAPreciseCutResult sla_precise_horizontal_cut(const ModelObject& object,double height_from_lowest);
 
 } // namespace Slic3r

@@ -41124,3 +41124,42 @@ msgstr "原始 SL1 档案已逐字节无损保存，未重新切片。"
 
 msgid "Original SL1 copy canceled. No output was created."
 msgstr "已取消原始 SL1 复制，未生成输出文件。"
+
+msgid "Native straight-member mesh overlap review"
+msgstr "原生直杆实际网格重叠复核"
+
+msgid "Actual polygonal members reviewed"
+msgstr "实际多边形杆件数"
+
+msgid "Invalid member mesh descriptors"
+msgstr "无效杆件网格描述"
+
+msgid "Actual member mesh pairs checked"
+msgstr "实际杆件网格对检查数"
+
+msgid "Actual member surface contact pairs"
+msgstr "实际杆件表面接触对"
+
+msgid "Member containment pairs"
+msgstr "杆件实体包含疑似对"
+
+msgid "Uncertain member mesh pairs"
+msgstr "不确定杆件网格对"
+
+msgid "Member triangle candidates"
+msgstr "杆件三角候选对"
+
+msgid "Member mesh work limit reached; review incomplete."
+msgstr "达到杆件网格检查上限，检查尚不完整。"
+
+msgid "Member pairs include intended joints and touching surfaces. No overlap volume, tip, junction or base collision guarantee."
+msgstr "杆件配对包含正常连接和表面接触。不计算重叠体积，也不保证尖端、连接球或底座无碰撞。"
+
+msgid "Review generated member numbers (first 100 pairs)"
+msgstr "复核生成杆件编号（前100对）"
+
+msgid "Containment"
+msgstr "包含"
+
+msgid "Surface contact"
+msgstr "表面接触"

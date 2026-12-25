@@ -239,7 +239,22 @@ std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& 
     const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z);
 bool crossbrace_envelope_clear(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
     double radius,double safety_mm);
+// Actual native polygonal straight-member surface/containment findings.
+// Intentional tree joints can be reported too; this is not a Boolean overlap volume.
+struct SupportMemberMeshPairFinding {
+    size_t first=0,second=0,triangle_pairs=0;
+    bool contained=false;
+};
+struct SupportMemberMeshReview {
+    size_t members=0,valid_members=0,invalid_members=0;
+    size_t sweep_pairs=0,reviewed_pairs=0,triangle_candidates=0;
+    size_t surface_pairs=0,contained_pairs=0,uncertain_pairs=0;
+    size_t containment_queries=0;
+    bool evaluated=false,limited=false;
+    std::vector<SupportMemberMeshPairFinding> findings;
+};
 struct SupportMemberClearanceReport {
+    SupportMemberMeshReview mesh_review;
     size_t members = 0, valid_members = 0, invalid_members = 0;
     size_t pillars = 0, bridges = 0, crossbridges = 0, tapered_bridges = 0, manual_crossbridges = 0;
     size_t manual_links_requested=0, manual_links_applied=0;

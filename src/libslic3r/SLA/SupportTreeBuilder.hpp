@@ -246,6 +246,7 @@ class SupportTreeBuilder: public SupportTree {
     mutable indexed_triangle_set m_meshcache;
     mutable Mutex m_mutex;
     mutable bool m_meshcache_valid = false;
+    mutable size_t m_meshcache_steps = 45; // exact facet resolution used for the cached tree
     mutable double m_model_height = 0; // the full height of the model
     
     template<class BridgeT, class...Args>

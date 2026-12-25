@@ -1458,6 +1458,24 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if (members.limited)
                     message += _L("Member clearance work limit reached; scan incomplete.") + "\n";
                 message += _L("Axis/radius screening excludes tips, junction spheres and bases; end contacts may be intentional. Not a solid collision or strength test.") + "\n";
+                const auto& mesh=members.mesh_review;
+                if(mesh.evaluated) {
+                    message += "\n" + _L("Native straight-member mesh overlap review") + "\n";
+                    row(_L("Actual polygonal members reviewed"),mesh.valid_members);
+                    row(_L("Invalid member mesh descriptors"),mesh.invalid_members);
+                    row(_L("Actual member mesh pairs checked"),mesh.reviewed_pairs);
+                    row(_L("Actual member surface contact pairs"),mesh.surface_pairs);
+                    row(_L("Member containment pairs"),mesh.contained_pairs);
+                    row(_L("Uncertain member mesh pairs"),mesh.uncertain_pairs);
+                    row(_L("Member triangle candidates"),mesh.triangle_candidates);
+                    if(mesh.limited)message+=_L("Member mesh work limit reached; review incomplete.")+"\n";
+                    message+=_L("Member pairs include intended joints and touching surfaces. No overlap volume, tip, junction or base collision guarantee.")+"\n";
+                    if(!mesh.findings.empty())message+=_L("Review generated member numbers (first 100 pairs)")+"\n";
+                    for(const auto& pair:mesh.findings)
+                        message+=wxString::Format("#%llu / #%llu : ",static_cast<unsigned long long>(pair.first+1),
+                            static_cast<unsigned long long>(pair.second+1))+
+                            (pair.contained?_L("Containment"):_L("Surface contact"))+"\n";
+                }
             } else if (printed->is_step_done(slaposSupportTree) && !printed->support_mesh().empty())
                 message += "\n" + _L("Generated support member metadata unavailable.") + "\n";
             message += _L("Maximum tip-to-surface distance") + wxString::Format(": %.3f mm\n", report.worst_surface_distance_mm);
@@ -1489,6 +1507,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 containment.reverse_unavailable || containment_warning(containment.support_in_model) ||
                 containment_warning(containment.model_in_support) ||
                 members.body_proximity_pairs || members.invalid_members || members.limited ||
+                members.mesh_review.surface_pairs || members.mesh_review.contained_pairs || members.mesh_review.uncertain_pairs ||
+                members.mesh_review.invalid_members || members.mesh_review.limited ||
                 (!members.evaluated && printed->is_step_done(slaposSupportTree) && !printed->support_mesh().empty()) ||
                 report.overlap_scan_limited || !printed->is_step_done(slaposSupportTree) || printed->support_mesh().empty();
             wxDialog dialog(this, wxID_ANY, _L("Support quality check"), wxDefaultPosition,

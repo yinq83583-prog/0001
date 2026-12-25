@@ -1376,6 +1376,46 @@ TEST_CASE("SLA generated support members retain distinct bodies and joint envelo
     CHECK(retained.end_region_pairs==0);
     const sla::SupportTreeBuilder copied(builder);
     CHECK(copied.member_clearance_report().body_proximity_pairs==1);
+    const auto& mesh_review=retained.mesh_review;
+    CHECK(mesh_review.evaluated);
+    CHECK_FALSE(mesh_review.limited);
+    CHECK(mesh_review.valid_members==2);
+    CHECK(mesh_review.reviewed_pairs==1);
+    CHECK(mesh_review.surface_pairs==1);
+    CHECK(mesh_review.contained_pairs==0);
+    REQUIRE(mesh_review.findings.size()==1);
+    CHECK(mesh_review.findings.front().triangle_pairs>0);
+    CHECK_FALSE(mesh_review.findings.front().contained);
+    CHECK(copied.member_clearance_report().mesh_review.surface_pairs==1);
+
+    // Native 12-sided polygons can be disjoint even though circular-axis
+    // screening predicts proximity. Retain the actual facet resolution.
+    const Vec3d separation(0.99*std::cos(PI/12.),0.99*std::sin(PI/12.),0.);
+    sla::SupportTreeBuilder faceted;
+    faceted.add_pillar(Vec3d(0,0,0),20.,.5);
+    faceted.add_pillar(separation,20.,.5);
+    REQUIRE_FALSE(faceted.merged_mesh(12).indices.empty());
+    REQUIRE_FALSE(faceted.merge_and_cleanup().indices.empty());
+    const auto facet_report=faceted.member_clearance_report();
+    CHECK(facet_report.body_proximity_pairs==1);
+    CHECK(facet_report.mesh_review.reviewed_pairs==1);
+    CHECK(facet_report.mesh_review.surface_pairs==0);
+    CHECK(facet_report.mesh_review.contained_pairs==0);
+    CHECK_FALSE(facet_report.mesh_review.limited);
+
+    // A completely contained shorter cylinder has no surface crossing.
+    sla::SupportTreeBuilder nested;
+    nested.add_pillar(Vec3d(0,0,0),20.,1.);
+    nested.add_pillar(Vec3d(0,0,5),10.,.2);
+    REQUIRE_FALSE(nested.merge_and_cleanup().indices.empty());
+    const auto inner=nested.member_clearance_report().mesh_review;
+    CHECK(inner.reviewed_pairs==1);
+    CHECK(inner.surface_pairs==0);
+    CHECK(inner.contained_pairs==1);
+    REQUIRE(inner.findings.size()==1);
+    CHECK(inner.findings.front().contained);
+    CHECK(inner.containment_queries>0);
+    CHECK_FALSE(inner.limited);
 }
 
 

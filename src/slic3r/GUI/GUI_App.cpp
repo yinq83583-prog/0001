@@ -1730,6 +1730,12 @@ void GUI_App::post_init()
                                 member_report.pillars == 0)
                                 throw std::runtime_error("Generated support tree metadata was not clearance-scanned");
                             const auto expected_members = member_report.members;
+                            const auto& actual_mesh_review=member_report.mesh_review;
+                            if(!actual_mesh_review.evaluated || actual_mesh_review.limited || actual_mesh_review.members!=expected_members ||
+                               actual_mesh_review.valid_members+actual_mesh_review.invalid_members!=expected_members ||
+                               actual_mesh_review.valid_members==0)
+                                throw std::runtime_error("Actual straight-member mesh review unavailable or incomplete");
+                            const auto expected_mesh_members=actual_mesh_review.valid_members,expected_mesh_pairs=actual_mesh_review.reviewed_pairs;
                             if(member_report.inspections.empty())throw std::runtime_error("Actual generated member metadata missing");
                             const auto inspected=member_report.inspections.front();
                             const auto member_lines=sla::support_member_outline(inspected.member);
@@ -1741,7 +1747,7 @@ void GUI_App::post_init()
                             timer->Stop();
                             auto checked = std::make_shared<bool>(false);
                             auto member_checked=std::make_shared<bool>(false);
-                            CallAfter([checked, member_checked, inspected, expected_faces, expected_support_vertices, expected_model_vertices, expected_members, expected_markers] {
+                            CallAfter([checked, member_checked, inspected, expected_faces, expected_support_vertices, expected_model_vertices, expected_members, expected_markers, expected_mesh_members, expected_mesh_pairs] {
                                 auto* dialog = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
                                 if (!dialog) return;
                                 auto* details = dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-support-quality-report",dialog));
@@ -1761,6 +1767,10 @@ void GUI_App::post_init()
                                     *checked = overlay && overlay->IsEnabled() && overlay->GetValue() &&
                                         details->GetValue().Contains(overlay_marker) && details->GetValue().Contains(member_marker) &&
                                         details->GetValue().Contains(_L("Suspected body proximity pairs")) &&
+                                        details->GetValue().Contains(_L("Actual polygonal members reviewed")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(expected_mesh_members))) &&
+                                        details->GetValue().Contains(_L("Actual member mesh pairs checked")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(expected_mesh_pairs))) &&
                                         details->GetValue().Contains(marker) &&
                                         details->GetValue().Contains(_L("Pairs outside the tip contact envelope")) &&
                                         details->GetValue().Contains(support_marker) && details->GetValue().Contains(model_marker);
@@ -1788,6 +1798,8 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA dual containment dialog reviewed support vertices="
                                 << expected_support_vertices << ", model vertices=" << expected_model_vertices;
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA member clearance dialog reviewed members=" << expected_members;
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: actual SLA member mesh dialog reviewed members=" << expected_mesh_members
+                                << ", mesh pairs=" << expected_mesh_pairs;
                             auto* quality_view=plater_->get_view3D_canvas3D();
                             if(!quality_view)throw std::runtime_error("Actual support quality marker view unavailable");
                             // render(true) only initializes the canvas. Force the actual scene pass
@@ -2960,6 +2972,15 @@ void GUI_App::post_init()
                             if(!expected || (expected->start-manual->start).norm()>1.e-6 ||
                                 (expected->end-manual->end).norm()>1.e-6 || std::abs(expected->start_radius-manual->start_radius)>1.e-6)
                                 throw std::runtime_error("Actual manual link dimensions differ from selected pillar endpoints");
+                            const auto manual_row=std::find_if(report.inspections.begin(),report.inspections.end(),[](const auto& row) {
+                                return row.member.kind==sla::SupportMemberKind::ManualCrossbridge;
+                            });
+                            if(manual_row==report.inspections.end() || !report.mesh_review.evaluated || report.mesh_review.limited ||
+                                std::none_of(report.mesh_review.findings.begin(),report.mesh_review.findings.end(),[&](const auto& pair) {
+                                    return (pair.first==manual_row->index || pair.second==manual_row->index) && pair.triangle_pairs>0;
+                                }))
+                                throw std::runtime_error("Actual manual rod and pillar mesh contact was not detected");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: native manual rod surface contact found in actual support mesh pairs";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA manual pillar connection regenerated, links=1";
                             const auto previous=parsed.front();
                             auto revised=previous;

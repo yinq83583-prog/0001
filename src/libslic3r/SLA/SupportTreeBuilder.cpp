@@ -85,6 +85,7 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_manual_links_applied{o.m_manual_links_applied}
     , m_meshcache{std::move(o.m_meshcache)}
     , m_meshcache_valid{o.m_meshcache_valid}
+    , m_meshcache_steps{o.m_meshcache_steps}
     , m_model_height{o.m_model_height}
     , ground_level{o.ground_level}
 {}
@@ -102,6 +103,7 @@ SupportTreeBuilder::SupportTreeBuilder(const SupportTreeBuilder &o)
     , m_manual_links_applied{o.m_manual_links_applied}
     , m_meshcache{o.m_meshcache}
     , m_meshcache_valid{o.m_meshcache_valid}
+    , m_meshcache_steps{o.m_meshcache_steps}
     , m_model_height{o.m_model_height}
     , ground_level{o.ground_level}
 {}
@@ -120,6 +122,7 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_manual_links_applied=o.m_manual_links_applied;
     m_meshcache = std::move(o.m_meshcache);
     m_meshcache_valid = o.m_meshcache_valid;
+    m_meshcache_steps = o.m_meshcache_steps;
     m_model_height = o.m_model_height;
     ground_level = o.ground_level;
     return *this;
@@ -139,6 +142,7 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_manual_links_applied=o.m_manual_links_applied;
     m_meshcache = o.m_meshcache;
     m_meshcache_valid = o.m_meshcache_valid;
+    m_meshcache_steps = o.m_meshcache_steps;
     m_model_height = o.m_model_height;
     ground_level = o.ground_level;
     return *this;
@@ -217,6 +221,7 @@ const indexed_triangle_set &SupportTreeBuilder::merged_mesh(size_t steps) const
     BoundingBoxf3 bb = bounding_box(m_meshcache);
     m_model_height   = bb.max(Z) - bb.min(Z);
 
+    m_meshcache_steps = steps;
     m_meshcache_valid = true;
     return m_meshcache;
 }
@@ -264,10 +269,102 @@ const indexed_triangle_set &SupportTreeBuilder::merge_and_cleanup()
     return ret;
 }
 
+namespace {
+// Recreate the original component with exactly the native mesher, physical
+// endpoints, radii and facet resolution used by merged_mesh(). The welded
+// mesh no longer retains identities, so keep the source descriptors.
+indexed_triangle_set native_member_mesh(const SupportMember& m,size_t steps)
+{
+    switch(m.kind) {
+    case SupportMemberKind::Pillar:
+        return get_mesh(Pillar(m.end,(m.start-m.end).norm(),m.start_radius),steps);
+    case SupportMemberKind::TaperedBridge:
+        return get_mesh(DiffBridge(m.start,m.end,m.start_radius,m.end_radius),steps);
+    default:
+        return get_mesh(Bridge(m.start,m.end,m.start_radius),steps);
+    }
+}
+
+SupportMemberMeshReview review_member_mesh_pairs(const std::vector<SupportMember>& members,size_t steps)
+{
+    SupportMemberMeshReview out;
+    out.evaluated=true;out.members=members.size();
+    if(steps<3 || steps>360 || members.size()>250000){out.limited=true;return out;}
+    constexpr size_t sweep_limit=500000,mesh_pair_limit=1024,triangle_limit=1000000,containment_limit=200000;
+    struct Bounds { size_t index; Vec3d lo,hi; };
+    std::vector<Bounds> bounds;bounds.reserve(members.size());
+    for(size_t i=0;i<members.size();++i) {
+        const auto& m=members[i];
+        const double len=(m.start-m.end).norm(),r=std::max(m.start_radius,m.end_radius);
+        if(!m.start.allFinite() || !m.end.allFinite() || !std::isfinite(len) || len<=EPSILON ||
+           !std::isfinite(m.start_radius) || !std::isfinite(m.end_radius) || m.start_radius<=0. || m.end_radius<=0. ||
+           m.start.cwiseAbs().maxCoeff()>1.e6 || m.end.cwiseAbs().maxCoeff()>1.e6 || r>1.e5) {
+            ++out.invalid_members;continue;
+        }
+        // Include a conservative margin for native float vertices and rotations.
+        const double margin=1.e-5+2.e-6*(m.start.cwiseAbs().maxCoeff()+m.end.cwiseAbs().maxCoeff()+len+r);
+        bounds.push_back({i,(m.start.cwiseMin(m.end).array()-r-margin).matrix(),
+                            (m.start.cwiseMax(m.end).array()+r+margin).matrix()});
+    }
+    out.valid_members=bounds.size();
+    std::sort(bounds.begin(),bounds.end(),[](const auto& a,const auto& b) {
+        return a.lo.x()<b.lo.x() || (a.lo.x()==b.lo.x() && a.index<b.index);
+    });
+    auto tight_bounds=[](const indexed_triangle_set& mesh) {
+        Eigen::AlignedBox<double,3> box;box.setEmpty();
+        for(const auto& v:mesh.vertices)box.extend(v.cast<double>());
+        return box;
+    };
+    for(size_t i=0;i<bounds.size();++i) {
+        const auto& a=bounds[i];
+        for(size_t j=i+1;j<bounds.size() && bounds[j].lo.x()<=a.hi.x();++j) {
+            if(out.sweep_pairs>=sweep_limit){out.limited=true;return out;}
+            ++out.sweep_pairs;
+            const auto& b=bounds[j];
+            if(a.hi.y()<b.lo.y() || b.hi.y()<a.lo.y() || a.hi.z()<b.lo.z() || b.hi.z()<a.lo.z())continue;
+            if(out.reviewed_pairs>=mesh_pair_limit || out.triangle_candidates>=triangle_limit ||
+               out.containment_queries>=containment_limit){out.limited=true;return out;}
+            auto ma=native_member_mesh(members[a.index],steps),mb=native_member_mesh(members[b.index],steps);
+            if(ma.indices.empty() || mb.indices.empty() || ma.vertices.empty() || mb.vertices.empty()) {
+                ++out.uncertain_pairs;++out.reviewed_pairs;continue;
+            }
+            const auto ba=tight_bounds(ma),bb=tight_bounds(mb);
+            const IndexedMesh index(ma);
+            const auto surface=assess_support_mesh_intersections(index,{},mb,0.,triangle_limit-out.triangle_candidates);
+            out.triangle_candidates+=surface.candidate_pairs;
+            ++out.reviewed_pairs;
+            if(surface.intersection_pairs) {
+                ++out.surface_pairs;
+                if(out.findings.size()<100)out.findings.push_back({a.index,b.index,surface.intersection_pairs,false});
+            }
+            if(surface.limited){out.limited=true;++out.uncertain_pairs;return out;}
+            if(!surface.evaluated || surface.invalid_faces){++out.uncertain_pairs;continue;}
+            if(!surface.intersection_pairs && (ba.contains(bb) || bb.contains(ba))) {
+                // With no surface intersection, possible complete containment
+                // is separately checked in both directions on the real vertices.
+                const size_t left=containment_limit-out.containment_queries;
+                const auto inside=assess_support_containment(index,{},mb,0.,left/2);
+                const auto& x=inside.support_in_model;const auto& y=inside.model_in_support;
+                out.containment_queries+=x.geometric_queries+y.geometric_queries;
+                if(x.outside_tip || y.outside_tip) {
+                    ++out.contained_pairs;
+                    if(out.findings.size()<100)out.findings.push_back({a.index,b.index,0,true});
+                }
+                if(inside.reverse_unavailable || !x.evaluated || !y.evaluated || x.ambiguous || y.ambiguous ||
+                   x.invalid || y.invalid || x.limited || y.limited)++out.uncertain_pairs;
+                if(x.limited || y.limited){out.limited=true;return out;}
+            }
+        }
+    }
+    return out;
+}
+} // namespace
+
 SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
 {
     if (!m_member_metadata_ready) return {};
     auto report=assess_support_member_clearance(m_completed_members);
+    report.mesh_review=review_member_mesh_pairs(m_completed_members,m_meshcache_steps);
     report.manual_links_requested=m_manual_links_requested;
     report.manual_links_applied=m_manual_links_applied;
     return report;

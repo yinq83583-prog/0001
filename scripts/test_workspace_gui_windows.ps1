@@ -155,6 +155,8 @@ try {
                 $log -notmatch 'Workspace smoke: real SLA support triangle quality dialog reviewed faces=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA dual containment dialog reviewed support vertices=[1-9].*, model vertices=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA member clearance dialog reviewed members=[1-9]' -or
+                $log -notmatch 'Workspace smoke: actual SLA member mesh dialog reviewed members=[1-9]' -or
+                $log -notmatch 'Workspace smoke: native manual rod surface contact found in actual support mesh pairs' -or
                 $log -notmatch 'Workspace smoke: real SLA support quality markers presented, markers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: stale SLA support quality markers cleared after drilling' -or
                 $log -notmatch 'Workspace smoke: real SLA support member inspected and outlined, lines=37' -or

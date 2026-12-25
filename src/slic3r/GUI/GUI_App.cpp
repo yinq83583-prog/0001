@@ -1281,6 +1281,7 @@ void GUI_App::post_init()
         // selected original facet's local normal as independent ground truth.
         auto drain_surface_outward=std::make_shared<Vec3d>(Vec3d::Zero());
         auto through_depth = std::make_shared<double>(0.);
+        auto face_pose_before=std::make_shared<Transform3d>(Transform3d::Identity());
         auto individual_brace_axis=std::make_shared<std::optional<sla::CrossbraceAxisKey>>();
         auto sl1_preview_bytes=std::make_shared<std::vector<std::vector<uint8_t>>>();
         auto repair_object_id = std::make_shared<size_t>(0);
@@ -1289,7 +1290,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -1698,6 +1699,103 @@ void GUI_App::post_init()
                                 print.step_state_with_timestamp(slapsRasterize).timestamp!=stamp || !print.exposure_stack_ready())
                                 throw std::runtime_error("Actual SL1 inspection dialog failed or modified sliced model/plate");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual read-only SL1 inspection dialog matched layers="<<compared;
+                            // Archive acceptance is complete. Exercise the actual
+                            // Lay on Face tool on a recessed surface, not a hull overlay.
+                            if(object->volumes.size()!=1 || object->instances.size()!=1)
+                                throw std::runtime_error("Direct SLA face fixture must have one model part and instance");
+                            indexed_triangle_set cup;
+                            const auto ring=[&](float lo,float hi,float z) {
+                                cup.vertices.emplace_back(lo,lo,z);cup.vertices.emplace_back(hi,lo,z);
+                                cup.vertices.emplace_back(hi,hi,z);cup.vertices.emplace_back(lo,hi,z);
+                            };
+                            ring(0,10,0);ring(0,10,10);ring(2,8,2);ring(2,8,10);
+                            cup.indices.emplace_back(0,2,1);cup.indices.emplace_back(0,3,2);
+                            cup.indices.emplace_back(8,9,10);cup.indices.emplace_back(8,10,11);
+                            for(int a=0;a<4;++a) {
+                                const int b=(a+1)%4;
+                                cup.indices.emplace_back(a,b,b+4);cup.indices.emplace_back(a,b+4,a+4);
+                                cup.indices.emplace_back(a+8,b+12,b+8);cup.indices.emplace_back(a+8,a+12,b+12);
+                                cup.indices.emplace_back(a+4,b+4,b+12);cup.indices.emplace_back(a+4,b+12,a+12);
+                            }
+                            auto* v=object->volumes.front();v->set_mesh(TriangleMesh(cup));
+                            v->set_new_unique_id();v->calculate_convex_hull();v->invalidate_convex_hull_2d();
+                            v->set_transformation(Geometry::Transformation(Transform3d::Identity()));
+                            Transform3d pose=Transform3d::Identity();
+                            pose.translation()=object->instances.front()->get_matrix().translation();
+                            pose.translation().z()=0.;
+                            object->instances.front()->set_transformation(Geometry::Transformation(pose));
+                            object->auto_drop=true;object->invalidate_bounding_box();
+                            object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+                            object->replace_sla_support_points(sla::SupportPoints{});
+                            object->sla_drain_holes.clear();
+                            const auto* before=print.get_print_object_by_model_object_id(object->id());
+                            *repair_stamp=before?before->step_state_with_timestamp(slaposObjectSlice).timestamp:0;
+                            mainframe->select_tab(TAB_ID_PREPARE);plater_->select_view_3D("3D");
+                            *repair_stage=209;
+                            plater_->changed_mesh(0);
+                            plater_->reslice_SLA_until_step(slaposObjectSlice,*object);
+                            timer->Start(1800);return;
+                        }
+                        if(*repair_stage==209) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposObjectSlice) ||
+                               printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp)return;
+                            auto* view=plater_->get_view3D_canvas3D();
+                            if(!view)throw std::runtime_error("Actual SLA Lay on Face viewport missing");
+                            plater_->select_all();view->select_view("top");view->zoom_to_selection();
+                            if(auto* n=plater_->get_notification_manager())
+                                n->remove_notification_of_type(NotificationType::CustomNotification);
+                            view->enable_render(true);view->render(false);
+                            auto& gizmos=view->get_gizmos_manager();
+                            if(gizmos.get_current_type()!=GLGizmosManager::Flatten && !gizmos.open_gizmo(GLGizmosManager::Flatten))
+                                throw std::runtime_error("Actual SLA Lay on Face gizmo unavailable");
+                            view->render(false);
+                            const GLVolume* displayed=nullptr;
+                            for(const auto* vol:view->get_volumes().volumes)
+                                if(vol && vol->object_idx()==0 && vol->instance_idx()==0 && vol->volume_idx()>=0 &&
+                                   vol->is_active && !vol->disabled && !vol->is_modifier){displayed=vol;break;}
+                            if(!displayed)throw std::runtime_error("Actual SLA recessed face fixture not displayed");
+                            Transform3d scene=displayed->get_instance_transformation().get_matrix();
+                            scene.translation().z()+=displayed->get_sla_shift_z();
+                            // Interior floor z=2 is 8 mm below the hull's top plane.
+                            const Vec3d interior(5.1,4.7,2.);
+                            const auto screen=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{scene*interior});
+                            if(screen.size()!=1)throw std::runtime_error("Recessed face projection unavailable");
+                            const Vec2d pixel(std::round(screen[0].x()),std::round(screen[0].y()));
+                            const auto hit=view->pick_sla_visible_face(pixel);
+                            if(!hit || (scene.inverse()*hit->position.cast<double>()-interior).norm()>.3 ||
+                                hit->normal.cast<double>().dot(Vec3d::UnitZ())<.99)
+                                throw std::runtime_error("Direct face raycast did not hit the actual interior floor");
+                            *face_pose_before=object->instances.front()->get_matrix();
+                            auto mouse=[&](wxEventType type,bool down) {
+                                wxMouseEvent event(type);event.SetEventObject(view->get_wxglcanvas());
+                                event.SetX(int(pixel.x()));event.SetY(int(pixel.y()));
+                                event.SetAltDown(true);event.SetLeftDown(down);
+                                view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(event);
+                            };
+                            mouse(wxEVT_MOTION,false);view->render(false);
+                            mouse(wxEVT_LEFT_DOWN,true);mouse(wxEVT_LEFT_UP,false);
+                            const auto after=object->instances.front()->get_matrix();
+                            if(after.matrix().isApprox(face_pose_before->matrix()) ||
+                                (after.linear().inverse().transpose()*Vec3d::UnitZ()).normalized().dot(-Vec3d::UnitZ())<.999 ||
+                                std::abs(object->instance_bounding_box(0).min.z())>1.e-4 ||
+                                std::abs((after*interior).z()-8.)>1.e-3)
+                                throw std::runtime_error("Actual Alt-click failed to orient recessed floor down and drop true lowest point");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA recessed surface oriented down, lowest point on bed";
+                            if(gizmos.get_current_type()==GLGizmosManager::Flatten)
+                                gizmos.open_gizmo(GLGizmosManager::Flatten);
+                            if(!plater_->can_undo())throw std::runtime_error("Actual SLA face alignment is not undoable");
+                            *repair_stage=210;plater_->undo();return;
+                        }
+                        if(*repair_stage==210) {
+                            auto* object=find_object();
+                            if(!object || object->instances.size()!=1 ||
+                               !object->instances.front()->get_matrix().matrix().isApprox(face_pose_before->matrix(),1.e-6))
+                                throw std::runtime_error("One undo did not restore actual SLA surface orientation");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored actual SLA surface orientation";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

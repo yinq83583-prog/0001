@@ -3,6 +3,7 @@
 #include "Point.hpp"
 
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 namespace Slic3r {
@@ -51,5 +52,10 @@ void lay_on_face(ModelObject &object, size_t instance_idx, const Vec3d &normal);
 // the axis setFromTwoVectors() picks there is arbitrary, and it lands the object at a random
 // angle in the plate plane.
 Transform3d lay_on_face_rotation(const Vec3d &normal, const Transform3d &instance_matrix_no_offset);
+
+// Convert a verified visible scene-surface normal to the object coordinate
+// system expected by lay_on_face_rotation, including actual nonuniform scale
+// and mirror of the selected instance. Translation does not affect normals.
+std::optional<Vec3d> lay_on_face_world_normal(const Vec3d &world_normal,const Transform3d &instance_matrix);
 
 } // namespace Slic3r

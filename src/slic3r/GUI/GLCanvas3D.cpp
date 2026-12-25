@@ -25,6 +25,7 @@
 #include "slic3r/GUI/IMSlider.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/LayOnFace.hpp"
 #include <memory>
 #include "slic3r/GUI/SceneRaycaster.hpp"
 #include "slic3r/GUI/Camera.hpp"
@@ -1998,6 +1999,53 @@ void GLCanvas3D::move_sla_support_brush(const Vec2d& screen)
     for (int i = 1; i <= n; ++i) sample_sla_support_brush(from + (double(i)/n)*delta);
     m_sla_brush_stroke->last_screen = screen;
     m_dirty = true;
+}
+
+std::optional<SceneRaycaster::HitResult> GLCanvas3D::pick_sla_visible_face(const Vec2d &screen) const
+{
+    if(current_printer_technology()!=ptSLA || m_canvas_type!=CanvasView3D ||
+       !m_model || !m_selection.is_single_full_instance())return {};
+    auto* plater=wxGetApp().plater();
+    if(!plater)return {};
+    const int oi=m_selection.get_object_idx(),ii=m_selection.get_instance_idx();
+    if(oi<0 || size_t(oi)>=m_model->objects.size() || ii<0)return {};
+    const auto* object=m_model->objects[size_t(oi)];
+    if(!object || size_t(ii)>=object->instances.size())return {};
+    // GLCanvas3D::on_mouse has already converted the event to framebuffer coordinates.
+    // Ignore convex-hull gizmo overlays, but not occluding scene volumes.
+    // The closest actual visible volume must belong to the selected instance.
+    const auto clip=get_raycaster_clipping_plane();
+    const auto hit=m_scene_raycaster.hit(screen,plater->get_camera(),&clip,SceneRaycaster::EHitMode::VolumesOnly);
+    if(!hit.is_valid() || hit.type!=SceneRaycaster::EType::Volume || hit.raycaster_id<0 ||
+       size_t(hit.raycaster_id)>=m_volumes.volumes.size())return {};
+    const auto* volume=m_volumes.volumes[size_t(hit.raycaster_id)];
+    if(!volume || !volume->is_active || volume->disabled || volume->is_modifier || volume->is_sla_pad() ||
+       volume->is_sla_support() || volume->object_idx()!=oi || volume->instance_idx()!=ii ||
+       volume->volume_idx()<0 || size_t(volume->volume_idx())>=object->volumes.size() ||
+       !object->volumes[size_t(volume->volume_idx())]->is_model_part() || !hit.position.allFinite() ||
+       !hit.normal.allFinite())return {};
+    return hit;
+}
+
+bool GLCanvas3D::align_sla_visible_face(const Vec2d &screen)
+{
+    if (current_printer_technology()!=ptSLA) return false;
+    auto* plater=wxGetApp().plater();
+    if(!plater || !m_process || m_process->running() ||
+       plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+       !plater->get_ui_job_worker().is_idle()) return true;
+    const auto hit=pick_sla_visible_face(screen);
+    if(!hit)return true;
+    const auto* volume=m_volumes.volumes[size_t(hit->raycaster_id)];
+    const auto normal=lay_on_face_world_normal(hit->normal.cast<double>(),
+        volume->get_instance_transformation().get_matrix());
+    if(!normal)return true;
+    // Same native transform, snapshot, auto-drop policy and SLA invalidation
+    // as the existing hull-based Lay on Face tool. For a recessed surface
+    // the selected normal points down, while the lowest solid point lands.
+    m_selection.flattening_rotate(*normal);
+    do_rotate(L("Gizmo-Place on Face"));
+    return true;
 }
 
 void GLCanvas3D::fill_sla_support_plane()

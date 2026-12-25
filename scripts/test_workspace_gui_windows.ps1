@@ -157,6 +157,8 @@ try {
                 $log -notmatch 'Workspace smoke: real SLA member clearance dialog reviewed members=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual SLA member mesh dialog reviewed members=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual SLA auxiliary component review heads=[1-9][0-9]*, bases=[1-9][0-9]*, pairs=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA recessed surface oriented down, lowest point on bed' -or
+                $log -notmatch 'Workspace smoke: one undo restored actual SLA surface orientation' -or
                 $log -notmatch 'Workspace smoke: native manual rod surface contact found in actual support mesh pairs' -or
                 $log -notmatch 'Workspace smoke: real SLA support quality markers presented, markers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: stale SLA support quality markers cleared after drilling' -or

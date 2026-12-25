@@ -16,6 +16,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/LayOnFace.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
 #include "libslic3r/SLA/IndexedMesh.hpp"
@@ -44,6 +45,33 @@
 #include "libslic3r/libslic3r.h"
 
 using namespace Slic3r;
+
+TEST_CASE("SLA visible surface alignment uses physical normals of the selected instance", "[Model][SLA]")
+{
+    Transform3d selected=Transform3d::Identity();
+    selected.linear()=Eigen::AngleAxisd(.71,Vec3d(1,2,3).normalized()).toRotationMatrix()*
+        Vec3d(-1.7,.63,2.4).asDiagonal();
+    selected.translation()=Vec3d(22,13,8);
+    const Vec3d original=Vec3d(.4,-.2,.9).normalized();
+    const Vec3d world=(selected.linear().inverse().transpose()*original).normalized();
+    const auto recovered=lay_on_face_world_normal(world,selected);
+    REQUIRE(recovered.has_value());
+    CHECK(recovered->isApprox(original,1.e-9));
+    const auto rotation=lay_on_face_rotation(*recovered,selected);
+    CHECK((rotation.linear()*world).isApprox(-Vec3d::UnitZ(),1.e-9));
+    Transform3d no_translation=selected;
+    no_translation.translation().setZero();
+    const auto same=lay_on_face_world_normal(world,no_translation);
+    REQUIRE(same.has_value());
+    CHECK(same->isApprox(*recovered,1.e-9));
+    Transform3d singular=selected;
+    singular.linear().col(2).setZero();
+    CHECK_FALSE(lay_on_face_world_normal(world,singular).has_value());
+    CHECK_FALSE(lay_on_face_world_normal(Vec3d::Zero(),selected).has_value());
+    Vec3d invalid=world;
+    invalid.x()=std::numeric_limits<double>::quiet_NaN();
+    CHECK_FALSE(lay_on_face_world_normal(invalid,selected).has_value());
+}
 
 // convex_hull_2d does not clip geometry below the bed, so these cases avoid
 // sinking transforms.

@@ -41367,3 +41367,6 @@ msgstr "模型锚点"
 
 msgid "Review actual component pairs (first 100)"
 msgstr "查看实际构件对（前100对）"
+
+msgid "SLA: Alt-click a visible real model surface to orient it downward (including recesses). Auto-drop places the lowest point on the bed."
+msgstr "SLA：按住 Alt 单击真实可见模型表面（包括凹槽内侧），使所选表面朝下。自动落地将模型最低点贴合平台。"

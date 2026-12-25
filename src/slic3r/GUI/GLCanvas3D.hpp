@@ -1092,6 +1092,11 @@ public:
     const bool get_dark_mode_status() { return m_is_dark; }
     void set_as_dirty() { m_dirty = true; }
     void trace_next_workspace_frame() { m_workspace_frame_trace_pending = true; set_as_dirty(); }
+    // SLA direct surface orientation in the existing Lay on Face gizmo.
+    // Returns true if the SLA-specific Alt-click was consumed, even on a miss.
+    bool is_sla_face_alignment_mode() const { return current_printer_technology()==ptSLA; }
+    std::optional<SceneRaycaster::HitResult> pick_sla_visible_face(const Vec2d &screen) const;
+    bool align_sla_visible_face(const Vec2d &screen);
     int sla_support_brush_mode() const { return m_sla_brush_mode; }
     double sla_support_brush_distance() const { return m_sla_brush_distance; }
     double sla_support_brush_tip_diameter() const { return 2. * m_sla_brush_tip_radius; }

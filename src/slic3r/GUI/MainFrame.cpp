@@ -2254,6 +2254,53 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 layout->Add(row,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
                 auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-goo-preview");
                 layout->Add(preview,1,wxALIGN_CENTER|wxALL,FromDIP(8));
+                auto* convert=new wxButton(&dialog,wxID_ANY,_L("Convert SL1 using this GOO template"));
+                convert->SetName("entropy-sla-goo-convert");
+                convert->SetToolTip(_L("Use a real GOO file from the intended printer. Requires matching landscape raster dimensions, physical size, mirrors, layer height, count, exposure and Z sequence. Machine and layer settings are preserved; exposure projection previews rebuilt."));
+                auto* conversion_status=new wxStaticText(&dialog,wxID_ANY,"");
+                conversion_status->SetName("entropy-sla-goo-conversion-status");
+                layout->Add(convert,0,wxALL|wxEXPAND,FromDIP(4));
+                layout->Add(conversion_status,0,wxLEFT|wxRIGHT|wxEXPAND,FromDIP(8));
+                convert->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
+                    try {
+                        const auto file=std::filesystem::u8path(path);
+                        if(std::filesystem::file_size(file)!=inspected.file_size ||
+                           std::filesystem::last_write_time(file)!=inspected.modified)
+                            throw std::runtime_error("GOO template changed after inspection.");
+                        std::string source_path,destination;
+                        wxString source_fixture,target_fixture;
+                        bool conversion_smoke=false;
+                        if(smoke_mode && wxGetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_SOURCE",&source_fixture) &&
+                           wxGetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_OUTPUT",&target_fixture)) {
+                            wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_SOURCE");wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_OUTPUT");
+                            const auto src=std::filesystem::u8path(into_u8(source_fixture)),dest=std::filesystem::u8path(into_u8(target_fixture));
+                            if(src.parent_path()==file.parent_path() && dest.parent_path()==file.parent_path() &&
+                               src.filename()=="workspace-goo-source.sl1" && dest.filename()=="workspace-goo-converted.goo") {
+                                source_path=into_u8(source_fixture);destination=into_u8(target_fixture);conversion_smoke=true;
+                            }
+                        }
+                        if(source_path.empty()) {
+                            wxFileDialog source(&dialog,_L("Choose native SL1 exposure archive"),"","","SL1 (*.sl1)|*.sl1",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                            if(source.ShowModal()!=wxID_OK)return;
+                            source_path=into_u8(source.GetPath());
+                            wxFileDialog target(&dialog,_L("Save GOO with template settings"),"","result.goo","GOO (*.goo)|*.goo",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                            if(target.ShowModal()!=wxID_OK)return;
+                            destination=into_u8(target.GetPath());
+                        }
+                        bool saved=false;
+                        if(conversion_smoke)saved=export_goo_with_template(source_path,path,destination);
+                        else {
+                            wxProgressDialog progress(_L("Convert SL1 using this GOO template"),
+                                _L("Validating template and verifying all converted exposure pixels..."),100,&dialog,wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);
+                            saved=export_goo_with_template(source_path,path,destination,[&](int n){return progress.Update(n);});
+                        }
+                        conversion_status->SetLabel(saved?_L("GOO saved and verified with template settings. Verify on the intended printer before use.") :
+                            _L("GOO conversion canceled. No output created."));
+                    }catch(const std::exception& e) {
+                        conversion_status->SetLabel(from_u8(e.what()));
+                    }
+                    conversion_status->Wrap(FromDIP(800));dialog.Layout();
+                });
                 layout->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
                 dialog.SetSizer(layout);
                 auto render_layer=[&] {

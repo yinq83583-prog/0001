@@ -74,6 +74,7 @@ struct SL1Inspection {
     size_t expected_layers=0,checked_layers=0,width=0,height=0;
     uint64_t encoded_bytes=0,black_pixels=0,gray_pixels=0,white_pixels=0;
     double layer_height=0.,exposure_seconds=0.,initial_exposure_seconds=0.;
+    double display_width_mm=0.,display_height_mm=0.,initial_layer_height_mm=0.;
     bool portrait=false,mirror_x=false,mirror_y=false,canceled=false;
     std::string job_name;
     uint64_t archive_size=0;

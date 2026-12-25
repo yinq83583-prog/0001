@@ -1,4 +1,9 @@
 #include "GOO.hpp"
+#include "SL1.hpp"
+#include "libslic3r/PNGReadWrite.hpp"
+#include <boost/filesystem.hpp>
+#include <cstdio>
+#include <cctype>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -102,6 +107,7 @@ GooInspection inspect_goo_file(const std::string& path,const std::function<bool(
     result.mirror_x=header[195318]!=0;result.mirror_y=header[195319]!=0;
     result.platform_x=befloat(header.data()+195320);result.platform_y=befloat(header.data()+195324);
     result.platform_z=befloat(header.data()+195328);result.layer_height=befloat(header.data()+195332);
+    result.common_exposure=befloat(header.data()+195336);result.bottom_exposure=befloat(header.data()+195369);
     const uint64_t expected=uint64_t(result.width)*result.height;
     require(expected>0 && expected<=max_pixels && result.declared_layers>0 && result.declared_layers<=max_layers &&
         uint64_t(result.declared_layers)*(layer_definition_size+5)+header_size+footer_size<=result.file_size,
@@ -159,5 +165,188 @@ GooLayerImage read_goo_layer(const std::string& path,const GooInspection& result
     require(info.checksum==old.checksum && info.black==old.black && info.gray==old.gray && info.white==old.white,
         "GOO layer changed after inspection.");
     return image;
+}
+std::vector<uint8_t> encode_goo_exposure(const std::vector<uint8_t>& pixels)
+{
+    require(!pixels.empty() && pixels.size()<=max_pixels,"GOO exposure pixel count exceeds limits.");
+    std::vector<uint8_t> output;
+    output.reserve(std::min<size_t>(pixels.size()+2,1024*1024));
+    output.push_back(0x55);
+    for(size_t i=0;i<pixels.size();) {
+        const uint8_t color=pixels[i];size_t end=i+1;
+        while(end<pixels.size() && pixels[end]==color && end-i<0x0fffffff)++end;
+        const uint32_t run=uint32_t(end-i);
+        const unsigned len=run<=0xf?0:(run<=0xfff?1:(run<=0xfffff?2:3));
+        const unsigned type=color==0?0:(color==255?3:1);
+        output.push_back(uint8_t((type<<6)|(len<<4)|(run&15)));
+        if(type==1)output.push_back(color);
+        for(unsigned k=len;k>0;--k)output.push_back(uint8_t(run>>(4+8*(k-1))));
+        require(output.size()+1<=max_payload,"GOO encoded layer exceeds size limit.");
+        i=end;
+    }
+    unsigned sum=0;for(size_t i=1;i<output.size();++i)sum=(sum+output[i])&255;
+    output.push_back(uint8_t(255-sum));
+    GooLayerInfo checked;inspect_rle(output,pixels.size(),checked,nullptr);
+    return output;
+}
+
+namespace {
+struct GooTemporary {
+    std::filesystem::path path;
+    explicit GooTemporary(const std::filesystem::path& dest):
+        path(dest.parent_path()/std::filesystem::u8path(boost::filesystem::unique_path("goo-export-%%%%-%%%%-%%%%.tmp").string())){
+        require(!std::filesystem::exists(path),"Cannot create temporary GOO output.");
+    }
+    ~GooTemporary(){std::error_code ec;std::filesystem::remove(path,ec);}
+};
+std::string utf8_path(const std::filesystem::path& p){
+    const auto u8=p.u8string();return std::string(reinterpret_cast<const char*>(u8.data()),u8.size());
+}
+void commit_goo_new_file(const std::filesystem::path& temp,const std::filesystem::path& dest){
+#ifdef _WIN32
+    require(::_wrename(temp.c_str(),dest.c_str())==0,"Cannot safely create GOO output. Existing files are not overwritten.");
+#else
+    std::error_code ec;std::filesystem::create_hard_link(temp,dest,ec);
+    require(!ec,"Cannot safely create GOO output. Existing files are not overwritten.");
+#endif
+}
+void put32(uint8_t* p,uint32_t v){for(size_t i=0;i<4;++i)p[i]=uint8_t(v>>(24-8*i));}
+struct Projection {
+    uint32_t side,width,height,x0,y0;
+    std::vector<uint8_t> pixels;
+    Projection(uint32_t s,uint32_t w,uint32_t h):side(s),pixels(size_t(s)*s,0) {
+        const double scale=double(s)/std::max(w,h);
+        width=std::max(1u,uint32_t(w*scale));height=std::max(1u,uint32_t(h*scale));
+        x0=(side-width)/2;y0=(side-height)/2;
+    }
+    void accumulate(const std::vector<uint8_t>& p,uint32_t w,uint32_t h){
+        for(uint32_t y=0;y<height;++y)for(uint32_t x=0;x<width;++x) {
+            const auto sx=std::min<size_t>(w-1,size_t((x+.5)*w/width));
+            const auto sy=std::min<size_t>(h-1,size_t((y+.5)*h/height));
+            auto& v=pixels[size_t(y+y0)*side+x+x0];
+            v=std::max(v,p[sy*w+sx]);
+        }
+    }
+    void write565(uint8_t* dst)const{
+        for(uint8_t v:pixels) {
+            const uint16_t color=uint16_t((uint16_t(v>>3)<<11)|(uint16_t(v>>2)<<5)|(v>>3));
+            *dst++=uint8_t(color>>8);*dst++=uint8_t(color);
+        }
+    }
+};
+}
+
+bool export_goo_with_template(const std::string& sl1_source,const std::string& goo_template,
+    const std::string& destination,const std::function<bool(int)>& progress)
+{
+    auto proceed=[&](int value){return !progress || progress(value);};
+    const auto target=std::filesystem::u8path(destination);
+    auto extension=target.extension().string();
+    std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return char(std::tolower(c));});
+    require(extension==".goo" && !std::filesystem::exists(target),"Choose a new GOO output filename.");
+    const auto source_path=std::filesystem::u8path(sl1_source);
+    const auto source_size=std::filesystem::file_size(source_path);
+    const auto source_stamp=std::filesystem::last_write_time(source_path);
+    auto same_source=[&]{return std::filesystem::file_size(source_path)==source_size &&
+        std::filesystem::last_write_time(source_path)==source_stamp;};
+    const auto source=inspect_sl1_archive(sl1_source,[&](size_t i,size_t n){return proceed(int(15*i/n));});
+    if(source.canceled)return false;
+    const auto profile=inspect_goo_file(goo_template,[&](size_t i,size_t n){return proceed(15+int(15*i/n));});
+    if(profile.canceled)return false;
+    auto matches=[](double a,double b){return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=1.e-4*std::max(1.,std::abs(a));};
+    // Only verified matching native landscape raster axes; never infer a
+    // printer conversion, orientation, mirroring or lift/retract profile.
+    require(!source.portrait && source.width==profile.width && source.height==profile.height &&
+        source.mirror_x==profile.mirror_x && source.mirror_y==profile.mirror_y &&
+        matches(source.display_width_mm,profile.platform_x) && matches(source.display_height_mm,profile.platform_y) &&
+        matches(source.layer_height,profile.layer_height) && source.initial_layer_height_mm>0. &&
+        matches(source.initial_layer_height_mm,source.layer_height) &&
+        source.expected_layers==profile.layers.size() && !profile.machine.empty() &&
+        matches(source.exposure_seconds,profile.common_exposure) &&
+        matches(source.initial_exposure_seconds,profile.bottom_exposure),
+        "SL1 raster axes, display size, layer count, height, exposure or mirror flags do not match the GOO template.");
+    for(size_t i=0;i<profile.layers.size();++i)
+        require(std::abs(double(profile.layers[i].z)-double(i+1)*source.layer_height)<=
+            .0002+2.e-7*double(i+1)*source.layer_height,"GOO template Z schedule does not match the SL1 layers.");
+    if(!proceed(30))return false;
+    const auto template_path=std::filesystem::u8path(goo_template);
+    auto same_template=[&]{
+        return std::filesystem::file_size(template_path)==profile.file_size &&
+            std::filesystem::last_write_time(template_path)==profile.modified;
+    };
+    require(same_template(),"GOO template changed after inspection.");
+    GooTemporary temp(target);
+    std::ifstream in(template_path,std::ios::binary);
+    std::fstream out(temp.path,std::ios::binary|std::ios::out|std::ios::trunc);
+    require(bool(in) && bool(out),"Cannot open temporary GOO writer.");
+    std::vector<uint8_t> header(header_size);read_exact(in,header.data(),header.size());
+    // Never carry material-volume, weight or price estimates from an
+    // unrelated template. Motion, exposure and remaining metadata stay exact.
+    std::fill(header.begin()+195450,header.begin()+195462,0);
+    auto write=[&](const uint8_t* p,size_t n){out.write(reinterpret_cast<const char*>(p),std::streamsize(n));require(bool(out),"Cannot write temporary GOO file.");};
+    write(header.data(),header.size());
+    Projection small(116,profile.width,profile.height),big(290,profile.width,profile.height);
+    uint64_t written=header.size();size_t visited=0;
+    const auto encoded=inspect_sl1_archive(sl1_source,[&](size_t i,size_t n){return proceed(30+int(35*i/n));},
+        [&](size_t i,const std::vector<uint8_t>& png_bytes) {
+            require(i==visited++ && i<profile.layers.size(),"SL1 layer order changed during conversion.");
+            png::ImageGreyscale image{};
+            require(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},image) &&
+                image.cols==profile.width && image.rows==profile.height,"Cannot decode original SL1 exposure.");
+            auto payload=encode_goo_exposure(image.buf);
+            small.accumulate(image.buf,profile.width,profile.height);big.accumulate(image.buf,profile.width,profile.height);
+            std::array<uint8_t,layer_definition_size> d{};
+            in.seekg(std::streamoff(profile.layers[i].offset-layer_definition_size));
+            read_exact(in,d.data(),d.size());
+            auto actual=parse_definition(d,profile);
+            require(actual.z==profile.layers[i].z && actual.exposure==profile.layers[i].exposure,
+                "GOO template layer changed during conversion.");
+            put32(d.data()+66,uint32_t(payload.size()));
+            require(written+d.size()+payload.size()+2+footer_size<=max_work,"GOO output exceeds validated size limit.");
+            write(d.data(),d.size());write(payload.data(),payload.size());
+            const uint8_t sep[2]={13,10};write(sep,2);
+            written+=d.size()+payload.size()+2;
+        });
+    if(encoded.canceled)return false;
+    require(visited==source.expected_layers && encoded.archive_write_stamp==source.archive_write_stamp &&
+        encoded.archive_size==source.archive_size && same_template(),"SL1 source or GOO template changed.");
+    std::array<uint8_t,footer_size> footer{};
+    in.seekg(std::streamoff(profile.file_size-footer_size));read_exact(in,footer.data(),footer.size());
+    write(footer.data(),footer.size());
+    small.write565(header.data()+194);big.write565(header.data()+27108);
+    out.seekp(0);write(header.data(),header.size());out.close();require(bool(out),"Cannot finish temporary GOO output.");
+    if(!proceed(65))return false;
+    const auto temp_path=utf8_path(temp.path);
+    const auto inspected=inspect_goo_file(temp_path,[&](size_t i,size_t n){return proceed(65+int(15*i/n));});
+    if(inspected.canceled)return false;
+    require(inspected.width==profile.width && inspected.height==profile.height &&
+        inspected.layers.size()==source.expected_layers && inspected.machine==profile.machine,
+        "GOO verification metadata mismatch.");
+    // Verify actual decoded output bytes against the original SL1 grayscale
+    // images, and exact template layer definitions except the data length.
+    std::ifstream staged(temp.path,std::ios::binary);require(bool(staged),"Cannot verify GOO output.");
+    std::vector<uint8_t> checked_header(header_size);read_exact(staged,checked_header.data(),checked_header.size());
+    require(checked_header==header,"GOO output header verification failed.");
+    const auto verified=inspect_sl1_archive(sl1_source,[&](size_t i,size_t n){return proceed(80+int(19*i/n));},
+        [&](size_t i,const std::vector<uint8_t>& png_bytes) {
+            png::ImageGreyscale image{};
+            require(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},image),"Cannot verify original SL1 exposure.");
+            const auto pixels=read_goo_layer(temp_path,inspected,i);
+            require(pixels.pixels==image.buf,"GOO output changed original exposure pixel values.");
+            std::array<uint8_t,layer_definition_size> a{},b{};
+            in.seekg(std::streamoff(profile.layers[i].offset-layer_definition_size));
+            staged.seekg(std::streamoff(inspected.layers[i].offset-layer_definition_size));
+            read_exact(in,a.data(),a.size());read_exact(staged,b.data(),b.size());
+            require(std::equal(a.begin(),a.begin()+66,b.begin()),"GOO output changed original template layer settings.");
+        });
+    if(verified.canceled)return false;
+    require(verified.archive_size==source.archive_size && verified.archive_write_stamp==source.archive_write_stamp &&
+        same_template(),"Source or GOO template changed during verification.");
+    if(!proceed(100))return false;
+    require(same_source() && same_template() && std::filesystem::last_write_time(temp.path)==inspected.modified &&
+        std::filesystem::file_size(temp.path)==inspected.file_size,"Template or temporary GOO output changed.");
+    staged.close();in.close();
+    commit_goo_new_file(temp.path,target);
+    return true;
 }
 } // namespace Slic3r

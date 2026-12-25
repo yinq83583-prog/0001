@@ -478,6 +478,13 @@ SL1Inspection inspect_sl1_archive(const std::string& filename,
         (mirror_x!=0 && mirror_x!=1) || (mirror_y!=0 && mirror_y!=1) ||
         (orientation!="portrait" && orientation!="landscape"))
         throw FileIOError(I18N::translate("SL1 display metadata is invalid or exceeds the inspection limit."));
+    result.display_width_mm=strict_sl1_value<double>(profile,"display_width");
+    result.display_height_mm=strict_sl1_value<double>(profile,"display_height");
+    // This optional value is required by the template-based GOO writer, not
+    // by the existing read-only SL1 inspector. Old archives remain readable.
+    try { result.initial_layer_height_mm=profile.get<double>("initial_layer_height",0.); }
+    catch (...) {result.initial_layer_height_mm=0.;}
+    if(!std::isfinite(result.initial_layer_height_mm) || result.initial_layer_height_mm<=0.)result.initial_layer_height_mm=0.;
     result.portrait=orientation=="portrait";result.mirror_x=mirror_x!=0;result.mirror_y=mirror_y!=0;
     result.width=size_t(result.portrait?y:x);result.height=size_t(result.portrait?x:y);
     // A limit on total decoded work and a per-layer allocation limit. The
@@ -609,7 +616,9 @@ bool equal_sl1_inspection(const SL1Inspection& a,const SL1Inspection& b)
         a.width!=b.width || a.height!=b.height || a.job_name!=b.job_name ||
         a.portrait!=b.portrait || a.mirror_x!=b.mirror_x || a.mirror_y!=b.mirror_y ||
         a.layer_height!=b.layer_height || a.exposure_seconds!=b.exposure_seconds ||
-        a.initial_exposure_seconds!=b.initial_exposure_seconds || a.archive_size!=b.archive_size ||
+        a.initial_exposure_seconds!=b.initial_exposure_seconds ||
+        a.display_width_mm!=b.display_width_mm || a.display_height_mm!=b.display_height_mm ||
+        a.initial_layer_height_mm!=b.initial_layer_height_mm || a.archive_size!=b.archive_size ||
         a.encoded_bytes!=b.encoded_bytes || a.black_pixels!=b.black_pixels ||
         a.gray_pixels!=b.gray_pixels || a.white_pixels!=b.white_pixels || a.layers.size()!=b.layers.size())return false;
     return std::equal(a.layers.begin(),a.layers.end(),b.layers.begin(),[](const auto& x,const auto& y) {

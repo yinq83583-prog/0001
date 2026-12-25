@@ -264,6 +264,48 @@ TEST_CASE("GOO V3.0 inspection checks real binary runs and retains original gray
     const auto original=read_goo_layer(large.string(),big,0);
     CHECK(original.pixels.size()==1050624);
     CHECK(std::all_of(original.pixels.begin(),original.pixels.end(),[](uint8_t v){return v==0;}));
+    // Create an independent native SL1 exposure archive with a physically
+    // matching layout and genuinely different grayscale pixels.
+    ScopedTemporaryFile sl1(".sl1");
+    const std::array<std::array<uint8_t,8>,2> masks={{{255,255,32,32,32,0,0,0},{9,10,200,201,255,0,128,127}}};
+    {
+        Zipper zip(sl1.string(),Zipper::NO_COMPRESSION);
+        zip.add_entry("config.ini");zip<<"jobDir = goo_source\nnumFast = 1\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 3\nexpTimeFirst = 20\n";
+        zip.add_entry("prusaslicer.ini");zip<<"display_pixels_x = 4\ndisplay_pixels_y = 2\ndisplay_width = 4\ndisplay_height = 2\ndisplay_orientation = landscape\ndisplay_mirror_x = 1\ndisplay_mirror_y = 0\nlayer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 3\ninitial_exposure_time = 20\n";
+        for(size_t i=0;i<masks.size();++i) {
+            const auto png=sla::PNGRasterEncoder{}(masks[i].data(),4,2,1);
+            REQUIRE(png.size()>0);
+            zip.add_entry("goo_source0000"+std::to_string(i)+".png",png.data(),png.size());
+        }
+        zip.finalize();
+    }
+    ScopedTemporaryFile output(".goo");
+    REQUIRE(export_goo_with_template(sl1.string(),good.string(),output.string()));
+    const auto exported=inspect_goo_file(output.string());
+    CHECK(exported.machine==report.machine);
+    CHECK(exported.width==4);
+    CHECK(exported.height==2);
+    CHECK(exported.mirror_x);
+    for(size_t i=0;i<masks.size();++i) {
+        const auto img=read_goo_layer(output.string(),exported,i);
+        CHECK(std::equal(masks[i].begin(),masks[i].end(),img.pixels.begin(),img.pixels.end()));
+        CHECK(exported.layers[i].z==report.layers[i].z);
+        CHECK(exported.layers[i].exposure==report.layers[i].exposure);
+    }
+    CHECK_THROWS(export_goo_with_template(sl1.string(),good.string(),output.string()));
+    {
+        std::ifstream in(std::filesystem::u8path(good.string()),std::ios::binary);
+        const std::vector<uint8_t> unchanged((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+        CHECK(unchanged==bytes);
+    }
+    ScopedTemporaryFile canceled_output(".goo");
+    CHECK_FALSE(export_goo_with_template(sl1.string(),good.string(),canceled_output.string(),[](int percent){return percent<50;}));
+    CHECK_FALSE(boost::filesystem::exists(canceled_output.path()));
+    corrupt=bytes;corrupt[195318]=0;write(bad.string(),corrupt);
+    ScopedTemporaryFile mismatch(".goo");
+    CHECK_THROWS(export_goo_with_template(sl1.string(),bad.string(),mismatch.string()));
+    CHECK_FALSE(boost::filesystem::exists(mismatch.path()));
+
 
 }
 

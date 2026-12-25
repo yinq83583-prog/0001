@@ -16,6 +16,7 @@ struct GooInspection {
     std::string version,machine;
     uint32_t width=0,height=0,declared_layers=0;
     float platform_x=0.f,platform_y=0.f,platform_z=0.f,layer_height=0.f;
+    float common_exposure=0.f,bottom_exposure=0.f;
     bool mirror_x=false,mirror_y=false,canceled=false;
     uint64_t file_size=0,black=0,gray=0,white=0;
     std::filesystem::file_time_type modified;
@@ -31,4 +32,13 @@ struct GooLayerImage {
 GooInspection inspect_goo_file(const std::string& path,
     const std::function<bool(size_t,size_t)>& progress={});
 GooLayerImage read_goo_layer(const std::string& path,const GooInspection& inspected,size_t layer);
+// Encode actual 8-bit grayscale pixels using the canonical GOO run scheme.
+std::vector<uint8_t> encode_goo_exposure(const std::vector<uint8_t>& pixels);
+// Create a new GOO from verified SL1 masks and the user's compatible GOO
+// template. Keep exact machine, motion, pause and per-layer exposure settings;
+// exposure projection previews are rebuilt and stale resin estimates cleared.
+// Strictly matched physical raster axes, Z schedule, resolution and layer
+// count. Never overwrites; cancellation leaves no destination.
+bool export_goo_with_template(const std::string& sl1_source,const std::string& goo_template,
+    const std::string& destination,const std::function<bool(int)>& progress={});
 } // namespace Slic3r

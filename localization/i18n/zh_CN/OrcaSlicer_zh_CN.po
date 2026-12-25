@@ -41472,3 +41472,24 @@ msgstr "查看曝光层"
 
 msgid "GOO archive validation failed"
 msgstr "GOO 文件验证失败"
+
+msgid "Convert SL1 using this GOO template"
+msgstr "使用此 GOO 模板转换 SL1"
+
+msgid "Use a real GOO file from the intended printer. Requires matching landscape raster dimensions, physical size, mirrors, layer height, count, exposure and Z sequence. Machine and layer settings are preserved; exposure projection previews rebuilt."
+msgstr "请选择目标打印机的真实 GOO 文件。要求横向像素、物理尺寸、镜像、层高、层数、曝光及 Z 序列匹配。保留机器和逐层设置，重新生成曝光投影预览。"
+
+msgid "Choose native SL1 exposure archive"
+msgstr "选择原生 SL1 曝光文件"
+
+msgid "Save GOO with template settings"
+msgstr "按模板设置保存 GOO"
+
+msgid "Validating template and verifying all converted exposure pixels..."
+msgstr "正在检查模板并验证转换后的所有曝光像素……"
+
+msgid "GOO saved and verified with template settings. Verify on the intended printer before use."
+msgstr "已按模板设置保存并验证 GOO 文件；使用前仍需在目标打印机上确认。"
+
+msgid "GOO conversion canceled. No output created."
+msgstr "GOO 转换已取消，未创建输出。"

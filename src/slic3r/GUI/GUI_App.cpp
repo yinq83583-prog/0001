@@ -2052,9 +2052,28 @@ void GUI_App::post_init()
                                 out.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
                                 if(!out)throw std::runtime_error("GOO smoke fixture could not be written");
                             }
+                            const auto sl1_source=file.parent_path()/"workspace-goo-source.sl1";
+                            const auto goo_output=file.parent_path()/"workspace-goo-converted.goo";
+                            const std::array<std::array<uint8_t,8>,2> masks={{{255,255,32,32,32,0,0,0},{9,10,200,201,255,0,128,127}}};
+                            {
+                                Zipper zip(sl1_source.string(),Zipper::NO_COMPRESSION);
+                                zip.add_entry("config.ini");zip<<"jobDir = goo_source\nnumFast = 1\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 3\nexpTimeFirst = 20\n";
+                                zip.add_entry("prusaslicer.ini");zip<<"display_pixels_x = 4\ndisplay_pixels_y = 2\ndisplay_width = 4\ndisplay_height = 2\ndisplay_orientation = landscape\ndisplay_mirror_x = 1\ndisplay_mirror_y = 0\nlayer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 3\ninitial_exposure_time = 20\n";
+                                for(size_t i=0;i<masks.size();++i) {
+                                    const auto png=sla::PNGRasterEncoder{}(masks[i].data(),4,2,1);
+                                    if(!png.size())throw std::runtime_error("Actual GOO conversion source mask could not be encoded");
+                                    zip.add_entry("goo_source0000"+std::to_string(i)+".png",png.data(),png.size());
+                                }
+                                zip.finalize();
+                            }
+                            std::ifstream initial_source(std::filesystem::u8path(sl1_source.string()),std::ios::binary);
+                            const std::vector<uint8_t> original_sl1((std::istreambuf_iterator<char>(initial_source)),std::istreambuf_iterator<char>());
+                            initial_source.close();
                             auto* button=wxWindow::FindWindowByName("entropy-sla-goo-check",mainframe);
                             if(button)button->UpdateWindowUI();
-                            if(!button || !button->IsEnabled() || !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_INSPECT",from_path(file)))
+                            if(!button || !button->IsEnabled() || !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_INSPECT",from_path(file)) ||
+                                !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_SOURCE",from_path(sl1_source)) ||
+                                !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_OUTPUT",from_path(goo_output)))
                                 throw std::runtime_error("Actual GOO inspection button unavailable");
                             timer->Stop();
                             auto checked=std::make_shared<bool>(false);
@@ -2082,6 +2101,13 @@ void GUI_App::post_init()
                                     show->GetEventHandler()->ProcessEvent(event);
                                     *checked=image_matches({0,0,0,0,0,0,0,0});
                                 }
+                                auto* convert=wxWindow::FindWindowByName("entropy-sla-goo-convert",dialog);
+                                auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-goo-conversion-status",dialog));
+                                if(*checked && convert && status) {
+                                    wxCommandEvent action(wxEVT_BUTTON,convert->GetId());action.SetEventObject(convert);
+                                    convert->GetEventHandler()->ProcessEvent(action);
+                                    *checked=status->GetLabel().Contains(_L("GOO saved and verified with template settings. Verify on the intended printer before use."));
+                                } else *checked=false;
                                 dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
                             });
                             const auto count_before=plater_->model().objects.size();
@@ -2095,6 +2121,18 @@ void GUI_App::post_init()
                                plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
                                 throw std::runtime_error("Actual GOO archive preview did not match original pixels or changed the file/project");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real GOO V3.0 read-only archive layer preview checked, layers=2";
+                            const auto converted=inspect_goo_file(goo_output.string());
+                            if(converted.layers.size()!=2 || converted.machine!="GOO test fixture")
+                                throw std::runtime_error("Actual GOO template export has unexpected machine or layers");
+                            for(size_t i=0;i<masks.size();++i) {
+                                const auto actual=read_goo_layer(goo_output.string(),converted,i);
+                                if(!std::equal(masks[i].begin(),masks[i].end(),actual.pixels.begin(),actual.pixels.end()))
+                                    throw std::runtime_error("Actual GOO export did not preserve the original SL1 exposure pixels");
+                            }
+                            std::ifstream source_after(std::filesystem::u8path(sl1_source.string()),std::ios::binary);
+                            const std::vector<uint8_t> original_after((std::istreambuf_iterator<char>(source_after)),std::istreambuf_iterator<char>());
+                            if(original_after!=original_sl1)throw std::runtime_error("GOO template export changed its source SL1 archive");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real GOO template export matched two original SL1 exposure layers";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

@@ -20,6 +20,8 @@ namespace Slic3r {
 class TriangleMesh;
 
 namespace Measure {
+// Physical three-point angle ABC, B is the vertex. No screen projection.
+std::optional<double> sla_three_point_angle_degrees(const Vec3d& a,const Vec3d& b,const Vec3d& c);
 enum class SurfaceFeatureType : int {
     Undef  = 0,
     Point  = 1 << 0,

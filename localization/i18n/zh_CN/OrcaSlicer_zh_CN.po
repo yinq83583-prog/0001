@@ -41556,3 +41556,12 @@ msgstr "沿切割平面法线距模型最小投影距离（mm）"
 
 msgid "Enter valid plane angles."
 msgstr "请输入有效的平面角度。"
+
+msgid "SLA: Alt+Shift-click three visible model points for an angle. The second point is the vertex."
+msgstr "SLA：按住 Alt+Shift 依次点击三个可见模型表面点测量夹角，第二点为角顶点。"
+
+msgid "Three-point angle (second point is vertex)"
+msgstr "三点夹角（第二点为顶点）"
+
+msgid "Angle: Alt+Shift-click A, vertex B, C."
+msgstr "夹角：Alt+Shift 依次点选 A、顶点 B、C。"

@@ -94,6 +94,21 @@ TEST_CASE("SLA direct surface measurements use actual physical points", "[Model]
     CHECK(result.distance_xyz->norm()==Catch::Approx((b-a).norm()).margin(1.e-6));
 }
 
+TEST_CASE("SLA three physical surface points measure true 3D angle", "[Model][SLA]")
+{
+    auto angle=Measure::sla_three_point_angle_degrees(Vec3d(2.,0.,5.),Vec3d(0.,0.,5.),Vec3d(0.,3.,5.));
+    REQUIRE(angle);CHECK(*angle==Catch::Approx(90.).margin(1.e-8));
+    angle=Measure::sla_three_point_angle_degrees(Vec3d(2.,0.,0.),Vec3d::Zero(),Vec3d(1.,1.,1.));
+    REQUIRE(angle);CHECK(*angle==Catch::Approx(std::acos(1./std::sqrt(3.))*180./std::acos(-1.)).margin(1.e-8));
+    angle=Measure::sla_three_point_angle_degrees(Vec3d(1.,0.,0.),Vec3d::Zero(),Vec3d(-1.,0.,0.));
+    REQUIRE(angle);CHECK(*angle==Catch::Approx(180.).margin(1.e-8));
+    angle=Measure::sla_three_point_angle_degrees(Vec3d(1.,0.,0.),Vec3d::Zero(),Vec3d(2.,0.,0.));
+    REQUIRE(angle);CHECK(*angle==Catch::Approx(0.).margin(1.e-8));
+    CHECK_FALSE(Measure::sla_three_point_angle_degrees(Vec3d::Zero(),Vec3d::Zero(),Vec3d::UnitY()));
+    CHECK_FALSE(Measure::sla_three_point_angle_degrees(Vec3d::UnitX(),Vec3d::Zero(),Vec3d(0,1.e-8,0)));
+    CHECK_FALSE(Measure::sla_three_point_angle_degrees(Vec3d::UnitX(),Vec3d::Zero(),Vec3d(0,std::numeric_limits<double>::infinity(),0)));
+}
+
 TEST_CASE("SLA precise native horizontal cut conserves transformed volume and invalidates stale geometry edits", "[Model][SLA]")
 {
     Model model;

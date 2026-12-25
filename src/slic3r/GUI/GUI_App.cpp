@@ -1857,11 +1857,11 @@ void GUI_App::post_init()
                             const auto pose=object->instances.front()->get_matrix();
                             const auto tree_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
                             const auto points=object->sla_support_points;
-                            auto click=[&](const Vec2d& pixel) {
+                            auto click=[&](const Vec2d& pixel,bool shift=false) {
                                 auto mouse=[&](wxEventType type,bool down) {
                                     wxMouseEvent event(type);event.SetEventObject(view->get_wxglcanvas());
                                     event.SetX(int(pixel.x()));event.SetY(int(pixel.y()));
-                                    event.SetAltDown(true);event.SetLeftDown(down);
+                                    event.SetAltDown(true);event.SetShiftDown(shift);event.SetLeftDown(down);
                                     view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(event);
                                 };
                                 mouse(wxEVT_MOTION,false);view->render(false);
@@ -1876,6 +1876,29 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real elevated SLA surface measurement distance="<<*distance;
                             click(pixels[0]); // third click starts a fresh measurement
                             if(measure->sla_direct_distance_mm())throw std::runtime_error("Third SLA measurement click retained an old distance");
+                            
+                            const Vec3d third_local(6.9,6.9,2.);
+                            const auto third_screen=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{scene*third_local});
+                            if(third_screen.size()!=1)throw std::runtime_error("Third SLA point projection unavailable");
+                            const Vec2d third_pixel(std::round(third_screen[0].x()),std::round(third_screen[0].y()));
+                            const auto third_hit=view->pick_sla_visible_face(third_pixel);
+                            if(!third_hit || (scene.inverse()*third_hit->position.cast<double>()-third_local).norm()>.3)
+                                throw std::runtime_error("Third SLA angle point does not hit actual interior surface");
+                            const Vec3d arm_a=actual[0]-actual[1],arm_c=third_hit->position.cast<double>()-actual[1];
+                            const double expected_angle=std::atan2(arm_a.cross(arm_c).norm(),arm_a.dot(arm_c))*180./std::acos(-1.);
+                            if(std::abs(expected_angle-90.)>5.)throw std::runtime_error("Unexpected SLA angle fixture geometry");
+                            click(pixels[0],true);
+                            if(measure->sla_angle_degrees())throw std::runtime_error("One angle point unexpectedly completed measurement");
+                            click(pixels[1],true);
+                            if(measure->sla_angle_degrees())throw std::runtime_error("Two angle points unexpectedly completed measurement");
+                            click(third_pixel,true);
+                            const auto measured_angle=measure->sla_angle_degrees();
+                            if(!measured_angle || std::abs(*measured_angle-expected_angle)>1.e-5 || !measure->sla_angle_dimension_rendered())
+                                throw std::runtime_error("Actual three-point SLA angle or rendered annotation does not match physical points");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA three-point angle degrees="<<*measured_angle;
+                            click(pixels[0],true);
+                            if(measure->sla_angle_degrees())throw std::runtime_error("Fourth SLA angle click retained stale angle");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: SLA three-point angle restarted on fourth click";
                             gizmos.open_gizmo(GLGizmosManager::Measure);
                             const auto* current=plater_->sla_print().get_print_object_by_model_object_id(object->id());
                             if(!current || object->sla_support_points!=points ||

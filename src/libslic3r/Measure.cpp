@@ -37,6 +37,16 @@ namespace Slic3r { enum Face_index : int; }
 
 namespace Slic3r {
 namespace Measure {
+std::optional<double> sla_three_point_angle_degrees(const Vec3d& a,const Vec3d& b,const Vec3d& c)
+{
+    if(!a.allFinite() || !b.allFinite() || !c.allFinite())return {};
+    const Vec3d u=a-b,v=c-b;
+    const double lu=u.stableNorm(),lv=v.stableNorm();
+    if(!std::isfinite(lu)||!std::isfinite(lv)||lu<1.e-4||lv<1.e-4)return {};
+    const Vec3d x=u/lu,y=v/lv;
+    const double angle=std::atan2(x.cross(y).norm(),std::clamp(x.dot(y),-1.,1.))*180./std::acos(-1.);
+    return std::isfinite(angle)?std::optional<double>(angle):std::nullopt;
+}
 bool get_point_projection_to_plane(const Vec3d &pt, const Vec3d &plane_origin, const Vec3d &plane_normal, Vec3d &intersection_pt)
 {
     Vec3d normal     = plane_normal.normalized();

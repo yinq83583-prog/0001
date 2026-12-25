@@ -296,6 +296,80 @@ bool GLGizmoMeasure::select_sla_surface_point(const Vec2d &screen)
     return true;
 }
 
+std::optional<double> GLGizmoMeasure::sla_angle_degrees() const
+{
+    if(m_sla_angle_points.size()!=3)return {};
+    return Measure::sla_three_point_angle_degrees(m_sla_angle_points[0],m_sla_angle_points[1],m_sla_angle_points[2]);
+}
+bool GLGizmoMeasure::select_sla_angle_point(const Vec2d& screen)
+{
+    if(m_measure_mode!=EMeasureMode::ONLY_MEASURE || !m_parent.is_sla_face_alignment_mode())return false;
+    const auto hit=m_parent.pick_sla_visible_face(screen);
+    if(!hit)return true;
+    const Vec3d p=hit->position.cast<double>();
+    if(!p.allFinite())return true;
+    if(m_sla_angle_points.empty() || m_sla_angle_points.size()==3)reset_all_feature();
+    if(std::any_of(m_sla_angle_points.begin(),m_sla_angle_points.end(),[&](const Vec3d& q){return (q-p).squaredNorm()<1.e-8;}))return true;
+    m_sla_angle_points.push_back(p);
+    m_sla_angle_dimension_rendered=false;
+    m_hover_id=-1;m_curr_feature.reset();m_curr_point_on_feature_position.reset();
+    m_mouse_left_down=true;m_mouse_left_down_mesh_deal=false;
+    m_imgui->set_requires_extra_frame();m_parent.request_extra_frame();
+    return true;
+}
+void GLGizmoMeasure::render_sla_three_point_angle()
+{
+    m_sla_angle_dimension_rendered=false;
+    if(m_sla_angle_points.empty() || !m_parent.is_sla_face_alignment_mode())return;
+    const Camera& camera=wxGetApp().plater()->get_camera();
+    const Matrix4d pv=camera.get_projection_matrix().matrix()*camera.get_view_matrix().matrix();
+    const auto viewport=camera.get_viewport();
+    auto project=[&](const Vec3d& p) {
+        const Vec2d ss=TransformHelper::world_to_ss(p,pv,viewport);
+        return ImVec2(float(ss.x()),float(viewport[3]-ss.y()));
+    };
+    auto finite=[](const ImVec2& p){return std::isfinite(p.x)&&std::isfinite(p.y);};
+    auto* draw=ImGui::GetForegroundDrawList();
+    if(!draw)return;
+    const ImU32 color=IM_COL32(255,205,65,255),shadow=IM_COL32(20,25,34,225);
+    std::vector<ImVec2> projected;
+    for(const auto& p:m_sla_angle_points) {
+        const auto q=project(p);if(!finite(q))return;projected.push_back(q);
+    }
+    for(size_t i=0;i<projected.size();++i) {
+        if(i) {
+            draw->AddLine(projected[i-1],projected[i],shadow,4.f);
+            draw->AddLine(projected[i-1],projected[i],color,2.f);
+        }
+        draw->AddCircleFilled(projected[i],5.f,shadow);
+        draw->AddCircleFilled(projected[i],3.f,color);
+        const std::string label(1,char('A'+i));
+        draw->AddText(ImVec2(projected[i].x+7.f,projected[i].y-9.f),color,label.c_str());
+    }
+    const auto angle=sla_angle_degrees();if(!angle)return;
+    const Vec3d center=m_sla_angle_points[1];
+    const Vec3d u=m_sla_angle_points[0]-center,v=m_sla_angle_points[2]-center;
+    const double radius=.32*std::min(u.norm(),v.norm()),radians=*angle*std::acos(-1.)/180.;
+    const Vec3d forward=u.normalized(),second=v.normalized();
+    const Vec3d tangent=second-forward*forward.dot(second);
+    if(tangent.squaredNorm()>1.e-12) {
+        const Vec3d axis=tangent.normalized();
+        ImVec2 previous=project(center+radius*forward);
+        for(int i=1;i<=32;++i) {
+            const double t=radians*i/32.;
+            const ImVec2 next=project(center+radius*(std::cos(t)*forward+std::sin(t)*axis));
+            if(finite(previous)&&finite(next))draw->AddLine(previous,next,color,2.f);
+            previous=next;
+        }
+    }
+    const std::string label=format_double(*angle)+"°";
+    const ImVec2 p(projected[1].x+12.f,projected[1].y+9.f);
+    const auto size=ImGui::CalcTextSize(label.c_str());
+    draw->AddRectFilled(ImVec2(p.x-4,p.y-3),ImVec2(p.x+size.x+4,p.y+size.y+3),shadow,4.f);
+    draw->AddText(p,color,label.c_str());
+    m_sla_angle_dimension_rendered=true;
+}
+
 bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
 {
     if (mouse_event.Moving()) {
@@ -315,12 +389,14 @@ bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
         // let the event pass through to allow panning/rotating the 3D scene
         if (mouse_event.CmdDown())
             return false;
+        if(mouse_event.AltDown() && mouse_event.ShiftDown() &&
+           select_sla_angle_point(Vec2d(mouse_event.GetX(),mouse_event.GetY())))return true;
         if(mouse_event.AltDown() && !mouse_event.ShiftDown() &&
            select_sla_surface_point(Vec2d(mouse_event.GetX(),mouse_event.GetY()))) {
             m_mouse_left_down=true;
             return true;
         }
-        if(m_sla_direct_measurement) {
+        if(m_sla_direct_measurement || !m_sla_angle_points.empty()) {
             // A normal click leaves direct mode; do not dereference the old
             // sphere hover after clearing its selected feature.
             reset_all_feature();m_hover_id=-1;
@@ -549,6 +625,7 @@ bool GLGizmoMeasure::gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_po
         m_parent.request_extra_frame();
     }
     else if (action == SLAGizmoEventType::Escape) {
+        if(!m_sla_angle_points.empty()){reset_all_feature();m_parent.request_extra_frame();return true;}
         if (!m_selected_features.first.feature.has_value()) {
             update_measurement_result();
             return false;
@@ -590,6 +667,7 @@ void GLGizmoMeasure::on_set_state()
         m_curr_point_on_feature_position.reset();
         m_sla_direct_measurement=false;
         m_sla_direct_dimension_rendered=false;
+        m_sla_angle_points.clear();m_sla_angle_dimension_rendered=false;
         restore_scene_raycasters_state();
         m_editing_distance = false;
         m_is_editing_distance_first_frame = true;
@@ -619,7 +697,7 @@ std::string GLGizmoMeasure::on_get_name() const
     } else {
         std::string name=_u8L("Measure");
         if(m_parent.is_sla_face_alignment_mode() && m_measure_mode==EMeasureMode::ONLY_MEASURE)
-            name+="\n"+_u8L("SLA: Alt-click two visible model points for direct distance and XYZ dimensions. A third Alt-click starts a new measurement.");
+            name+="\n"+_u8L("SLA: Alt-click two visible model points for direct distance and XYZ dimensions. A third Alt-click starts a new measurement.")+"\n"+_u8L("SLA: Alt+Shift-click three visible model points for an angle. The second point is the vertex.");
         return name;
     }
 }
@@ -2303,6 +2381,7 @@ void GLGizmoMeasure::render_dimensioning_if_scene_reused()
 void GLGizmoMeasure::on_render_input_window(float x, float y, float bottom_limit)
 {
     render_dimensioning_if_scene_reused();
+    render_sla_three_point_angle();
     static std::optional<Measure::SurfaceFeature> last_feature;
     static EMode last_mode = EMode::FeatureSelection;
     static SelectedFeatures last_selected_features;
@@ -2329,10 +2408,18 @@ void GLGizmoMeasure::on_render_input_window(float x, float y, float bottom_limit
     GizmoImguiBegin(get_name(), ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
 
     init_render_input_window();
-    show_selection_ui();
-
-    ImGui::Separator();
-    show_distance_xyz_ui();
+    if(!m_sla_angle_points.empty()) {
+        m_imgui->text(_u8L("Three-point angle (second point is vertex)"));
+        m_imgui->text(std::to_string(m_sla_angle_points.size())+" / 3");
+        if(const auto angle=sla_angle_degrees())m_imgui->text(format_double(*angle)+"°");
+        if(m_imgui->button(_L("Restart selection")))reset_all_feature();
+    } else {
+        show_selection_ui();
+        ImGui::Separator();
+        show_distance_xyz_ui();
+        if(m_parent.is_sla_face_alignment_mode() && m_measure_mode==EMeasureMode::ONLY_MEASURE)
+            m_imgui->text(_u8L("Angle: Alt+Shift-click A, vertex B, C."));
+    }
 
     ImGui::Separator();
     float f_scale = m_parent.get_gizmos_manager().get_layout_scale();
@@ -2467,6 +2554,7 @@ void GLGizmoMeasure::register_single_mesh_pick()
  void GLGizmoMeasure::reset_all_feature() {
      m_sla_direct_measurement=false;
      m_sla_direct_dimension_rendered=false;
+     m_sla_angle_points.clear();m_sla_angle_dimension_rendered=false;
      reset_feature2();
      reset_feature1();
      m_show_reset_first_tip = false;

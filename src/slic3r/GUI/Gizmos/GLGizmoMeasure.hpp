@@ -233,6 +233,10 @@ protected:
     SelectedFeatures m_selected_features;
     bool m_sla_direct_measurement=false;
     bool m_sla_direct_dimension_rendered=false;
+    std::vector<Vec3d> m_sla_angle_points;
+    bool m_sla_angle_dimension_rendered=false;
+    bool select_sla_angle_point(const Vec2d& screen);
+    void render_sla_three_point_angle();
     bool select_sla_surface_point(const Vec2d &screen);
     int m_pending_scale{ 0 };
     bool m_set_center_coincidence{false};
@@ -266,6 +270,8 @@ public:
     // Native physical point measurement, in mm independent of display units.
     std::optional<double> sla_direct_distance_mm() const;
     bool sla_direct_dimension_rendered() const { return m_sla_direct_dimension_rendered; }
+    std::optional<double> sla_angle_degrees() const;
+    bool sla_angle_dimension_rendered() const { return m_sla_angle_dimension_rendered; }
 
     virtual bool gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_position, bool shift_down, bool alt_down, bool control_down);
 

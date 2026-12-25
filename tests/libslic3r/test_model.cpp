@@ -2817,3 +2817,75 @@ TEST_CASE("SLA full mesh plane placement follows shared edges and true triangle 
     const auto off=sla::support_brush_topology_samples(mesh,pose,Vec3d(5,1,3),1.);
     CHECK_FALSE(off.evaluated);CHECK(off.positions.empty());
 }
+
+
+// A real two-facet roof, with a sharp vertical wall and a detached island.
+// The new mode must bend across the smooth ridge but not jump to either.
+TEST_CASE("SLA curved topology fill follows smooth manifold faces without crossing creases", "[Model][SLA]")
+{
+    indexed_triangle_set roof;
+    roof.vertices={Vec3f(0,0,10),Vec3f(5,0,11.25),Vec3f(10,0,10),
+        Vec3f(0,10,10),Vec3f(5,10,11.25),Vec3f(10,10,10),
+        Vec3f(10,0,0),Vec3f(10,10,0),
+        Vec3f(12,0,10),Vec3f(14,0,10),Vec3f(12,2,10)};
+    roof.indices={Vec3i32(0,1,4),Vec3i32(0,4,3),Vec3i32(1,2,5),Vec3i32(1,5,4),
+        Vec3i32(2,6,7),Vec3i32(2,7,5),Vec3i32(8,9,10)};
+    const TriangleMesh mesh(roof);
+    const sla::IndexedMesh surface(mesh);
+    Transform3d pose=Transform3d::Identity();
+    pose.linear()=Vec3d(-1.2,.9,1.).asDiagonal();
+    pose.translation()=Vec3d(30,20,3);
+    const Vec3d seed(2,5,10.5);
+    const auto plane=sla::support_brush_topology_samples(mesh,pose,seed,1.);
+    REQUIRE(plane.evaluated);CHECK(plane.connected_faces==2);
+    const auto curved=sla::support_brush_topology_samples(mesh,pose,seed,1.,2048,200000,true);
+    REQUIRE(curved.evaluated);CHECK_FALSE(curved.limited);CHECK(curved.connected_faces==4);
+    REQUIRE(curved.positions.size()>plane.positions.size());
+    bool left=false,right=false;
+    sla::SupportPoints contacts{sla::SupportPoint(seed.cast<float>(),.25f,false)};
+    const auto original=contacts.front();
+    for(const auto& q:curved.positions) {
+        CHECK(surface.squared_distance(q)<1.e-8);
+        CHECK(q.x()>=-1.e-5);CHECK(q.x()<=10.+1.e-5);
+        CHECK(q.y()>=-1.e-5);CHECK(q.y()<=10.+1.e-5);
+        CHECK(q.z()==Catch::Approx(11.25-.25*std::abs(q.x()-5.)).margin(1.e-5));
+        if(q.x()<3.)left=true;
+        if(q.x()>7.)right=true;
+        sla::support_brush_add(contacts,q,pose,1.,.25);
+    }
+    CHECK(left);CHECK(right);CHECK(contacts.front()==original);
+    REQUIRE(contacts.size()>30);
+    for(size_t i=1;i<contacts.size();++i)for(size_t j=0;j<i;++j)
+        CHECK(((pose*contacts[i].pos.cast<double>())-(pose*contacts[j].pos.cast<double>())).norm()>=.9999);
+    const auto limited=sla::support_brush_topology_samples(mesh,pose,seed,1.,2,200000,true);
+    CHECK(limited.limited);CHECK(limited.positions.empty());CHECK(limited.connected_faces==4);
+    const auto work=sla::support_brush_topology_samples(mesh,pose,seed,1.,2048,1,true);
+    CHECK(work.limited);CHECK(work.positions.empty());
+    // Third face incident on the ridge creates a nonmanifold boundary.
+    roof.vertices.push_back(Vec3f(5,5,14));
+    roof.indices.push_back(Vec3i32(1,4,11));
+    const auto branch=sla::support_brush_topology_samples(TriangleMesh(roof),pose,seed,1.,2048,200000,true);
+    REQUIRE(branch.evaluated);CHECK(branch.connected_faces==2);
+    for(const auto& q:branch.positions)CHECK(q.x()<=5.+1.e-5);
+
+    // A smoothly connected chain of 25-degree turns stops at 50 degrees
+    // from the seed, even though the final 75-degree facet is locally smooth.
+    indexed_triangle_set strip;
+    double x=0.,z=0.;
+    for(int i=0;i<=4;++i) {
+        strip.vertices.emplace_back(float(x),0.f,float(z));
+        strip.vertices.emplace_back(float(x),6.f,float(z));
+        if(i<4){const double a=i*25.*PI/180.;x+=5.*std::cos(a);z+=5.*std::sin(a);}
+    }
+    for(int i=0;i<4;++i) {
+        const int a=2*i,b=a+2;
+        strip.indices.emplace_back(a,b,b+1);strip.indices.emplace_back(a,b+1,a+1);
+    }
+    const auto bounded=sla::support_brush_topology_samples(TriangleMesh(strip),Transform3d::Identity(),
+        Vec3d(2,3,0),1.,2048,200000,true);
+    REQUIRE(bounded.evaluated);CHECK_FALSE(bounded.limited);CHECK(bounded.connected_faces==6);
+    const double end_x=5.+5.*std::cos(25.*PI/180.)+5.*std::cos(50.*PI/180.);
+    bool reached_third=false;
+    for(const auto& q:bounded.positions){CHECK(q.x()<=end_x+1.e-5);if(q.x()>10.)reached_third=true;}
+    CHECK(reached_third);
+}

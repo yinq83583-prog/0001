@@ -192,7 +192,9 @@ SupportBrushRegionSamples support_brush_plane_samples(const Vec2d& seed, const V
 
 // Camera-independent placement on the original mesh. Only triangles reached
 // through an actual shared edge of the seeded physical plane are considered.
-// Use barycentric lifting onto each real triangle, never a bounding-box fill.
+// Curved mode instead follows manifold edges with bounded local and total normal
+// variation; it retains the physical tangent lattice and true triangle lifting.
+// Neither mode invents surface points by filling a bounding box.
 struct SupportBrushTopologySamples {
     std::vector<Vec3d> positions; // actual model-local surface positions
     size_t connected_faces=0;
@@ -201,7 +203,7 @@ struct SupportBrushTopologySamples {
 
 inline SupportBrushTopologySamples support_brush_topology_samples(
     const TriangleMesh& source,const Transform3d& to_print,const Vec3d& local_seed,
-    double spacing,size_t budget=2048,size_t work_limit=200000)
+    double spacing,size_t budget=2048,size_t work_limit=200000,bool curved=false)
 {
     SupportBrushTopologySamples out;
     if(source.its.indices.empty() || source.its.vertices.empty() || !to_print.matrix().allFinite() ||
@@ -229,15 +231,28 @@ inline SupportBrushTopologySamples support_brush_topology_samples(
     auto edge=[](int a,int b) {return Edge(std::min(a,b),std::max(a,b));};
     std::map<Edge,std::vector<size_t>> adjacency;
     std::vector<bool> eligible(mesh.its.indices.size(),false);
+    std::vector<Vec3d> normals;
+    if(curved)normals.resize(mesh.its.indices.size(),Vec3d::Zero());
+    // All incident faces, including ineligible and degenerate faces, count
+    // toward the curved mode manifold-edge barrier.
+    constexpr double local_cos=0.8660254037844386; // 30 degrees
+    constexpr double seed_cos=0.5; // 60 degrees
     for(size_t i=0;i<mesh.its.indices.size();++i) {
         const auto& f=mesh.its.indices[i];
         const Vec3d a=vertex(f[0]),b=vertex(f[1]),c=vertex(f[2]);
         const Vec3d cross=(b-a).cross(c-a);
-        if(cross.squaredNorm()<1e-16 || cross.normalized().dot(normal)<.9998 ||
-            std::abs((a-seed).dot(normal))>.05 || std::abs((b-seed).dot(normal))>.05 ||
-            std::abs((c-seed).dot(normal))>.05)continue;
+        if(curved) {
+            for(int k=0;k<3;++k)adjacency[edge(f[k],f[(k+1)%3])].push_back(i);
+            if(cross.squaredNorm()<1e-16)continue;
+            normals[i]=cross.normalized();
+            if(normals[i].dot(normal)<seed_cos-1e-9)continue;
+        } else {
+            if(cross.squaredNorm()<1e-16 || cross.normalized().dot(normal)<.9998 ||
+                std::abs((a-seed).dot(normal))>.05 || std::abs((b-seed).dot(normal))>.05 ||
+                std::abs((c-seed).dot(normal))>.05)continue;
+            for(int k=0;k<3;++k)adjacency[edge(f[k],f[(k+1)%3])].push_back(i);
+        }
         eligible[i]=true;
-        for(int k=0;k<3;++k)adjacency[edge(f[k],f[(k+1)%3])].push_back(i);
     }
     if(!eligible[size_t(seed_face)])return out;
     std::vector<bool> visited(eligible.size(),false);
@@ -249,8 +264,17 @@ inline SupportBrushTopologySamples support_brush_topology_samples(
         const auto& f=mesh.its.indices[face];
         for(int k=0;k<3;++k) {
             auto& neighbors=adjacency[edge(f[k],f[(k+1)%3])];
-            for(size_t n:neighbors)if(!visited[n]){visited[n]=true;queue.push_back(n);}
-            neighbors.clear(); // expand each shared edge once, even if nonmanifold
+            if(curved) {
+                // Do not jump across a boundary, branching edge or sharp fold.
+                if(neighbors.size()!=2 || neighbors[0]==neighbors[1])continue;
+                const size_t n=neighbors[0]==face?neighbors[1]:neighbors[0];
+                if(!visited[n] && eligible[n] && normals[face].dot(normals[n])>=local_cos-1e-9) {
+                    visited[n]=true;queue.push_back(n);
+                }
+            } else {
+                for(size_t n:neighbors)if(!visited[n]){visited[n]=true;queue.push_back(n);}
+                neighbors.clear(); // preserve existing plane-mode behavior
+            }
         }
     }
     out.connected_faces=connected.size();

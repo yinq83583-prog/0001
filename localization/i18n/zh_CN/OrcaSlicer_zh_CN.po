@@ -40929,3 +40929,15 @@ msgstr "高度10–90%，直径50–100%。原生支撑树匹配真实柱轴线�
 
 msgid "Choose distinct pillars and valid heights and diameter, or a stored link to remove."
 msgstr "请选择两根不同的柱、有效高度和直径，或选择已保存连杆移除。"
+
+msgid "Support brush: curved patch"
+msgstr "支撑画笔：曲面区域"
+
+msgid "Fill connected smooth curved patch"
+msgstr "填充连通平滑曲面区域"
+
+msgid "Hold Ctrl+Alt and drag or draw a closed lasso. For plane modes, click a visible facet. Mesh plane mode fills its original edge-connected planar triangles, including parts hidden from the camera. Curved patch mode follows manifold edges with up to 30 degrees between adjacent faces and 60 degrees from the clicked normal, including hidden parts. Review the added contacts."
+msgstr "按住 Ctrl+Alt 拖动或绘制闭合轮廓。平面及曲面模式单击可见三角面。网格平面模式填充原始共享边连通平面，含相机遮挡部分。曲面模式沿流形共享边扩展，相邻面夹角不超过 30°，相对点击面法线不超过 60°，含相机遮挡部分。请检查新增接触点。"
+
+msgid "Curved patch fill exceeded its work limit or could not verify the original surface. No points were added."
+msgstr "曲面区域填充超过工作量限制或无法验证原始表面，未添加支撑点。"

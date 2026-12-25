@@ -936,7 +936,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const wxString label = mode == 1 ? _L("Support brush: paint") :
                     mode == 2 ? _L("Support brush: erase") : mode == 3 ? _L("Support brush: outline") :
                     mode == 4 ? _L("Support brush: region") : mode == 5 ? _L("Support brush: plane") :
-                    mode == 6 ? _L("Support brush: mesh plane") : _L("Support brush");
+                    mode == 6 ? _L("Support brush: mesh plane") :
+                    mode == 7 ? _L("Support brush: curved patch") : _L("Support brush");
                 if (brush->GetLabel() != label) { brush->SetLabel(label); workspace->Layout(); }
             }
         });
@@ -952,13 +953,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             modes.Add(_L("Fill lasso region with supports"));
             modes.Add(_L("Fill connected visible coplanar surface"));
             modes.Add(_L("Fill entire connected mesh plane (including hidden parts)"));
-            wxSingleChoiceDialog select(this, _L("Hold Ctrl+Alt and drag or draw a closed lasso. For plane modes, click a visible facet. Mesh plane mode fills its original edge-connected planar triangles, including parts hidden from the camera; review the added contacts."), _L("Support brush"), modes);
+            modes.Add(_L("Fill connected smooth curved patch"));
+            wxSingleChoiceDialog select(this, _L("Hold Ctrl+Alt and drag or draw a closed lasso. For plane modes, click a visible facet. Mesh plane mode fills its original edge-connected planar triangles, including parts hidden from the camera. Curved patch mode follows manifold edges with up to 30 degrees between adjacent faces and 60 degrees from the clicked normal, including hidden parts. Review the added contacts."), _L("Support brush"), modes);
             select.SetSelection(canvas->sla_support_brush_mode());
             if (select.ShowModal() != wxID_OK || !points_ready() ||
                 canvas != m_plater->get_view3D_canvas3D()) return;
             const int mode = select.GetSelection();
             if (mode == 0) { canvas->configure_sla_support_brush(0, canvas->sla_support_brush_distance(), canvas->sla_support_brush_tip_diameter()); return; }
-            if (mode < 1 || mode > 6) return;
+            if (mode < 1 || mode > 7) return;
             double distance = 0., diameter = canvas->sla_support_brush_tip_diameter();
             wxTextEntryDialog amount(this, mode != 2 ? _L("Minimum point spacing (0.2 - 30 mm)") :
                 _L("Erase brush radius (0.2 - 30 mm)"), _L("Support brush"),

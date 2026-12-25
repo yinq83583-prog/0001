@@ -1848,6 +1848,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* save=new wxButton(&dialog,wxID_ANY,_L("Save original exposure PNG"));
                 save->SetName("entropy-sla-archive-layer-save");
                 image_box->Add(save,0,wxEXPAND|wxALL,FromDIP(4));
+                auto* save_archive=new wxButton(&dialog,wxID_ANY,_L("Save original SL1 archive without changes"));
+                save_archive->SetName("entropy-sla-archive-original-save");
+                image_box->Add(save_archive,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Display is scaled only. Saved PNG uses the original encoded bytes."));
                 status->Wrap(FromDIP(440));image_box->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
                 row->Add(image_box,0,wxEXPAND|wxALL,FromDIP(4));
@@ -1910,6 +1913,37 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         status->SetLabel(_L("Original exposure PNG saved without changes."));
                     } catch(const std::exception& e) {
                         wxMessageBox(from_u8(e.what()),_L("Save original exposure PNG"),wxOK|wxICON_ERROR,&dialog);
+                    }
+                });
+                save_archive->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
+                    wxString dest,smoke_save;
+                    if(smoke && wxGetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_ARCHIVE_OUTPUT",&smoke_save)) {
+                        wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_ARCHIVE_OUTPUT");
+                        const auto requested=into_path(smoke_save);
+                        if(requested.parent_path()==into_path(path).parent_path() &&
+                            requested.filename()=="workspace-original-archive-smoke.sl1")dest=smoke_save;
+                    }
+                    if(dest.empty()) {
+                        wxFileDialog chooser(&dialog,_L("Save original SL1 archive without changes"),"",
+                            from_u8(result.job_name)+"-original.sl1","SL1 (*.sl1)|*.sl1",wxFD_SAVE);
+                        if(chooser.ShowModal()!=wxID_OK)return;
+                        dest=chooser.GetPath();
+                    }
+                    try {
+                        const std::string target=dest.ToUTF8().data();
+                        bool saved=false;
+                        if(smoke)saved=copy_original_sl1_archive(utf8_path,result,target);
+                        else {
+                            wxProgressDialog progress(_L("Save original SL1 archive without changes"),
+                                _L("Copying and verifying original archive bytes..."),100,&dialog,
+                                wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);
+                            saved=copy_original_sl1_archive(utf8_path,result,target,[&](int percent) {
+                                return progress.Update(percent,_L("Copying and verifying original archive bytes..."));
+                            });
+                        }
+                        status->SetLabel(saved?_L("Original SL1 archive saved byte-for-byte, without slicing."):_L("Original SL1 copy canceled. No output was created."));
+                    } catch(const std::exception& e) {
+                        wxMessageBox(from_u8(e.what()),_L("Save original SL1 archive without changes"),wxOK|wxICON_ERROR,&dialog);
                     }
                 });
                 content->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));

@@ -2975,11 +2975,39 @@ TEST_CASE("SL1 strict archive inspection preserves original gray exposure bytes 
     CHECK_THROWS_AS(save_sl1_original_layer(good.string(),inspected,0,saved.string()),FileIOError);
     CHECK(read_saved()==encoded[1]);
     CHECK_THROWS_AS(read_sl1_original_layer(good.string(),inspected,4),FileIOError);
+    auto read_file=[&](const std::string& path){
+        std::ifstream in(std::filesystem::u8path(path),std::ios::binary);
+        REQUIRE(bool(in));return std::vector<uint8_t>(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>());
+    };
+    // Verify the complete original archive, not just re-encoded layer images.
+    // The fixture contains shuffled ZIP order and an extra thumbnail entry.
+    const auto original_zip=read_file(good.string());
+    ScopedTemporaryFile copied(".sl1");
+    int last_progress=-1;
+    REQUIRE(copy_original_sl1_archive(good.string(),inspected,copied.string(),[&](int percent){
+        CHECK(percent>=last_progress);last_progress=percent;return true;
+    }));
+    CHECK(last_progress==100);
+    CHECK(read_file(copied.string())==original_zip);
+    const auto checked_copy=inspect_sl1_archive(copied.string());
+    CHECK(checked_copy.checked_layers==4);CHECK(checked_copy.gray_pixels==6);
+    CHECK_THROWS_AS(copy_original_sl1_archive(good.string(),inspected,copied.string()),FileIOError);
+    CHECK_THROWS_AS(copy_original_sl1_archive(good.string(),inspected,good.string()),FileIOError);
+    CHECK(read_file(copied.string())==original_zip);CHECK(read_file(good.string())==original_zip);
+    ScopedTemporaryFile canceled_copy(".sl1");
+    CHECK_FALSE(copy_original_sl1_archive(good.string(),inspected,canceled_copy.string(),[](int percent){return percent<50;}));
+    CHECK_FALSE(boost::filesystem::exists(canceled_copy.path()));
+    ScopedTemporaryFile canceled_commit(".sl1");
+    CHECK_FALSE(copy_original_sl1_archive(good.string(),inspected,canceled_commit.string(),[](int percent){return percent<100;}));
+    CHECK_FALSE(boost::filesystem::exists(canceled_commit.path()));
     size_t canceled_visited=0;
     const auto canceled=inspect_sl1_archive(good.string(),[](size_t i,size_t){return i<1;},
         [&](size_t,const std::vector<uint8_t>&){++canceled_visited;});
     CHECK(canceled.canceled);CHECK(canceled.checked_layers==1);CHECK(canceled_visited==1);
     CHECK_THROWS_AS(read_sl1_original_layer(good.string(),canceled,0),FileIOError);
+    ScopedTemporaryFile not_checked(".sl1");
+    CHECK_THROWS_AS(copy_original_sl1_archive(good.string(),canceled,not_checked.string()),FileIOError);
+    CHECK_FALSE(boost::filesystem::exists(not_checked.path()));
     ScopedTemporaryFile missing(".sl1");write(missing.string(),{0,2,3},encoded,profile);
     CHECK_THROWS_AS(inspect_sl1_archive(missing.string()),FileIOError);
     ScopedTemporaryFile last(".sl1");write(last.string(),{0,1,2},encoded,profile);
@@ -3015,6 +3043,10 @@ TEST_CASE("SL1 strict archive inspection preserves original gray exposure bytes 
     ScopedTemporaryFile stale(".png");
     CHECK_THROWS_AS(save_sl1_original_layer(good.string(),inspected,1,stale.string()),FileIOError);
     CHECK_FALSE(boost::filesystem::exists(stale.path()));
+    ScopedTemporaryFile stale_copy(".sl1");
+    CHECK_THROWS_AS(copy_original_sl1_archive(good.string(),inspected,stale_copy.string()),FileIOError);
+    CHECK_FALSE(boost::filesystem::exists(stale_copy.path()));
+    CHECK(read_file(copied.string())==original_zip);
 }
 
 

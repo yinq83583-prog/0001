@@ -1650,6 +1650,36 @@ void GUI_App::post_init()
                                     const std::vector<uint8_t> saved((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
                                     if(saved!=original.encoded)throw std::runtime_error("Original SL1 exposure PNG bytes changed");
                                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: original SL1 layer preview and byte-identical PNG save verified, layer=2";
+                                    auto* raw_save=wxWindow::FindWindowByName("entropy-sla-archive-original-save",dialog);
+                                    const auto archive_copy=file.parent_path()/"workspace-original-archive-smoke.sl1";
+                                    if(!raw_save || !raw_save->IsEnabled() || boost::filesystem::exists(archive_copy) ||
+                                        !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_ARCHIVE_OUTPUT",from_path(archive_copy)))
+                                        throw std::runtime_error("Actual original SL1 archive save button unavailable");
+                                    wxCommandEvent raw_click(wxEVT_BUTTON,raw_save->GetId());raw_click.SetEventObject(raw_save);
+                                    raw_save->GetEventHandler()->ProcessEvent(raw_click);
+                                    if(!boost::filesystem::exists(archive_copy) ||
+                                        boost::filesystem::file_size(archive_copy)!=boost::filesystem::file_size(file))
+                                        throw std::runtime_error("Original SL1 archive GUI copy is missing or incomplete");
+                                    std::ifstream source(std::filesystem::u8path(file.string()),std::ios::binary);
+                                    std::ifstream copy(std::filesystem::u8path(archive_copy.string()),std::ios::binary);
+                                    if(!source || !copy)throw std::runtime_error("Original SL1 archive GUI output unavailable");
+                                    std::vector<char> one(1024*1024),two(1024*1024);
+                                    size_t raw_bytes=0;
+                                    do {
+                                        source.read(one.data(),std::streamsize(one.size()));
+                                        copy.read(two.data(),std::streamsize(two.size()));
+                                        if(source.bad() || copy.bad() || source.gcount()!=copy.gcount() ||
+                                            !std::equal(one.begin(),one.begin()+source.gcount(),two.begin()))
+                                            throw std::runtime_error("Original SL1 archive GUI output changed raw bytes");
+                                        raw_bytes+=size_t(source.gcount());
+                                    } while(source.gcount()>0);
+                                    if(!raw_bytes || !source.eof() || !copy.eof())
+                                        throw std::runtime_error("Original SL1 archive GUI copy incomplete");
+                                    const auto roundtrip=inspect_sl1_archive(archive_copy.string());
+                                    if(roundtrip.checked_layers!=compared || roundtrip.gray_pixels!=result.gray_pixels ||
+                                        roundtrip.white_pixels!=result.white_pixels || roundtrip.black_pixels!=result.black_pixels)
+                                        throw std::runtime_error("Original SL1 archive GUI copy does not preserve original grayscale layers");
+                                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: original SL1 full archive GUI copy verified byte-identical, bytes="<<raw_bytes;
                                 } catch(const std::exception& e) {
                                     BOOST_LOG_TRIVIAL(error)<<"Original SL1 layer GUI check: "<<e.what();*verified=false;
                                 }

@@ -41088,3 +41088,36 @@ msgstr "无法解码生成的 LCD 曝光图像。"
 
 msgid "All generated LCD exposure layers are black. Check the platform and model position."
 msgstr "生成的 LCD 曝光层全部为黑色，请检查平台尺寸和模型位置。"
+
+msgid "Cannot create temporary original SL1 output."
+msgstr "无法创建原始 SL1 临时输出。"
+
+msgid "Cannot safely create the original SL1 output. Existing files are not overwritten."
+msgstr "无法安全创建原始 SL1 输出，不覆盖现有文件。"
+
+msgid "Original SL1 archive exceeds the copy size limit."
+msgstr "原始 SL1 档案超出复制大小限制。"
+
+msgid "Choose a new SL1 filename. Existing files are not overwritten."
+msgstr "请选择新的 SL1 文件名，不覆盖现有文件。"
+
+msgid "Cannot copy original SL1 archive."
+msgstr "无法复制原始 SL1 档案。"
+
+msgid "Copied SL1 archive no longer matches the inspected original."
+msgstr "复制的 SL1 档案与已检查的原档案不一致。"
+
+msgid "Cannot verify original SL1 archive copy."
+msgstr "无法验证原始 SL1 档案的副本。"
+
+msgid "Save original SL1 archive without changes"
+msgstr "无损另存原始 SL1 档案"
+
+msgid "Copying and verifying original archive bytes..."
+msgstr "正在复制并逐字节验证原始档案…"
+
+msgid "Original SL1 archive saved byte-for-byte, without slicing."
+msgstr "原始 SL1 档案已逐字节无损保存，未重新切片。"
+
+msgid "Original SL1 copy canceled. No output was created."
+msgstr "已取消原始 SL1 复制，未生成输出文件。"

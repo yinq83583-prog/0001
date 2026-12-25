@@ -36,6 +36,7 @@
 #include <iterator>
 #include <filesystem>
 #include <fstream>
+#include <cstdio>
 
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/I18N.hpp"
@@ -564,6 +565,61 @@ SL1OriginalLayer read_sl1_original_layer(const std::string& filename,const SL1In
     return {image.cols,image.rows,std::move(bytes),std::move(image.buf)};
 }
 
+namespace {
+
+struct SL1TemporaryOutput {
+    std::filesystem::path path;
+    explicit SL1TemporaryOutput(const std::filesystem::path& destination)
+        : path(destination.parent_path()/std::filesystem::u8path(boost::filesystem::unique_path("sl1-copy-%%%%-%%%%-%%%%.tmp").string()))
+    {
+        std::error_code ec;
+        if(std::filesystem::exists(path,ec) || ec)
+            throw FileIOError(I18N::translate("Cannot create temporary original SL1 output."));
+    }
+    ~SL1TemporaryOutput(){std::error_code ec;std::filesystem::remove(path,ec);}
+};
+
+std::string sl1_utf8_path(const std::filesystem::path& path)
+{
+    const auto text=path.u8string();
+    return std::string(reinterpret_cast<const char*>(text.data()),text.size());
+}
+
+void commit_sl1_new_file(const std::filesystem::path& temp,const std::filesystem::path& destination)
+{
+    // Windows CRT _wrename is a same-directory rename that fails when
+    // the target already exists; unlike filesystem::rename it does not
+    // replace an existing destination. This also works on FAT/exFAT.
+#ifdef _WIN32
+    if(::_wrename(temp.c_str(),destination.c_str())!=0)
+        throw FileIOError(I18N::translate("Cannot safely create the original SL1 output. Existing files are not overwritten."));
+#else
+    // POSIX rename can replace a destination. Link atomically instead
+    // and let the temporary-file guard unlink our staging name.
+    std::error_code ec;
+    std::filesystem::create_hard_link(temp,destination,ec);
+    if(ec)
+        throw FileIOError(I18N::translate("Cannot safely create the original SL1 output. Existing files are not overwritten."));
+#endif
+}
+
+bool equal_sl1_inspection(const SL1Inspection& a,const SL1Inspection& b)
+{
+    if(a.canceled || b.canceled || a.expected_layers!=b.expected_layers || a.checked_layers!=b.checked_layers ||
+        a.width!=b.width || a.height!=b.height || a.job_name!=b.job_name ||
+        a.portrait!=b.portrait || a.mirror_x!=b.mirror_x || a.mirror_y!=b.mirror_y ||
+        a.layer_height!=b.layer_height || a.exposure_seconds!=b.exposure_seconds ||
+        a.initial_exposure_seconds!=b.initial_exposure_seconds || a.archive_size!=b.archive_size ||
+        a.encoded_bytes!=b.encoded_bytes || a.black_pixels!=b.black_pixels ||
+        a.gray_pixels!=b.gray_pixels || a.white_pixels!=b.white_pixels || a.layers.size()!=b.layers.size())return false;
+    return std::equal(a.layers.begin(),a.layers.end(),b.layers.begin(),[](const auto& x,const auto& y) {
+        return x.encoded_bytes==y.encoded_bytes && x.crc==y.crc &&
+            x.black_pixels==y.black_pixels && x.gray_pixels==y.gray_pixels && x.white_pixels==y.white_pixels;
+    });
+}
+
+} // namespace
+
 void save_sl1_original_layer(const std::string& filename,const SL1Inspection& inspection,size_t layer,
     const std::string& destination)
 {
@@ -572,17 +628,9 @@ void save_sl1_original_layer(const std::string& filename,const SL1Inspection& in
     std::error_code ec;
     if(path.extension()!=".png" || std::filesystem::exists(path,ec) || ec)
         throw FileIOError(I18N::translate("Choose a new PNG filename. Existing files are not overwritten."));
-    // Write a sibling temporary image, then create the destination atomically
-    // without replacing an existing file. A failed commit leaves no output.
-    const auto temp=path.parent_path()/std::filesystem::u8path(boost::filesystem::unique_path("sl1-layer-%%%%-%%%%-%%%%.tmp").string());
-    if(std::filesystem::exists(temp,ec) || ec)
-        throw FileIOError(I18N::translate("Cannot write original SL1 exposure PNG."));
-    struct Cleanup {
-        std::filesystem::path path;
-        ~Cleanup(){std::error_code ec;std::filesystem::remove(path,ec);}
-    } cleanup{temp};
+    SL1TemporaryOutput temp(path);
     {
-        std::ofstream out(temp,std::ios::binary|std::ios::trunc);
+        std::ofstream out(temp.path,std::ios::binary|std::ios::trunc);
         if(!out)throw FileIOError(I18N::translate("Cannot write original SL1 exposure PNG."));
         out.write(reinterpret_cast<const char*>(image.encoded.data()),std::streamsize(image.encoded.size()));
         out.close();
@@ -590,8 +638,83 @@ void save_sl1_original_layer(const std::string& filename,const SL1Inspection& in
     }
     if(!same_sl1_stamp(filename,inspection))
         throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
-    std::filesystem::create_hard_link(temp,path,ec);
-    if(ec)throw FileIOError(I18N::translate("Cannot safely create the new PNG. Choose a new local filename on a supported filesystem."));
+    commit_sl1_new_file(temp.path,path);
+}
+
+bool copy_original_sl1_archive(const std::string& filename,const SL1Inspection& inspection,
+    const std::string& destination,std::function<bool(int)> progress)
+{
+    if(inspection.canceled || !inspection.expected_layers ||
+        inspection.checked_layers!=inspection.expected_layers ||
+        inspection.layers.size()!=inspection.expected_layers ||
+        !same_sl1_stamp(filename,inspection))
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    if(!inspection.archive_size || inspection.archive_size>64ull*1024*1024*1024)
+        throw FileIOError(I18N::translate("Original SL1 archive exceeds the copy size limit."));
+    const auto source=std::filesystem::u8path(filename),target=std::filesystem::u8path(destination);
+    std::error_code ec;
+    std::string extension=sl1_utf8_path(target.extension());boost::algorithm::to_lower(extension);
+    if(extension!=".sl1" || std::filesystem::exists(target,ec) || ec)
+        throw FileIOError(I18N::translate("Choose a new SL1 filename. Existing files are not overwritten."));
+    if(progress && !progress(0))return false;
+    SL1TemporaryOutput temp(target);
+    constexpr size_t block=1024*1024;
+    std::vector<char> chunk(block),comparison(block);
+    {
+        std::ifstream in(source,std::ios::binary);
+        std::ofstream out(temp.path,std::ios::binary|std::ios::trunc);
+        if(!in || !out)throw FileIOError(I18N::translate("Cannot copy original SL1 archive."));
+        uint64_t done=0;
+        while(done<inspection.archive_size) {
+            const size_t amount=size_t(std::min<uint64_t>(block,inspection.archive_size-done));
+            in.read(chunk.data(),std::streamsize(amount));
+            if(in.gcount()!=std::streamsize(amount) || !in)
+                throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+            out.write(chunk.data(),std::streamsize(amount));
+            if(!out)throw FileIOError(I18N::translate("Cannot copy original SL1 archive."));
+            done+=amount;
+            if(progress && !progress(int(45*done/inspection.archive_size)))return false;
+        }
+        if(in.peek()!=std::char_traits<char>::eof() || in.bad())
+            throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+        out.close();if(!out)throw FileIOError(I18N::translate("Cannot copy original SL1 archive."));
+    }
+    if(!same_sl1_stamp(filename,inspection))
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    // Validate the actual temporary archive, not just the source. All
+    // declared images, CRCs, metadata and pixel statistics must still match.
+    const auto copied=inspect_sl1_archive(sl1_utf8_path(temp.path),[&](size_t i,size_t count) {
+        return !progress || progress(45+int(45*i/count));
+    });
+    if(copied.canceled)return false;
+    if(!equal_sl1_inspection(inspection,copied))
+        throw FileIOError(I18N::translate("Copied SL1 archive no longer matches the inspected original."));
+    // A structural check alone would ignore ZIP compression, thumbnails,
+    // metadata formatting and unknown entries. Compare the entire raw files
+    // in bounded blocks to prove byte-for-byte preservation.
+    {
+        std::ifstream in(source,std::ios::binary),out(temp.path,std::ios::binary);
+        if(!in || !out)throw FileIOError(I18N::translate("Cannot verify original SL1 archive copy."));
+        uint64_t done=0;
+        while(done<inspection.archive_size) {
+            const size_t amount=size_t(std::min<uint64_t>(block,inspection.archive_size-done));
+            in.read(chunk.data(),std::streamsize(amount));out.read(comparison.data(),std::streamsize(amount));
+            if(in.gcount()!=std::streamsize(amount) || out.gcount()!=std::streamsize(amount) ||
+                !in || !out || !std::equal(chunk.begin(),chunk.begin()+amount,comparison.begin()))
+                throw FileIOError(I18N::translate("Copied SL1 archive no longer matches the inspected original."));
+            done+=amount;
+            if(progress && !progress(90+int(9*done/inspection.archive_size)))return false;
+        }
+        if(in.peek()!=std::char_traits<char>::eof() || out.peek()!=std::char_traits<char>::eof() || in.bad() || out.bad())
+            throw FileIOError(I18N::translate("Copied SL1 archive no longer matches the inspected original."));
+    }
+    if(progress && !progress(100))return false;
+    // The progress dialog pumps UI events. Check source and staging stamps
+    // again after the final callback before committing the new filename.
+    if(!same_sl1_stamp(filename,inspection) || !same_sl1_stamp(sl1_utf8_path(temp.path),copied))
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    commit_sl1_new_file(temp.path,target);
+    return true;
 }
 
 ConfigSubstitutions import_sla_archive(const std::string &zipfname, DynamicPrintConfig &out)

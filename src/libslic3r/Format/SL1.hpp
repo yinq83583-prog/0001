@@ -99,6 +99,12 @@ SL1OriginalLayer read_sl1_original_layer(const std::string& filename,const SL1In
 void save_sl1_original_layer(const std::string& filename,const SL1Inspection& inspection,size_t layer,
     const std::string& destination);
 
+// Save a verified original SL1 archive byte-for-byte, including metadata,
+// thumbnails and all exposures. False means cancellation; no destination is
+// created in that case. Never overwrites an existing file.
+bool copy_original_sl1_archive(const std::string& filename,const SL1Inspection& inspection,
+    const std::string& destination,std::function<bool(int)> progress={});
+
 ConfigSubstitutions import_sla_archive(const std::string &zipfname, DynamicPrintConfig &out);
 
 ConfigSubstitutions import_sla_archive(

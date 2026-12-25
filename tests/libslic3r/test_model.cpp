@@ -1393,7 +1393,7 @@ TEST_CASE("SLA member inspection identifies actual source members and physical w
         const auto& p=lines[i];
         const double t=(p-taper.start).dot(axis);
         const bool first=std::abs(t)<1e-8;
-        CHECK(first || std::abs(t-(taper.end-taper.start).norm())<1e-8);
+        CHECK((first || std::abs(t-(taper.end-taper.start).norm())<1e-8));
         const Vec3d center=first?taper.start:taper.end;
         CHECK_THAT((p-center).norm(),Catch::Matchers::WithinAbs(first?taper.start_radius:taper.end_radius,1e-8));
     }

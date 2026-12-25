@@ -1568,15 +1568,33 @@ void GUI_App::post_init()
                             const auto& cfg=print.printer_config();
                             const bool portrait=cfg.display_orientation.value==sladoPortrait;
                             auto* object=find_object();
-                            if(!object || compared!=sl1_preview_bytes->size() || result.checked_layers!=compared ||
-                                result.canceled || result.expected_layers!=compared || result.portrait!=portrait ||
-                                result.width!=size_t(portrait?cfg.display_pixels_y.value:cfg.display_pixels_x.value) ||
-                                result.height!=size_t(portrait?cfg.display_pixels_x.value:cfg.display_pixels_y.value) ||
-                                result.mirror_x!=cfg.display_mirror_x.value || result.mirror_y!=cfg.display_mirror_y.value ||
-                                std::abs(result.exposure_seconds-print.material_config().exposure_time.getFloat())>1.e-6 ||
-                                std::abs(result.initial_exposure_seconds-print.material_config().initial_exposure_time.getFloat())>1.e-6 ||
-                                !result.white_pixels || !result.black_pixels)
-                                throw std::runtime_error("Actual SL1 metadata or physical raster dimensions differ from native slice");
+                            const size_t expected_width=size_t(portrait?cfg.display_pixels_y.value:cfg.display_pixels_x.value);
+                            const size_t expected_height=size_t(portrait?cfg.display_pixels_x.value:cfg.display_pixels_y.value);
+                            const double normal=print.material_config().exposure_time.getFloat();
+                            const double initial=print.material_config().initial_exposure_time.getFloat();
+                            const double layer_height=print.default_object_config().layer_height.getFloat();
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: SL1 diagnostic model="<<(object!=nullptr)
+                                <<", compared="<<compared<<"/"<<sl1_preview_bytes->size()
+                                <<", checked="<<result.checked_layers<<", declared="<<result.expected_layers<<", canceled="<<result.canceled
+                                <<", dimensions="<<result.width<<"x"<<result.height<<"/"<<expected_width<<"x"<<expected_height
+                                <<", portrait="<<result.portrait<<"/"<<portrait
+                                <<", mirror="<<result.mirror_x<<","<<result.mirror_y<<"/"<<cfg.display_mirror_x.value<<","<<cfg.display_mirror_y.value
+                                <<", exposure="<<result.exposure_seconds<<"/"<<normal<<", initial="<<result.initial_exposure_seconds<<"/"<<initial
+                                <<", layer_height="<<result.layer_height<<"/"<<layer_height
+                                <<", pixels black/gray/white="<<result.black_pixels<<"/"<<result.gray_pixels<<"/"<<result.white_pixels;
+                            if(!object)throw std::runtime_error("Actual SL1 export lost the selected fixture model");
+                            if(compared!=sl1_preview_bytes->size() || result.checked_layers!=compared ||
+                                result.canceled || result.expected_layers!=compared)
+                                throw std::runtime_error("Actual SL1 export layer count differs from native slice");
+                            if(result.portrait!=portrait || result.width!=expected_width || result.height!=expected_height ||
+                                result.mirror_x!=cfg.display_mirror_x.value || result.mirror_y!=cfg.display_mirror_y.value)
+                                throw std::runtime_error("Actual SL1 display metadata differs from native slice");
+                            if(std::abs(result.exposure_seconds-normal)>1.e-6 ||
+                                std::abs(result.initial_exposure_seconds-initial)>1.e-6 ||
+                                std::abs(result.layer_height-layer_height)>1.e-6)
+                                throw std::runtime_error("Actual SL1 exposure or layer-height metadata differs from native slice");
+                            if(!result.white_pixels || !result.black_pixels)
+                                throw std::runtime_error("Actual SL1 export lacks expected black or white exposure pixels");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA export button wrote SL1, matched preview layers="<<compared;
                             sl1_preview_bytes->clear();
                             auto* check=wxWindow::FindWindowByName("entropy-sla-archive-check",mainframe);

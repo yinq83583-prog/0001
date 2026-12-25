@@ -81,7 +81,7 @@ TEST_CASE("SLA direct surface measurements use actual physical points", "[Model]
     world.translation()=Vec3d(32.,19.,8.); // includes SLA elevation
     const Vec3d a=world*Vec3d(3.,4.,2.),b=world*Vec3d(6.,8.,2.);
     const auto result=Measure::get_measurement(Measure::SurfaceFeature(a),Measure::SurfaceFeature(b),true);
-    REQUIRE(result.distance_strict.has_value() || result.distance_infinite.has_value());
+    REQUIRE((result.distance_strict.has_value() || result.distance_infinite.has_value()));
     const auto& distance=result.distance_strict?*result.distance_strict:*result.distance_infinite;
     CHECK(distance.dist==Catch::Approx(std::sqrt(40.)).margin(1.e-6));
     CHECK((distance.to-distance.from).norm()==Catch::Approx((b-a).norm()).margin(1.e-6));

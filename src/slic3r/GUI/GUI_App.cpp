@@ -1521,7 +1521,12 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA member clearance dialog reviewed members=" << expected_members;
                             auto* quality_view=plater_->get_view3D_canvas3D();
                             if(!quality_view)throw std::runtime_error("Actual support quality marker view unavailable");
-                            quality_view->enable_render(true);quality_view->render(true);
+                            // render(true) only initializes the canvas. Force the actual scene pass
+                            // after the modal closes, when the newly chosen overlay is first installed.
+                            quality_view->enable_render(true);quality_view->render(false);
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: support quality draw expected="<<expected_markers
+                                <<", rendered="<<quality_view->sla_support_quality_rendered_count()
+                                <<", retained="<<quality_view->has_sla_support_quality_markers(object->id().id,object->instances.front()->id().id);
                             if(quality_view->sla_support_quality_rendered_count()!=expected_markers ||
                                 !quality_view->has_sla_support_quality_markers(object->id().id,object->instances.front()->id().id))
                                 throw std::runtime_error("Actual support quality markers were not rendered");
@@ -1693,7 +1698,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: tilted SLA drain model resliced with extended cutter";
                             auto* risk_view=plater_->get_view3D_canvas3D();
                             if (!risk_view) throw std::runtime_error("No wall-risk visualization view after model edit");
-                            risk_view->enable_render(true); risk_view->render(true);
+                            risk_view->enable_render(true); risk_view->render(false);
                             if (risk_view->sla_wall_risk_rendered_count()!=0 ||
                                 risk_view->has_sla_wall_risk_points(object->id().id,object->instances.front()->id().id))
                                 throw std::runtime_error("Old wall risk markers survived regenerated drill geometry");

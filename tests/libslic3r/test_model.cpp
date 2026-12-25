@@ -1712,6 +1712,39 @@ TEST_CASE("SLA generated crossbrace expansion preserves accepted routes and chec
     CHECK(its_volume(individual->retrieve_mesh(sla::MeshType::Support))>its_volume(original_mesh)+.01);
     REQUIRE(sla::edit_crossbrace_width_override(config.crossbrace_width_overrides,*key,0));
     CHECK(config.crossbrace_width_overrides.empty());
+
+    std::vector<sla::SupportMember> source_members;
+    for (const auto& row:old.inspections) source_members.push_back(row.member);
+    std::optional<sla::CrossbraceAxisKey> removable;
+    for (const auto& m:source_members) if(m.kind==sla::SupportMemberKind::Crossbridge) {
+        const auto axis=sla::crossbrace_axis_key(m.start,m.end);
+        if (axis && !sla::plan_crossbrace_suppressions(source_members,{*axis}).empty()) {removable=axis;break;}
+    }
+    REQUIRE(removable);
+    REQUIRE(sla::add_crossbrace_suppression(config.crossbrace_suppressions,*removable));
+    const auto reduced=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));
+    REQUIRE(reduced);
+    const auto removed=reduced->member_clearance_report();
+    CHECK(removed.crossbrace_suppressions_requested==1);
+    REQUIRE(removed.crossbrace_suppressions_applied==1);
+    CHECK(removed.crossbridges+1==old.crossbridges);
+    CHECK(removed.pillars==old.pillars);
+    CHECK(removed.bridges==old.bridges);
+    CHECK(removed.tapered_bridges==old.tapered_bridges);
+    for (const auto& row:removed.inspections)
+        if (row.member.kind==sla::SupportMemberKind::Crossbridge)
+            CHECK(sla::crossbrace_axis_key(row.member.start,row.member.end)!=removable);
+    CHECK(its_volume(reduced->retrieve_mesh(sla::MeshType::Support))<its_volume(original_mesh)-.01);
+    const auto reduced_slices=reduced->slice(levels,0.f);
+    REQUIRE(reduced_slices.size()==levels.size());
+    double reduced_area=0.;
+    for (const auto& layer:reduced_slices) for (const auto& poly:layer) reduced_area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+    CHECK(reduced_area<before_area-.01);
+    config.crossbrace_suppressions.clear();
+    const auto restored=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));
+    REQUIRE(restored);
+    CHECK(restored->member_clearance_report().crossbridges==old.crossbridges);
+    CHECK(its_volume(restored->retrieve_mesh(sla::MeshType::Support))==Catch::Approx(its_volume(original_mesh)).margin(.01));
 }
 
 TEST_CASE("SLA individual crossbrace override metadata is bounded and axis keyed", "[Model][SLA]")
@@ -1756,6 +1789,36 @@ TEST_CASE("SLA individual crossbrace override metadata is bounded and axis keyed
     REQUIRE(extra);
     CHECK_FALSE(sla::edit_crossbrace_width_override(decoded,*extra,110));
     CHECK(decoded.size()==64);
+
+    std::vector<sla::CrossbraceAxisKey> suppression;
+    REQUIRE(sla::add_crossbrace_suppression(suppression,*first));
+    CHECK_FALSE(sla::add_crossbrace_suppression(suppression,*first));
+    REQUIRE(sla::add_crossbrace_suppression(suppression,*second));
+    const auto encoded_suppression=sla::serialize_crossbrace_suppressions(suppression);
+    std::vector<sla::CrossbraceAxisKey> roundtrip;
+    REQUIRE(sla::parse_crossbrace_suppressions(encoded_suppression,roundtrip));
+    CHECK(roundtrip==suppression);
+    CHECK_FALSE(sla::parse_crossbrace_suppressions(encoded_suppression+" trailing",roundtrip));
+    CHECK_FALSE(sla::parse_crossbrace_suppressions("v1 65",roundtrip));
+    CHECK(roundtrip==suppression);
+
+    using Kind=sla::SupportMemberKind;
+    const sla::SupportMember a{Vec3d(0,0,0),Vec3d(0,0,10),.5,.5,Kind::Pillar};
+    const sla::SupportMember b{Vec3d(4,0,0),Vec3d(4,0,10),.5,.5,Kind::Pillar};
+    const sla::SupportMember x{Vec3d(0,0,2),Vec3d(4,0,8),.5,.5,Kind::Crossbridge};
+    const sla::SupportMember y{Vec3d(0,0,8),Vec3d(4,0,2),.5,.5,Kind::Crossbridge};
+    const auto kx=sla::crossbrace_axis_key(x.start,x.end),ky=sla::crossbrace_axis_key(y.start,y.end);
+    REQUIRE(kx);REQUIRE(ky);
+    const std::vector<sla::SupportMember> members{a,b,x,y};
+    CHECK((sla::plan_crossbrace_suppressions(members,{*kx,*ky})==std::vector<size_t>{2}));
+    CHECK((sla::plan_crossbrace_suppressions(members,{*ky,*kx})==std::vector<size_t>{3}));
+    CHECK(sla::plan_crossbrace_suppressions({a,b,x},{*kx}).empty());
+    CHECK(sla::plan_crossbrace_suppressions({a,b,x,x},{*kx}).empty());
+    CHECK(sla::plan_crossbrace_suppressions({a,a,b,x,y},{*kx}).empty());
+    auto manual=y;manual.kind=Kind::ManualCrossbridge;
+    CHECK(sla::plan_crossbrace_suppressions({a,b,x,manual},{*kx}).empty());
+    auto outside=y;outside.end.z()=-1.;
+    CHECK(sla::plan_crossbrace_suppressions({a,b,x,outside},{*kx}).empty());
 }
 
 TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated support mesh", "[Model][SLA]")

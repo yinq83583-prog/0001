@@ -205,6 +205,8 @@ try {
                 $log -notmatch 'Workspace smoke: one undo restored nominal SLA crossbrace tree' -or
                 $log -notmatch 'Workspace smoke: real SLA individual crossbrace override regenerated, widened=1' -or
                 $log -notmatch 'Workspace smoke: one undo restored individual SLA brace diameter and metadata' -or
+                $log -notmatch 'Workspace smoke: real SLA redundant automatic crossbrace removed, count=1' -or
+                $log -notmatch 'Workspace smoke: one undo restored removed SLA crossbrace and native geometry' -or
                 $log -notmatch 'Workspace smoke: real SLA manual pillar connection regenerated, links=1' -or
                 $log -notmatch 'Workspace smoke: actual SLA stored pillar link edited and physically regenerated' -or
                 $log -notmatch 'Workspace smoke: one undo restored edited SLA manual pillar link endpoints and diameter' -or

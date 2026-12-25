@@ -41283,3 +41283,27 @@ msgstr "所选吸杯轮廓数"
 
 msgid "The selected outline was omitted by the display budget; the risk counts and area are unchanged."
 msgstr "超过显示预算，已省略所选层轮廓；风险数量与面积不受影响。"
+
+msgid "Redundant crossbrace removal requests"
+msgstr "冗余加强杆移除请求"
+
+msgid "Redundant crossbraces removed"
+msgstr "实际移除的冗余加强杆数"
+
+msgid "Unmatched, ambiguous or last-connection removal requests were not applied."
+msgstr "未匹配、存在歧义或最后一条连接的移除请求未执行。"
+
+msgid "At least one original automatic connection remains per edited pillar pair. Recheck physical stability after removing a crossbrace."
+msgstr "每对已编辑支撑柱至少保留一条原生自动连接。移除加强杆后请复核实物稳定性。"
+
+msgid "Remove selected redundant crossbrace"
+msgstr "移除所选冗余加强杆"
+
+msgid "Only uniquely matched automatic crossbraces with another original connection between the same pillars can be removed. Verify strength after rebuilding."
+msgstr "仅可移除唯一匹配且同一对支撑柱仍有另一条原生自动连接的加强杆。重建后请复核强度。"
+
+msgid "Restore all removed crossbraces"
+msgstr "恢复全部被移除的加强杆"
+
+msgid "Choose one redundant crossbrace to remove or restore all, without another support edit."
+msgstr "请选择一根冗余加强杆移除或恢复全部，不要同时进行其他支撑编辑。"

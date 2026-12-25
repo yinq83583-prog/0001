@@ -83,6 +83,8 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_member_metadata_ready{o.m_member_metadata_ready}
     , m_manual_links_requested{o.m_manual_links_requested}
     , m_manual_links_applied{o.m_manual_links_applied}
+    , m_suppressions_requested{o.m_suppressions_requested}
+    , m_suppressions_applied{o.m_suppressions_applied}
     , m_meshcache{std::move(o.m_meshcache)}
     , m_meshcache_valid{o.m_meshcache_valid}
     , m_meshcache_steps{o.m_meshcache_steps}
@@ -101,6 +103,8 @@ SupportTreeBuilder::SupportTreeBuilder(const SupportTreeBuilder &o)
     , m_member_metadata_ready{o.m_member_metadata_ready}
     , m_manual_links_requested{o.m_manual_links_requested}
     , m_manual_links_applied{o.m_manual_links_applied}
+    , m_suppressions_requested{o.m_suppressions_requested}
+    , m_suppressions_applied{o.m_suppressions_applied}
     , m_meshcache{o.m_meshcache}
     , m_meshcache_valid{o.m_meshcache_valid}
     , m_meshcache_steps{o.m_meshcache_steps}
@@ -120,6 +124,8 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_member_metadata_ready = o.m_member_metadata_ready;
     m_manual_links_requested=o.m_manual_links_requested;
     m_manual_links_applied=o.m_manual_links_applied;
+    m_suppressions_requested=o.m_suppressions_requested;
+    m_suppressions_applied=o.m_suppressions_applied;
     m_meshcache = std::move(o.m_meshcache);
     m_meshcache_valid = o.m_meshcache_valid;
     m_meshcache_steps = o.m_meshcache_steps;
@@ -140,6 +146,8 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_member_metadata_ready = o.m_member_metadata_ready;
     m_manual_links_requested=o.m_manual_links_requested;
     m_manual_links_applied=o.m_manual_links_applied;
+    m_suppressions_requested=o.m_suppressions_requested;
+    m_suppressions_applied=o.m_suppressions_applied;
     m_meshcache = o.m_meshcache;
     m_meshcache_valid = o.m_meshcache_valid;
     m_meshcache_steps = o.m_meshcache_steps;
@@ -158,6 +166,29 @@ void SupportTreeBuilder::add_pillar_base(long pid, double baseheight, double rad
 
     m_pedestals.back().id = m_pedestals.size() - 1;
     m_meshcache_valid = false;
+}
+
+void SupportTreeBuilder::suppress_redundant_crossbraces(const std::vector<CrossbraceAxisKey>& requests)
+{
+    m_suppressions_requested=requests.size(); m_suppressions_applied=0;
+    if (requests.empty() || requests.size()>64 || m_pillars.size()>50000 ||
+        m_crossbridges.size()>250000 || ctl().stopcondition()) return;
+    std::lock_guard<Mutex> lk(m_mutex);
+    std::vector<SupportMember> actual;
+    actual.reserve(m_pillars.size()+m_crossbridges.size());
+    for (const auto& p:m_pillars)
+        actual.push_back({p.startpoint(),p.endpoint(),p.height>EPSILON?p.r:0.,p.r,SupportMemberKind::Pillar});
+    for (const auto& b:m_crossbridges)
+        actual.push_back({b.startp,b.endp,b.r,b.r,b.manual_crossbrace?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge});
+    const auto removed=plan_crossbrace_suppressions(actual,requests);
+    if (removed.empty() || ctl().stopcondition()) return;
+    // Routing is already complete. The returned indices only identify
+    // actual redundant automatic crossbridges; never remove a pillar,
+    // head, junction, load-bearing bridge or manual brace.
+    for (auto it=removed.rbegin();it!=removed.rend();++it)
+        m_crossbridges.erase(m_crossbridges.begin()+(*it-m_pillars.size()));
+    m_suppressions_applied=removed.size();
+    m_meshcache_valid=false;
 }
 
 const indexed_triangle_set &SupportTreeBuilder::merged_mesh(size_t steps) const
@@ -367,6 +398,8 @@ SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
     report.mesh_review=review_member_mesh_pairs(m_completed_members,m_meshcache_steps);
     report.manual_links_requested=m_manual_links_requested;
     report.manual_links_applied=m_manual_links_applied;
+    report.crossbrace_suppressions_requested=m_suppressions_requested;
+    report.crossbrace_suppressions_applied=m_suppressions_applied;
     return report;
 }
 

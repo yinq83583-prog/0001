@@ -224,6 +224,17 @@ bool parse_crossbrace_width_overrides(const std::string& value,std::vector<Cross
 std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWidthOverride>& entries);
 bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& key,int percent);
 
+// Explicit suppression of a generated redundant automatic crossbridge.
+// Keys match exactly at the 0.001mm physical-axis resolution. A request is
+// honored only if two distinct uniquely matched vertical pillars still have
+// another distinct automatic crossbridge after applying earlier requests.
+// The returned indices refer to the original member list.
+bool parse_crossbrace_suppressions(const std::string& value,std::vector<CrossbraceAxisKey>& out);
+std::string serialize_crossbrace_suppressions(const std::vector<CrossbraceAxisKey>& entries);
+bool add_crossbrace_suppression(std::vector<CrossbraceAxisKey>& entries,const CrossbraceAxisKey& key);
+std::vector<size_t> plan_crossbrace_suppressions(const std::vector<SupportMember>& members,
+    const std::vector<CrossbraceAxisKey>& requests);
+
 // A manual connection joins two actual vertical pillar bodies at selected
 // heights (bottom=0%, top=100%). Keys are local to the generated geometry.
 struct ManualCrossbraceLink {
@@ -258,6 +269,7 @@ struct SupportMemberClearanceReport {
     size_t members = 0, valid_members = 0, invalid_members = 0;
     size_t pillars = 0, bridges = 0, crossbridges = 0, tapered_bridges = 0, manual_crossbridges = 0;
     size_t manual_links_requested=0, manual_links_applied=0;
+    size_t crossbrace_suppressions_requested=0,crossbrace_suppressions_applied=0;
     size_t candidate_pairs = 0, body_proximity_pairs = 0, end_region_pairs = 0;
     bool evaluated = false, limited = false;
     std::vector<SupportMemberInspection> inspections; // first 500 valid, actual source order

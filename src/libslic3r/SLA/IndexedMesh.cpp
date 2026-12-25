@@ -689,6 +689,95 @@ bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entrie
     return true;
 }
 
+bool add_crossbrace_suppression(std::vector<CrossbraceAxisKey>& entries,const CrossbraceAxisKey& key)
+{
+    const std::array<int,3> a{key[0],key[1],key[2]}, b{key[3],key[4],key[5]};
+    if (!(a<b) || entries.size()>=64 ||
+        std::any_of(key.begin(),key.end(),[](int v){return v < -1000000000 || v > 1000000000;}) ||
+        std::find(entries.begin(),entries.end(),key)!=entries.end()) return false;
+    entries.push_back(key); return true;
+}
+
+bool parse_crossbrace_suppressions(const std::string& value,std::vector<CrossbraceAxisKey>& out)
+{
+    if (value.empty()) {out.clear();return true;}
+    if (value.size()>8192) return false;
+    std::istringstream in(value);in.imbue(std::locale::classic());
+    std::string version;int count=0;
+    if (!(in>>version>>count) || version!="v1" || count<0 || count>64) return false;
+    std::vector<CrossbraceAxisKey> parsed;
+    for (int i=0;i<count;++i) {
+        CrossbraceAxisKey key{};
+        for (int& v:key) if (!(in>>v)) return false;
+        if (!add_crossbrace_suppression(parsed,key)) return false;
+    }
+    std::string extra;
+    if (in>>extra) return false;
+    out=std::move(parsed); return true;
+}
+
+std::string serialize_crossbrace_suppressions(const std::vector<CrossbraceAxisKey>& entries)
+{
+    if (entries.empty()) return {};
+    std::ostringstream out;out.imbue(std::locale::classic());
+    out<<"v1 "<<entries.size();
+    for (const auto& key:entries) for (int v:key) out<<' '<<v;
+    return out.str();
+}
+
+std::vector<size_t> plan_crossbrace_suppressions(const std::vector<SupportMember>& members,
+    const std::vector<CrossbraceAxisKey>& requests)
+{
+    std::vector<size_t> removed;
+    if (requests.empty() || requests.size()>64 || members.size()>300000) return removed;
+    using XY=std::array<int,2>;
+    using Pair=std::array<size_t,2>;
+    struct PillarAxis { size_t id=0; int lower=0,upper=0; bool unique=true; };
+    std::map<XY,PillarAxis> pillars;
+    std::map<CrossbraceAxisKey,std::vector<size_t>> axes;
+    for(size_t i=0;i<members.size();++i) {
+        const auto& m=members[i];
+        if (m.kind!=SupportMemberKind::Pillar && m.kind!=SupportMemberKind::Crossbridge) continue;
+        if (!std::isfinite(m.start_radius) || !std::isfinite(m.end_radius) ||
+            m.start_radius<=0. || m.end_radius<=0.) continue;
+        const auto key=crossbrace_axis_key(m.start,m.end);
+        if (!key) continue;
+        if (m.kind==SupportMemberKind::Pillar) {
+            if ((*key)[0]!=(*key)[3] || (*key)[1]!=(*key)[4] || (*key)[2]==(*key)[5]) continue;
+            auto found=pillars.emplace(XY{(*key)[0],(*key)[1]},PillarAxis{i,(*key)[2],(*key)[5],true});
+            // Ambiguous stacked or duplicate pillar axes are not editable.
+            if (!found.second) found.first->second.unique=false;
+        } else axes[*key].push_back(i);
+    }
+    auto match=[&](const CrossbraceAxisKey& key)->std::optional<Pair> {
+        const auto a=pillars.find(XY{key[0],key[1]}),b=pillars.find(XY{key[3],key[4]});
+        if (a==pillars.end() || b==pillars.end() || a==b || !a->second.unique || !b->second.unique ||
+            key[2]<a->second.lower || key[2]>a->second.upper ||
+            key[5]<b->second.lower || key[5]>b->second.upper) return {};
+        return Pair{std::min(a->second.id,b->second.id),std::max(a->second.id,b->second.id)};
+    };
+    std::map<Pair,size_t> remaining;
+    for(const auto& entry:axes) if (entry.second.size()==1) {
+        if (const auto pair=match(entry.first)) ++remaining[*pair];
+    }
+    // Keep at least one proven automatic crossbrace between the same
+    // two pillars. Manual braces and ordinary support bridges cannot
+    // establish redundancy; duplicate axes cannot act as a fallback.
+    for (const auto& key:requests) {
+        const auto found=axes.find(key);
+        if (found==axes.end() || found->second.size()!=1) continue;
+        const size_t id=found->second.front();
+        if (std::find(removed.begin(),removed.end(),id)!=removed.end()) continue;
+        const auto pair=match(key);
+        if (!pair) continue;
+        auto count=remaining.find(*pair);
+        if (count==remaining.end() || count->second<=1) continue;
+        --count->second; removed.push_back(id);
+    }
+    std::sort(removed.begin(),removed.end());
+    return removed;
+}
+
 // Conservatively extend only a nominal crossbrace that already passed the
 // ordinary routing test. Treat additional model-envelope uncertainty as blocked.
 bool crossbrace_envelope_clear(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,

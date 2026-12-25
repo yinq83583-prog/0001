@@ -3272,6 +3272,93 @@ void GUI_App::post_init()
                             for(const auto& row:report.inspections)if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
                                 row.member.start_radius>.5+1.e-5)throw std::runtime_error("Individual widened member survived undo regeneration");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored individual SLA brace diameter and metadata";
+                            std::vector<sla::SupportMember> members;
+                            for(const auto& row:report.inspections)members.push_back(row.member);
+                            int selection=-1;
+                            individual_brace_axis->reset();
+                            for(size_t i=0;i<members.size();++i) if(members[i].kind==sla::SupportMemberKind::Crossbridge) {
+                                const auto key=sla::crossbrace_axis_key(members[i].start,members[i].end);
+                                if(key && !sla::plan_crossbrace_suppressions(members,{*key}).empty()) {
+                                    *individual_brace_axis=key;selection=int(i+1);break;
+                                }
+                            }
+                            if(selection<1 || !individual_brace_axis->has_value())
+                                throw std::runtime_error("Actual redundant automatic crossbrace fixture unavailable");
+                            *lattice_volume_before=std::abs(double(its_volume(printed->support_mesh().its)));
+                            if(*lattice_volume_before<=0.)throw std::runtime_error("Actual baseline support volume unavailable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            plater_->select_all();
+                            auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                            if(quality)quality->UpdateWindowUI();
+                            if(!quality || !quality->IsEnabled())throw std::runtime_error("Redundant brace editor unavailable");
+                            timer->Stop();
+                            auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked,selection] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                if(!dialog)return;
+                                auto* choice=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-support-member-choice",dialog));
+                                auto* remove=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-brace-remove",dialog));
+                                if(choice && remove && size_t(selection)<choice->GetCount()) {
+                                    choice->SetSelection(selection);
+                                    wxCommandEvent event(wxEVT_CHOICE,choice->GetId());event.SetInt(selection);
+                                    event.SetEventObject(choice);choice->GetEventHandler()->ProcessEvent(event);
+                                    if(remove->IsEnabled()) {remove->SetValue(true);*checked=true;}
+                                }
+                                dialog->EndModal(wxID_OK);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);
+                            quality->GetEventHandler()->ProcessEvent(click);
+                            if(!*checked)throw std::runtime_error("Real redundant crossbrace checkbox unavailable");
+                            const auto* local=object->config.get().option<ConfigOptionString>("support_crossbrace_suppressions");
+                            std::vector<sla::CrossbraceAxisKey> parsed;
+                            if(!local || !sla::parse_crossbrace_suppressions(local->value,parsed) ||
+                                parsed.size()!=1 || parsed.front()!=**individual_brace_axis || object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Selected redundant brace was not saved with its actual axis");
+                            *repair_stage=206;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==206) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            if(report.crossbrace_suppressions_requested!=1 || report.crossbrace_suppressions_applied!=1 ||
+                                report.crossbridges+1!=*repair_before || report.pillars<2 || printed->support_mesh().empty() ||
+                                std::abs(double(its_volume(printed->support_mesh().its)))>=*lattice_volume_before-.01 ||
+                                object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Actual native redundant crossbrace was not removed from support geometry");
+                            for(const auto& row:report.inspections)
+                                if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
+                                    sla::crossbrace_axis_key(row.member.start,row.member.end)==*individual_brace_axis)
+                                    throw std::runtime_error("Selected redundant brace survived actual mesh regeneration");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA redundant automatic crossbrace removed, count=1";
+                            if(!plater_->can_undo())throw std::runtime_error("Redundant brace removal not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            *repair_stage=207;plater_->undo();return;
+                        }
+                        if(*repair_stage==207) {
+                            auto* object=find_object();
+                            if(!object || object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Redundant brace undo changed contact points");
+                            const auto* local=object->config.get().option<ConfigOptionString>("support_crossbrace_suppressions");
+                            if(local && !local->value.empty())throw std::runtime_error("Redundant brace undo retained removal metadata");
+                            *repair_stage=208;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==208) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            bool restored=false;
+                            for(const auto& row:report.inspections)
+                                if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
+                                    sla::crossbrace_axis_key(row.member.start,row.member.end)==*individual_brace_axis)restored=true;
+                            if(!restored || report.crossbrace_suppressions_requested || report.crossbrace_suppressions_applied ||
+                                report.crossbridges!=*repair_before || !printed->config().support_crossbrace_suppressions.value.empty() ||
+                                std::abs(std::abs(double(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
+                                throw std::runtime_error("Real redundant brace undo failed to restore baseline support mesh");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored removed SLA crossbrace and native geometry";
                             // Select two actual uniquely keyed pillars from the
                             // current regenerated tree, exactly as the editor lists them.
                             std::vector<const sla::SupportMemberInspection*> pillars;

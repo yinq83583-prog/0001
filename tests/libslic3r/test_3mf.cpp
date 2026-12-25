@@ -3005,6 +3005,9 @@ TEST_CASE("SLA individual crossbrace width overrides survive native 3MF independ
         expected.push_back(sla::serialize_crossbrace_width_overrides(values));
         object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(expected.back()));
         object->config.set_key_value("support_crossbrace_diameter_percent",new ConfigOptionInt(100+10*i));
+        std::vector<sla::CrossbraceAxisKey> suppressed;
+        REQUIRE(sla::add_crossbrace_suppression(suppressed,*key));
+        object->config.set_key_value("support_crossbrace_suppressions",new ConfigOptionString(sla::serialize_crossbrace_suppressions(suppressed)));
         std::vector<sla::ManualCrossbraceLink> links;
         const auto p1=sla::crossbrace_axis_key(Vec3d(2+i,3,-14),Vec3d(2+i,3,-2));
         const auto p2=sla::crossbrace_axis_key(Vec3d(8+i,3,-14),Vec3d(8+i,3,-2));
@@ -3042,6 +3045,12 @@ TEST_CASE("SLA individual crossbrace width overrides survive native 3MF independ
         REQUIRE(width);
         CHECK(saved->value==expected[size_t(i)]);
         CHECK(width->getInt()==100+10*i);
+        const auto* suppression=(*found)->config.get().option<ConfigOptionString>("support_crossbrace_suppressions");
+        REQUIRE(suppression);
+        std::vector<sla::CrossbraceAxisKey> suppressed;
+        REQUIRE(sla::parse_crossbrace_suppressions(suppression->value,suppressed));
+        REQUIRE(suppressed.size()==1);
+        CHECK(suppressed.front()[0]==(2+i)*1000);
         const auto* keep=(*found)->config.get().option<ConfigOptionBool>("hollowing_keep_largest_cavity");
         const auto* hollow=(*found)->config.get().option<ConfigOptionBool>("hollowing_enable");
         REQUIRE(keep);REQUIRE(hollow);CHECK(hollow->value);CHECK(keep->value==(i==0));

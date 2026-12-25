@@ -1574,6 +1574,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 row(_L("Manual crossbridges"),members.manual_crossbridges);
                 row(_L("Manual links requested"),members.manual_links_requested);
                 row(_L("Manual links generated"),members.manual_links_applied);
+                row(_L("Redundant crossbrace removal requests"),members.crossbrace_suppressions_requested);
+                row(_L("Redundant crossbraces removed"),members.crossbrace_suppressions_applied);
+                if (members.crossbrace_suppressions_applied!=members.crossbrace_suppressions_requested)
+                    message+=_L("Unmatched, ambiguous or last-connection removal requests were not applied.")+"\n";
+                if (members.crossbrace_suppressions_applied)
+                    message+=_L("At least one original automatic connection remains per edited pillar pair. Recheck physical stability after removing a crossbrace.")+"\n";
                 row(_L("Member sweep pairs checked"),members.candidate_pairs);
                 row(_L("Suspected body proximity pairs"),members.body_proximity_pairs);
                 row(_L("End-region or tapered envelope pairs"),members.end_region_pairs);
@@ -1629,6 +1635,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 containment.reverse_unavailable || containment_warning(containment.support_in_model) ||
                 containment_warning(containment.model_in_support) ||
                 members.body_proximity_pairs || members.invalid_members || members.limited ||
+                members.crossbrace_suppressions_requested ||
                 members.mesh_review.surface_pairs || members.mesh_review.contained_pairs || members.mesh_review.uncertain_pairs ||
                 members.mesh_review.invalid_members || members.mesh_review.limited ||
                 (!members.evaluated && printed->is_step_done(slaposSupportTree) && !printed->support_mesh().empty()) ||
@@ -1747,9 +1754,31 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(key)for(const auto& item:overrides)if(item.axis==*key){value=item.percent;break;}
                 one_percent->ChangeValue(wxString::Format("%d",value));
             };
-            member_choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){show_member();show_override();});
+            const std::string original_suppressions=printed->config().support_crossbrace_suppressions.value;
+            std::vector<sla::CrossbraceAxisKey> suppressions;
+            const bool suppressions_valid=sla::parse_crossbrace_suppressions(original_suppressions,suppressions);
+            std::vector<sla::SupportMember> inspected_members;
+            for(const auto& item:members.inspections) inspected_members.push_back(item.member);
+            auto* remove_brace=new wxCheckBox(&dialog,wxID_ANY,_L("Remove selected redundant crossbrace"));
+            remove_brace->SetName("entropy-sla-brace-remove");
+            remove_brace->SetToolTip(_L("Only uniquely matched automatic crossbraces with another original connection between the same pillars can be removed. Verify strength after rebuilding."));
+            auto* restore_braces=new wxCheckBox(&dialog,wxID_ANY,_L("Restore all removed crossbraces"));
+            restore_braces->SetName("entropy-sla-brace-restore");
+            restore_braces->Enable(suppressions_valid && can_overlay && view && !suppressions.empty());
+            auto* suppress_row=new wxBoxSizer(wxHORIZONTAL);
+            suppress_row->Add(remove_brace,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(12));
+            suppress_row->Add(restore_braces,0,wxALIGN_CENTER_VERTICAL);
+            layout->Add(suppress_row,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto show_suppression=[&]() {
+                const auto key=selected_axis();
+                remove_brace->SetValue(false);
+                remove_brace->Enable(suppressions_valid && can_overlay && view && key.has_value() &&
+                    suppressions.size()<64 && std::find(suppressions.begin(),suppressions.end(),*key)==suppressions.end() &&
+                    !sla::plan_crossbrace_suppressions(inspected_members,{*key}).empty());
+            };
+            member_choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){show_member();show_override();show_suppression();});
             one_apply->Bind(wxEVT_CHECKBOX,[=](wxCommandEvent&){one_percent->Enable(one_apply->GetValue());});
-            show_override();
+            show_override();show_suppression();
             // A separate editor explicitly adds/removes a persistent request
             // joining actual generated pillar axes. No preview-only rods.
             const std::string original_links=printed->config().support_manual_crossbrace_links.value;
@@ -1773,7 +1802,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             manual_edit->Enable(can_overlay && view && links_valid && (available_pillars.size()>=2 || !manual_links.empty()));
             layout->Add(manual_edit,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             manual_edit->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
-                if(apply_braces->GetValue() || one_apply->GetValue()) {
+                if(apply_braces->GetValue() || one_apply->GetValue() || remove_brace->GetValue() || restore_braces->GetValue()) {
                     wxMessageBox(_L("Apply one support edit at a time."),_L("Manual pillar connections"),wxOK|wxICON_WARNING,&dialog);
                     return;
                 }
@@ -1884,6 +1913,28 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto* current=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
             if(!current || !current->is_step_done(slaposSupportTree) ||
                 current->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
+            if (remove_brace->GetValue() || restore_braces->GetValue()) {
+                const auto key=selected_axis();
+                if (pending_links || apply_braces->GetValue() || one_apply->GetValue() || !suppressions_valid ||
+                    (remove_brace->GetValue() && restore_braces->GetValue()) ||
+                    (remove_brace->GetValue() && (!key ||
+                        sla::plan_crossbrace_suppressions(inspected_members,{*key}).empty() ||
+                        !sla::add_crossbrace_suppression(suppressions,*key)))) {
+                    wxMessageBox(_L("Choose one redundant crossbrace to remove or restore all, without another support edit."),
+                        _L("Support quality check"),wxOK|wxICON_WARNING,this);
+                    return;
+                }
+                if(restore_braces->GetValue())suppressions.clear();
+                const auto encoded=sla::serialize_crossbrace_suppressions(suppressions);
+                if(encoded!=original_suppressions) {
+                    auto* target=objects[size_t(index)];
+                    m_plater->take_snapshot("SLA redundant crossbrace removal");
+                    target->config.set_key_value("support_crossbrace_suppressions",new ConfigOptionString(encoded));
+                    view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();
+                    m_plater->reslice_SLA_supports(*target);
+                }
+                return;
+            }
             if(pending_links && *pending_links!=original_links) {
                 auto* target=objects[size_t(index)];
                 m_plater->take_snapshot("SLA manual pillar connection");

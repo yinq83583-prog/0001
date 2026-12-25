@@ -55,6 +55,7 @@ struct SupportTreeConfig
     int crossbrace_diameter_percent = 100;
     std::vector<CrossbraceWidthOverride> crossbrace_width_overrides;
     std::vector<ManualCrossbraceLink> manual_crossbrace_links;
+    std::vector<CrossbraceAxisKey> crossbrace_suppressions;
 
     // Only generate pillars that can be routed to ground
     bool ground_facing_only = false;

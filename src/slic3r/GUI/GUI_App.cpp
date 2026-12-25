@@ -1275,13 +1275,14 @@ void GUI_App::post_init()
         // selected original facet's local normal as independent ground truth.
         auto drain_surface_outward=std::make_shared<Vec3d>(Vec3d::Zero());
         auto through_depth = std::make_shared<double>(0.);
+        auto individual_brace_axis=std::make_shared<std::optional<sla::CrossbraceAxisKey>>();
         auto repair_object_id = std::make_shared<size_t>(0);
         if (*expected != ptSLA) {
             BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL expected SLA at first GUI initialization";
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, repair_points, repair_object_id, original_drain_edit, drain_surface_outward, through_depth](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, repair_points, repair_object_id, original_drain_edit, drain_surface_outward, through_depth, individual_brace_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -2506,8 +2507,12 @@ void GUI_App::post_init()
                                 printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             const auto report=printed->support_quality().member_clearance;
                             size_t widened=0;
+                            individual_brace_axis->reset();
                             for(const auto& row:report.inspections)if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
-                                std::abs(row.member.start_radius-.75)<1.e-5 && std::abs(row.member.end_radius-.75)<1.e-5)++widened;
+                                std::abs(row.member.start_radius-.75)<1.e-5 && std::abs(row.member.end_radius-.75)<1.e-5) {
+                                ++widened;
+                                if(!individual_brace_axis->has_value())*individual_brace_axis=sla::crossbrace_axis_key(row.member.start,row.member.end);
+                            }
                             if(!widened || report.crossbridges!=*repair_before || printed->support_mesh().empty() ||
                                 printed->config().support_crossbrace_diameter_percent.getInt()!=150)
                                 throw std::runtime_error("Native tree did not regenerate with actual increased crossbrace diameter");
@@ -2537,6 +2542,96 @@ void GUI_App::post_init()
                                 if(row.member.kind==sla::SupportMemberKind::Crossbridge && row.member.start_radius>.5+1.e-5)
                                     throw std::runtime_error("Widened brace survived undo regeneration");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored nominal SLA crossbrace tree";
+                            if(!individual_brace_axis->has_value())throw std::runtime_error("No actual widenable crossbrace axis retained");
+                            int selection=-1;
+                            for(size_t i=0;i<report.inspections.size();++i) {
+                                const auto& row=report.inspections[i];
+                                if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
+                                    sla::crossbrace_axis_key(row.member.start,row.member.end)==*individual_brace_axis) {
+                                    selection=int(i+1);break;
+                                }
+                            }
+                            if(selection<1)throw std::runtime_error("Actual original crossbrace axis did not survive undo");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            plater_->select_all();
+                            auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                            if(quality)quality->UpdateWindowUI();
+                            if(!quality || !quality->IsEnabled())throw std::runtime_error("Individual brace quality dialog unavailable");
+                            timer->Stop();
+                            auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked,selection]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                if(!dialog)return;
+                                auto* members=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-support-member-choice",dialog));
+                                auto* apply=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-one-brace-apply",dialog));
+                                auto* percent=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-one-brace-percent",dialog));
+                                if(members && members->IsEnabled() && size_t(selection)<members->GetCount() && apply && percent) {
+                                    members->SetSelection(selection);
+                                    wxCommandEvent choice(wxEVT_CHOICE,members->GetId());
+                                    choice.SetEventObject(members);choice.SetInt(selection);
+                                    members->GetEventHandler()->ProcessEvent(choice);
+                                    if(apply->IsEnabled() && percent->GetValue()=="0") {
+                                        apply->SetValue(true);
+                                        wxCommandEvent event(wxEVT_CHECKBOX,apply->GetId());
+                                        event.SetEventObject(apply);event.SetInt(1);
+                                        apply->GetEventHandler()->ProcessEvent(event);
+                                        if(percent->IsEnabled()){percent->SetValue("150");*checked=true;}
+                                    }
+                                }
+                                dialog->EndModal(wxID_OK);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);
+                            quality->GetEventHandler()->ProcessEvent(click);
+                            if(!*checked)throw std::runtime_error("Actual selected crossbrace override dialog failed");
+                            const auto* local=object->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");
+                            std::vector<sla::CrossbraceWidthOverride> parsed;
+                            if(!local || !sla::parse_crossbrace_width_overrides(local->value,parsed) || parsed.size()!=1 ||
+                                parsed.front().axis!=**individual_brace_axis || parsed.front().percent!=150 ||
+                                object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Individual brace persisted config did not match actual selected axis");
+                            *repair_stage=42;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==42) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            size_t widened=0;
+                            for(const auto& row:report.inspections)if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
+                                row.member.start_radius>.5+1.e-5) {
+                                ++widened;
+                                if(sla::crossbrace_axis_key(row.member.start,row.member.end)!=*individual_brace_axis ||
+                                    std::abs(row.member.start_radius-.75)>1.e-5 || std::abs(row.member.end_radius-.75)>1.e-5)
+                                    throw std::runtime_error("Individual override widened another axis or wrong physical radius");
+                            }
+                            if(widened!=1 || report.crossbridges!=*repair_before ||
+                                printed->config().support_crossbrace_diameter_percent.getInt()!=100 || printed->support_mesh().empty())
+                                throw std::runtime_error("Individual crossbrace override did not affect exactly one actual member");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA individual crossbrace override regenerated, widened=1";
+                            if(!plater_->can_undo())throw std::runtime_error("Individual brace override not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            *repair_stage=43;plater_->undo();return;
+                        }
+                        if(*repair_stage==43) {
+                            auto* object=find_object();
+                            if(!object || object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Individual crossbrace undo changed original support points");
+                            const auto* local=object->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");
+                            if(local && !local->value.empty())throw std::runtime_error("Individual crossbrace undo kept override metadata");
+                            *repair_stage=44;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==44) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            if(report.crossbridges!=*repair_before || !printed->config().support_crossbrace_width_overrides.value.empty())
+                                throw std::runtime_error("Individual brace undo did not restore native tree metadata");
+                            for(const auto& row:report.inspections)if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
+                                row.member.start_radius>.5+1.e-5)throw std::runtime_error("Individual widened member survived undo regeneration");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored individual SLA brace diameter and metadata";
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

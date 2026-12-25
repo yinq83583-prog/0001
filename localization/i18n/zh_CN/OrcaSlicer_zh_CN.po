@@ -40869,3 +40869,15 @@ msgstr "仅在模型净空允许处加粗交叉加强杆；受阻的保留原直
 
 msgid "Enter a crossbrace diameter from 100 to 150 percent."
 msgstr "请输入100%至150%的交叉加强杆直径。"
+
+msgid "Individual crossbrace overrides"
+msgstr "单根交叉加强杆覆盖设置"
+
+msgid "Apply diameter override to the selected crossbrace"
+msgstr "应用所选单根交叉加强杆的直径"
+
+msgid "Select a crossbrace above. Zero removes its override; 100–150% sets its requested diameter. The saved physical axis must match on regeneration; unmatched entries do not affect another brace. Up to 64 overrides per object. Clearance limits still apply."
+msgstr "在上方选择交叉加强杆。0清除该杆覆盖；100–150%设置请求直径。重建时须匹配保存的物理轴线，未匹配项不会影响其他杆。每对象最多64项，仍受净空限制。"
+
+msgid "Choose one valid crossbrace override (0 or 100–150%) without applying the whole-tree setting at the same time."
+msgstr "请选择有效单根加强杆覆盖（0或100–150%），不要同时应用整树设置。"

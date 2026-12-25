@@ -206,6 +206,8 @@ IntegerOnly<DoubleI> pairhash(I a, I b)
 
 class SupportTreeBuildsteps {
     const SupportTreeConfig& m_cfg;
+    // A stored axis can affect at most one generated brace per tree.
+    std::array<bool,64> m_used_crossbrace_overrides{};
     const IndexedMesh& m_mesh;
     const std::vector<SupportPoint>& m_support_pts;
 

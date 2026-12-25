@@ -2251,6 +2251,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<SLAPillarConnectionMode>, support_pillar_connection_mode))
     // Opt-in diameter multiplier for generated straight crossbraces only.
     ((ConfigOptionInt, support_crossbrace_diameter_percent))
+    // Versioned, object-local geometry-keyed crossbrace diameter overrides.
+    ((ConfigOptionString, support_crossbrace_width_overrides))
 
     // Generate only ground facing supports
     ((ConfigOptionBool, support_buildplate_only))

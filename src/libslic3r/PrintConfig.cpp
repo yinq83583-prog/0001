@@ -9609,6 +9609,11 @@ void PrintConfigDef::init_sla_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(100));
 
+    def = this->add("support_crossbrace_width_overrides", coString);
+    def->label = L("Individual crossbrace overrides");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString(""));
+
     def = this->add("support_buildplate_only", coBool);
     //def->label = L("");
     //def->category = L("");

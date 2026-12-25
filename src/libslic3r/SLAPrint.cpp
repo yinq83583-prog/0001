@@ -86,6 +86,8 @@ sla::SupportTreeConfig make_support_cfg(const SLAPrintObjectConfig& c)
     scfg.max_bridge_length_mm = c.support_max_bridge_length.getFloat();
     scfg.max_pillar_link_distance_mm = c.support_max_pillar_link_distance.getFloat();
     scfg.crossbrace_diameter_percent = std::clamp(c.support_crossbrace_diameter_percent.getInt(),100,150);
+    // Invalid or old-version metadata never partially changes the tree.
+    sla::parse_crossbrace_width_overrides(c.support_crossbrace_width_overrides.value,scfg.crossbrace_width_overrides);
     switch(c.support_pillar_connection_mode.getInt()) {
     case slapcmZigZag:
         scfg.pillar_connection_mode = sla::PillarConnectionMode::zigzag; break;
@@ -1717,6 +1719,7 @@ bool SLAPrintObject::invalidate_state_by_config_options(const std::vector<t_conf
             || opt_key == "support_max_bridges_on_pillar"
             || opt_key == "support_pillar_connection_mode"
             || opt_key == "support_crossbrace_diameter_percent"
+            || opt_key == "support_crossbrace_width_overrides"
             || opt_key == "support_buildplate_only"
             || opt_key == "support_base_diameter"
             || opt_key == "support_base_height"

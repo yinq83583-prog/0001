@@ -2976,3 +2976,58 @@ TEST_CASE("SLA tapered and cylindrical holes survive native and legacy 3MF round
     CHECK(restored.normal.isApprox(Vec3f(0,0,-1),1e-5f));
     CHECK((saved->instances.front()->get_matrix()*restored.pos.cast<double>()).isApprox(world,1e-5));
 }
+
+
+TEST_CASE("SLA individual crossbrace width overrides survive native 3MF independently per object", "[3mf][Model][SLA]")
+{
+    ScopedSlic3rTemporaryDir temp("entropy_crossbrace_overrides");
+    Model model;
+    std::vector<std::string> expected;
+    for(int i=0;i<2;++i) {
+        auto* object=model.add_object();
+        object->name=i==0?"Brace object A":"Brace object B";
+        object->add_volume(make_cube(20,20,4),ModelVolumeType::MODEL_PART,false);
+        object->add_instance()->set_offset(Vec3d(30.+40.*i,30.,0.));
+        std::vector<sla::CrossbraceWidthOverride> values;
+        const auto key=sla::crossbrace_axis_key(Vec3d(2+i,3,-4),Vec3d(8+i,3,-10));
+        REQUIRE(key);
+        REQUIRE(sla::edit_crossbrace_width_override(values,*key,120+10*i));
+        if(i==0) {
+            const auto second=sla::crossbrace_axis_key(Vec3d(2,3,-10),Vec3d(8,3,-4));
+            REQUIRE(second);
+            REQUIRE(sla::edit_crossbrace_width_override(values,*second,150));
+        }
+        expected.push_back(sla::serialize_crossbrace_width_overrides(values));
+        object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(expected.back()));
+        object->config.set_key_value("support_crossbrace_diameter_percent",new ConfigOptionInt(100+10*i));
+    }
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();
+    config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    model.set_backup_path((temp.path()/"backup").string());
+    const std::string path=(temp.path()/"overrides.3mf").string();
+    StoreParams sp;sp.path=path.c_str();sp.model=&model;sp.config=&config;
+    sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"reopened").string());
+    DynamicPrintConfig dst_config;
+    ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;
+    ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool is_bbl=false,is_orca=false;Semver version;
+    REQUIRE(load_bbs_3mf(path.c_str(),&dst_config,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==2);
+    for(int i=0;i<2;++i) {
+        const auto name=i==0?"Brace object A":"Brace object B";
+        auto found=std::find_if(reopened.objects.begin(),reopened.objects.end(),[&](const auto* o){return o->name==name;});
+        REQUIRE(found!=reopened.objects.end());
+        const auto* saved=(*found)->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");
+        const auto* width=(*found)->config.get().option<ConfigOptionInt>("support_crossbrace_diameter_percent");
+        REQUIRE(saved);
+        REQUIRE(width);
+        CHECK(saved->value==expected[size_t(i)]);
+        CHECK(width->getInt()==100+10*i);
+        std::vector<sla::CrossbraceWidthOverride> values;
+        REQUIRE(sla::parse_crossbrace_width_overrides(saved->value,values));
+        CHECK(values.size()==size_t(i==0?2:1));
+    }
+}

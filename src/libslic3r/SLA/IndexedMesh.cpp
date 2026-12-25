@@ -22,6 +22,8 @@
 #include <map>
 #include <cstdint>
 #include <vector>
+#include <sstream>
+#include <locale>
 
 #ifdef SLIC3R_HOLE_RAYCASTER
 #include <libslic3r/SLA/Hollowing.hpp>
@@ -624,6 +626,68 @@ double member_segment_distance_sq(const Vec3d& a, const Vec3d& b,
 }
 
 } // namespace
+
+std::optional<CrossbraceAxisKey> crossbrace_axis_key(const Vec3d& a,const Vec3d& b)
+{
+    if(!a.allFinite() || !b.allFinite() || a.cwiseAbs().maxCoeff()>1.e6 || b.cwiseAbs().maxCoeff()>1.e6)return {};
+    std::array<int,3> x{},y{};
+    for(int k=0;k<3;++k) {x[k]=int(std::llround(a[k]*1000.));y[k]=int(std::llround(b[k]*1000.));}
+    if(x==y)return {};
+    if(y<x)std::swap(x,y);
+    return CrossbraceAxisKey{x[0],x[1],x[2],y[0],y[1],y[2]};
+}
+
+bool parse_crossbrace_width_overrides(const std::string& value,std::vector<CrossbraceWidthOverride>& out)
+{
+    if(value.empty()) {out.clear();return true;}
+    if(value.size()>8192)return false;
+    std::istringstream in(value);in.imbue(std::locale::classic());
+    std::string version;int count=0;
+    if(!(in>>version>>count) || version!="v1" || count<0 || count>64)return false;
+    std::vector<CrossbraceWidthOverride> parsed;
+    parsed.reserve(size_t(count));
+    for(int i=0;i<count;++i) {
+        CrossbraceAxisKey key{};
+        for(int& v:key)if(!(in>>v) || v < -1000000000 || v > 1000000000)return false;
+        int percent=0;
+        if(!(in>>percent) || percent<100 || percent>150)return false;
+        const std::array<int,3> a{key[0],key[1],key[2]},b{key[3],key[4],key[5]};
+        if(!(a<b) || std::any_of(parsed.begin(),parsed.end(),[&](const auto& row){return row.axis==key;}))return false;
+        parsed.push_back({key,percent});
+    }
+    std::string extra;
+    if(in>>extra)return false;
+    out=std::move(parsed);
+    return true;
+}
+
+std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWidthOverride>& entries)
+{
+    if(entries.empty())return {};
+    std::ostringstream out;out.imbue(std::locale::classic());
+    out<<"v1 "<<entries.size();
+    for(const auto& row:entries) {
+        for(int v:row.axis)out<<' '<<v;
+        out<<' '<<row.percent;
+    }
+    return out.str();
+}
+
+bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& key,int percent)
+{
+    if(percent!=0 && (percent<100 || percent>150))return false;
+    const std::array<int,3> a{key[0],key[1],key[2]},b{key[3],key[4],key[5]};
+    if(!(a<b) || std::any_of(key.begin(),key.end(),[](int v){return v < -1000000000 || v > 1000000000;}))return false;
+    auto row=std::find_if(entries.begin(),entries.end(),[&](const auto& item){return item.axis==key;});
+    if(percent==0) {
+        if(row!=entries.end())entries.erase(row);
+    } else if(row!=entries.end())row->percent=percent;
+    else {
+        if(entries.size()>=64)return false;
+        entries.push_back({key,percent});
+    }
+    return true;
+}
 
 // Conservatively extend only a nominal crossbrace that already passed the
 // ordinary routing test. Treat additional model-envelope uncertainty as blocked.

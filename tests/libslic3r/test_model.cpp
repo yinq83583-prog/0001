@@ -1483,6 +1483,78 @@ TEST_CASE("SLA generated crossbrace expansion preserves accepted routes and chec
         for(const auto& poly:after[i])after_area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
     }
     CHECK(after_area>before_area+.01);
+
+    // Pick the actual axis that the generator has already demonstrated can
+    // accept expansion. Return global width to nominal, apply one persisted
+    // geometry-keyed override, and verify only that actual crossbrace changes.
+    const auto chosen=std::find_if(report.inspections.begin(),report.inspections.end(),[](const auto& row) {
+        return row.member.kind==sla::SupportMemberKind::Crossbridge && row.member.start_radius>.5+1.e-6;
+    });
+    REQUIRE(chosen!=report.inspections.end());
+    const auto key=sla::crossbrace_axis_key(chosen->member.start,chosen->member.end);
+    REQUIRE(key);
+    config.crossbrace_diameter_percent=100;
+    REQUIRE(sla::edit_crossbrace_width_override(config.crossbrace_width_overrides,*key,150));
+    auto individual=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));
+    REQUIRE(individual);
+    const auto actual=individual->member_clearance_report();
+    CHECK(actual.crossbridges==old.crossbridges);
+    size_t individual_wide=0;
+    for(const auto& row:actual.inspections)if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
+        row.member.start_radius>.5+1.e-6) {
+        ++individual_wide;
+        CHECK(sla::crossbrace_axis_key(row.member.start,row.member.end)==key);
+        CHECK(row.member.start_radius==Catch::Approx(.75));
+        CHECK(row.member.end_radius==Catch::Approx(.75));
+    }
+    CHECK(individual_wide==1);
+    CHECK(its_volume(individual->retrieve_mesh(sla::MeshType::Support))>its_volume(original_mesh)+.01);
+    REQUIRE(sla::edit_crossbrace_width_override(config.crossbrace_width_overrides,*key,0));
+    CHECK(config.crossbrace_width_overrides.empty());
+}
+
+TEST_CASE("SLA individual crossbrace override metadata is bounded and axis keyed", "[Model][SLA]")
+{
+    const auto first=sla::crossbrace_axis_key(Vec3d(1,2,-3),Vec3d(4,5,-6));
+    REQUIRE(first);
+    CHECK(sla::crossbrace_axis_key(Vec3d(4,5,-6),Vec3d(1,2,-3))==first);
+    CHECK_FALSE(sla::crossbrace_axis_key(Vec3d::Zero(),Vec3d::Zero()).has_value());
+    const auto second=sla::crossbrace_axis_key(Vec3d(1,2,-3),Vec3d(4,5,-7));
+    REQUIRE(second);
+    CHECK(*first!=*second);
+    std::vector<sla::CrossbraceWidthOverride> values;
+    REQUIRE(sla::edit_crossbrace_width_override(values,*first,150));
+    REQUIRE(sla::edit_crossbrace_width_override(values,*second,100));
+    REQUIRE(sla::edit_crossbrace_width_override(values,*first,125));
+    REQUIRE(values.size()==2);
+    const auto encoded=sla::serialize_crossbrace_width_overrides(values);
+    std::vector<sla::CrossbraceWidthOverride> decoded;
+    REQUIRE(sla::parse_crossbrace_width_overrides(encoded,decoded));
+    REQUIRE(decoded.size()==2);
+    CHECK(decoded[0].axis==*first);
+    CHECK(decoded[0].percent==125);
+    CHECK(decoded[1].axis==*second);
+    CHECK(decoded[1].percent==100);
+    CHECK_FALSE(sla::parse_crossbrace_width_overrides(encoded+" trailing",decoded));
+    CHECK_FALSE(sla::parse_crossbrace_width_overrides("v1 65",decoded));
+    CHECK_FALSE(sla::parse_crossbrace_width_overrides("v1 1 0 0 0 0 0 0 120",decoded));
+    CHECK_FALSE(sla::parse_crossbrace_width_overrides("v1 2 0 0 0 1 1 1 100 0 0 0 1 1 1 150",decoded));
+    CHECK(decoded.size()==2); // malformed input does not partially alter existing data
+    CHECK_FALSE(sla::edit_crossbrace_width_override(decoded,*first,151));
+    REQUIRE(sla::edit_crossbrace_width_override(decoded,*first,0));
+    REQUIRE(decoded.size()==1);
+    CHECK(decoded.front().axis==*second);
+    REQUIRE(sla::parse_crossbrace_width_overrides("",decoded));
+    CHECK(decoded.empty());
+    for(int i=1;i<=64;++i) {
+        const auto key=sla::crossbrace_axis_key(Vec3d(i,0,0),Vec3d(i,0,1));
+        REQUIRE(key);
+        REQUIRE(sla::edit_crossbrace_width_override(decoded,*key,110));
+    }
+    const auto extra=sla::crossbrace_axis_key(Vec3d(65,0,0),Vec3d(65,0,1));
+    REQUIRE(extra);
+    CHECK_FALSE(sla::edit_crossbrace_width_override(decoded,*extra,110));
+    CHECK(decoded.size()==64);
 }
 
 TEST_CASE("SLA native print report keeps exposure and tilt times in physical layer order", "[Model][SLA]")

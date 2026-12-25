@@ -383,9 +383,18 @@ bool SupportTreeBuildsteps::interconnect(const Pillar &pillar,
     auto add_clear_crossbrace=[&](const Vec3d& from,const Vec3d& to) {
         if(!(bridge_mesh_distance(from,dirv(from,to),pillar.r)>=bridge_distance))return false;
         double radius=pillar.r;
-        if(m_cfg.crossbrace_diameter_percent>100) {
+        int percent=m_cfg.crossbrace_diameter_percent;
+        if(!m_cfg.crossbrace_width_overrides.empty())if(const auto key=crossbrace_axis_key(from,to)) {
+            for(size_t i=0;i<std::min(m_cfg.crossbrace_width_overrides.size(),m_used_crossbrace_overrides.size());++i) {
+                const auto& row=m_cfg.crossbrace_width_overrides[i];
+                if(!m_used_crossbrace_overrides[i] && row.axis==*key && row.percent>=100 && row.percent<=150) {
+                    percent=row.percent;m_used_crossbrace_overrides[i]=true;break;
+                }
+            }
+        }
+        if(percent>100) {
             const double proposed=clear_crossbrace_radius(m_mesh,from,to,pillar.r,
-                m_cfg.crossbrace_diameter_percent,m_cfg.safety_distance_mm);
+                percent,m_cfg.safety_distance_mm);
             if(proposed>pillar.r && bridge_mesh_distance(from,dirv(from,to),proposed)>=bridge_distance)
                 radius=proposed;
         }

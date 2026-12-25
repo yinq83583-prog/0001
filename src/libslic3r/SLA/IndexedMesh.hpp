@@ -9,6 +9,9 @@
 #include <functional>
 #include <memory>
 #include <vector>
+#include <array>
+#include <optional>
+#include <string>
 
 #include <libslic3r/Point.hpp>
 #include "SupportPoint.hpp"
@@ -209,6 +212,17 @@ std::vector<Vec3d> support_member_outline(const SupportMember& member);
 // the enlarged segment envelope. If unsure, keep the nominal radius.
 double clear_crossbrace_radius(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
     double nominal_radius,int diameter_percent,double safety_mm);
+// Physical print-frame axis key, canonical in both endpoint orders,
+// quantized to 0.001 mm. Not a persistent tree-array index.
+using CrossbraceAxisKey=std::array<int,6>;
+struct CrossbraceWidthOverride {
+    CrossbraceAxisKey axis{};
+    int percent=100;
+};
+std::optional<CrossbraceAxisKey> crossbrace_axis_key(const Vec3d& a,const Vec3d& b);
+bool parse_crossbrace_width_overrides(const std::string& value,std::vector<CrossbraceWidthOverride>& out);
+std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWidthOverride>& entries);
+bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& key,int percent);
 struct SupportMemberClearanceReport {
     size_t members = 0, valid_members = 0, invalid_members = 0;
     size_t pillars = 0, bridges = 0, crossbridges = 0, tapered_bridges = 0;

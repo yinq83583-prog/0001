@@ -1484,7 +1484,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 (!members.evaluated && printed->is_step_done(slaposSupportTree) && !printed->support_mesh().empty()) ||
                 report.overlap_scan_limited || !printed->is_step_done(slaposSupportTree) || printed->support_mesh().empty();
             wxDialog dialog(this, wxID_ANY, _L("Support quality check"), wxDefaultPosition,
-                FromDIP(wxSize(680,700)), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+                FromDIP(wxSize(700,760)), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-support-quality-dialog");
             auto* layout = new wxBoxSizer(wxVERTICAL);
             layout->Add(new wxStaticText(&dialog, wxID_ANY, warning ? _L("Review support geometry") :
@@ -1539,7 +1539,6 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 member_detail->ChangeValue(value);
             };
-            member_choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){show_member();});
             show_member();
             layout->Add(member_detail,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             // This is an explicit object-level request to regenerate the
@@ -1562,6 +1561,44 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             brace_hint->Wrap(FromDIP(610));
             layout->Add(brace_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             apply_braces->Bind(wxEVT_CHECKBOX,[=](wxCommandEvent&){brace_percent->Enable(apply_braces->GetValue());});
+            const std::string original_overrides=printed->config().support_crossbrace_width_overrides.value;
+            std::vector<sla::CrossbraceWidthOverride> overrides;
+            const bool overrides_valid=sla::parse_crossbrace_width_overrides(original_overrides,overrides);
+            auto* one_apply=new wxCheckBox(&dialog,wxID_ANY,_L("Apply diameter override to the selected crossbrace"));
+            one_apply->SetName("entropy-sla-one-brace-apply");
+            auto* one_row=new wxBoxSizer(wxHORIZONTAL);
+            one_row->Add(one_apply,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(8));
+            auto* one_percent=new wxTextCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(75,-1)));
+            one_percent->SetName("entropy-sla-one-brace-percent");one_row->Add(one_percent,0,wxRIGHT,FromDIP(4));
+            one_row->Add(new wxStaticText(&dialog,wxID_ANY,"0 / 100–150 %"),0,wxALIGN_CENTER_VERTICAL);
+            layout->Add(one_row,0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
+            auto* one_hint=new wxStaticText(&dialog,wxID_ANY,_L("Select a crossbrace above. Zero removes its override; 100–150% sets its requested diameter. The saved physical axis must match on regeneration; unmatched entries do not affect another brace. Up to 64 overrides per object. Clearance limits still apply."));
+            one_hint->Wrap(FromDIP(630));layout->Add(one_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto selected_axis=[&]()->std::optional<sla::CrossbraceAxisKey> {
+                const int n=member_choice->GetSelection();
+                if(n<=0 || size_t(n-1)>=members.inspections.size())return {};
+                const auto& member=members.inspections[size_t(n-1)].member;
+                if(member.kind!=sla::SupportMemberKind::Crossbridge)return {};
+                const auto key=sla::crossbrace_axis_key(member.start,member.end);
+                if(!key)return {};
+                // Do not offer editing for visibly duplicate axes.
+                size_t matches=0;
+                for(const auto& row:members.inspections)if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
+                    sla::crossbrace_axis_key(row.member.start,row.member.end)==key)++matches;
+                return matches==1?key:std::optional<sla::CrossbraceAxisKey>{};
+            };
+            auto show_override=[&]() {
+                const auto key=selected_axis();
+                one_apply->SetValue(false);
+                one_apply->Enable(overrides_valid && can_overlay && view && key.has_value());
+                one_percent->Enable(false);
+                int value=0;
+                if(key)for(const auto& item:overrides)if(item.axis==*key){value=item.percent;break;}
+                one_percent->ChangeValue(wxString::Format("%d",value));
+            };
+            member_choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){show_member();show_override();});
+            one_apply->Bind(wxEVT_CHECKBOX,[=](wxCommandEvent&){one_percent->Enable(one_apply->GetValue());});
+            show_override();
             layout->Add(dialog.CreateButtonSizer(wxOK), 0, wxEXPAND | wxALL, FromDIP(8));
             dialog.SetSizer(layout);
             dialog.CentreOnParent();
@@ -1577,6 +1614,26 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto* current=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
             if(!current || !current->is_step_done(slaposSupportTree) ||
                 current->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
+            if(one_apply->GetValue()) {
+                long percent=0;
+                const auto key=selected_axis();
+                if(apply_braces->GetValue() || !overrides_valid || !key ||
+                    !one_percent->GetValue().ToLong(&percent) ||
+                    (percent!=0 && (percent<100 || percent>150)) ||
+                    !sla::edit_crossbrace_width_override(overrides,*key,int(percent))) {
+                    wxMessageBox(_L("Choose one valid crossbrace override (0 or 100–150%) without applying the whole-tree setting at the same time."),
+                        _L("Support quality check"),wxOK|wxICON_WARNING,this);
+                    return;
+                }
+                const auto encoded=sla::serialize_crossbrace_width_overrides(overrides);
+                if(encoded!=original_overrides) {
+                    auto* target=objects[size_t(index)];
+                    m_plater->take_snapshot("SLA individual crossbrace diameter");
+                    target->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(encoded));
+                    view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();
+                    m_plater->reslice_SLA_supports(*target);return;
+                }
+            }
             if(apply_braces->GetValue()) {
                 long percent=0;
                 if(!brace_percent->GetValue().ToLong(&percent) || percent<100 || percent>150) {

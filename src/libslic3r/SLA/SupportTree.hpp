@@ -53,6 +53,7 @@ struct SupportTreeConfig
     // Opt-in crossbrace diameter. Original routing and pillar dimensions
     // are unchanged; only independently clear braces may be widened.
     int crossbrace_diameter_percent = 100;
+    std::vector<CrossbraceWidthOverride> crossbrace_width_overrides;
 
     // Only generate pillars that can be routed to ground
     bool ground_facing_only = false;

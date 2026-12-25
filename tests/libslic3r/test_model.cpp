@@ -1622,6 +1622,7 @@ TEST_CASE("SLA generated support members retain distinct bodies and joint envelo
     CHECK_FALSE(axn.pairs.limited);
     CHECK(axn.pairs.reviewed_pairs==1);
     CHECK(axn.pairs.surface_pairs==0);
+    CHECK(axn.pairs.containment_queries>0);
     CHECK(axn.pairs.contained_pairs==1);
     REQUIRE(axn.pairs.findings.size()==1);
     CHECK(axn.pairs.findings.front().contained);

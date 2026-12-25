@@ -434,7 +434,10 @@ SupportAuxiliaryMeshReview review_auxiliary_mesh_pairs(
     constexpr size_t component_limit=512,face_limit=600000,sweep_limit=500000,
         pair_limit=1024,triangle_limit=1000000,containment_limit=200000;
     if(out.members>component_limit || steps<3 || steps>90){out.limited=true;return result;}
-    struct Component { size_t source; indexed_triangle_set mesh; Eigen::AlignedBox<double,3> box; };
+    struct Component {
+        size_t source; indexed_triangle_set mesh; Eigen::AlignedBox<double,3> box;
+        bool valid_faces=true;
+    };
     std::vector<Component> components; components.reserve(out.members);
     size_t source=0;
     auto point_valid=[](const Vec3d& v) { return v.allFinite() && v.cwiseAbs().maxCoeff()<=1.e6; };
@@ -454,8 +457,22 @@ SupportAuxiliaryMeshReview review_auxiliary_mesh_pairs(
             if(!v.allFinite()){++out.invalid_members;return true;}
             box.extend(v.cast<double>());
         }
+        // Keep actual source vertices even if a native aggregate has a
+        // degenerate face (e.g. a sphere seam). Such a component cannot be
+        // trusted as a containment target. Its real vertices may still be
+        // detected inside a different valid component.
+        bool valid_faces=true;
+        for(const auto& f:mesh.indices) {
+            if((f.array()<0).any() || size_t(f.maxCoeff())>=mesh.vertices.size()) {
+                ++out.invalid_members;return true;
+            }
+            const Vec3d a=mesh.vertices[size_t(f[0])].cast<double>();
+            const Vec3d b=mesh.vertices[size_t(f[1])].cast<double>();
+            const Vec3d c=mesh.vertices[size_t(f[2])].cast<double>();
+            if((b-a).cross(c-a).squaredNorm()<=1.e-24)valid_faces=false;
+        }
         result.mesh_triangles+=mesh.indices.size();
-        components.push_back({id,std::move(mesh),box});
+        components.push_back({id,std::move(mesh),box,valid_faces});
         ++out.valid_members;return true;
     };
     for(const auto& m:straight) {
@@ -494,21 +511,28 @@ SupportAuxiliaryMeshReview review_auxiliary_mesh_pairs(
                 if(out.findings.size()<100)out.findings.push_back({a.source,b.source,surface.intersection_pairs,false});
             }
             if(surface.limited){out.limited=true;++out.uncertain_pairs;return result;}
-            if(!surface.evaluated || surface.invalid_faces){++out.uncertain_pairs;continue;}
-            if(!surface.intersection_pairs && (a.box.contains(b.box) || b.box.contains(a.box))) {
+            if(!surface.evaluated){++out.uncertain_pairs;continue;}
+            bool uncertain=surface.invalid_faces || !a.valid_faces || !b.valid_faces;
+            if(!surface.intersection_pairs &&
+               ((a.valid_faces && a.box.contains(b.box)) || (b.valid_faces && b.box.contains(a.box)))) {
                 const size_t left=containment_limit-out.containment_queries;
                 if(left<2){out.limited=true;return result;}
                 const auto inside=assess_support_containment(index,{},b.mesh,0.,left/2);
                 const auto& x=inside.support_in_model;const auto& y=inside.model_in_support;
                 out.containment_queries+=x.geometric_queries+y.geometric_queries;
-                if(x.outside_tip || y.outside_tip) {
+                // A source vertex inside a valid target is a real risk even
+                // if the source's own surface is degenerate. Never use its
+                // unreliable reverse ray tests to assert a containment risk.
+                if((a.valid_faces && a.box.contains(b.box) && x.outside_tip) ||
+                   (b.valid_faces && b.box.contains(a.box) && y.outside_tip)) {
                     ++out.contained_pairs;
                     if(out.findings.size()<100)out.findings.push_back({a.source,b.source,0,true});
                 }
-                if(inside.reverse_unavailable || !x.evaluated || !y.evaluated || x.ambiguous || y.ambiguous ||
-                   x.invalid || y.invalid || x.limited || y.limited)++out.uncertain_pairs;
-                if(x.limited || y.limited){out.limited=true;return result;}
+                uncertain=uncertain || inside.reverse_unavailable || !x.evaluated || !y.evaluated ||
+                    x.ambiguous || y.ambiguous || x.invalid || y.invalid || x.limited || y.limited;
+                if(x.limited || y.limited){out.limited=true;++out.uncertain_pairs;return result;}
             }
+            if(uncertain)++out.uncertain_pairs;
         }
     }
     return result;

@@ -1024,5 +1024,72 @@ void make_boolean(const TriangleMesh &src_mesh, const TriangleMesh &cut_mesh, st
 } // namespace mcut
 
 
+SLABooleanResult sla_validated_boolean(const TriangleMesh& first,const TriangleMesh& second,
+    SLABooleanOperation operation)
+{
+    SLABooleanResult result;
+    constexpr size_t face_limit=250000,vertex_limit=500000;
+    auto valid_mesh=[](const indexed_triangle_set& mesh,size_t limit_faces,size_t limit_vertices) {
+        if(mesh.indices.empty() || mesh.vertices.empty() || mesh.indices.size()>limit_faces ||
+           mesh.vertices.size()>limit_vertices)return false;
+        for(const auto& v:mesh.vertices)
+            if(!v.allFinite() || v.cwiseAbs().maxCoeff()>1.e6)return false;
+        for(const auto& f:mesh.indices) {
+            if((f.array()<0).any() || size_t(f.maxCoeff())>=mesh.vertices.size())return false;
+            const Vec3d a=mesh.vertices[size_t(f[0])].cast<double>();
+            const Vec3d b=mesh.vertices[size_t(f[1])].cast<double>();
+            const Vec3d c=mesh.vertices[size_t(f[2])].cast<double>();
+            if((b-a).cross(c-a).squaredNorm()<=1.e-24)return false;
+        }
+        return its_num_open_edges(mesh)==0;
+    };
+    if(!valid_mesh(first.its,face_limit,vertex_limit) || !valid_mesh(second.its,face_limit,vertex_limit) ||
+       first.its.indices.size()+second.its.indices.size()>face_limit)return result;
+    // Translate both physical operands by the SAME vector, preserving their
+    // exact relative placement while avoiding a distant world origin.
+    TriangleMesh a=first,b=second;
+    const Vec3d origin=first.bounding_box().center();
+    for(auto& v:a.its.vertices)v=(v.cast<double>()-origin).cast<float>();
+    for(auto& v:b.its.vertices)v=(v.cast<double>()-origin).cast<float>();
+    result.first_volume=std::abs(its_volume(a.its));
+    result.second_volume=std::abs(its_volume(b.its));
+    if(!std::isfinite(result.first_volume) || !std::isfinite(result.second_volume) ||
+       result.first_volume<=1.e-6 || result.second_volume<=1.e-6)return result;
+    try {
+        auto ca=cgal::triangle_mesh_to_cgal(a),cb=cgal::triangle_mesh_to_cgal(b);
+        if(!ca || !cb || cgal::empty(*ca) || cgal::empty(*cb) ||
+           cgal::does_self_intersect(*ca) || cgal::does_self_intersect(*cb) ||
+           !cgal::does_bound_a_volume(*ca) || !cgal::does_bound_a_volume(*cb))return result;
+        switch(operation) {
+        case SLABooleanOperation::Union:cgal::plus(*ca,*cb);break;
+        case SLABooleanOperation::Difference:cgal::minus(*ca,*cb);break;
+        case SLABooleanOperation::Intersection:cgal::intersect(*ca,*cb);break;
+        default:return result;
+        }
+        if(cgal::empty(*ca)) {
+            if(operation!=SLABooleanOperation::Union){result.valid=true;result.empty=true;}
+            return result;
+        }
+        if(cgal::does_self_intersect(*ca) || !cgal::does_bound_a_volume(*ca))return result;
+        // Preserve every resulting closed component, not just the first.
+        auto mesh=cgal::cgal_to_indexed_triangle_set(*ca);
+        if(!valid_mesh(mesh,4*face_limit,4*vertex_limit))return result;
+        result.result_volume=std::abs(its_volume(mesh));
+        if(!std::isfinite(result.result_volume) || result.result_volume<=1.e-6)return result;
+        const double av=result.first_volume,bv=result.second_volume;
+        const double tol=std::max(.02,(av+bv)*.005);
+        if(operation==SLABooleanOperation::Union &&
+           (result.result_volume<std::max(av,bv)-tol || result.result_volume>av+bv+tol))return result;
+        if(operation==SLABooleanOperation::Difference && result.result_volume>av+tol)return result;
+        if(operation==SLABooleanOperation::Intersection && result.result_volume>std::min(av,bv)+tol)return result;
+        result.mesh=std::move(mesh);
+        result.valid=true;
+    } catch (...) {
+        // Calculation happens only on independent mesh copies; report the
+        // failure without committing geometry or modifying original models.
+    }
+    return result;
+}
+
 } // namespace MeshBoolean
 } // namespace Slic3r

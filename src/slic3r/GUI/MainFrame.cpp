@@ -161,6 +161,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/CutUtils.hpp"
+#include "libslic3r/MeshBoolean.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 #include "slic3r/GUI/IdleScheduler.hpp"
@@ -881,6 +882,96 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 m_plater->apply_cut_object_to_model(size_t(index),result.pieces);
             } catch(const std::exception& e) {
                 wxMessageBox(_L("Native SLA cut failed")+": "+from_u8(e.what()),_L("Precise SLA cut"),wxOK|wxICON_WARNING,this);
+            }
+        });
+        auto* boolean_button=new wxButton(workspace,wxID_ANY,_L("SLA solid Boolean"));
+        boolean_button->SetName("entropy-sla-solid-boolean");
+        boolean_button->SetToolTip(_L("Union, difference or intersection of two original model parts; keep inputs and create a new result plate."));
+        workspace_sizer->Add(boolean_button,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        auto boolean_ready=[this,points_ready]() {
+            return points_ready() && m_plater->can_add_plate();
+        };
+        boolean_button->Bind(wxEVT_UPDATE_UI,[this,workspace,boolean_button,boolean_ready](wxUpdateUIEvent& e) {
+            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
+            if(boolean_button->IsShown()!=visible){boolean_button->Show(visible);workspace->Layout();}
+            e.Enable(boolean_ready());
+        });
+        boolean_button->Bind(wxEVT_BUTTON,[this,boolean_ready](wxCommandEvent&) {
+            if(!boolean_ready())return;
+            const int plate_index=m_plater->get_partplate_list().get_curr_plate_index();
+            auto* plate=m_plater->get_partplate_list().get_curr_plate();
+            if(!plate)return;
+            struct Operand { size_t oi,vi,oid,vid;Transform3d world; };
+            std::vector<Operand> operands;
+            wxArrayString labels;
+            auto& objects=m_plater->model().objects;
+            for(size_t oi=0;oi<objects.size();++oi) {
+                const auto* o=objects[oi];
+                if(!o || o->instances.size()!=1 || !plate->contain_instance_totally(int(oi),0))continue;
+                for(size_t vi=0;vi<o->volumes.size();++vi) {
+                    const auto* v=o->volumes[vi];
+                    if(!v || !v->is_model_part() || v->is_cut_connector() || v->mesh().empty())continue;
+                    operands.push_back({oi,vi,o->id().id,v->id().id,
+                        o->instances.front()->get_matrix()*v->get_matrix()});
+                    labels.Add(wxString::Format("%llu / %llu  ",static_cast<unsigned long long>(oi+1),static_cast<unsigned long long>(vi+1))+
+                        from_u8(o->name)+" / "+from_u8(v->name));
+                }
+            }
+            if(operands.size()<2) {
+                wxMessageBox(_L("Place at least two original model parts on the current plate; one instance per object is required."),
+                    _L("SLA solid Boolean"),wxOK|wxICON_INFORMATION,this);return;
+            }
+            wxDialog dialog(this,wxID_ANY,_L("SLA solid Boolean"),wxDefaultPosition,wxDefaultSize,
+                wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-solid-boolean-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* help=new wxStaticText(&dialog,wxID_ANY,_L("Use the two original solid model parts at their actual relative position. Union, first minus second, or intersection. The verified result is placed on a new plate; both inputs and their support and hole data are preserved."));
+            help->Wrap(FromDIP(470));layout->Add(help,0,wxALL|wxEXPAND,FromDIP(8));
+            auto* grid=new wxFlexGridSizer(2,FromDIP(8),FromDIP(8));
+            wxArrayString operations;operations.Add(_L("Union"));operations.Add(_L("Difference"));operations.Add(_L("Intersection"));
+            auto choose=[&](const wxString& label,const wxArrayString& options,const char* id,int selected) {
+                grid->Add(new wxStaticText(&dialog,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL);
+                auto* control=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,options);
+                control->SetName(id);control->SetSelection(selected);grid->Add(control,1,wxEXPAND);
+                return control;
+            };
+            auto* first=choose(_L("First model part"),labels,"entropy-sla-boolean-first",0);
+            auto* second=choose(_L("Second model part"),labels,"entropy-sla-boolean-second",1);
+            auto* operation=choose(_L("Boolean operation"),operations,"entropy-sla-boolean-operation",0);
+            grid->AddGrowableCol(1,1);layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+            layout->Add(dialog.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
+            dialog.SetSizerAndFit(layout);
+            if(dialog.ShowModal()!=wxID_OK || !boolean_ready() ||
+               m_plater->get_partplate_list().get_curr_plate_index()!=plate_index)return;
+            const int i=first->GetSelection(),j=second->GetSelection(),op=operation->GetSelection();
+            if(i<0 || j<0 || i==j || op<0 || op>2 || size_t(i)>=operands.size() || size_t(j)>=operands.size())return;
+            auto valid_operand=[&](const Operand& item) {
+                if(item.oi>=objects.size())return false;
+                const auto* o=objects[item.oi];
+                if(!o || o->id().id!=item.oid || item.vi>=o->volumes.size() || o->instances.size()!=1)return false;
+                const auto* v=o->volumes[item.vi];
+                return v && v->id().id==item.vid && v->is_model_part() && !v->is_cut_connector() &&
+                    (o->instances.front()->get_matrix()*v->get_matrix()).matrix().isApprox(item.world.matrix());
+            };
+            const auto& a=operands[size_t(i)];const auto& b=operands[size_t(j)];
+            if(!valid_operand(a) || !valid_operand(b))return;
+            try {
+                wxBusyCursor busy;
+                TriangleMesh ma=objects[a.oi]->volumes[a.vi]->mesh(),mb=objects[b.oi]->volumes[b.vi]->mesh();
+                ma.transform(a.world,true);mb.transform(b.world,true);
+                auto result=MeshBoolean::sla_validated_boolean(ma,mb,static_cast<MeshBoolean::SLABooleanOperation>(op));
+                if(!result.valid) {
+                    wxMessageBox(_L("The Boolean operation could not verify a closed, non-self-intersecting result within the geometry limits. Inputs were not changed."),
+                        _L("SLA solid Boolean"),wxOK|wxICON_WARNING,this);return;
+                }
+                if(result.empty) {
+                    wxMessageBox(_L("The Boolean result has no solid volume. Inputs were kept."),_L("SLA solid Boolean"),wxOK|wxICON_INFORMATION,this);return;
+                }
+                if(m_plater->create_sla_boolean_result_plate(std::move(result.mesh))<0)
+                    wxMessageBox(_L("No result plate created. Check printable area and plate limit."),
+                        _L("SLA solid Boolean"),wxOK|wxICON_WARNING,this);
+            } catch(const std::exception& e) {
+                wxMessageBox(from_u8(e.what()),_L("SLA solid Boolean"),wxOK|wxICON_WARNING,this);
             }
         });
         auto* main_cavity=new wxButton(workspace,wxID_ANY,_L("Hollow cavity options"));

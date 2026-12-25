@@ -123,6 +123,16 @@ void do_boolean(McutMesh &srcMesh, const McutMesh &cutMesh, const std::string &b
 void make_boolean(const TriangleMesh &src_mesh, const TriangleMesh &cut_mesh, std::vector<TriangleMesh> &dst_mesh, const std::string &boolean_opts);
 } // namespace mcut
 
+// Non-destructive, bounded exact-mesh workflow for separate SLA result plates.
+enum class SLABooleanOperation { Union, Difference, Intersection };
+struct SLABooleanResult {
+    indexed_triangle_set mesh;
+    double first_volume=0.,second_volume=0.,result_volume=0.;
+    bool valid=false,empty=false;
+};
+SLABooleanResult sla_validated_boolean(const TriangleMesh& first,const TriangleMesh& second,
+    SLABooleanOperation operation);
+
 } // namespace MeshBoolean
 } // namespace Slic3r
 #endif // libslic3r_MeshBoolean_hpp_

@@ -41394,3 +41394,36 @@ msgstr "原生切割未产生两个闭合、有限且总体积匹配的切件。
 
 msgid "Native SLA cut failed"
 msgstr "原生 SLA 切割失败"
+
+msgid "SLA solid Boolean"
+msgstr "SLA 实体布尔"
+
+msgid "SLA Boolean result"
+msgstr "SLA 布尔结果"
+
+msgid "Union, difference or intersection of two original model parts; keep inputs and create a new result plate."
+msgstr "两个原始模型实体的并集、差集或交集；保留原件并创建独立结果盘。"
+
+msgid "Place at least two original model parts on the current plate; one instance per object is required."
+msgstr "请在当前打印盘放置至少两个原始模型部件，每个对象只允许一个实例。"
+
+msgid "Use the two original solid model parts at their actual relative position. Union, first minus second, or intersection. The verified result is placed on a new plate; both inputs and their support and hole data are preserved."
+msgstr "按照两个原始实体的实际相对位置计算并集、第一个减去第二个或交集。经过验证的结果放在新盘，两个原件及原支撑和孔数据保持不变。"
+
+msgid "First model part"
+msgstr "第一个模型部件"
+
+msgid "Second model part"
+msgstr "第二个模型部件"
+
+msgid "Boolean operation"
+msgstr "布尔运算"
+
+msgid "The Boolean operation could not verify a closed, non-self-intersecting result within the geometry limits. Inputs were not changed."
+msgstr "布尔运算未能在几何限制内验证闭合且无自相交的结果，原始模型未改变。"
+
+msgid "The Boolean result has no solid volume. Inputs were kept."
+msgstr "布尔结果没有实体体积，已保留原件。"
+
+msgid "No result plate created. Check printable area and plate limit."
+msgstr "未创建结果盘，请检查可打印范围与打印盘数量限制。"

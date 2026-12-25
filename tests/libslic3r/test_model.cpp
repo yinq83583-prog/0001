@@ -18,6 +18,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/LayOnFace.hpp"
 #include "libslic3r/CutUtils.hpp"
+#include "libslic3r/MeshBoolean.hpp"
 #include "libslic3r/Measure.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
@@ -138,6 +139,38 @@ TEST_CASE("SLA precise native horizontal cut conserves transformed volume and in
     CHECK_FALSE(sla_precise_horizontal_cut(*object,15.).valid);
     object->add_instance();
     CHECK_FALSE(sla_precise_horizontal_cut(*object,6.).valid);
+}
+
+TEST_CASE("SLA validated solid Boolean keeps all physical result components", "[Model][SLA]")
+{
+    using MeshBoolean::SLABooleanOperation;
+    const auto a=make_cube(10,10,10);
+    auto b=make_cube(10,10,10);b.translate(5,2,1);
+    const auto union_result=MeshBoolean::sla_validated_boolean(a,b,SLABooleanOperation::Union);
+    REQUIRE(union_result.valid);
+    CHECK_FALSE(union_result.empty);
+    CHECK(union_result.result_volume==Catch::Approx(1640.).margin(.05));
+    CHECK(its_num_open_edges(union_result.mesh)==0);
+    const auto difference=MeshBoolean::sla_validated_boolean(a,b,SLABooleanOperation::Difference);
+    REQUIRE(difference.valid);
+    CHECK(difference.result_volume==Catch::Approx(640.).margin(.05));
+    CHECK(its_num_open_edges(difference.mesh)==0);
+    const auto intersection=MeshBoolean::sla_validated_boolean(a,b,SLABooleanOperation::Intersection);
+    REQUIRE(intersection.valid);
+    CHECK(intersection.result_volume==Catch::Approx(360.).margin(.05));
+    CHECK(its_num_open_edges(intersection.mesh)==0);
+    CHECK(std::abs(its_volume(a.its))==Catch::Approx(1000.));
+    CHECK(std::abs(its_volume(b.its))==Catch::Approx(1000.));
+    auto far=make_cube(10,10,10);far.translate(25,0,0);
+    const auto separate=MeshBoolean::sla_validated_boolean(a,far,SLABooleanOperation::Union);
+    REQUIRE(separate.valid);
+    CHECK(separate.result_volume==Catch::Approx(2000.).margin(.05));
+    CHECK(its_split(separate.mesh).size()==2);
+    const auto no_overlap=MeshBoolean::sla_validated_boolean(a,far,SLABooleanOperation::Intersection);
+    CHECK(no_overlap.valid);
+    CHECK(no_overlap.empty);
+    auto open=a.its;open.indices.pop_back();
+    CHECK_FALSE(MeshBoolean::sla_validated_boolean(TriangleMesh(open),b,SLABooleanOperation::Union).valid);
 }
 
 // convex_hull_2d does not clip geometry below the bed, so these cases avoid

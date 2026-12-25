@@ -23837,6 +23837,65 @@ int Plater::add_plate()
     return new_plate;
 }
 
+int Plater::create_sla_boolean_result_plate(indexed_triangle_set mesh)
+{
+    if(printer_technology()!=ptSLA || !can_add_plate() || background_process().running() ||
+       is_background_process_update_scheduled() || is_export_gcode_scheduled() || !get_ui_job_worker().is_idle() ||
+       mesh.indices.empty() || mesh.vertices.empty())return -1;
+    const int source_index=p->partplate_list.get_curr_plate_index();
+    auto* source=p->partplate_list.get_curr_plate();
+    if(!source)return -1;
+    const auto bounds=bounding_box(mesh);
+    if(!bounds.defined || !bounds.min.allFinite() || !bounds.max.allFinite() || bounds.size().minCoeff()<=0.)return -1;
+    const Vec3d size=bounds.size().cast<double>();
+    const Polygon bed=source->get_shared_printable_polygon();
+    if(bed.points.size()<3 || size.z()>source->get_build_volume().size().z()-1.)return -1;
+    const auto center=bed.bounding_box().center();
+    const double cx=unscaled<double>(center.x()),cy=unscaled<double>(center.y());
+    const double x0=cx-.5*size.x()-1.,x1=cx+.5*size.x()+1.;
+    const double y0=cy-.5*size.y()-1.,y1=cy+.5*size.y()+1.;
+    Polygon footprint;
+    footprint.points={Point(scaled(x0),scaled(y0)),Point(scaled(x1),scaled(y0)),
+        Point(scaled(x1),scaled(y1)),Point(scaled(x0),scaled(y1))};
+    ExPolygon usable;usable.contour=bed;usable.contour.make_counter_clockwise();
+    const auto outside=diff_ex(footprint,ExPolygons{usable});
+    if(std::any_of(outside.begin(),outside.end(),[](const ExPolygon& q){return q.area()>0.;}))return -1;
+    for(const auto& excluded:source->get_exclude_areas())
+        if(x0<excluded.max.x() && x1>excluded.min.x() && y0<excluded.max.y() && y1>excluded.min.y())return -1;
+    for(auto& v:mesh.vertices)v-=bounds.min.cast<float>();
+    Model generated;
+    auto* object=generated.add_object();
+    object->name=_u8L("SLA Boolean result");
+    object->add_volume(TriangleMesh(std::move(mesh)),ModelVolumeType::MODEL_PART,false);
+    object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+    auto* instance=object->add_instance();
+    TakeSnapshot snapshot(this,"Create SLA Boolean result plate");
+    const int index=p->partplate_list.create_plate();
+    if(index<0)return -1;
+    auto* plate=p->partplate_list.get_plate(index);
+    p->partplate_list.select_plate(index);
+    plate->set_plate_name(_u8L("SLA Boolean result"));
+    const auto target=plate->get_shared_printable_polygon().bounding_box().center();
+    instance->set_offset(Vec3d(unscaled<double>(target.x())-.5*size.x(),
+        unscaled<double>(target.y())-.5*size.y(),0.));
+    auto rollback=[&] {
+        p->partplate_list.delete_plate(index);
+        p->partplate_list.select_plate(source_index);
+        p->sidebar->obj_list()->reload_all_plates();
+        update();
+    };
+    try {
+        const auto indices=p->load_model_objects(generated.objects);
+        if(indices.size()!=1){rollback();return -1;}
+        p->partplate_list.notify_instance_update(int(indices.front()),0,true);
+    } catch (...) {rollback();return -1;}
+    p->sidebar->obj_list()->reload_all_plates();
+    update();
+    return index;
+}
+
 int Plater::create_sla_drain_plug_plate(const sla::DrainHoles& holes,const std::vector<bool>& selected,
     double clearance,double max_length,bool match_taper)
 {

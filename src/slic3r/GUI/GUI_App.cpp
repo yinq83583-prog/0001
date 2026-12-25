@@ -1937,6 +1937,81 @@ void GUI_App::post_init()
                                 if(!opt || opt->value.empty())throw std::runtime_error("Cut undo lost original support-member config");
                             }
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original SLA cut model and manual metadata";
+                            // Two actual overlapping raw model parts: intersection
+                            // must retain the true 5 x 8 x 9 mm solid (360 mm³).
+                            auto* v=object->volumes.front();v->set_mesh(make_cube(10,10,10));
+                            v->set_new_unique_id();v->calculate_convex_hull();v->invalidate_convex_hull_2d();
+                            auto second=make_cube(10,10,10);second.translate(5,2,1);
+                            object->add_volume(std::move(second),ModelVolumeType::MODEL_PART,false);
+                            object->invalidate_bounding_box();
+                            object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+                            *repair_stage=213;plater_->changed_mesh(0);return;
+                        }
+                        if(*repair_stage==213) {
+                            auto* object=find_object();
+                            if(!object || object->volumes.size()!=2)
+                                throw std::runtime_error("Actual SLA Boolean input parts unavailable");
+                            const auto& plates=plater_->get_partplate_list();
+                            *repair_before=plates.get_plate_count();*repair_stamp=plater_->model().objects.size();
+                            const auto original_plate=plates.get_curr_plate_index();
+                            const auto before_pose=object->instances.front()->get_matrix();
+                            // The test fixture retains explicit input metadata even
+                            // if replacing its mesh invalidated a previous record.
+                            if(object->sla_support_points.empty())
+                                object->replace_sla_support_points({sla::SupportPoint(Vec3f(3,5,0),.35f,false)});
+                            if(object->sla_drain_holes.empty())
+                                object->sla_drain_holes.emplace_back(Vec3f(5,5,0),Vec3f(0,0,1),.5f,1.f);
+                            *repair_points=object->sla_support_points;*original_drain_edit=object->sla_drain_holes;
+                            const auto contacts=object->sla_support_points;const auto holes=object->sla_drain_holes;
+                            std::set<size_t> before_ids;
+                            for(const auto* o:plater_->model().objects)before_ids.insert(o->id().id);
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-solid-boolean",mainframe);
+                            if(button)button->UpdateWindowUI();
+                            if(!button || !button->IsEnabled())throw std::runtime_error("Actual SLA solid Boolean button unavailable");
+                            timer->Stop();
+                            auto configured=std::make_shared<bool>(false);
+                            CallAfter([configured] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-solid-boolean-dialog"));
+                                if(!dialog)return;
+                                auto* a=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-boolean-first",dialog));
+                                auto* b=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-boolean-second",dialog));
+                                auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-boolean-operation",dialog));
+                                if(a && b && op && a->GetCount()==2 && b->GetCount()==2) {
+                                    a->SetSelection(0);b->SetSelection(1);op->SetSelection(2);*configured=true;
+                                }
+                                dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            if(!*configured || plates.get_plate_count()!=*repair_before+1 ||
+                               plates.get_curr_plate_index()==original_plate || plater_->model().objects.size()!=*repair_stamp+1)
+                                throw std::runtime_error("Actual SLA Boolean did not create an independent result plate");
+                            const auto* unchanged=find_object();
+                            if(!unchanged || unchanged->volumes.size()!=2 || unchanged->sla_support_points!=contacts ||
+                               unchanged->sla_drain_holes!=holes || !unchanged->instances.front()->get_matrix().matrix().isApprox(before_pose.matrix()) ||
+                               std::abs(std::abs(its_volume(unchanged->raw_mesh().its))-2000.)>.05)
+                                throw std::runtime_error("Actual SLA Boolean altered original input models or metadata");
+                            const ModelObject* result=nullptr;
+                            for(const auto* o:plater_->model().objects)if(!before_ids.count(o->id().id))result=o;
+                            if(!result || result->volumes.size()!=1 || !result->sla_support_points.empty() || !result->sla_drain_holes.empty())
+                                throw std::runtime_error("New SLA Boolean result inherited stale input edits");
+                            const auto mesh=result->mesh();
+                            if(its_num_open_edges(mesh.its)!=0 || std::abs(std::abs(its_volume(mesh.its))-360.)>.05)
+                                throw std::runtime_error("Actual SLA Boolean intersection did not retain the true physical solid");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA solid Boolean intersection new plate, volume=360";
+                            if(!plater_->can_undo())throw std::runtime_error("SLA Boolean result plate is not undoable");
+                            *repair_stage=214;plater_->undo();timer->Start(1800);return;
+                        }
+                        if(*repair_stage==214) {
+                            auto* object=find_object();
+                            if(!object || object->volumes.size()!=2 ||
+                               plater_->get_partplate_list().get_plate_count()!=*repair_before ||
+                               plater_->model().objects.size()!=*repair_stamp ||
+                               object->sla_support_points!=*repair_points || object->sla_drain_holes!=*original_drain_edit)
+                                throw std::runtime_error("One undo did not remove SLA Boolean result plate without altering inputs");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo removed SLA Boolean result plate and preserved inputs";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

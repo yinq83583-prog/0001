@@ -874,6 +874,7 @@ public:
     //BBS: add an empty plate and switch to it (the toolbar's Add Plate). Returns the new
     // plate index, or -1 when the plate cap is reached.
     int add_plate();
+    int create_sla_boolean_result_plate(indexed_triangle_set mesh);
     int create_sla_drain_plug_plate(const sla::DrainHoles& holes,const std::vector<bool>& selected,
         double radial_clearance_mm,double max_length_mm,bool match_taper=false);
     //BBS: delete the plate, index= -1 means the current plate

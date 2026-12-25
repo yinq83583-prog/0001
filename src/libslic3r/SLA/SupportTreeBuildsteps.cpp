@@ -1322,4 +1322,47 @@ void SupportTreeBuildsteps::interconnect_pillars()
     }
 }
 
+void SupportTreeBuildsteps::append_manual_crossbraces()
+{
+    const auto& requests=m_cfg.manual_crossbrace_links;
+    if(requests.empty())return;
+    size_t applied=0;
+    m_builder.set_manual_link_counts(requests.size(),0);
+    // Limit the matching pass; never add based on unmatched or ambiguous
+    // stored keys. Automatic supports remain unchanged.
+    const auto& pillars=m_builder.pillars();
+    if(requests.size()>32 || pillars.size()>50000)return;
+    auto find=[&](const CrossbraceAxisKey& key)->std::optional<SupportMember> {
+        std::optional<SupportMember> found;
+        for(const auto& p:pillars)if(crossbrace_axis_key(p.startpoint(),p.endpoint())==std::optional<CrossbraceAxisKey>{key}) {
+            if(found)return {};
+            found=SupportMember{p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar};
+        }
+        return found;
+    };
+    for(const auto& request:requests) {
+        m_thr();
+        const auto first=find(request.first),second=find(request.second);
+        if(!first || !second)continue;
+        const auto link=make_manual_crossbrace(request,*first,*second,m_cfg.bridge_slope,
+            m_cfg.max_bridge_length_mm,m_builder.ground_level+m_cfg.base_height_mm);
+        if(!link)continue;
+        const auto key=crossbrace_axis_key(link->start,link->end);
+        if(!key)continue;
+        // Do not double an existing identical generated bridge.
+        auto duplicates=[&](const auto& members){
+            return std::any_of(members.begin(),members.end(),[&](const auto& b){
+                return crossbrace_axis_key(b.startp,b.endp)==key;
+            });
+        };
+        if(m_builder.crossbridges().size()>250000 || m_builder.bridges().size()>250000 ||
+            duplicates(m_builder.crossbridges()) || duplicates(m_builder.bridges()))continue;
+        if(!crossbrace_envelope_clear(m_mesh,link->start,link->end,link->start_radius,m_cfg.safety_distance_mm) ||
+            !(bridge_mesh_distance(link->start,dirv(link->start,link->end),link->start_radius)>=(link->end-link->start).norm()))continue;
+        m_builder.add_crossbridge(link->start,link->end,link->start_radius,true);
+        ++applied;
+    }
+    m_builder.set_manual_link_counts(requests.size(),applied);
+}
+
 }} // namespace Slic3r::sla

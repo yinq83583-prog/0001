@@ -40881,3 +40881,51 @@ msgstr "在上方选择交叉加强杆。0清除该杆覆盖；100–150%设置�
 
 msgid "Choose one valid crossbrace override (0 or 100–150%) without applying the whole-tree setting at the same time."
 msgstr "请选择有效单根加强杆覆盖（0或100–150%），不要同时应用整树设置。"
+
+msgid "Manual pillar connections"
+msgstr "手动支撑柱连杆"
+
+msgid "Manual crossbridges"
+msgstr "手动加强杆"
+
+msgid "Manual links requested"
+msgstr "手动连杆请求数"
+
+msgid "Manual links generated"
+msgstr "实际生成手动连杆数"
+
+msgid "Manual pillar connection"
+msgstr "手动支撑柱连杆"
+
+msgid "Manual pillar connections..."
+msgstr "手动支撑柱连杆…"
+
+msgid "Apply one support edit at a time."
+msgstr "每次只应用一项支撑编辑。"
+
+msgid "Add connection between two pillars"
+msgstr "在两根支撑柱之间添加连杆"
+
+msgid "Remove stored link"
+msgstr "移除已保存连杆"
+
+msgid "First generated pillar"
+msgstr "第一根真实支撑柱"
+
+msgid "First height from bottom (%)"
+msgstr "第一根距底部高度（%）"
+
+msgid "Second generated pillar"
+msgstr "第二根真实支撑柱"
+
+msgid "Second height from bottom (%)"
+msgstr "第二根距底部高度（%）"
+
+msgid "Diameter relative to smaller pillar (%)"
+msgstr "直径相对较细支撑柱（%）"
+
+msgid "Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."
+msgstr "高度10–90%，直径50–100%。原生支撑树匹配真实柱轴线，并检查斜率、长度、底座净空及模型包络。未匹配或受阻时不生成。重建后请查看实际生成数量；这不是强度保证。"
+
+msgid "Choose distinct pillars and valid heights and diameter, or a stored link to remove."
+msgstr "请选择两根不同的柱、有效高度和直径，或选择已保存连杆移除。"

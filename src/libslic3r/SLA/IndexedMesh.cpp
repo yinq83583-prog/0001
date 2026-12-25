@@ -691,25 +691,24 @@ bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entrie
 
 // Conservatively extend only a nominal crossbrace that already passed the
 // ordinary routing test. Treat additional model-envelope uncertainty as blocked.
-double clear_crossbrace_radius(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
-    double nominal_radius,int diameter_percent,double safety_mm)
+bool crossbrace_envelope_clear(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
+    double radius,double safety_mm)
 {
-    if(diameter_percent<=100 || diameter_percent>150 || !std::isfinite(nominal_radius) ||
-        nominal_radius<=0. || !std::isfinite(safety_mm) || safety_mm<0. ||
-        !start.allFinite() || !end.allFinite() || (end-start).norm()<=1.e-9)return nominal_radius;
+    if(!std::isfinite(radius) ||
+        radius<=0. || !std::isfinite(safety_mm) || safety_mm<0. ||
+        !start.allFinite() || !end.allFinite() || (end-start).norm()<=1.e-9)return false;
     const auto* mesh=model.get_triangle_mesh();
-    if(!mesh || mesh->indices.empty() || mesh->vertices.empty())return nominal_radius;
-    const double requested=nominal_radius*double(diameter_percent)*.01;
-    const double envelope=requested+safety_mm;
+    if(!mesh || mesh->indices.empty() || mesh->vertices.empty())return false;
+    const double envelope=radius+safety_mm;
     if(!std::isfinite(envelope) || envelope>1.e4 || start.cwiseAbs().maxCoeff()>1.e6 ||
-        end.cwiseAbs().maxCoeff()>1.e6)return nominal_radius;
+        end.cwiseAbs().maxCoeff()>1.e6)return false;
     // Subdivide the diagonal into bounded boxes to avoid rejecting empty
     // regions far from the axis. These boxes cover the entire expanded
     // segment capsule, including both end caps. Reject any BVH overlap;
     // no sparse ray acceptance can override a possible surface contact.
     const double length=(end-start).norm();
     const size_t n=size_t(std::ceil(length/std::max(envelope,0.25)));
-    if(!n || n>256)return nominal_radius;
+    if(!n || n>256)return false;
     const Vec3d axis=end-start;
     for(size_t i=0;i<n;++i) {
         const Vec3d a=start+(double(i)/n)*axis,b=start+(double(i+1)/n)*axis;
@@ -719,7 +718,7 @@ double clear_crossbrace_radius(const IndexedMesh& model,const Vec3d& start,const
         const Vec3f hi=(a.cwiseMax(b).array()+envelope+fuzz).matrix().cast<float>();
         bool possible=false;
         model.visit_intersecting_faces(lo,hi,[&](size_t){possible=true;return false;});
-        if(possible)return nominal_radius;
+        if(possible)return false;
     }
     // A closed body could wholly contain an envelope without intersecting
     // its surface. Check two independent ray signs at its actual center.
@@ -729,9 +728,103 @@ double clear_crossbrace_radius(const IndexedMesh& model,const Vec3d& start,const
     for(const auto& dir:dirs) {
         const auto hit=model.query_ray_hit(center,dir);
         if(hit.is_hit() && (hit.is_inside() || !std::isfinite(hit.distance()) ||
-            !hit.normal().allFinite() || std::abs(hit.normal().dot(dir))<1.e-5))return nominal_radius;
+            !hit.normal().allFinite() || std::abs(hit.normal().dot(dir))<1.e-5))return false;
     }
-    return requested;
+    return true;
+}
+
+double clear_crossbrace_radius(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
+    double nominal_radius,int diameter_percent,double safety_mm)
+{
+    if(diameter_percent<=100 || diameter_percent>150)return nominal_radius;
+    const double requested=nominal_radius*double(diameter_percent)*.01;
+    return crossbrace_envelope_clear(model,start,end,requested,safety_mm)?requested:nominal_radius;
+}
+
+static bool valid_manual_pillar_key(const CrossbraceAxisKey& key)
+{
+    return key[0]==key[3] && key[1]==key[4] && key[2]<key[5] &&
+        std::none_of(key.begin(),key.end(),[](int v){return v < -1000000000 || v > 1000000000;});
+}
+
+bool add_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink spec)
+{
+    if(entries.size()>=32 || !valid_manual_pillar_key(spec.first) ||
+        !valid_manual_pillar_key(spec.second) || spec.first==spec.second ||
+        spec.first_height<10 || spec.first_height>90 || spec.second_height<10 ||
+        spec.second_height>90 || spec.diameter_percent<50 || spec.diameter_percent>100)return false;
+    if(spec.second<spec.first) {std::swap(spec.first,spec.second);std::swap(spec.first_height,spec.second_height);}
+    if(std::any_of(entries.begin(),entries.end(),[&](const auto& row){
+        return row.first==spec.first && row.second==spec.second && row.first_height==spec.first_height && row.second_height==spec.second_height;
+    }))return false;
+    entries.push_back(spec);
+    return true;
+}
+
+bool parse_manual_crossbrace_links(const std::string& value,std::vector<ManualCrossbraceLink>& out)
+{
+    if(value.empty()){out.clear();return true;}
+    if(value.size()>8192)return false;
+    std::istringstream in(value);in.imbue(std::locale::classic());
+    std::string version;int count=0;
+    if(!(in>>version>>count) || version!="v1" || count<0 || count>32)return false;
+    std::vector<ManualCrossbraceLink> parsed;
+    for(int i=0;i<count;++i) {
+        ManualCrossbraceLink spec;
+        for(int& v:spec.first)if(!(in>>v))return false;
+        for(int& v:spec.second)if(!(in>>v))return false;
+        if(!(in>>spec.first_height>>spec.second_height>>spec.diameter_percent) ||
+            !(spec.first<spec.second) || !add_manual_crossbrace_link(parsed,spec))return false;
+    }
+    std::string extra;if(in>>extra)return false;
+    out=std::move(parsed);return true;
+}
+
+std::string serialize_manual_crossbrace_links(const std::vector<ManualCrossbraceLink>& entries)
+{
+    if(entries.empty())return {};
+    std::ostringstream out;out.imbue(std::locale::classic());
+    out<<"v1 "<<entries.size();
+    for(const auto& row:entries) {
+        for(int v:row.first)out<<' '<<v;
+        for(int v:row.second)out<<' '<<v;
+        out<<' '<<row.first_height<<' '<<row.second_height<<' '<<row.diameter_percent;
+    }
+    return out.str();
+}
+
+std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& spec,
+    const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z)
+{
+    std::vector<ManualCrossbraceLink> once;
+    if(!add_manual_crossbrace_link(once,spec) || first.kind!=SupportMemberKind::Pillar ||
+        second.kind!=SupportMemberKind::Pillar || crossbrace_axis_key(first.start,first.end)!=std::optional<CrossbraceAxisKey>{spec.first} ||
+        crossbrace_axis_key(second.start,second.end)!=std::optional<CrossbraceAxisKey>{spec.second} ||
+        !std::isfinite(slope_rad) || slope_rad<0. || slope_rad>=PI*.5 || !std::isfinite(max_length) ||
+        max_length<=0. || !std::isfinite(minimum_z))return {};
+    for(double r:{first.start_radius,first.end_radius,second.start_radius,second.end_radius})
+        if(!std::isfinite(r) || r<=0.)return {};
+    const double first_radius=std::min(first.start_radius,first.end_radius);
+    const double second_radius=std::min(second.start_radius,second.end_radius);
+    if(!std::isfinite(first_radius) || !std::isfinite(second_radius) || first_radius<=0. || second_radius<=0.)return {};
+    const double radius=std::min(first_radius,second_radius)*double(spec.diameter_percent)*.01;
+    auto anchor=[&](const SupportMember& member,int height)->std::optional<Vec3d> {
+        const Vec3d low=member.start.z()<member.end.z()?member.start:member.end;
+        const Vec3d high=member.start.z()<member.end.z()?member.end:member.start;
+        if((high-low).head<2>().norm()>1.e-5)return {};
+        const Vec3d point=low+(double(height)/100.)*(high-low);
+        if(point.z()-low.z()<2.*radius || high.z()-point.z()<2.*radius || point.z()-radius<minimum_z)return {};
+        return point;
+    };
+    const auto pa=anchor(first,spec.first_height),pb=anchor(second,spec.second_height);
+    if(!pa || !pb)return {};
+    // Return the actual downward connection for the native route query.
+    Vec3d a=*pa,b=*pb;if(a.z()<b.z())a.swap(b);
+    const Vec3d delta=a-b;
+    const double length=delta.norm(),horizontal=delta.head<2>().norm();
+    if(!std::isfinite(length) || length>max_length || horizontal<=first_radius+second_radius ||
+        delta.z()<=0. || delta.z()+1.e-8<horizontal*std::tan(slope_rad))return {};
+    return SupportMember{a,b,radius,radius,SupportMemberKind::ManualCrossbridge};
 }
 
 // Two physical endpoint rings, four generators and the actual axis.
@@ -781,6 +874,7 @@ SupportMemberClearanceReport assess_support_member_clearance(
             case SupportMemberKind::Bridge: ++out.bridges; break;
             case SupportMemberKind::Crossbridge: ++out.crossbridges; break;
             case SupportMemberKind::TaperedBridge: ++out.tapered_bridges; break;
+            case SupportMemberKind::ManualCrossbridge: ++out.manual_crossbridges; break;
         }
         const double len=(m.end-m.start).norm();
         if (!m.start.allFinite() || !m.end.allFinite() || !std::isfinite(len) || len<=1e-9 ||

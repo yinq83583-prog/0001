@@ -194,7 +194,7 @@ SupportContainmentReport assess_support_containment(const IndexedMesh& model,
 // Clearance screening from the actual generated tree's straight members,
 // before they are merged into a mesh. It is a capsule/axis proximity
 // approximation, not a solid overlap measurement or proof of failure.
-enum class SupportMemberKind { Pillar, Bridge, Crossbridge, TaperedBridge };
+enum class SupportMemberKind { Pillar, Bridge, Crossbridge, TaperedBridge, ManualCrossbridge };
 struct SupportMember {
     Vec3d start, end;
     double start_radius = 0., end_radius = 0.;
@@ -223,9 +223,24 @@ std::optional<CrossbraceAxisKey> crossbrace_axis_key(const Vec3d& a,const Vec3d&
 bool parse_crossbrace_width_overrides(const std::string& value,std::vector<CrossbraceWidthOverride>& out);
 std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWidthOverride>& entries);
 bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& key,int percent);
+
+// A manual connection joins two actual vertical pillar bodies at selected
+// heights (bottom=0%, top=100%). Keys are local to the generated geometry.
+struct ManualCrossbraceLink {
+    CrossbraceAxisKey first{},second{};
+    int first_height=20,second_height=80,diameter_percent=80;
+};
+bool parse_manual_crossbrace_links(const std::string& value,std::vector<ManualCrossbraceLink>& out);
+std::string serialize_manual_crossbrace_links(const std::vector<ManualCrossbraceLink>& entries);
+bool add_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink spec);
+std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& spec,
+    const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z);
+bool crossbrace_envelope_clear(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
+    double radius,double safety_mm);
 struct SupportMemberClearanceReport {
     size_t members = 0, valid_members = 0, invalid_members = 0;
-    size_t pillars = 0, bridges = 0, crossbridges = 0, tapered_bridges = 0;
+    size_t pillars = 0, bridges = 0, crossbridges = 0, tapered_bridges = 0, manual_crossbridges = 0;
+    size_t manual_links_requested=0, manual_links_applied=0;
     size_t candidate_pairs = 0, body_proximity_pairs = 0, end_region_pairs = 0;
     bool evaluated = false, limited = false;
     std::vector<SupportMemberInspection> inspections; // first 500 valid, actual source order

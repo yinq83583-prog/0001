@@ -2632,6 +2632,124 @@ void GUI_App::post_init()
                             for(const auto& row:report.inspections)if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
                                 row.member.start_radius>.5+1.e-5)throw std::runtime_error("Individual widened member survived undo regeneration");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored individual SLA brace diameter and metadata";
+                            // Select two actual uniquely keyed pillars from the
+                            // current regenerated tree, exactly as the editor lists them.
+                            std::vector<const sla::SupportMemberInspection*> pillars;
+                            for(const auto& row:report.inspections)if(row.member.kind==sla::SupportMemberKind::Pillar) {
+                                const auto key=sla::crossbrace_axis_key(row.member.start,row.member.end);
+                                if(!key || (*key)[0]!=(*key)[3] || (*key)[1]!=(*key)[4])continue;
+                                size_t matches=0;
+                                for(const auto& item:report.inspections)if(item.member.kind==sla::SupportMemberKind::Pillar &&
+                                    sla::crossbrace_axis_key(item.member.start,item.member.end)==key)++matches;
+                                if(matches==1)pillars.push_back(&row);
+                            }
+                            int first_index=-1,second_index=-1;
+                            const double slope=printed->config().support_critical_angle.getFloat()*PI/180.;
+                            const double max_length=printed->config().support_max_bridge_length.getFloat();
+                            for(size_t a=0;a<pillars.size() && first_index<0;++a)for(size_t b=0;b<pillars.size();++b) {
+                                if(a==b)continue;
+                                const auto& x=pillars[a]->member;const auto& y=pillars[b]->member;
+                                const auto ka=sla::crossbrace_axis_key(x.start,x.end),kb=sla::crossbrace_axis_key(y.start,y.end);
+                                if(ka && kb && sla::make_manual_crossbrace({*ka,*kb,23,79,80},x,y,slope,max_length,-1.e6)) {
+                                    first_index=int(a);second_index=int(b);break;
+                                }
+                            }
+                            if(first_index<0)throw std::runtime_error("Actual regenerated tree has no geometrically valid manual pillar pair");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            plater_->select_all();
+                            auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                            if(quality)quality->UpdateWindowUI();
+                            if(!quality || !quality->IsEnabled())throw std::runtime_error("Manual pillar editor quality dialog unavailable");
+                            timer->Stop();
+                            auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked,first_index,second_index] {
+                                auto* quality_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                if(!quality_dialog)return;
+                                auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",quality_dialog);
+                                if(!button || !button->IsEnabled()){quality_dialog->EndModal(wxID_CANCEL);return;}
+                                wxGetApp().CallAfter([checked,first_index,second_index] {
+                                    auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
+                                    if(!edit)return;
+                                    auto* operation=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
+                                    auto* first=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-first",edit));
+                                    auto* second=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-second",edit));
+                                    auto* ha=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-first-height",edit));
+                                    auto* hb=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-second-height",edit));
+                                    auto* diameter=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-diameter",edit));
+                                    if(operation && operation->GetSelection()==0 && first && second && ha && hb && diameter &&
+                                        first->IsEnabled() && second->IsEnabled() && size_t(first_index)<first->GetCount() &&
+                                        size_t(second_index)<second->GetCount()) {
+                                        first->SetSelection(first_index);second->SetSelection(second_index);
+                                        ha->SetValue("23");hb->SetValue("79");diameter->SetValue("80");
+                                        *checked=true;
+                                    }
+                                    edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent open(wxEVT_BUTTON,button->GetId());open.SetEventObject(button);
+                                button->GetEventHandler()->ProcessEvent(open);
+                                if(!*checked && quality_dialog->IsModal())quality_dialog->EndModal(wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);
+                            quality->GetEventHandler()->ProcessEvent(click);
+                            if(!*checked)throw std::runtime_error("Actual manual pillar connection form not exercised");
+                            const auto* local=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            std::vector<sla::ManualCrossbraceLink> parsed;
+                            if(!local || !sla::parse_manual_crossbrace_links(local->value,parsed) || parsed.size()!=1 ||
+                                parsed.front().diameter_percent!=80 || object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Manual link metadata was not stored on the actual object");
+                            *repair_stage=45;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==45) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            if(report.manual_links_requested!=1 || report.manual_links_applied!=1 || report.manual_crossbridges!=1 ||
+                                report.crossbridges!=*repair_before || printed->support_mesh().empty())
+                                throw std::runtime_error("Native manual pillar connection did not regenerate one real support link");
+                            std::vector<sla::ManualCrossbraceLink> parsed;
+                            if(!sla::parse_manual_crossbrace_links(printed->config().support_manual_crossbrace_links.value,parsed) || parsed.size()!=1)
+                                throw std::runtime_error("Manual connection was not associated with real print object");
+                            const sla::SupportMember* first=nullptr;const sla::SupportMember* second=nullptr;const sla::SupportMember* manual=nullptr;
+                            for(const auto& row:report.inspections) {
+                                const auto& member=row.member;
+                                if(member.kind==sla::SupportMemberKind::Pillar) {
+                                    const auto key=sla::crossbrace_axis_key(member.start,member.end);
+                                    if(key==std::optional<sla::CrossbraceAxisKey>{parsed.front().first})first=&member;
+                                    if(key==std::optional<sla::CrossbraceAxisKey>{parsed.front().second})second=&member;
+                                }
+                                if(member.kind==sla::SupportMemberKind::ManualCrossbridge)manual=&member;
+                            }
+                            if(!first || !second || !manual)throw std::runtime_error("Actual generated manual pillar endpoints unavailable");
+                            const auto expected=sla::make_manual_crossbrace(parsed.front(),*first,*second,
+                                printed->config().support_critical_angle.getFloat()*PI/180.,printed->config().support_max_bridge_length.getFloat(),-1.e6);
+                            if(!expected || (expected->start-manual->start).norm()>1.e-6 ||
+                                (expected->end-manual->end).norm()>1.e-6 || std::abs(expected->start_radius-manual->start_radius)>1.e-6)
+                                throw std::runtime_error("Actual manual link dimensions differ from selected pillar endpoints");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA manual pillar connection regenerated, links=1";
+                            if(!plater_->can_undo())throw std::runtime_error("Manual pillar link is not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            *repair_stage=46;plater_->undo();return;
+                        }
+                        if(*repair_stage==46) {
+                            auto* object=find_object();
+                            if(!object || object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Manual pillar link undo changed original contact set");
+                            const auto* local=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if(local && !local->value.empty())throw std::runtime_error("Manual link metadata survived undo");
+                            *repair_stage=47;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==47) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            if(report.manual_links_requested || report.manual_links_applied || report.manual_crossbridges ||
+                                report.crossbridges!=*repair_before || !printed->config().support_manual_crossbrace_links.value.empty())
+                                throw std::runtime_error("Manual pillar link survived native undo regeneration");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo removed manual SLA pillar connection";
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

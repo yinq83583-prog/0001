@@ -3000,6 +3000,12 @@ TEST_CASE("SLA individual crossbrace width overrides survive native 3MF independ
         expected.push_back(sla::serialize_crossbrace_width_overrides(values));
         object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(expected.back()));
         object->config.set_key_value("support_crossbrace_diameter_percent",new ConfigOptionInt(100+10*i));
+        std::vector<sla::ManualCrossbraceLink> links;
+        const auto p1=sla::crossbrace_axis_key(Vec3d(2+i,3,-14),Vec3d(2+i,3,-2));
+        const auto p2=sla::crossbrace_axis_key(Vec3d(8+i,3,-14),Vec3d(8+i,3,-2));
+        REQUIRE(p1);REQUIRE(p2);
+        REQUIRE(sla::add_manual_crossbrace_link(links,{*p1,*p2,20+i,80,80+i}));
+        object->config.set_key_value("support_manual_crossbrace_links",new ConfigOptionString(sla::serialize_manual_crossbrace_links(links)));
     }
     DynamicPrintConfig config=DynamicPrintConfig::full_print_config();
     config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
@@ -3029,5 +3035,14 @@ TEST_CASE("SLA individual crossbrace width overrides survive native 3MF independ
         std::vector<sla::CrossbraceWidthOverride> values;
         REQUIRE(sla::parse_crossbrace_width_overrides(saved->value,values));
         CHECK(values.size()==size_t(i==0?2:1));
+        const auto* manual=(*found)->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+        REQUIRE(manual);
+        std::vector<sla::ManualCrossbraceLink> links;
+        REQUIRE(sla::parse_manual_crossbrace_links(manual->value,links));
+        REQUIRE(links.size()==1);
+        CHECK(links[0].first[0]==(2+i)*1000);
+        CHECK(links[0].first_height==20+i);
+        CHECK(links[0].second_height==80);
+        CHECK(links[0].diameter_percent==80+i);
     }
 }

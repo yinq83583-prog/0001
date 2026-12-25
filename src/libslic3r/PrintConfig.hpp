@@ -2253,6 +2253,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInt, support_crossbrace_diameter_percent))
     // Versioned, object-local geometry-keyed crossbrace diameter overrides.
     ((ConfigOptionString, support_crossbrace_width_overrides))
+    // Versioned manual brace requests connecting two generated pillars.
+    ((ConfigOptionString, support_manual_crossbrace_links))
 
     // Generate only ground facing supports
     ((ConfigOptionBool, support_buildplate_only))

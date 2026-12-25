@@ -1444,6 +1444,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 row(_L("Bridges"),members.bridges);
                 row(_L("Crossbridges"),members.crossbridges);
                 row(_L("Tapered bridges"),members.tapered_bridges);
+                row(_L("Manual crossbridges"),members.manual_crossbridges);
+                row(_L("Manual links requested"),members.manual_links_requested);
+                row(_L("Manual links generated"),members.manual_links_applied);
                 row(_L("Member sweep pairs checked"),members.candidate_pairs);
                 row(_L("Suspected body proximity pairs"),members.body_proximity_pairs);
                 row(_L("End-region or tapered envelope pairs"),members.end_region_pairs);
@@ -1510,6 +1513,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 case sla::SupportMemberKind::Bridge:return _L("Support bridge");
                 case sla::SupportMemberKind::Crossbridge:return _L("Support crossbridge");
                 case sla::SupportMemberKind::TaperedBridge:return _L("Tapered support bridge");
+                case sla::SupportMemberKind::ManualCrossbridge:return _L("Manual pillar connection");
                 }
                 return _L("Unknown");
             };
@@ -1599,6 +1603,95 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             member_choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){show_member();show_override();});
             one_apply->Bind(wxEVT_CHECKBOX,[=](wxCommandEvent&){one_percent->Enable(one_apply->GetValue());});
             show_override();
+            // A separate editor explicitly adds/removes a persistent request
+            // joining actual generated pillar axes. No preview-only rods.
+            const std::string original_links=printed->config().support_manual_crossbrace_links.value;
+            std::vector<sla::ManualCrossbraceLink> manual_links;
+            const bool links_valid=sla::parse_manual_crossbrace_links(original_links,manual_links);
+            std::optional<std::string> pending_links;
+            struct PillarEntry { sla::CrossbraceAxisKey key;wxString label; };
+            std::vector<PillarEntry> available_pillars;
+            for(const auto& row:members.inspections)if(row.member.kind==sla::SupportMemberKind::Pillar) {
+                const auto key=sla::crossbrace_axis_key(row.member.start,row.member.end);
+                if(!key || (*key)[0]!=(*key)[3] || (*key)[1]!=(*key)[4])continue;
+                size_t matches=0;
+                for(const auto& item:members.inspections)if(item.member.kind==sla::SupportMemberKind::Pillar &&
+                    sla::crossbrace_axis_key(item.member.start,item.member.end)==key)++matches;
+                if(matches==1)available_pillars.push_back({*key,wxString::Format("#%llu  (%.2f, %.2f)  %.2f mm",
+                    static_cast<unsigned long long>(row.index+1),row.member.start.x(),row.member.start.y(),
+                    (row.member.end-row.member.start).norm())});
+            }
+            auto* manual_edit=new wxButton(&dialog,wxID_ANY,_L("Manual pillar connections..."));
+            manual_edit->SetName("entropy-sla-manual-brace-editor");
+            manual_edit->Enable(can_overlay && view && links_valid && (available_pillars.size()>=2 || !manual_links.empty()));
+            layout->Add(manual_edit,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            manual_edit->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
+                if(apply_braces->GetValue() || one_apply->GetValue()) {
+                    wxMessageBox(_L("Apply one support edit at a time."),_L("Manual pillar connections"),wxOK|wxICON_WARNING,&dialog);
+                    return;
+                }
+                wxDialog edit(&dialog,wxID_ANY,_L("Manual pillar connections"),wxDefaultPosition,
+                    FromDIP(wxSize(600,430)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                edit.SetName("entropy-sla-manual-brace-dialog");
+                auto* box=new wxBoxSizer(wxVERTICAL);
+                auto* operation=new wxChoice(&edit,wxID_ANY);
+                operation->SetName("entropy-sla-manual-operation");
+                operation->Append(_L("Add connection between two pillars"));
+                for(size_t i=0;i<manual_links.size();++i) {
+                    const auto& row=manual_links[i];
+                    operation->Append(_L("Remove stored link")+wxString::Format(" #%llu  (%.2f, %.2f) %d%% / (%.2f, %.2f) %d%%",
+                        static_cast<unsigned long long>(i+1),row.first[0]/1000.,row.first[1]/1000.,row.first_height,
+                        row.second[0]/1000.,row.second[1]/1000.,row.second_height));
+                }
+                operation->SetSelection(available_pillars.size()>=2?0:1);
+                box->Add(operation,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* grid=new wxFlexGridSizer(2,FromDIP(6),FromDIP(6));grid->AddGrowableCol(1,1);
+                auto* first=new wxChoice(&edit,wxID_ANY);first->SetName("entropy-sla-manual-first");
+                auto* second=new wxChoice(&edit,wxID_ANY);second->SetName("entropy-sla-manual-second");
+                for(const auto& row:available_pillars){first->Append(row.label);second->Append(row.label);}
+                if(available_pillars.size()>=2){first->SetSelection(0);second->SetSelection(1);}
+                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("First generated pillar")),0,wxALIGN_CENTER_VERTICAL);
+                grid->Add(first,1,wxEXPAND);
+                auto* first_height=new wxTextCtrl(&edit,wxID_ANY,"23");first_height->SetName("entropy-sla-manual-first-height");
+                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("First height from bottom (%)")),0,wxALIGN_CENTER_VERTICAL);
+                grid->Add(first_height,1,wxEXPAND);
+                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Second generated pillar")),0,wxALIGN_CENTER_VERTICAL);
+                grid->Add(second,1,wxEXPAND);
+                auto* second_height=new wxTextCtrl(&edit,wxID_ANY,"79");second_height->SetName("entropy-sla-manual-second-height");
+                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Second height from bottom (%)")),0,wxALIGN_CENTER_VERTICAL);
+                grid->Add(second_height,1,wxEXPAND);
+                auto* diameter=new wxTextCtrl(&edit,wxID_ANY,"80");diameter->SetName("entropy-sla-manual-diameter");
+                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Diameter relative to smaller pillar (%)")),0,wxALIGN_CENTER_VERTICAL);
+                grid->Add(diameter,1,wxEXPAND);
+                box->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* hint=new wxStaticText(&edit,wxID_ANY,_L("Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."));
+                hint->Wrap(FromDIP(550));box->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
+                auto show_operation=[&]() {
+                    const bool add=operation->GetSelection()==0 && available_pillars.size()>=2;
+                    first->Enable(add);second->Enable(add);first_height->Enable(add);second_height->Enable(add);diameter->Enable(add);
+                };
+                operation->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){show_operation();});show_operation();
+                box->Add(edit.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
+                edit.SetSizer(box);edit.CentreOnParent();
+                if(edit.ShowModal()!=wxID_OK)return;
+                auto next=manual_links;
+                const int op=operation->GetSelection();
+                bool valid=false;
+                if(op>0 && size_t(op-1)<next.size()){next.erase(next.begin()+op-1);valid=true;}
+                else if(op==0) {
+                    const int a=first->GetSelection(),b=second->GetSelection();
+                    long ha=0,hb=0,d=0;
+                    if(a>=0 && b>=0 && a!=b && size_t(a)<available_pillars.size() && size_t(b)<available_pillars.size() &&
+                        first_height->GetValue().ToLong(&ha) && second_height->GetValue().ToLong(&hb) &&
+                        diameter->GetValue().ToLong(&d) && ha>=10 && ha<=90 && hb>=10 && hb<=90 && d>=50 && d<=100)
+                        valid=sla::add_manual_crossbrace_link(next,{available_pillars[size_t(a)].key,available_pillars[size_t(b)].key,int(ha),int(hb),int(d)});
+                }
+                if(!valid) {
+                    wxMessageBox(_L("Choose distinct pillars and valid heights and diameter, or a stored link to remove."),
+                        _L("Manual pillar connections"),wxOK|wxICON_WARNING,&dialog);return;
+                }
+                pending_links=sla::serialize_manual_crossbrace_links(next);dialog.EndModal(wxID_OK);
+            });
             layout->Add(dialog.CreateButtonSizer(wxOK), 0, wxEXPAND | wxALL, FromDIP(8));
             dialog.SetSizer(layout);
             dialog.CentreOnParent();
@@ -1614,6 +1707,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto* current=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
             if(!current || !current->is_step_done(slaposSupportTree) ||
                 current->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
+            if(pending_links && *pending_links!=original_links) {
+                auto* target=objects[size_t(index)];
+                m_plater->take_snapshot("SLA manual pillar connection");
+                target->config.set_key_value("support_manual_crossbrace_links",new ConfigOptionString(*pending_links));
+                view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();
+                m_plater->reslice_SLA_supports(*target);return;
+            }
             if(one_apply->GetValue()) {
                 long percent=0;
                 const auto key=selected_axis();

@@ -173,11 +173,12 @@ struct Anchor: public Head { using Head::Head; };
 // A Bridge between two pillars (with junction endpoints)
 struct Bridge: public SupportTreeNode {
     double r = 0.8;
+    bool manual_crossbrace=false;
     Vec3d startp = Vec3d::Zero(), endp = Vec3d::Zero();
     
     Bridge(const Vec3d &j1,
            const Vec3d &j2,
-           double       r_mm  = 0.8): r{r_mm}, startp{j1}, endp{j2}
+           double       r_mm  = 0.8,bool manual=false): r{r_mm}, manual_crossbrace{manual}, startp{j1}, endp{j2}
     {}
 
     double get_length() const { return (endp - startp).norm(); }
@@ -238,6 +239,7 @@ class SupportTreeBuilder: public SupportTree {
     Pad m_pad;
     std::vector<SupportMember> m_completed_members;
     bool m_member_metadata_ready = false;
+    size_t m_manual_links_requested=0,m_manual_links_applied=0;
     
     using Mutex = ccr::SpinningMutex;
     
@@ -405,6 +407,9 @@ public:
     inline const std::vector<Head>   &heads() const { return m_heads; }
     inline const std::vector<Bridge> &bridges() const { return m_bridges; }
     inline const std::vector<Bridge> &crossbridges() const { return m_crossbridges; }
+    void set_manual_link_counts(size_t requested,size_t applied) {
+        m_manual_links_requested=requested;m_manual_links_applied=applied;
+    }
     
     template<class T> inline IntegerOnly<T, const Pillar&> pillar(T id) const
     {

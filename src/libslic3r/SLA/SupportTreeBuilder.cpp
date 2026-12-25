@@ -81,6 +81,8 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_pad{std::move(o.m_pad)}
     , m_completed_members{std::move(o.m_completed_members)}
     , m_member_metadata_ready{o.m_member_metadata_ready}
+    , m_manual_links_requested{o.m_manual_links_requested}
+    , m_manual_links_applied{o.m_manual_links_applied}
     , m_meshcache{std::move(o.m_meshcache)}
     , m_meshcache_valid{o.m_meshcache_valid}
     , m_model_height{o.m_model_height}
@@ -96,6 +98,8 @@ SupportTreeBuilder::SupportTreeBuilder(const SupportTreeBuilder &o)
     , m_pad{o.m_pad}
     , m_completed_members{o.m_completed_members}
     , m_member_metadata_ready{o.m_member_metadata_ready}
+    , m_manual_links_requested{o.m_manual_links_requested}
+    , m_manual_links_applied{o.m_manual_links_applied}
     , m_meshcache{o.m_meshcache}
     , m_meshcache_valid{o.m_meshcache_valid}
     , m_model_height{o.m_model_height}
@@ -112,6 +116,8 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_pad = std::move(o.m_pad);
     m_completed_members = std::move(o.m_completed_members);
     m_member_metadata_ready = o.m_member_metadata_ready;
+    m_manual_links_requested=o.m_manual_links_requested;
+    m_manual_links_applied=o.m_manual_links_applied;
     m_meshcache = std::move(o.m_meshcache);
     m_meshcache_valid = o.m_meshcache_valid;
     m_model_height = o.m_model_height;
@@ -129,6 +135,8 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_pad = o.m_pad;
     m_completed_members = o.m_completed_members;
     m_member_metadata_ready = o.m_member_metadata_ready;
+    m_manual_links_requested=o.m_manual_links_requested;
+    m_manual_links_applied=o.m_manual_links_applied;
     m_meshcache = o.m_meshcache;
     m_meshcache_valid = o.m_meshcache_valid;
     m_model_height = o.m_model_height;
@@ -240,7 +248,8 @@ const indexed_triangle_set &SupportTreeBuilder::merge_and_cleanup()
         for (const auto& member : m_bridges)
             m_completed_members.push_back({member.startp,member.endp,member.r,member.r,SupportMemberKind::Bridge});
         for (const auto& member : m_crossbridges)
-            m_completed_members.push_back({member.startp,member.endp,member.r,member.r,SupportMemberKind::Crossbridge});
+            m_completed_members.push_back({member.startp,member.endp,member.r,member.r,
+                member.manual_crossbrace?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge});
         for (const auto& member : m_diffbridges)
             m_completed_members.push_back({member.startp,member.endp,member.r,member.end_r,SupportMemberKind::TaperedBridge});
     }
@@ -258,7 +267,10 @@ const indexed_triangle_set &SupportTreeBuilder::merge_and_cleanup()
 SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
 {
     if (!m_member_metadata_ready) return {};
-    return assess_support_member_clearance(m_completed_members);
+    auto report=assess_support_member_clearance(m_completed_members);
+    report.manual_links_requested=m_manual_links_requested;
+    report.manual_links_applied=m_manual_links_applied;
+    return report;
 }
 
 const indexed_triangle_set &SupportTreeBuilder::retrieve_mesh(MeshType meshtype) const

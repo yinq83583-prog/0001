@@ -388,7 +388,8 @@ public:
 
     void interconnect_pillars();
 
-    inline void merge_result() { m_builder.merged_mesh(); }
+    void append_manual_crossbraces();
+    inline void merge_result() { append_manual_crossbraces();m_builder.merged_mesh(); }
 
     static bool execute(SupportTreeBuilder & builder, const SupportableMesh &sm);
 };

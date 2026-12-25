@@ -268,6 +268,7 @@
 #include "slic3r/GUI/ConfigWizard.hpp"
 #include "slic3r/GUI/ConfigWizardTypes.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmoMeasure.hpp"
 #include "slic3r/GUI/HttpServer.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/ParamsDialog.hpp"
@@ -1796,6 +1797,88 @@ void GUI_App::post_init()
                                !object->instances.front()->get_matrix().matrix().isApprox(face_pose_before->matrix(),1.e-6))
                                 throw std::runtime_error("One undo did not restore actual SLA surface orientation");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored actual SLA surface orientation";
+                            // Elevate the actual cup on native supports. The
+                            // measuring raycaster must match the rendered SLA
+                            // model and never index pad/support as ModelVolume.
+                            object->config.set_key_value("supports_enable",new ConfigOptionBool(true));
+                            object->config.set_key_value("pad_enable",new ConfigOptionBool(true));
+                            object->config.set_key_value("support_object_elevation",new ConfigOptionFloat(5.));
+                            *repair_points={sla::SupportPoint(Vec3f(3,5,0),.35f,false),
+                                            sla::SupportPoint(Vec3f(7,5,0),.35f,false)};
+                            object->replace_sla_support_points(*repair_points);
+                            const auto* before=plater_->sla_print().get_print_object_by_model_object_id(object->id());
+                            *repair_stamp=before?before->step_state_with_timestamp(slaposSupportTree).timestamp:0;
+                            *repair_stage=211;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==211) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                               printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            if(printed->support_mesh().empty())
+                                throw std::runtime_error("Actual elevated SLA measurement fixture has no generated supports");
+                            auto* view=plater_->get_view3D_canvas3D();
+                            if(!view)throw std::runtime_error("Actual SLA measurement viewport missing");
+                            plater_->select_all();view->select_view("top");view->zoom_to_selection();
+                            if(auto* n=plater_->get_notification_manager())
+                                n->remove_notification_of_type(NotificationType::CustomNotification);
+                            view->enable_render(true);view->render(false);
+                            auto& gizmos=view->get_gizmos_manager();
+                            if(gizmos.get_current_type()!=GLGizmosManager::Measure && !gizmos.open_gizmo(GLGizmosManager::Measure))
+                                throw std::runtime_error("Actual SLA Measure gizmo unavailable");
+                            view->render(false);
+                            auto* measure=dynamic_cast<GLGizmoMeasure*>(gizmos.get_current());
+                            const GLVolume* displayed=nullptr;
+                            for(const auto* vol:view->get_volumes().volumes)
+                                if(vol && vol->object_idx()==0 && vol->instance_idx()==0 && vol->volume_idx()>=0 &&
+                                   vol->is_active && !vol->disabled && !vol->is_modifier){displayed=vol;break;}
+                            if(!measure || !displayed || displayed->get_sla_shift_z()<1.)
+                                throw std::runtime_error("Actual elevated model and native measurement gizmo unavailable");
+                            Transform3d scene=displayed->get_instance_transformation().get_matrix();
+                            scene.translation().z()+=displayed->get_sla_shift_z();
+                            const std::array<Vec3d,2> local={Vec3d(3.1,4.7,2.),Vec3d(6.9,4.7,2.)};
+                            const auto screen=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{scene*local[0],scene*local[1]});
+                            if(screen.size()!=2)throw std::runtime_error("Actual SLA measurement point projection unavailable");
+                            std::array<Vec2d,2> pixels;
+                            std::array<Vec3d,2> actual;
+                            for(size_t i=0;i<2;++i) {
+                                pixels[i]=Vec2d(std::round(screen[i].x()),std::round(screen[i].y()));
+                                const auto hit=view->pick_sla_visible_face(pixels[i]);
+                                if(!hit || (scene.inverse()*hit->position.cast<double>()-local[i]).norm()>.3)
+                                    throw std::runtime_error("Actual elevated SLA measurement point does not hit model interior");
+                                actual[i]=hit->position.cast<double>();
+                            }
+                            const double expected=(actual[1]-actual[0]).norm();
+                            if(std::abs(expected-3.8)>.15)throw std::runtime_error("Unexpected physical measurement fixture distance");
+                            const auto pose=object->instances.front()->get_matrix();
+                            const auto tree_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            const auto points=object->sla_support_points;
+                            auto click=[&](const Vec2d& pixel) {
+                                auto mouse=[&](wxEventType type,bool down) {
+                                    wxMouseEvent event(type);event.SetEventObject(view->get_wxglcanvas());
+                                    event.SetX(int(pixel.x()));event.SetY(int(pixel.y()));
+                                    event.SetAltDown(true);event.SetLeftDown(down);
+                                    view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(event);
+                                };
+                                mouse(wxEVT_MOTION,false);view->render(false);
+                                mouse(wxEVT_LEFT_DOWN,true);mouse(wxEVT_LEFT_UP,false);view->render(false);
+                            };
+                            click(pixels[0]);
+                            if(measure->sla_direct_distance_mm())throw std::runtime_error("SLA direct measure returned a distance with one point");
+                            click(pixels[1]);
+                            const auto distance=measure->sla_direct_distance_mm();
+                            if(!distance || std::abs(*distance-expected)>1.e-5 || !measure->sla_direct_dimension_rendered())
+                                throw std::runtime_error("Actual SLA two-point measurement or drawn dimension does not match real picked points");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real elevated SLA surface measurement distance="<<*distance;
+                            click(pixels[0]); // third click starts a fresh measurement
+                            if(measure->sla_direct_distance_mm())throw std::runtime_error("Third SLA measurement click retained an old distance");
+                            gizmos.open_gizmo(GLGizmosManager::Measure);
+                            const auto* current=plater_->sla_print().get_print_object_by_model_object_id(object->id());
+                            if(!current || object->sla_support_points!=points ||
+                               !object->instances.front()->get_matrix().matrix().isApprox(pose.matrix(),1.e-6) ||
+                               current->step_state_with_timestamp(slaposSupportTree).timestamp!=tree_stamp)
+                                throw std::runtime_error("SLA direct measurement altered actual model or support geometry");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: SLA measurement reset and left model and support geometry unchanged";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

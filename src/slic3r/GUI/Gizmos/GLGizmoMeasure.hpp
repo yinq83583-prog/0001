@@ -231,6 +231,9 @@ protected:
     KeyAutoRepeatFilter m_shift_kar_filter;
 
     SelectedFeatures m_selected_features;
+    bool m_sla_direct_measurement=false;
+    bool m_sla_direct_dimension_rendered=false;
+    bool select_sla_surface_point(const Vec2d &screen);
     int m_pending_scale{ 0 };
     bool m_set_center_coincidence{false};
     bool m_editing_distance{ false };
@@ -260,6 +263,9 @@ public:
     bool on_mouse(const wxMouseEvent &mouse_event) override;
 
     void data_changed(bool is_serializing) override;
+    // Native physical point measurement, in mm independent of display units.
+    std::optional<double> sla_direct_distance_mm() const;
+    bool sla_direct_dimension_rendered() const { return m_sla_direct_dimension_rendered; }
 
     virtual bool gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_position, bool shift_down, bool alt_down, bool control_down);
 

@@ -242,6 +242,60 @@ GLGizmoMeasure::GLGizmoMeasure(GLCanvas3D& parent, const std::string& icon_filen
     m_gripper_id_raycast_map[GripperType::EDGE] = std::make_shared<PickRaycaster>(EDGE_ID, *m_cylinder.mesh_raycaster);
 }
 
+std::optional<double> GLGizmoMeasure::sla_direct_distance_mm() const
+{
+    if(!m_sla_direct_measurement || !m_selected_features.first.feature || !m_selected_features.second.feature)
+        return {};
+    const auto& r=m_measurement_result;
+    if(r.distance_strict)return r.distance_strict->dist;
+    if(r.distance_infinite)return r.distance_infinite->dist;
+    return {};
+}
+
+bool GLGizmoMeasure::select_sla_surface_point(const Vec2d &screen)
+{
+    if(m_measure_mode!=EMeasureMode::ONLY_MEASURE || !m_parent.is_sla_face_alignment_mode())return false;
+    const auto hit=m_parent.pick_sla_visible_face(screen);
+    if(!hit)return true; // A miss does not become a hull point or deselect the model.
+    auto* v=m_parent.get_volumes().volumes[size_t(hit->raycaster_id)];
+    const auto pick=m_mesh_raycaster_map.find(v);
+    if(pick==m_mesh_raycaster_map.end() || !pick->second)return true;
+    const auto& world=pick->second->get_transform();
+    if(!world.matrix().allFinite() || std::abs(world.linear().determinant())<1.e-12)return true;
+    const Vec3d point=hit->position.cast<double>(),local=world.inverse()*point;
+    if(!point.allFinite() || !local.allFinite())return true;
+    if(!m_sla_direct_measurement || m_selected_features.second.feature) {
+        reset_all_feature();
+        m_sla_direct_measurement=true;
+    }
+    if(m_selected_features.first.feature &&
+       (m_selected_features.first.feature->get_point()-point).squaredNorm()<1.e-8)return true;
+    Measure::SurfaceFeature feature(point);
+    feature.world_tran=world;
+    feature.volume=v;
+    feature.origin_surface_feature=std::make_shared<Measure::SurfaceFeature>(local);
+    SelectedFeatures::Item item{false,feature,feature};
+    if(!m_selected_features.first.feature) {
+        m_selected_features.first=item;
+        m_gripper_id_raycast_map[GripperType::SPHERE_1]=std::make_shared<PickRaycaster>(SEL_SPHERE_1_ID,*m_sphere.mesh_raycaster);
+        m_hit_order_volumes={v};
+        m_hit_different_volumes={v};
+    } else {
+        m_selected_features.second=item;
+        m_gripper_id_raycast_map[GripperType::SPHERE_2]=std::make_shared<PickRaycaster>(SEL_SPHERE_2_ID,*m_sphere.mesh_raycaster);
+        m_hit_order_volumes.push_back(v);
+        if(std::find(m_hit_different_volumes.begin(),m_hit_different_volumes.end(),v)==m_hit_different_volumes.end())
+            m_hit_different_volumes.push_back(v);
+    }
+    m_last_hit_volume=v;
+    m_mouse_left_down=true;
+    m_mouse_left_down_mesh_deal=false;
+    m_sla_direct_dimension_rendered=false;
+    update_measurement_result();
+    m_imgui->set_requires_extra_frame();
+    return true;
+}
+
 bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
 {
     if (mouse_event.Moving()) {
@@ -261,6 +315,19 @@ bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
         // let the event pass through to allow panning/rotating the 3D scene
         if (mouse_event.CmdDown())
             return false;
+        if(mouse_event.AltDown() && !mouse_event.ShiftDown() &&
+           select_sla_surface_point(Vec2d(mouse_event.GetX(),mouse_event.GetY()))) {
+            m_mouse_left_down=true;
+            return true;
+        }
+        if(m_sla_direct_measurement) {
+            // A normal click leaves direct mode; do not dereference the old
+            // sphere hover after clearing its selected feature.
+            reset_all_feature();m_hover_id=-1;
+            m_curr_feature.reset();m_curr_point_on_feature_position.reset();
+            m_mouse_left_down=true;m_mouse_left_down_mesh_deal=false;
+            return true;
+        }
 
         if (m_hover_id != -1) {
             m_mouse_left_down = true;
@@ -448,6 +515,11 @@ void GLGizmoMeasure::data_changed(bool is_serializing)
     else {
         m_parent.toggle_selected_volume_visibility(true);
         reset_all_pick();
+        m_mesh_measure_map.clear();
+        m_curr_measuring.reset();
+        m_curr_feature.reset();
+        m_curr_point_on_feature_position.reset();
+        m_hover_id=-1;
         update_if_needed();
         register_single_mesh_pick();
         reset_all_feature();
@@ -516,10 +588,15 @@ void GLGizmoMeasure::on_set_state()
         m_shift_kar_filter.reset_count();
         m_curr_feature.reset();
         m_curr_point_on_feature_position.reset();
+        m_sla_direct_measurement=false;
+        m_sla_direct_dimension_rendered=false;
         restore_scene_raycasters_state();
         m_editing_distance = false;
         m_is_editing_distance_first_frame = true;
         std::map<GLVolume *, std::shared_ptr<Measure::Measuring>>().swap(m_mesh_measure_map);
+        m_mesh_raycaster_map.clear();
+        m_curr_measuring.reset();
+        m_last_hit_volume=nullptr;
     }
     else {
         m_mode = EMode::FeatureSelection;
@@ -540,7 +617,10 @@ std::string GLGizmoMeasure::on_get_name() const
             return _u8L("Measure") + ":\n" + _u8L("Please select at least one object.");
         }
     } else {
-        return _u8L("Measure");
+        std::string name=_u8L("Measure");
+        if(m_parent.is_sla_face_alignment_mode() && m_measure_mode==EMeasureMode::ONLY_MEASURE)
+            name+="\n"+_u8L("SLA: Alt-click two visible model points for direct distance and XYZ dimensions. A third Alt-click starts a new measurement.");
+        return name;
     }
 }
 
@@ -590,8 +670,12 @@ void GLGizmoMeasure::init_plane_glmodel(GripperType gripper_type, const Measure:
     if (!feature.volume) { return; }
     Selection&  selection = m_parent.get_selection();
     auto volume = static_cast<GLVolume *>(feature.volume);
-    const ModelObject* obj      = selection.get_model()->objects[volume->object_idx()];
-    const ModelVolume* vol      = obj->volumes[volume->volume_idx()];
+    const auto* model=selection.get_model();
+    if(!model || volume->object_idx()<0 || size_t(volume->object_idx())>=model->objects.size() ||
+       volume->volume_idx()<0)return;
+    const ModelObject* obj=model->objects[size_t(volume->object_idx())];
+    if(!obj || size_t(volume->volume_idx())>=obj->volumes.size())return;
+    const ModelVolume* vol=obj->volumes[size_t(volume->volume_idx())];
     auto               mesh = vol->mesh_ptr();
     const auto &[idx, normal, pt] = feature.get_plane();
     if (plane_gl_model.plane_idx != idx) {
@@ -1216,6 +1300,7 @@ void GLGizmoMeasure::restore_scene_raycasters_state()
 
 void GLGizmoMeasure::render_dimensioning()
 {
+    m_sla_direct_dimension_rendered=false;
     static SelectedFeatures last_selected_features;
 
     if (!m_selected_features.first.feature.has_value())
@@ -1317,6 +1402,7 @@ void GLGizmoMeasure::render_dimensioning()
             ss_to_ndc_matrix * Geometry::translation_transform(v2ss_3) * q21ss :
             ss_to_ndc_matrix * Geometry::translation_transform(v2ss_3) * q12ss);
         m_dimensioning.triangle.render();
+        if(show_label && m_sla_direct_measurement)m_sla_direct_dimension_rendered=true;
 
         const bool use_inches = wxGetApp().app_config->get_bool("use_inches");
         const double curr_value = use_inches ? GizmoObjectManipulation::mm_to_in * distance : distance;
@@ -2344,16 +2430,26 @@ void GLGizmoMeasure::register_single_mesh_pick()
     const Selection::IndicesList &idxs  = selection.get_volume_idxs();
     if (idxs.size() > 0) {
         for (unsigned int idx : idxs) {
-            GLVolume *v                = const_cast<GLVolume *>(selection.get_volume(idx));
-            auto world_tran            = v->get_instance_transformation() * v->get_volume_transformation();
+            GLVolume *v=const_cast<GLVolume *>(selection.get_volume(idx));
+            const auto* model=selection.get_model();
+            if(!model || !v || !v->mesh_raycaster || v->object_idx()<0 ||
+               size_t(v->object_idx())>=model->objects.size() || v->volume_idx()<0 ||
+               v->is_sla_pad() || v->is_sla_support())continue;
+            const auto* obj=model->objects[size_t(v->object_idx())];
+            if(!obj || size_t(v->volume_idx())>=obj->volumes.size())continue;
+            const auto* vol=obj->volumes[size_t(v->volume_idx())];
+            if(!vol || (m_parent.is_sla_face_alignment_mode() && !vol->is_model_part()))continue;
+            auto mesh=vol->mesh_ptr();
+            if(!mesh || mesh->its.indices.empty())continue;
+            Transform3d world_tran=(v->get_instance_transformation()*v->get_volume_transformation()).get_matrix();
+            // SLA support elevation is included in the actual rendered volume
+            // and picking transform; omitting it shifts selected measurements.
+            world_tran.translation().z()+=v->get_sla_shift_z();
+            if(!world_tran.matrix().allFinite() || std::abs(world_tran.linear().determinant())<1.e-12)continue;
             if (m_mesh_raycaster_map.find(v) != m_mesh_raycaster_map.end()) {
-                m_mesh_raycaster_map[v]->set_transform(world_tran.get_matrix());
+                m_mesh_raycaster_map[v]->set_transform(world_tran);
             } else {
-                const ModelObject*   obj  = selection.get_model()->objects[v->object_idx()];
-                const ModelVolume*   vol  = obj->volumes[v->volume_idx()];
-                auto                 mesh = vol->mesh_ptr();
-                m_mesh_raycaster_map[v] = std::make_shared<PickRaycaster>(-1, *v->mesh_raycaster, world_tran.get_matrix());
-                m_mesh_raycaster_map[v]->set_transform(world_tran.get_matrix());
+                m_mesh_raycaster_map[v] = std::make_shared<PickRaycaster>(-1,*v->mesh_raycaster,world_tran);
                 m_mesh_measure_map[v] = std::make_shared<Measure::Measuring>(mesh->its);
             }
         }
@@ -2369,6 +2465,8 @@ void GLGizmoMeasure::register_single_mesh_pick()
 //}
 
  void GLGizmoMeasure::reset_all_feature() {
+     m_sla_direct_measurement=false;
+     m_sla_direct_dimension_rendered=false;
      reset_feature2();
      reset_feature1();
      m_show_reset_first_tip = false;

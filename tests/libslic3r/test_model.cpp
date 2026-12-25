@@ -17,6 +17,7 @@
 #include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/LayOnFace.hpp"
+#include "libslic3r/Measure.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
 #include "libslic3r/SLA/IndexedMesh.hpp"
@@ -71,6 +72,21 @@ TEST_CASE("SLA visible surface alignment uses physical normals of the selected i
     Vec3d invalid=world;
     invalid.x()=std::numeric_limits<double>::quiet_NaN();
     CHECK_FALSE(lay_on_face_world_normal(invalid,selected).has_value());
+}
+
+TEST_CASE("SLA direct surface measurements use actual physical points", "[Model][SLA]")
+{
+    Transform3d world=Transform3d::Identity();
+    world.linear()=Eigen::AngleAxisd(.4,Vec3d::UnitZ()).toRotationMatrix()*Vec3d(-2.,.5,1.7).asDiagonal();
+    world.translation()=Vec3d(32.,19.,8.); // includes SLA elevation
+    const Vec3d a=world*Vec3d(3.,4.,2.),b=world*Vec3d(6.,8.,2.);
+    const auto result=Measure::get_measurement(Measure::SurfaceFeature(a),Measure::SurfaceFeature(b),true);
+    REQUIRE(result.distance_strict.has_value() || result.distance_infinite.has_value());
+    const auto& distance=result.distance_strict?*result.distance_strict:*result.distance_infinite;
+    CHECK(distance.dist==Catch::Approx(std::sqrt(40.)).margin(1.e-6));
+    CHECK((distance.to-distance.from).norm()==Catch::Approx((b-a).norm()).margin(1.e-6));
+    REQUIRE(result.distance_xyz.has_value());
+    CHECK(result.distance_xyz->norm()==Catch::Approx((b-a).norm()).margin(1.e-6));
 }
 
 // convex_hull_2d does not clip geometry below the bed, so these cases avoid

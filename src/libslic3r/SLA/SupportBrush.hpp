@@ -5,6 +5,10 @@
 #include <cmath>
 #include <deque>
 #include <set>
+#include <map>
+#include <cstdint>
+#include "libslic3r/TriangleMesh.hpp"
+#include "IndexedMesh.hpp"
 #include "SupportPoint.hpp"
 #include "libslic3r/Geometry.hpp"
 
@@ -183,6 +187,109 @@ SupportBrushRegionSamples support_brush_plane_samples(const Vec2d& seed, const V
     }
     if (!queue.empty()) result.coarsened = true;
     return result;
+}
+
+
+// Camera-independent placement on the original mesh. Only triangles reached
+// through an actual shared edge of the seeded physical plane are considered.
+// Use barycentric lifting onto each real triangle, never a bounding-box fill.
+struct SupportBrushTopologySamples {
+    std::vector<Vec3d> positions; // actual model-local surface positions
+    size_t connected_faces=0;
+    bool evaluated=false,limited=false;
+};
+
+inline SupportBrushTopologySamples support_brush_topology_samples(
+    const TriangleMesh& source,const Transform3d& to_print,const Vec3d& local_seed,
+    double spacing,size_t budget=2048,size_t work_limit=200000)
+{
+    SupportBrushTopologySamples out;
+    if(source.its.indices.empty() || source.its.vertices.empty() || !to_print.matrix().allFinite() ||
+        std::abs(to_print.linear().determinant())<1e-12 || !local_seed.allFinite() ||
+        !std::isfinite(spacing) || spacing<.2 || spacing>30. || !budget || !work_limit)return out;
+    if(source.its.indices.size()>250000 || source.its.vertices.size()>500000) {out.limited=true;return out;}
+    for(const auto& v:source.its.vertices)if(!v.allFinite())return out;
+    for(const auto& f:source.its.indices)
+        if((f.array()<0).any() || size_t(f.maxCoeff())>=source.its.vertices.size())return out;
+    TriangleMesh mesh=source;
+    mesh.transform(to_print,true);
+    for(const auto& v:mesh.its.vertices)if(!v.allFinite() || v.cwiseAbs().maxCoeff()>1e6f)return out;
+    const IndexedMesh index(mesh);
+    const Vec3d requested=to_print*local_seed;
+    int seed_face=-1;Vec3d seed=Vec3d::Zero();
+    const double dist=index.squared_distance(requested,seed_face,seed);
+    if(seed_face<0 || size_t(seed_face)>=mesh.its.indices.size() || !seed.allFinite() ||
+        !std::isfinite(dist) || dist>.2*.2)return out;
+    const Vec3d normal=index.normal_by_face_id(seed_face);
+    if(!normal.allFinite() || normal.squaredNorm()<.99)return out;
+    const Vec3d u=normal.unitOrthogonal(),v=normal.cross(u).normalized();
+    auto project=[&](const Vec3d& p) {const Vec3d delta=p-seed;return Vec2d(delta.dot(u),delta.dot(v));};
+    auto vertex=[&](int i){return mesh.its.vertices[size_t(i)].cast<double>().eval();};
+    using Edge=std::pair<int,int>;
+    auto edge=[](int a,int b) {return Edge(std::min(a,b),std::max(a,b));};
+    std::map<Edge,std::vector<size_t>> adjacency;
+    std::vector<bool> eligible(mesh.its.indices.size(),false);
+    for(size_t i=0;i<mesh.its.indices.size();++i) {
+        const auto& f=mesh.its.indices[i];
+        const Vec3d a=vertex(f[0]),b=vertex(f[1]),c=vertex(f[2]);
+        const Vec3d cross=(b-a).cross(c-a);
+        if(cross.squaredNorm()<1e-16 || cross.normalized().dot(normal)<.9998 ||
+            std::abs((a-seed).dot(normal))>.05 || std::abs((b-seed).dot(normal))>.05 ||
+            std::abs((c-seed).dot(normal))>.05)continue;
+        eligible[i]=true;
+        for(int k=0;k<3;++k)adjacency[edge(f[k],f[(k+1)%3])].push_back(i);
+    }
+    if(!eligible[size_t(seed_face)])return out;
+    std::vector<bool> visited(eligible.size(),false);
+    std::deque<size_t> queue{size_t(seed_face)};
+    visited[size_t(seed_face)]=true;
+    std::vector<size_t> connected;
+    while(!queue.empty()) {
+        const size_t face=queue.front();queue.pop_front();connected.push_back(face);
+        const auto& f=mesh.its.indices[face];
+        for(int k=0;k<3;++k) {
+            auto& neighbors=adjacency[edge(f[k],f[(k+1)%3])];
+            for(size_t n:neighbors)if(!visited[n]){visited[n]=true;queue.push_back(n);}
+            neighbors.clear(); // expand each shared edge once, even if nonmanifold
+        }
+    }
+    out.connected_faces=connected.size();
+    out.evaluated=true;
+    const auto inverse=to_print.inverse();
+    out.positions.push_back(inverse*seed);
+    using Cell=std::pair<int64_t,int64_t>;
+    std::set<Cell> accepted{{0,0}};
+    size_t visited_cells=0;
+    auto too_large=[&] {out.limited=true;out.positions.clear();return out;};
+    for(size_t i:connected) {
+        const auto& face=mesh.its.indices[i];
+        const Vec3d a=vertex(face[0]),b=vertex(face[1]),c=vertex(face[2]);
+        const Vec2d x=project(a),y=project(b),z=project(c);
+        const Vec2d lo=x.cwiseMin(y).cwiseMin(z),hi=x.cwiseMax(y).cwiseMax(z);
+        const Vec2d ab=y-x,ac=z-x;
+        const double determinant=ab.x()*ac.y()-ab.y()*ac.x();
+        if(std::abs(determinant)<1e-12)continue;
+        const int64_t x0=int64_t(std::ceil(lo.x()/spacing-1e-9)),x1=int64_t(std::floor(hi.x()/spacing+1e-9));
+        const int64_t y0=int64_t(std::ceil(lo.y()/spacing-1e-9)),y1=int64_t(std::floor(hi.y()/spacing+1e-9));
+        if(x1<x0 || y1<y0)continue;
+        const double cells=double(x1-x0+1)*double(y1-y0+1);
+        if(cells>double(work_limit-visited_cells))return too_large();
+        for(int64_t ix=x0;ix<=x1;++ix)for(int64_t iy=y0;iy<=y1;++iy) {
+            ++visited_cells;
+            const Cell cell{ix,iy};
+            if(accepted.count(cell))continue;
+            const Vec2d delta=spacing*Vec2d(double(ix),double(iy))-x;
+            const double wb=(delta.x()*ac.y()-delta.y()*ac.x())/determinant;
+            const double wc=(ab.x()*delta.y()-ab.y()*delta.x())/determinant;
+            const double wa=1.-wb-wc;
+            if(wa< -1e-8 || wb< -1e-8 || wc< -1e-8)continue;
+            const double aa=std::max(0.,wa),bb=std::max(0.,wb),cc=std::max(0.,wc);
+            const Vec3d local=inverse*((aa*a+bb*b+cc*c)/(aa+bb+cc));
+            if(!local.allFinite() || out.positions.size()>=budget)return too_large();
+            accepted.insert(cell);out.positions.push_back(local);
+        }
+    }
+    return out;
 }
 
 } // namespace Slic3r::sla

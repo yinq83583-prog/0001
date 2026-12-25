@@ -149,6 +149,8 @@ try {
                 $log -notmatch 'Workspace smoke: one undo restored original lasso contact set, phase=12' -or
                 $log -notmatch 'Workspace smoke: real SLA coplanar facet click added points=[1-9]' -or
                 $log -notmatch 'Workspace smoke: one undo restored original coplanar contact set' -or
+                $log -notmatch 'Workspace smoke: real SLA connected mesh plane click added points=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored original mesh plane contact set' -or
                 $log -notmatch 'Workspace smoke: real SLA support triangle quality dialog reviewed faces=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA dual containment dialog reviewed support vertices=[1-9].*, model vertices=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA member clearance dialog reviewed members=[1-9]' -or

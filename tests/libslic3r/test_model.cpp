@@ -2481,3 +2481,48 @@ TEST_CASE("SLA support quality markers retain actual geometry provenance and bou
     CHECK(cap.support_in_model.outside_tip==repeated.vertices.size());
     CHECK(cap.support_in_model.outside_tip_vertex_markers.size()==1000);
 }
+
+
+TEST_CASE("SLA full mesh plane placement follows shared edges and true triangle surfaces", "[Model][SLA]")
+{
+    indexed_triangle_set ring;
+    ring.vertices={Vec3f(0,0,0),Vec3f(10,0,0),Vec3f(10,10,0),Vec3f(0,10,0),
+        Vec3f(3,3,0),Vec3f(7,3,0),Vec3f(7,7,0),Vec3f(3,7,0),
+        Vec3f(12,0,0),Vec3f(14,0,0),Vec3f(12,2,0),Vec3f(0,0,2)};
+    ring.indices={Vec3i32(0,1,5),Vec3i32(0,5,4),Vec3i32(1,2,6),Vec3i32(1,6,5),
+        Vec3i32(2,3,7),Vec3i32(2,7,6),Vec3i32(3,0,4),Vec3i32(3,4,7),
+        Vec3i32(8,9,10),Vec3i32(1,0,11)};
+    const TriangleMesh mesh(ring);
+    const sla::IndexedMesh surface(mesh);
+    Transform3d pose=Transform3d::Identity();
+    pose.linear()=Vec3d(-1.6,.8,1.2).asDiagonal(); // mirrored nonuniform physical scale
+    pose.translation()=Vec3d(40,20,8);
+    const auto samples=sla::support_brush_topology_samples(mesh,pose,Vec3d(5,1,0),1.);
+    REQUIRE(samples.evaluated);CHECK_FALSE(samples.limited);
+    CHECK(samples.connected_faces==8); // never enter the island or perpendicular flap
+    REQUIRE(samples.positions.size()>30);
+    bool far_side=false;
+    sla::SupportPoints contacts;
+    const sla::SupportPoint original(Vec3f(5,1,0),.25f,false);
+    contacts.push_back(original);
+    for(const auto& q:samples.positions) {
+        CHECK(q.z()==Catch::Approx(0.).margin(1e-5));
+        CHECK(q.x()>=-1e-5);CHECK(q.x()<=10.+1e-5);
+        CHECK(q.y()>=-1e-5);CHECK(q.y()<=10.+1e-5);
+        CHECK_FALSE((q.x()>3.+1e-5 && q.x()<7.-1e-5 && q.y()>3.+1e-5 && q.y()<7.-1e-5));
+        CHECK(surface.squared_distance(q)<1e-8);
+        if(q.y()>8.)far_side=true;
+        sla::support_brush_add(contacts,q,pose,1.,.25);
+    }
+    CHECK(far_side);
+    CHECK(contacts.front()==original);
+    REQUIRE(contacts.size()>30);
+    for(size_t i=1;i<contacts.size();++i)for(size_t j=0;j<i;++j)
+        CHECK(((pose*contacts[i].pos.cast<double>())-(pose*contacts[j].pos.cast<double>())).norm()>=.9999);
+    const auto cap=sla::support_brush_topology_samples(mesh,pose,Vec3d(5,1,0),1.,2);
+    CHECK(cap.limited);CHECK(cap.positions.empty());CHECK(cap.connected_faces==8);
+    const auto work=sla::support_brush_topology_samples(mesh,pose,Vec3d(5,1,0),1.,2048,1);
+    CHECK(work.limited);CHECK(work.positions.empty());
+    const auto off=sla::support_brush_topology_samples(mesh,pose,Vec3d(5,1,3),1.);
+    CHECK_FALSE(off.evaluated);CHECK(off.positions.empty());
+}

@@ -40808,3 +40808,19 @@ msgstr "每类及每个包含检测方向最多显示前 1000 个标记。面标
 
 msgid "Show support quality sample markers in 3D"
 msgstr "在三维视图显示支撑质量采样标记"
+
+
+msgid "Support brush: mesh plane"
+msgstr "支撑画笔：网格平面"
+
+
+msgid "Fill entire connected mesh plane (including hidden parts)"
+msgstr "填充整个连通网格平面（含遮挡部分）"
+
+
+msgid "Hold Ctrl+Alt and drag or draw a closed lasso. For plane modes, click a visible facet. Mesh plane mode fills its original edge-connected planar triangles, including parts hidden from the camera; review the added contacts."
+msgstr "按住 Ctrl+Alt 拖动或绘制闭合套索。平面模式单击可见面；网格平面模式填充原始网格共享边连通的共面三角面，包括相机遮挡部分，请检查新增接触点。"
+
+
+msgid "Mesh plane fill exceeded its work limit or could not verify the original surface. No points were added."
+msgstr "网格平面填充超出处理限额或无法验证原始表面，未新增支撑点。"

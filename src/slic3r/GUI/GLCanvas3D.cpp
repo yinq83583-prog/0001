@@ -1864,7 +1864,7 @@ void GLCanvas3D::cancel_sla_point_drag()
 void GLCanvas3D::configure_sla_support_brush(int mode, double distance, double diameter)
 {
     cancel_sla_point_drag();
-    m_sla_brush_mode = std::clamp(mode, 0, 5);
+    m_sla_brush_mode = std::clamp(mode, 0, 6);
     if (std::isfinite(distance)) m_sla_brush_distance = std::clamp(distance, 0.2, 30.);
     if (std::isfinite(diameter)) m_sla_brush_tip_radius = 0.5 * std::clamp(diameter, 0.05, 5.);
     m_dirty = true;
@@ -1973,7 +1973,7 @@ bool GLCanvas3D::sample_sla_support_brush(const Vec2d& screen)
 void GLCanvas3D::move_sla_support_brush(const Vec2d& screen)
 {
     if (!m_sla_brush_stroke) return;
-    if (m_sla_brush_stroke->mode == 5) {
+    if (m_sla_brush_stroke->mode >= 5) {
         m_sla_brush_stroke->last_screen = screen;
         return;
     }
@@ -2002,7 +2002,7 @@ void GLCanvas3D::move_sla_support_brush(const Vec2d& screen)
 
 void GLCanvas3D::fill_sla_support_plane()
 {
-    if (!m_sla_brush_stroke || m_sla_brush_stroke->mode != 5 ||
+    if (!m_sla_brush_stroke || m_sla_brush_stroke->mode < 5 ||
         m_sla_brush_stroke->outline.empty()) return;
     auto& stroke = *m_sla_brush_stroke;
     // Plane mode is deliberately a click, not a lasso stroke.
@@ -2028,6 +2028,35 @@ void GLCanvas3D::fill_sla_support_plane()
     const auto selected = m_scene_raycaster.hit(seed, camera, &clip, SceneRaycaster::EHitMode::VolumesOnly);
     if (!is_model_hit(selected)) return;
     const Vec3d origin = selected.position.cast<double>(), normal = selected.normal.cast<double>();
+    if(stroke.mode==6) {
+        auto* object=m_model->objects[size_t(idx)];
+        const auto* print=sla_print();
+        const auto* po=print?print->get_print_object_by_model_object_id(object->id()):nullptr;
+        if(!po || !po->is_step_done(slaposSupportPoints) ||
+            po->step_state_with_timestamp(slaposSupportPoints).timestamp!=stroke.support_stamp ||
+            !po->trafo().matrix().isApprox(stroke.to_print.matrix()))return;
+        const auto* volume=m_volumes.volumes[size_t(selected.raycaster_id)];
+        Transform3d scene=volume->get_instance_transformation().get_matrix();
+        scene.translation().z()+=volume->get_sla_shift_z();
+        if(!scene.matrix().allFinite() || std::abs(scene.linear().determinant())<1e-12)return;
+        const auto mesh=object->raw_mesh();
+        const auto samples=sla::support_brush_topology_samples(mesh,stroke.to_print,scene.inverse()*origin,stroke.distance);
+        // Abort instead of partially filling a connected patch when either
+        // the geometry scan or duplicate-distance comparisons exceed budget.
+        const double comparisons=double(samples.positions.size())*(double(stroke.working.size())+double(samples.positions.size()));
+        if(!samples.evaluated || samples.limited || comparisons>8000000.) {
+            if(auto* notifications=wxGetApp().notification_manager())
+                notifications->push_notification(NotificationType::CustomNotification,
+                    NotificationManager::NotificationLevel::WarningNotificationLevel,
+                    _u8L("Mesh plane fill exceeded its work limit or could not verify the original surface. No points were added."));
+            return;
+        }
+        for(const auto& contact:samples.positions)
+            sla::support_brush_add(stroke.working,contact,stroke.to_print,stroke.distance,stroke.tip_radius);
+        BOOST_LOG_TRIVIAL(info)<<"SLA topology plane fill: connected faces="<<samples.connected_faces
+            <<", candidates="<<samples.positions.size()<<", added="<<(stroke.working.size()-stroke.original.size());
+        return;
+    }
     const auto dim = get_canvas_size();
     const auto samples = sla::support_brush_plane_samples(seed,
         Vec2d(double(dim.get_width()), double(dim.get_height())), [&](const Vec2d& at) {
@@ -2046,7 +2075,7 @@ void GLCanvas3D::fill_sla_support_plane()
 void GLCanvas3D::finish_sla_support_brush(bool commit)
 {
     if (!m_sla_brush_stroke) return;
-    if (commit && m_sla_brush_stroke->mode == 5) fill_sla_support_plane();
+    if (commit && m_sla_brush_stroke->mode >= 5) fill_sla_support_plane();
     else if (commit && m_sla_brush_stroke->mode >= 3) {
         const auto samples = sla::support_brush_region_samples(
             m_sla_brush_stroke->outline, m_sla_brush_stroke->mode == 3);
@@ -2087,7 +2116,8 @@ void GLCanvas3D::finish_sla_support_brush(bool commit)
         return;
     plater->take_snapshot(stroke.mode == 2 ? "Erase SLA support points" :
         stroke.mode == 3 ? "Place SLA outline support points" : stroke.mode == 4 ? "Fill SLA region support points" :
-        stroke.mode == 5 ? "Fill SLA coplanar support points" : "Paint SLA support points");
+        stroke.mode == 5 ? "Fill SLA coplanar support points" :
+        stroke.mode == 6 ? "Fill SLA connected mesh plane support points" : "Paint SLA support points");
     object->replace_sla_support_points(std::move(stroke.working));
     plater->reslice_SLA_supports(*object);
     if (auto* notifications = wxGetApp().notification_manager())

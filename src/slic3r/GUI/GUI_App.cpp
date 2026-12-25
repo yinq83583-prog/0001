@@ -1896,8 +1896,18 @@ void GUI_App::post_init()
                             if(!measured_angle || std::abs(*measured_angle-expected_angle)>1.e-5 || !measure->sla_angle_dimension_rendered())
                                 throw std::runtime_error("Actual three-point SLA angle or rendered annotation does not match physical points");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA three-point angle degrees="<<*measured_angle;
+                            const auto circle=measure->sla_fitted_circle();
+                            const Vec3d third=third_hit->position.cast<double>();
+                            const double expected_radius=arm_a.norm()*arm_c.norm()*(actual[0]-third).norm()/(2.*arm_a.cross(arm_c).norm());
+                            if(!circle || !measure->sla_circle_dimension_rendered() ||
+                               std::abs(circle->radius-expected_radius)>1.e-5 ||
+                               std::abs((circle->center-actual[0]).norm()-circle->radius)>1.e-5 ||
+                               std::abs((circle->center-actual[1]).norm()-circle->radius)>1.e-5 ||
+                               std::abs((circle->center-third).norm()-circle->radius)>1.e-5)
+                                throw std::runtime_error("Actual SLA three-point fitted circle or viewport graphic does not match picked physical points");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA three-point fitted circle radius="<<circle->radius;
                             click(pixels[0],true);
-                            if(measure->sla_angle_degrees())throw std::runtime_error("Fourth SLA angle click retained stale angle");
+                            if(measure->sla_angle_degrees() || measure->sla_fitted_circle())throw std::runtime_error("Fourth SLA angle click retained stale measurement geometry");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: SLA three-point angle restarted on fourth click";
                             gizmos.open_gizmo(GLGizmosManager::Measure);
                             const auto* current=plater_->sla_print().get_print_object_by_model_object_id(object->id());

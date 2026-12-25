@@ -162,6 +162,7 @@ try {
                 $log -notmatch 'Workspace smoke: one undo restored actual SLA surface orientation' -or
                 $log -notmatch 'Workspace smoke: real elevated SLA surface measurement distance=3\.[0-9]+' -or
                 $log -notmatch 'Workspace smoke: real SLA three-point angle degrees=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA three-point fitted circle radius=[1-9]' -or
                 $log -notmatch 'Workspace smoke: SLA three-point angle restarted on fourth click' -or
                 $log -notmatch 'Workspace smoke: SLA measurement reset and left model and support geometry unchanged' -or
                 $log -notmatch 'Workspace smoke: real precise SLA horizontal cut produced two closed pieces, volume=712' -or

@@ -47,6 +47,27 @@ std::optional<double> sla_three_point_angle_degrees(const Vec3d& a,const Vec3d& 
     const double angle=std::atan2(x.cross(y).norm(),std::clamp(x.dot(y),-1.,1.))*180./std::acos(-1.);
     return std::isfinite(angle)?std::optional<double>(angle):std::nullopt;
 }
+std::optional<SLAThreePointCircle> sla_three_point_circle(const Vec3d& a,const Vec3d& b,const Vec3d& c)
+{
+    if(!a.allFinite() || !b.allFinite() || !c.allFinite())return {};
+    const Vec3d ab=b-a,ac=c-a;
+    const double scale=std::max(ab.stableNorm(),ac.stableNorm());
+    if(!std::isfinite(scale)||scale<1.e-4)return {};
+    const Vec3d u=ab/scale,v=ac/scale,w=u.cross(v);
+    const double un=u.norm(),vn=v.norm(),wn=w.norm();
+    if(un*scale<1.e-4 || vn*scale<1.e-4 || (b-c).stableNorm()<1.e-4 ||
+       wn<=1.e-6*un*vn)return {};
+    SLAThreePointCircle result;
+    result.center=a+scale*(u.squaredNorm()*v.cross(w)+v.squaredNorm()*w.cross(u))/(2.*w.squaredNorm());
+    result.normal=w/wn;
+    result.radius=(result.center-a).stableNorm();
+    if(!result.center.allFinite() || !result.normal.allFinite() || !std::isfinite(result.radius) ||
+        result.radius<1.e-4 || result.radius>1.e6)return {};
+    const double tolerance=std::max(.001,result.radius*1.e-7);
+    if(std::abs((result.center-b).stableNorm()-result.radius)>tolerance ||
+       std::abs((result.center-c).stableNorm()-result.radius)>tolerance)return {};
+    return result;
+}
 bool get_point_projection_to_plane(const Vec3d &pt, const Vec3d &plane_origin, const Vec3d &plane_normal, Vec3d &intersection_pt)
 {
     Vec3d normal     = plane_normal.normalized();

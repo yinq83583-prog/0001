@@ -301,6 +301,11 @@ std::optional<double> GLGizmoMeasure::sla_angle_degrees() const
     if(m_sla_angle_points.size()!=3)return {};
     return Measure::sla_three_point_angle_degrees(m_sla_angle_points[0],m_sla_angle_points[1],m_sla_angle_points[2]);
 }
+std::optional<Measure::SLAThreePointCircle> GLGizmoMeasure::sla_fitted_circle() const
+{
+    if(m_sla_angle_points.size()!=3)return {};
+    return Measure::sla_three_point_circle(m_sla_angle_points[0],m_sla_angle_points[1],m_sla_angle_points[2]);
+}
 bool GLGizmoMeasure::select_sla_angle_point(const Vec2d& screen)
 {
     if(m_measure_mode!=EMeasureMode::ONLY_MEASURE || !m_parent.is_sla_face_alignment_mode())return false;
@@ -311,7 +316,7 @@ bool GLGizmoMeasure::select_sla_angle_point(const Vec2d& screen)
     if(m_sla_angle_points.empty() || m_sla_angle_points.size()==3)reset_all_feature();
     if(std::any_of(m_sla_angle_points.begin(),m_sla_angle_points.end(),[&](const Vec3d& q){return (q-p).squaredNorm()<1.e-8;}))return true;
     m_sla_angle_points.push_back(p);
-    m_sla_angle_dimension_rendered=false;
+    m_sla_angle_dimension_rendered=false;m_sla_circle_dimension_rendered=false;
     m_hover_id=-1;m_curr_feature.reset();m_curr_point_on_feature_position.reset();
     m_mouse_left_down=true;m_mouse_left_down_mesh_deal=false;
     m_imgui->set_requires_extra_frame();m_parent.request_extra_frame();
@@ -319,7 +324,7 @@ bool GLGizmoMeasure::select_sla_angle_point(const Vec2d& screen)
 }
 void GLGizmoMeasure::render_sla_three_point_angle()
 {
-    m_sla_angle_dimension_rendered=false;
+    m_sla_angle_dimension_rendered=false;m_sla_circle_dimension_rendered=false;
     if(m_sla_angle_points.empty() || !m_parent.is_sla_face_alignment_mode())return;
     const Camera& camera=wxGetApp().plater()->get_camera();
     const Matrix4d pv=camera.get_projection_matrix().matrix()*camera.get_view_matrix().matrix();
@@ -368,6 +373,34 @@ void GLGizmoMeasure::render_sla_three_point_angle()
     draw->AddRectFilled(ImVec2(p.x-4,p.y-3),ImVec2(p.x+size.x+4,p.y+size.y+3),shadow,4.f);
     draw->AddText(p,color,label.c_str());
     m_sla_angle_dimension_rendered=true;
+    if(m_sla_circle_overlay) {
+        const auto circle=sla_fitted_circle();
+        if(circle) {
+            const Vec3d first=(m_sla_angle_points[0]-circle->center).normalized();
+            const Vec3d axis=circle->normal.cross(first).normalized();
+            const ImU32 cyan=IM_COL32(65,220,240,230);
+            ImVec2 previous=project(circle->center+circle->radius*first);
+            size_t segments=0;
+            for(int i=1;i<=96;++i) {
+                const double t=2.*std::acos(-1.)*i/96.;
+                const ImVec2 next=project(circle->center+circle->radius*(std::cos(t)*first+std::sin(t)*axis));
+                if(finite(previous)&&finite(next)&&(i%4<3)){draw->AddLine(previous,next,cyan,1.5f);++segments;}
+                previous=next;
+            }
+            const auto cp=project(circle->center);
+            if(finite(cp) && segments>0) {
+                draw->AddLine(ImVec2(cp.x-5,cp.y),ImVec2(cp.x+5,cp.y),cyan,1.5f);
+                draw->AddLine(ImVec2(cp.x,cp.y-5),ImVec2(cp.x,cp.y+5),cyan,1.5f);
+                draw->AddLine(cp,projected[0],cyan,1.f);
+                const std::string radius="R "+format_double(circle->radius)+" mm";
+                const ImVec2 p(cp.x+8,cp.y+8);
+                const auto size=ImGui::CalcTextSize(radius.c_str());
+                draw->AddRectFilled(ImVec2(p.x-4,p.y-3),ImVec2(p.x+size.x+4,p.y+size.y+3),shadow,4.f);
+                draw->AddText(p,cyan,radius.c_str());
+                m_sla_circle_dimension_rendered=true;
+            }
+        }
+    }
 }
 
 bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
@@ -667,7 +700,7 @@ void GLGizmoMeasure::on_set_state()
         m_curr_point_on_feature_position.reset();
         m_sla_direct_measurement=false;
         m_sla_direct_dimension_rendered=false;
-        m_sla_angle_points.clear();m_sla_angle_dimension_rendered=false;
+        m_sla_angle_points.clear();m_sla_angle_dimension_rendered=false;m_sla_circle_dimension_rendered=false;
         restore_scene_raycasters_state();
         m_editing_distance = false;
         m_is_editing_distance_first_frame = true;
@@ -2412,6 +2445,13 @@ void GLGizmoMeasure::on_render_input_window(float x, float y, float bottom_limit
         m_imgui->text(_u8L("Three-point angle (second point is vertex)"));
         m_imgui->text(std::to_string(m_sla_angle_points.size())+" / 3");
         if(const auto angle=sla_angle_degrees())m_imgui->text(format_double(*angle)+"°");
+        if(const auto circle=sla_fitted_circle()) {
+            m_imgui->text(_u8L("Three-point fitted circle (not a circular-edge identification)"));
+            m_imgui->text(_u8L("Radius")+": "+format_double(circle->radius)+" mm");
+            m_imgui->text(_u8L("Diameter")+": "+format_double(2.*circle->radius)+" mm");
+            m_imgui->text(_u8L("Center")+": "+format_vec3(circle->center));
+            if(ImGui::Checkbox(_u8L("Show fitted circle").c_str(),&m_sla_circle_overlay))m_parent.request_extra_frame();
+        }else if(m_sla_angle_points.size()==3)m_imgui->text(_u8L("Fitted circle unavailable: points are nearly collinear or invalid."));
         if(m_imgui->button(_L("Restart selection")))reset_all_feature();
     } else {
         show_selection_ui();

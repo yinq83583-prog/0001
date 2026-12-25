@@ -41565,3 +41565,12 @@ msgstr "三点夹角（第二点为顶点）"
 
 msgid "Angle: Alt+Shift-click A, vertex B, C."
 msgstr "夹角：Alt+Shift 依次点选 A、顶点 B、C。"
+
+msgid "Three-point fitted circle (not a circular-edge identification)"
+msgstr "三点拟合圆（不代表已识别真实圆边）"
+
+msgid "Show fitted circle"
+msgstr "显示三点拟合圆"
+
+msgid "Fitted circle unavailable: points are nearly collinear or invalid."
+msgstr "无法拟合圆：三点近似共线或无效。"

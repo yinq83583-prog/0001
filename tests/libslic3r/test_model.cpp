@@ -109,6 +109,26 @@ TEST_CASE("SLA three physical surface points measure true 3D angle", "[Model][SL
     CHECK_FALSE(Measure::sla_three_point_angle_degrees(Vec3d::UnitX(),Vec3d::Zero(),Vec3d(0,std::numeric_limits<double>::infinity(),0)));
 }
 
+TEST_CASE("SLA three physical points fit a circle in an arbitrary 3D plane", "[Model][SLA]")
+{
+    const Vec3d center(15.,8.,13.),normal=Vec3d(1.,1.,1.).normalized();
+    const Vec3d u=normal.cross(Vec3d::UnitX()).normalized(),v=normal.cross(u).normalized();
+    const Vec3d a=center+4.2*u;
+    const Vec3d b=center+4.2*(-.5*u+std::sqrt(3.)*.5*v);
+    const Vec3d c=center+4.2*(-.5*u-std::sqrt(3.)*.5*v);
+    const auto circle=Measure::sla_three_point_circle(a,b,c);
+    REQUIRE(circle);
+    CHECK((circle->center-center).norm()<1.e-8);
+    CHECK(circle->radius==Catch::Approx(4.2).margin(1.e-8));
+    CHECK(std::abs(circle->normal.dot(normal))==Catch::Approx(1.).margin(1.e-8));
+    const auto reversed=Measure::sla_three_point_circle(c,b,a);REQUIRE(reversed);
+    CHECK((reversed->center-center).norm()<1.e-8);
+    CHECK(reversed->radius==Catch::Approx(4.2).margin(1.e-8));
+    CHECK_FALSE(Measure::sla_three_point_circle(Vec3d::Zero(),Vec3d::UnitX(),2.*Vec3d::UnitX()));
+    CHECK_FALSE(Measure::sla_three_point_circle(Vec3d::Zero(),Vec3d::UnitX(),Vec3d(2.,1.e-9,0.)));
+    CHECK_FALSE(Measure::sla_three_point_circle(Vec3d::Zero(),Vec3d::Zero(),Vec3d::UnitY()));
+    CHECK_FALSE(Measure::sla_three_point_circle(Vec3d::Zero(),Vec3d::UnitX(),Vec3d(0,std::numeric_limits<double>::infinity(),0)));
+}
 TEST_CASE("SLA precise native horizontal cut conserves transformed volume and invalidates stale geometry edits", "[Model][SLA]")
 {
     Model model;

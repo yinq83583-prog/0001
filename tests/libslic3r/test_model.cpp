@@ -308,10 +308,10 @@ TEST_CASE("ModelObject SLA support point snapshots preserve edits independently"
 TEST_CASE("SLA main cavity option keeps the largest actual cavity and fills other regions", "[Model][SLA]")
 {
     auto large=make_cube(20,20,20);
-    auto small=make_cube(12,12,12);
-    small.translate(25.f,0.f,0.f);
+    auto minor_cube=make_cube(12,12,12);
+    minor_cube.translate(25.f,0.f,0.f);
     TriangleMesh combined=large;
-    combined.merge(small);
+    combined.merge(minor_cube);
     sla::HollowingConfig hollow{1.5,.3,.5};
     auto all=sla::generate_interior(combined,hollow);
     REQUIRE(all);

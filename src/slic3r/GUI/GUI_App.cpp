@@ -3114,8 +3114,8 @@ void GUI_App::post_init()
                             // Use unequal size cavities so picking by actual volume is observable.
                             if(object->volumes.size()!=1 || object->instances.size()!=1)
                                 throw std::runtime_error("Unexpected main cavity fixture");
-                            auto large=make_cube(20,20,20);auto small=make_cube(12,12,12);
-                            small.translate(25.f,0.f,0.f);large.merge(small);
+                            auto large=make_cube(20,20,20);auto minor_cube=make_cube(12,12,12);
+                            minor_cube.translate(25.f,0.f,0.f);large.merge(minor_cube);
                             auto* volume=object->volumes.front();volume->set_mesh(std::move(large));
                             volume->set_new_unique_id();volume->calculate_convex_hull();volume->invalidate_convex_hull_2d();
                             object->invalidate_bounding_box();

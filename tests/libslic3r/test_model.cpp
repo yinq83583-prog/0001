@@ -2137,6 +2137,8 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(closed.enclosed_components==1);
     CHECK(closed.inner_void_sections==2);
     CHECK(closed.exterior_connected_inner_sections==0);
+    CHECK(closed.temporary_pocket_sections==0);
+    CHECK(closed.temporary_pocket_layers==0);
     CHECK(closed.enclosed_volume_mm3==Catch::Approx(72.));
     REQUIRE(closed.findings.size()==1);
     CHECK(closed.findings.front().bottom_z_mm==Catch::Approx(1.));
@@ -2151,15 +2153,31 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(top.enclosed_components==0);
     CHECK(top.exterior_connected_inner_sections==3);
     CHECK(top.outline_sections==0);
+    CHECK(top.temporary_pocket_sections==3);
+    CHECK(top.temporary_pocket_layers==3);
+    CHECK(top.temporary_pocket_peak_area_mm2==Catch::Approx(36.));
+    CHECK(top.temporary_pocket_peak_layer==2);
+    CHECK(top.temporary_pocket_peak_z_mm==Catch::Approx(1.5));
+    const auto bottom=scan({&hollow,&hollow,&solid});
+    REQUIRE(bottom.evaluated);
+    CHECK(bottom.enclosed_components==0);
+    CHECK(bottom.exterior_connected_inner_sections==2);
+    CHECK(bottom.temporary_pocket_sections==0);
+    CHECK(bottom.temporary_pocket_peak_layer==0);
     const auto vent=scan({&solid,&hollow,&side,&hollow,&solid});
     REQUIRE(vent.evaluated);
     CHECK(vent.enclosed_components==0);
     CHECK(vent.exterior_connected_inner_sections==2);
+    CHECK(vent.temporary_pocket_sections==1);
+    CHECK(vent.temporary_pocket_layers==1);
+    CHECK(vent.temporary_pocket_peak_area_mm2==Catch::Approx(36.));
     const ExPolygons empty;
     const auto gap=scan({&solid,&hollow,&empty,&hollow,&solid});
     REQUIRE(gap.evaluated);
     CHECK(gap.enclosed_components==0);
     CHECK(gap.exterior_connected_inner_sections==2);
+    CHECK(gap.temporary_pocket_sections==1);
+    CHECK(gap.temporary_pocket_layers==1);
 
     ExPolygon two=outer;
     auto h1=rect(1,1,3,3).contour, h2=rect(6,6,2,2).contour;
@@ -2176,6 +2194,7 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(limited.limited);
     CHECK_FALSE(limited.evaluated);
     CHECK(limited.enclosed_components==0);
+    CHECK(limited.temporary_pocket_sections==0);
     const std::vector<SLACavityLayerView> missing{{&solid,.5,1.},{&hollow,2.5,1.}};
     const auto invalid=analyze_sla_cavities(missing);
     CHECK(invalid.invalid_layers);
@@ -2236,6 +2255,46 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
         volume+=a.dot(b.cross(c))/6.;
     }
     CHECK(volume==Catch::Approx(actual.enclosed_volume_mm3).margin(.05));
+    CHECK(actual.temporary_pocket_sections==0);
+
+    // Closed, consistently wound 10x10x10 cup: 6x6 void, open at top,
+    // 2mm bottom, no future exterior path until final upper opening.
+    indexed_triangle_set cup;
+    const auto add_ring=[&](float low,float high,float z) {
+        cup.vertices.emplace_back(low,low,z); cup.vertices.emplace_back(high,low,z);
+        cup.vertices.emplace_back(high,high,z); cup.vertices.emplace_back(low,high,z);
+    };
+    add_ring(0,10,0); add_ring(0,10,10); add_ring(2,8,2); add_ring(2,8,10);
+    cup.indices.emplace_back(0,2,1); cup.indices.emplace_back(0,3,2);
+    cup.indices.emplace_back(8,9,10); cup.indices.emplace_back(8,10,11);
+    for (int a=0;a<4;++a) {
+        const int b=(a+1)%4;
+        cup.indices.emplace_back(a,b,b+4); cup.indices.emplace_back(a,b+4,a+4);
+        cup.indices.emplace_back(a+8,b+12,b+8); cup.indices.emplace_back(a+8,a+12,b+12);
+        cup.indices.emplace_back(a+4,b+4,b+12); cup.indices.emplace_back(a+4,b+12,a+12);
+    }
+    Model cup_model;
+    auto* cup_obj=cup_model.add_object();
+    cup_obj->add_volume(TriangleMesh(cup),ModelVolumeType::MODEL_PART,false);
+    cup_obj->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    SL1Archive cup_archive;
+    SLAPrint cup_print;
+    cup_print.set_printer(&cup_archive);
+    cup_print.apply(cup_model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    cup_print.set_task(PrintBase::TaskParams{});
+    cup_print.process();
+    cup_print.finalize();
+    REQUIRE(cup_print.exposure_stack_ready());
+    REQUIRE(cup_print.objects().size()==1);
+    const auto opened=cup_print.objects().front()->cavity_report();
+    REQUIRE(opened.evaluated);
+    CHECK(opened.enclosed_components==0);
+    CHECK(opened.temporary_pocket_sections==16);
+    CHECK(opened.temporary_pocket_layers==16);
+    CHECK(opened.exterior_connected_inner_sections==16);
+    CHECK(opened.temporary_pocket_peak_area_mm2==Catch::Approx(36.).margin(.02));
+    CHECK(opened.temporary_pocket_peak_layer==5);
+    CHECK(opened.temporary_pocket_peak_z_mm==Catch::Approx(2.25).margin(.01));
 }
 
 TEST_CASE("SLA enclosed cavity peak outlines preserve islands and display limits", "[Model][SLA]")

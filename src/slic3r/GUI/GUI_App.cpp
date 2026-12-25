@@ -2391,8 +2391,84 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real enclosed SLA cavity volume presented, components=" << view->sla_cavity_volume_rendered_count()
                                 << ", triangles=" << cavity.volume_triangle_count;
                             *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
-                            // Replace by a real solid (no void) and process again;
-                            // old outlines must not remain after changing geometry.
+                            // Test a real watertight open cup before returning to
+                            // the original solid fixture. Native layer regions
+                            // must distinguish it from the enclosed shell.
+                            // Closed, consistently wound 10x10x10 cup: 6x6 void, open at top,
+                            // 2mm bottom, no future exterior path until final upper opening.
+                            indexed_triangle_set cup;
+                            const auto add_ring=[&](float low,float high,float z) {
+                                cup.vertices.emplace_back(low,low,z); cup.vertices.emplace_back(high,low,z);
+                                cup.vertices.emplace_back(high,high,z); cup.vertices.emplace_back(low,high,z);
+                            };
+                            add_ring(0,10,0); add_ring(0,10,10); add_ring(2,8,2); add_ring(2,8,10);
+                            cup.indices.emplace_back(0,2,1); cup.indices.emplace_back(0,3,2);
+                            cup.indices.emplace_back(8,9,10); cup.indices.emplace_back(8,10,11);
+                            for (int a=0;a<4;++a) {
+                                const int b=(a+1)%4;
+                                cup.indices.emplace_back(a,b,b+4); cup.indices.emplace_back(a,b+4,a+4);
+                                cup.indices.emplace_back(a+8,b+12,b+8); cup.indices.emplace_back(a+8,a+12,b+12);
+                                cup.indices.emplace_back(a+4,b+4,b+12); cup.indices.emplace_back(a+4,b+12,a+12);
+                            }
+                            auto* volume=object->volumes.front();
+                            volume->set_mesh(TriangleMesh(cup));
+                            volume->set_new_unique_id();
+                            volume->calculate_convex_hull();
+                            volume->invalidate_convex_hull_2d();
+                            object->invalidate_bounding_box();
+                            *repair_stage=205;
+                            plater_->changed_mesh(0);
+                            plater_->reslice_SLA_until_step(slaposObjectSlice,*object);
+                            timer->Start(1800);
+                            return;
+                        }
+                        if (*repair_stage==205) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if (!object || !printed || !printed->is_step_done(slaposObjectSlice) ||
+                                printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp) return;
+                            const auto cup=printed->cavity_report();
+                            if (!cup.evaluated || cup.limited || cup.enclosed_components || !cup.temporary_pocket_sections ||
+                                cup.temporary_pocket_sections!=cup.temporary_pocket_layers ||
+                                cup.temporary_pocket_sections!=cup.exterior_connected_inner_sections ||
+                                std::abs(cup.temporary_pocket_peak_area_mm2-36.)>.5 ||
+                                !cup.temporary_pocket_peak_layer || cup.temporary_pocket_peak_layer>cup.layers)
+                                throw std::runtime_error("Actual open cup did not produce layer-order unvented native sections");
+                            plater_->select_all();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-wall-thickness",mainframe);
+                            if (button) button->UpdateWindowUI();
+                            if (!button || !button->IsEnabled()) throw std::runtime_error("SLA suction screening dialog unavailable");
+                            timer->Stop();
+                            auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked,sections=cup.temporary_pocket_sections,layers=cup.temporary_pocket_layers,
+                                       area=cup.temporary_pocket_peak_area_mm2,peak=cup.temporary_pocket_peak_layer,z=cup.temporary_pocket_peak_z_mm] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));
+                                if (!dialog) return;
+                                auto* scan=wxWindow::FindWindowByName("entropy-sla-cavity-scan",dialog);
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-wall-detail",dialog));
+                                if (scan && detail) {
+                                    wxCommandEvent event(wxEVT_BUTTON,scan->GetId());
+                                    event.SetEventObject(scan); scan->GetEventHandler()->ProcessEvent(event);
+                                    const auto message=detail->GetValue();
+                                    *checked=message.Contains(_L("Enclosed cavity components")+": 0") &&
+                                        message.Contains(_L("Temporarily unvented interior sections")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(sections))) &&
+                                        message.Contains(_L("Layers with temporarily unvented pockets")+
+                                            wxString::Format(": %llu",static_cast<unsigned long long>(layers))) &&
+                                        message.Contains(_L("Peak unvented cross-sectional area")+wxString::Format(": %.3f mm²",area)) &&
+                                        message.Contains(_L("Peak model layer and Z")+
+                                            wxString::Format(": %llu | %.3f mm",static_cast<unsigned long long>(peak),z));
+                                }
+                                dialog->EndModal(wxID_OK);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());
+                            click.SetEventObject(button); button->GetEventHandler()->ProcessEvent(click);
+                            if (!*checked) throw std::runtime_error("Actual SLA suction screening report did not present native open cup data");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA open cup suction screening, layers=" << cup.temporary_pocket_layers
+                                << ", peak area=" << cup.temporary_pocket_peak_area_mm2;
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            // Restore the original solid fixture and check all
+                            // original cavity invalidation and drain tests.
                             auto* volume=object->volumes.front();
                             volume->set_mesh(make_cube(10,10,10));
                             volume->set_new_unique_id();
@@ -2411,8 +2487,9 @@ void GUI_App::post_init()
                             if (!object || !printed || !printed->is_step_done(slaposObjectSlice) ||
                                 printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp) return;
                             const auto cavity=printed->cavity_report();
-                            if (!cavity.evaluated || cavity.enclosed_components || cavity.outline_sections)
-                                throw std::runtime_error("Real solid replacement did not remove the cavity");
+                            if (!cavity.evaluated || cavity.enclosed_components || cavity.outline_sections ||
+                                cavity.temporary_pocket_sections || cavity.temporary_pocket_layers || cavity.temporary_pocket_peak_layer)
+                                throw std::runtime_error("Real solid replacement did not remove the cavity or open cup risk");
                             auto* view=plater_->get_view3D_canvas3D();
                             if (!view) throw std::runtime_error("Cavity viewport unavailable after reslice");
                             plater_->select_all();
@@ -2423,6 +2500,7 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Stale cavity outlines survived an actual geometry reslice");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: stale SLA cavity outlines cleared after geometry reslice";
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: stale SLA cavity volumes cleared after geometry reslice";
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: SLA temporary pocket risk cleared on real solid reslice";
                             // Actual tapered placement on the 10mm solid cube,
                             // after all existing cavity and through-hole checks.
                             auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);

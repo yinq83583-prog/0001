@@ -973,6 +973,8 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
     struct Node {
         size_t parent=0, rank=0;
         bool exterior=false, inner=false;
+        bool prefix_exterior=false, unvented_at_layer=false;
+        size_t layer_id=0;
         SLACavityFinding section;
     };
     struct Region { size_t id; BoundingBox bounds; ExPolygon geometry; };
@@ -991,6 +993,7 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
         if (a==b) return;
         if (nodes[a].rank<nodes[b].rank) std::swap(a,b);
         nodes[b].parent=a;
+        nodes[a].prefix_exterior |= nodes[b].prefix_exterior;
         if (nodes[a].rank==nodes[b].rank) ++nodes[a].rank;
     };
     const double area_scale=SCALING_FACTOR*SCALING_FACTOR;
@@ -1014,6 +1017,11 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
             Node node;
             node.parent=id; node.inner=!at_frame;
             node.exterior=at_frame || i==0 || i+1==layers.size();
+            // The future top of the finished part is NOT an existing
+            // vent during printing. The lower boundary and side exterior
+            // are the only exterior seeds in the already-built prefix.
+            node.prefix_exterior=at_frame || i==0;
+            node.layer_id=i;
             if (node.inner) {
                 ++report.inner_void_sections;
                 const Point center=bb.center();
@@ -1035,6 +1043,13 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
             if (std::any_of(overlap.begin(),overlap.end(),[](const ExPolygon& p){return p.area()>0.;}))
                 join(a.id,b.id);
         }
+        // All joins from this layer must finish before classification:
+        // a new branch can connect to an earlier vent through another
+        // current section. Keep the historical result even if a later
+        // layer eventually connects this component to exterior.
+        for (const auto& region:current)
+            nodes[region.id].unvented_at_layer =
+                nodes[region.id].inner && !nodes[root(region.id)].prefix_exterior;
         ++report.checked_layers;
         report.void_sections=nodes.size();
         prev=std::move(current);
@@ -1057,6 +1072,25 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
         if (b.peak_area_mm2>a.peak_area_mm2) {
             a.peak_area_mm2=b.peak_area_mm2; a.peak_x_mm=b.peak_x_mm; a.peak_y_mm=b.peak_y_mm;
             a.peak_z_mm=b.peak_z_mm; a.peak_section=b.peak_section;
+        }
+    }
+    // Only eventually exterior-connected components are counted here;
+    // completely enclosed cavities are reported by the original analysis.
+    // Peak area is the sum of disjoint unvented sections at one actual layer.
+    std::vector<double> temporary_area(layers.size(),0.);
+    for (size_t i=0;i<nodes.size();++i) {
+        const auto& node=nodes[i];
+        if (!node.unvented_at_layer || !groups[root(i)].exterior) continue;
+        ++report.temporary_pocket_sections;
+        temporary_area[node.layer_id]+=node.section.peak_area_mm2;
+    }
+    for (size_t i=0;i<temporary_area.size();++i) {
+        if (temporary_area[i]<=0.) continue;
+        ++report.temporary_pocket_layers;
+        if (temporary_area[i]>report.temporary_pocket_peak_area_mm2) {
+            report.temporary_pocket_peak_area_mm2=temporary_area[i];
+            report.temporary_pocket_peak_layer=i+1;
+            report.temporary_pocket_peak_z_mm=layers[i].z_mm;
         }
     }
     std::vector<const Component*> enclosed;

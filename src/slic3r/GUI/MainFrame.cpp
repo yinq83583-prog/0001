@@ -2294,6 +2294,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if (report.evaluated) {
                     count(_L("Interior sections connected to exterior"),report.exterior_connected_inner_sections);
                     count(_L("Enclosed cavity components"),report.enclosed_components);
+                    message+="\n"+_L("Layer-order suction pocket screening")+"\n";
+                    count(_L("Temporarily unvented interior sections"),report.temporary_pocket_sections);
+                    count(_L("Layers with temporarily unvented pockets"),report.temporary_pocket_layers);
+                    if (report.temporary_pocket_peak_layer) {
+                        message+=_L("Peak unvented cross-sectional area")+wxString::Format(": %.3f mm²\n",report.temporary_pocket_peak_area_mm2);
+                        message+=_L("Peak model layer and Z")+wxString::Format(": %llu | %.3f mm\n",
+                            static_cast<unsigned long long>(report.temporary_pocket_peak_layer),report.temporary_pocket_peak_z_mm);
+                    }
+                    message+=_L("These sections eventually connect to exterior but had no positive-area vent in the model layers already built. The lower model boundary is treated as open; platform, pad and support obstruction is not modeled. Fully enclosed cavities are counted separately. This is a geometric screen, not a suction force or flow calculation.")+"\n\n";
                     count(_L("Available cavity peak outlines"),report.outline_sections);
                     if (report.outlines_limited) message+=_L("Some cavity outlines were omitted by the display limit; the cavity count is unchanged.")+"\n";
                     if (show_volume->GetValue()) {

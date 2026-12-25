@@ -128,6 +128,12 @@ struct SLACavityReport {
     size_t layers = 0, checked_layers = 0, void_sections = 0, inner_void_sections = 0;
     size_t pair_checks = 0, exterior_connected_inner_sections = 0, enclosed_components = 0;
     double enclosed_volume_mm3 = 0.;
+    // For components eventually open to exterior, count interior sections
+    // without a positive-area path to exterior in the already-built prefix.
+    // Not a fluid or pressure simulation; sealed components remain separate.
+    size_t temporary_pocket_sections = 0, temporary_pocket_layers = 0;
+    size_t temporary_pocket_peak_layer = 0; // one-based, zero if none
+    double temporary_pocket_peak_area_mm2 = 0., temporary_pocket_peak_z_mm = 0.;
     bool evaluated = false, limited = false, invalid_layers = false;
     std::vector<SLACavityFinding> findings; // largest 100 enclosed components
     size_t outline_sections = 0;

@@ -376,6 +376,79 @@ TEST_CASE("Unencrypted CTB v2 verifies offsets and exact seven-bit exposure runs
     CHECK(checked.gray==0);CHECK(checked.white==0);
     const auto img=read_ctb_v2_layer(big.string(),checked,0);
     CHECK(img.pixels.size()==1050624);
+
+    // A complete, documented, unencrypted v2 template including actual
+    // machine name and print settings. Synthetic test, not a printer profile.
+    auto complete=original;complete.resize(366);
+    auto putfloat=[&](std::vector<uint8_t>& b,size_t o,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(b,o,v);};
+    put32(complete,84,230);put32(complete,88,60);
+    put32(complete,104,290);put32(complete,108,76);
+    putfloat(complete,230,5.f);putfloat(complete,234,60.f);
+    putfloat(complete,238,4.f);putfloat(complete,242,80.f);putfloat(complete,246,100.f);
+    putfloat(complete,250,10.f);putfloat(complete,254,11.f);putfloat(complete,258,12.f);
+    putfloat(complete,262,1.f);putfloat(complete,266,1.f);put32(complete,270,1);
+    const std::string machine="CTB test fixture";
+    put32(complete,318,366);put32(complete,322,uint32_t(machine.size()));complete[326]=15;
+    complete.insert(complete.end(),machine.begin(),machine.end());
+
+    ScopedTemporaryFile templ(".ctb");write(templ.string(),complete);
+    const auto tp=inspect_ctb_v2(templ.string());CHECK(tp.machine==machine);
+    auto corrupt_name=complete;put32(corrupt_name,318,112);
+    write(bad.string(),corrupt_name);CHECK_THROWS(inspect_ctb_v2(bad.string()));
+    const std::array<std::array<uint8_t,8>,2> masks={{{255,255,33,33,33,0,0,0},{9,11,201,201,255,0,129,127}}};
+    ScopedTemporaryFile sl1(".sl1"),out(".ctb");
+    auto write_source=[&](const std::string& file,bool lossy,bool mirror=true) {
+        Zipper zip(file,Zipper::NO_COMPRESSION);
+        zip.add_entry("config.ini");zip<<"jobDir = ctb_source\nnumFast = 1\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 3\nexpTimeFirst = 20\n";
+        zip.add_entry("prusaslicer.ini");zip<<"display_pixels_x = 4\ndisplay_pixels_y = 2\ndisplay_width = 4\ndisplay_height = 2\ndisplay_orientation = landscape\ndisplay_mirror_x = "<<(mirror?1:0)<<"\ndisplay_mirror_y = 0\nlayer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 3\ninitial_exposure_time = 20\n";
+        for(size_t i=0;i<masks.size();++i) {
+            auto pixels=masks[i];if(lossy && i==0)pixels[2]=32;
+            const auto png=sla::PNGRasterEncoder{}(pixels.data(),4,2,1);REQUIRE(png.size()>0);
+            zip.add_entry("ctb_source0000"+std::to_string(i)+".png",png.data(),png.size());
+        }
+        zip.finalize();
+    };
+    write_source(sl1.string(),false);
+    REQUIRE(export_ctb_v2_with_template(sl1.string(),templ.string(),out.string()));
+    const auto converted=inspect_ctb_v2(out.string());REQUIRE(converted.layers.size()==2);
+    CHECK(converted.machine==machine);CHECK(converted.mirrored);CHECK(converted.previews==1);
+    // Independent fixed-byte check of the new 2x2 projection thumbnail,
+    // not the unrelated template's white preview.
+    std::ifstream raw_output(std::filesystem::u8path(out.string()),std::ios::binary);
+    const std::vector<uint8_t> raw((std::istreambuf_iterator<char>(raw_output)),std::istreambuf_iterator<char>());
+    auto read32=[&](size_t p){REQUIRE(p+4<=raw.size());return uint32_t(raw[p])|(uint32_t(raw[p+1])<<8)|(uint32_t(raw[p+2])<<16)|(uint32_t(raw[p+3])<<24);};
+    const uint32_t thumbnail=read32(72),thumbnail_data=read32(thumbnail+8),thumbnail_size=read32(thumbnail+12);
+    REQUIRE(uint64_t(thumbnail_data)+thumbnail_size<=raw.size());
+    CHECK((std::vector<uint8_t>(raw.begin()+thumbnail_data,raw.begin()+thumbnail_data+thumbnail_size)==
+        std::vector<uint8_t>{0,0,0xcf,0x7b,0x20,0,1,0x30}));
+    const uint32_t actual_ext1=read32(84);REQUIRE(uint64_t(actual_ext1)+60<=raw.size());
+    CHECK(std::all_of(raw.begin()+actual_ext1+20,raw.begin()+actual_ext1+32,[](uint8_t x){return x==0;}));
+    for(size_t i=0;i<masks.size();++i) {
+        const auto pixels=read_ctb_v2_layer(out.string(),converted,i);
+        CHECK(std::equal(pixels.pixels.begin(),pixels.pixels.end(),masks[i].begin(),masks[i].end()));
+        CHECK(converted.layers[i].z==tp.layers[i].z);
+        CHECK(converted.layers[i].exposure==tp.layers[i].exposure);
+        CHECK(converted.layers[i].light_off==tp.layers[i].light_off);
+    }
+    std::ifstream src(std::filesystem::u8path(templ.string()),std::ios::binary);
+    const std::vector<uint8_t> unchanged((std::istreambuf_iterator<char>(src)),std::istreambuf_iterator<char>());
+    CHECK(unchanged==complete);
+    CHECK_THROWS(export_ctb_v2_with_template(sl1.string(),templ.string(),out.string()));
+    ScopedTemporaryFile canceled_export(".ctb");
+    CHECK_FALSE(export_ctb_v2_with_template(sl1.string(),templ.string(),canceled_export.string(),[](int n){return n<65;}));
+    CHECK_FALSE(boost::filesystem::exists(canceled_export.path()));
+    ScopedTemporaryFile lossy(".sl1"),refused(".ctb");write_source(lossy.string(),true);
+    CHECK_THROWS(export_ctb_v2_with_template(lossy.string(),templ.string(),refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(refused.path()));
+    ScopedTemporaryFile wrong_axis(".sl1");write_source(wrong_axis.string(),false,false);
+    CHECK_THROWS(export_ctb_v2_with_template(wrong_axis.string(),templ.string(),refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(refused.path()));
+    corrupt_name=complete;corrupt_name.push_back(1);write(bad.string(),corrupt_name);
+    CHECK_THROWS(export_ctb_v2_with_template(sl1.string(),bad.string(),refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(refused.path()));
+    CHECK((encode_ctb_v2_exposure(std::vector<uint8_t>{0,3,5,255})==std::vector<uint8_t>{0,1,2,127}));
+    CHECK((encode_ctb_v2_exposure(std::vector<uint8_t>(128,255))==std::vector<uint8_t>{0xff,0x80,0x80}));
+    CHECK_THROWS(encode_ctb_v2_exposure(std::vector<uint8_t>{1,32}));
 }
 
 // convex_hull_2d does not clip geometry below the bed, so these cases avoid

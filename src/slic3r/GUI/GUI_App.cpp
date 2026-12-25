@@ -11,6 +11,7 @@
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
+#include "libslic3r/Format/CTB.hpp"
 #include <cstring>
 #include "libslic3r/Zipper.hpp"
 #include <stdexcept>
@@ -2156,17 +2157,47 @@ void GUI_App::post_init()
         std::copy(rle.begin(),rle.end(),bytes.begin()+220);
         return bytes;
     };
-                            const auto ctb_bytes=ctb_fixture();
+                            auto ctb_bytes=ctb_fixture();ctb_bytes.resize(366);
+                            auto ctb_put32=[](std::vector<uint8_t>& b,size_t o,uint32_t v){for(size_t j=0;j<4;++j)b[o+j]=uint8_t(v>>(8*j));};
+                            auto ctb_putfloat=[&](std::vector<uint8_t>& b,size_t o,float f){uint32_t v=0;std::memcpy(&v,&f,4);ctb_put32(b,o,v);};
+                            ctb_put32(ctb_bytes,84,230);ctb_put32(ctb_bytes,88,60);
+                            ctb_put32(ctb_bytes,104,290);ctb_put32(ctb_bytes,108,76);
+                            ctb_putfloat(ctb_bytes,230,5.f);ctb_putfloat(ctb_bytes,234,60.f);
+                            ctb_putfloat(ctb_bytes,238,4.f);ctb_putfloat(ctb_bytes,242,80.f);ctb_putfloat(ctb_bytes,246,100.f);
+                            ctb_putfloat(ctb_bytes,250,10.f);ctb_putfloat(ctb_bytes,254,11.f);ctb_putfloat(ctb_bytes,258,12.f);
+                            ctb_putfloat(ctb_bytes,262,1.f);ctb_putfloat(ctb_bytes,266,1.f);ctb_put32(ctb_bytes,270,1);
+                            const std::string ctb_machine="CTB test fixture";
+                            ctb_put32(ctb_bytes,318,366);ctb_put32(ctb_bytes,322,uint32_t(ctb_machine.size()));ctb_bytes[326]=15;
+                            ctb_bytes.insert(ctb_bytes.end(),ctb_machine.begin(),ctb_machine.end());
                             const auto ctb_file=file.parent_path()/"workspace-ctb-smoke.ctb";
                             {
                                 std::ofstream out(std::filesystem::u8path(ctb_file.string()),std::ios::binary);
                                 out.write(reinterpret_cast<const char*>(ctb_bytes.data()),std::streamsize(ctb_bytes.size()));
                                 if(!out)throw std::runtime_error("CTB smoke fixture could not be written");
                             }
+                            const auto ctb_sl1=file.parent_path()/"workspace-ctb-source.sl1";
+                            const auto ctb_output=file.parent_path()/"workspace-ctb-converted.ctb";
+                            const std::array<std::array<uint8_t,8>,2> ctb_masks={{{255,255,33,33,33,0,0,0},{9,11,201,201,255,0,129,127}}};
+                            {
+                                Zipper zip(ctb_sl1.string(),Zipper::NO_COMPRESSION);
+                                zip.add_entry("config.ini");zip<<"jobDir = ctb_source\nnumFast = 1\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 3\nexpTimeFirst = 20\n";
+                                zip.add_entry("prusaslicer.ini");zip<<"display_pixels_x = 4\ndisplay_pixels_y = 2\ndisplay_width = 4\ndisplay_height = 2\ndisplay_orientation = landscape\ndisplay_mirror_x = 1\ndisplay_mirror_y = 0\nlayer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 3\ninitial_exposure_time = 20\n";
+                                for(size_t i=0;i<ctb_masks.size();++i) {
+                                    const auto png=sla::PNGRasterEncoder{}(ctb_masks[i].data(),4,2,1);
+                                    if(!png.size())throw std::runtime_error("Actual CTB conversion source mask could not be encoded");
+                                    zip.add_entry("ctb_source0000"+std::to_string(i)+".png",png.data(),png.size());
+                                }
+                                zip.finalize();
+                            }
+                            std::ifstream ctb_initial_source(std::filesystem::u8path(ctb_sl1.string()),std::ios::binary);
+                            const std::vector<uint8_t> ctb_original_sl1((std::istreambuf_iterator<char>(ctb_initial_source)),std::istreambuf_iterator<char>());
+                            ctb_initial_source.close();
                             auto* ctb_button=wxWindow::FindWindowByName("entropy-sla-ctb-check",mainframe);
                             if(ctb_button)ctb_button->UpdateWindowUI();
                             if(!ctb_button || !ctb_button->IsEnabled() ||
-                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT",from_path(ctb_file)))
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT",from_path(ctb_file)) ||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_SOURCE",from_path(ctb_sl1)) ||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_OUTPUT",from_path(ctb_output)))
                                 throw std::runtime_error("Actual CTB inspection button unavailable");
                             auto ctb_checked=std::make_shared<bool>(false);
                             CallAfter([ctb_checked] {
@@ -2193,6 +2224,13 @@ void GUI_App::post_init()
                                     show->GetEventHandler()->ProcessEvent(event);
                                     *ctb_checked=image_matches({0,0,0,0,0,0,0,0});
                                 }
+                                auto* convert=wxWindow::FindWindowByName("entropy-sla-ctb-convert",dialog);
+                                auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-ctb-conversion-status",dialog));
+                                if(*ctb_checked && convert && convert->IsEnabled() && status) {
+                                    wxCommandEvent action(wxEVT_BUTTON,convert->GetId());action.SetEventObject(convert);
+                                    convert->GetEventHandler()->ProcessEvent(action);
+                                    *ctb_checked=status->GetLabel().Contains(_L("CTB saved and verified with template settings. Verify on the intended printer before use."));
+                                } else *ctb_checked=false;
                                 dialog->EndModal(*ctb_checked?wxID_OK:wxID_CANCEL);
                             });
                             wxCommandEvent ctb_click(wxEVT_BUTTON,ctb_button->GetId());ctb_click.SetEventObject(ctb_button);
@@ -2204,6 +2242,18 @@ void GUI_App::post_init()
                                plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
                                 throw std::runtime_error("Actual CTB archive preview did not match original pixels or changed the file/project");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real unencrypted CTB v2 read-only archive layer preview checked, layers=2";
+                            const auto ctb_converted=inspect_ctb_v2(ctb_output.string());
+                            if(ctb_converted.layers.size()!=2 || ctb_converted.machine!=ctb_machine)
+                                throw std::runtime_error("Actual CTB template export metadata mismatch");
+                            for(size_t i=0;i<ctb_masks.size();++i) {
+                                const auto actual=read_ctb_v2_layer(ctb_output.string(),ctb_converted,i);
+                                if(!std::equal(ctb_masks[i].begin(),ctb_masks[i].end(),actual.pixels.begin(),actual.pixels.end()))
+                                    throw std::runtime_error("Actual CTB export changed original exposure values");
+                            }
+                            std::ifstream ctb_source_after(std::filesystem::u8path(ctb_sl1.string()),std::ios::binary);
+                            const std::vector<uint8_t> ctb_after_sl1((std::istreambuf_iterator<char>(ctb_source_after)),std::istreambuf_iterator<char>());
+                            if(ctb_after_sl1!=ctb_original_sl1)throw std::runtime_error("CTB export changed source SL1");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real CTB v2 template export matched two original SL1 exposure layers";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

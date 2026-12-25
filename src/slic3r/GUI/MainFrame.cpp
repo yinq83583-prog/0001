@@ -2195,7 +2195,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         // a mesh from thresholded exposure images. No model or plate changes.
         auto* ctb_check=new wxButton(workspace,wxID_ANY,_L("Check CTB v2"));
         ctb_check->SetName("entropy-sla-ctb-check");
-        ctb_check->SetToolTip(_L("Read-only unencrypted CTB v2 exposure preview. Encrypted files and other versions are not supported."));
+        ctb_check->SetToolTip(_L("Unencrypted CTB v2 exposure preview and exact template export. Encrypted files and other versions are not supported."));
         workspace_sizer->Add(ctb_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         ctb_check->Bind(wxEVT_UPDATE_UI,[this,ctb_check,workspace](wxUpdateUIEvent& evt) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
@@ -2232,7 +2232,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 dialog.SetName("entropy-sla-ctb-dialog");
                 auto* layout=new wxBoxSizer(wxVERTICAL);
-                wxString report=_L("Unencrypted CTB v2")+
+                wxString report=_L("Unencrypted CTB v2")+"\n"+_L("Printer name")+": "+(inspected.machine.empty()?_L("Unknown"):from_u8(inspected.machine))+
                     "\n"+_L("Verified exposure layers")+wxString::Format(": %llu / %u\n",static_cast<unsigned long long>(inspected.layers.size()),inspected.layer_count)+
                     _L("Exposure image dimensions")+wxString::Format(": %u x %u\n",inspected.width,inspected.height)+
                     _L("Platform dimensions")+wxString::Format(": %.3f x %.3f x %.3f mm\n",inspected.platform_x,inspected.platform_y,inspected.platform_z)+
@@ -2251,6 +2251,52 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 layout->Add(row,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
                 auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-ctb-preview");
                 layout->Add(preview,1,wxALIGN_CENTER|wxALL,FromDIP(8));
+                
+                auto* convert=new wxButton(&dialog,wxID_ANY,_L("Convert SL1 using this CTB v2 template"));
+                convert->SetName("entropy-sla-ctb-convert");convert->Enable(!inspected.machine.empty());
+                layout->Add(convert,0,wxEXPAND|wxALL,FromDIP(4));
+                auto* conversion_status=new wxStaticText(&dialog,wxID_ANY,
+                    _L("Only exact 7-bit exposure values and matching template settings are supported; no gray rounding."));
+                conversion_status->SetName("entropy-sla-ctb-conversion-status");
+                conversion_status->Wrap(FromDIP(800));layout->Add(conversion_status,0,wxEXPAND|wxALL,FromDIP(4));
+                convert->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
+                    try {
+                        std::string source_path,destination;bool conversion_smoke=false;
+                        wxString source_fixture,target_fixture;
+                        if(smoke_mode && wxGetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_SOURCE",&source_fixture) &&
+                            wxGetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_OUTPUT",&target_fixture)) {
+                            wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_SOURCE");wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_OUTPUT");
+                            const auto file=std::filesystem::u8path(path);
+                            const auto src=std::filesystem::u8path(into_u8(source_fixture)),dest=std::filesystem::u8path(into_u8(target_fixture));
+                            if(src.parent_path()==file.parent_path() && dest.parent_path()==file.parent_path() &&
+                               src.filename()=="workspace-ctb-source.sl1" && dest.filename()=="workspace-ctb-converted.ctb") {
+                                source_path=into_u8(source_fixture);destination=into_u8(target_fixture);conversion_smoke=true;
+                            }
+                        }
+                        if(source_path.empty()) {
+                            wxFileDialog source(&dialog,_L("Choose native SL1 exposure archive"),"","","SL1 (*.sl1)|*.sl1",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                            if(source.ShowModal()!=wxID_OK)return;
+                            source_path=into_u8(source.GetPath());
+                            wxFileDialog target(&dialog,_L("Save CTB with template settings"),"","result.ctb","CTB (*.ctb)|*.ctb",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                            if(target.ShowModal()!=wxID_OK)return;
+                            destination=into_u8(target.GetPath());
+                        }
+                        bool saved=false;
+                        if(conversion_smoke)saved=export_ctb_v2_with_template(source_path,path,destination);
+                        else {
+                            wxProgressDialog progress(_L("Convert SL1 using this CTB v2 template"),
+                                _L("Validating template and verifying all converted exposure pixels..."),100,&dialog,wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);
+                            saved=export_ctb_v2_with_template(source_path,path,destination,[&](int n){return progress.Update(n);});
+                        }
+                        conversion_status->SetLabel(saved?_L("CTB saved and verified with template settings. Verify on the intended printer before use.") :
+                            _L("CTB conversion canceled. No output created."));
+                    }catch(const std::exception& e){
+                        if(std::string(e.what())=="The SL1 contains gray values not exactly representable in CTB v2 (7-bit). No lossy conversion was performed.")
+                            conversion_status->SetLabel(_L("The SL1 contains gray values not exactly representable in CTB v2 (7-bit). No lossy conversion was performed."));
+                        else conversion_status->SetLabel(from_u8(e.what()));
+                    }
+                    conversion_status->Wrap(FromDIP(800));dialog.Layout();
+                });
                 layout->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
                 dialog.SetSizer(layout);
                 auto render_layer=[&] {

@@ -13,6 +13,9 @@ struct CtbLayerInfo {
 struct CtbInspection {
     uint32_t width=0,height=0,layer_count=0,layer_table=0,previews=0;
     float platform_x=0.f,platform_y=0.f,platform_z=0.f,layer_height=0.f;
+    float common_exposure=0.f,bottom_exposure=0.f;
+    uint32_t bottom_layers=0;
+    std::string machine;
     bool mirrored=false,canceled=false;
     uint64_t file_size=0,black=0,gray=0,white=0;
     std::filesystem::file_time_type modified;
@@ -27,4 +30,9 @@ struct CtbLayerImage {
 // No attempt to decrypt other variants, nor to write printer jobs.
 CtbInspection inspect_ctb_v2(const std::string& filename,const std::function<bool(size_t,size_t)>& progress={});
 CtbLayerImage read_ctb_v2_layer(const std::string& filename,const CtbInspection& result,size_t layer);
+// Encodes exact representable expanded 7-bit intensities (0 or odd >=3).
+// Rejects quantization rather than silently changing original exposure.
+std::vector<uint8_t> encode_ctb_v2_exposure(const std::vector<uint8_t>& pixels);
+bool export_ctb_v2_with_template(const std::string& sl1_source,const std::string& ctb_template,
+    const std::string& destination,const std::function<bool(int)>& progress={});
 } // namespace Slic3r

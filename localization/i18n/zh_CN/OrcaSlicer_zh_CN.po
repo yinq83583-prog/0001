@@ -41520,3 +41520,24 @@ msgstr "已验证区段边界与完整 7 位曝光数据。CTB v2 无层校验�
 
 msgid "CTB archive validation failed"
 msgstr "CTB 文件验证失败"
+
+msgid "Convert SL1 using this CTB v2 template"
+msgstr "使用此 CTB v2 模板转换 SL1"
+
+msgid "Only exact 7-bit exposure values and matching template settings are supported; no gray rounding."
+msgstr "仅支持可精确表示的 7 位曝光灰度及完全匹配的模板设置，不进行灰度舍入。"
+
+msgid "Save CTB with template settings"
+msgstr "按模板设置保存 CTB"
+
+msgid "CTB saved and verified with template settings. Verify on the intended printer before use."
+msgstr "已按 CTB 模板设置保存并验证。使用前请在目标打印机验证。"
+
+msgid "CTB conversion canceled. No output created."
+msgstr "CTB 转换已取消，未生成文件。"
+
+msgid "Unencrypted CTB v2 exposure preview and exact template export. Encrypted files and other versions are not supported."
+msgstr "未加密 CTB v2 曝光预览和精确模板导出。暂不支持加密文件及其他版本。"
+
+msgid "The SL1 contains gray values not exactly representable in CTB v2 (7-bit). No lossy conversion was performed."
+msgstr "SL1 含 CTB v2（7 位）无法精确表达的灰度值，未进行有损转换。"

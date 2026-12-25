@@ -26,12 +26,12 @@ void read_at(std::ifstream& in,uint64_t offset,uint8_t* data,size_t size,uint64_
     in.read(reinterpret_cast<char*>(data),std::streamsize(size));
     require(in && size_t(in.gcount())==size,"Truncated CTB section.");
 }
-struct Range {uint64_t a,b;bool layer=false;};
-void add_range(std::vector<Range>& ranges,uint64_t offset,uint64_t size,uint64_t file,bool layer=false) {
+struct CtbSectionRange {uint64_t a,b;bool layer=false;};
+void add_range(std::vector<CtbSectionRange>& ranges,uint64_t offset,uint64_t size,uint64_t file,bool layer=false) {
     require(size && offset<=file && size<=file-offset,"CTB offset or size exceeds file bounds.");
     ranges.push_back({offset,offset+size,layer});
 }
-void verify_ranges(std::vector<Range>& ranges) {
+void verify_ranges(std::vector<CtbSectionRange>& ranges) {
     std::sort(ranges.begin(),ranges.end(),[](const auto& a,const auto& b){return a.a<b.a || (a.a==b.a && a.b<b.b);});
     for(size_t i=1;i<ranges.size();++i) {
         const auto& a=ranges[i-1];const auto& b=ranges[i];
@@ -84,7 +84,7 @@ CtbLayerInfo layer_record(std::ifstream& in,const CtbInspection& result,size_t i
         info.offset<=result.file_size && uint64_t(info.size)<=result.file_size-info.offset,"Invalid CTB layer payload range.");
     return info;
 }
-void verify_preview(std::ifstream& in,uint64_t offset,uint64_t file,std::vector<Range>& ranges){
+void verify_preview(std::ifstream& in,uint64_t offset,uint64_t file,std::vector<CtbSectionRange>& ranges){
     if(!offset)return;
     std::array<uint8_t,preview_record_size> header{};
     read_at(in,offset,header.data(),header.size(),file);
@@ -134,7 +134,7 @@ CtbInspection inspect_ctb_v2(const std::string& filename,const std::function<boo
     const uint64_t pixels=uint64_t(r.width)*r.height;
     require(pixels>0 && pixels<=max_pixels && r.layer_count>0 && r.layer_count<=max_layers && r.bottom_layers<=r.layer_count &&
         pixels<=max_decoded/r.layer_count,"CTB resolution or layer count exceeds inspection limit.");
-    std::vector<Range> ranges;
+    std::vector<CtbSectionRange> ranges;
     ranges.reserve(size_t(r.layer_count)+8);
     add_range(ranges,0,header_size,r.file_size);
     add_range(ranges,r.layer_table,uint64_t(r.layer_count)*layer_record_size,r.file_size);
@@ -330,7 +330,7 @@ bool export_ctb_v2_with_template(const std::string& sl1_source,const std::string
         le32(ext1.data()+40)==profile.bottom_layers && le32(ext2.data()+64)==0,
         "Incomplete CTB template motion settings or unsupported extension.");
     const uint32_t machine_offset=le32(ext2.data()+28),machine_size=le32(ext2.data()+32);
-    std::vector<Range> ranges;
+    std::vector<CtbSectionRange> ranges;
     add_range(ranges,0,header.size(),profile.file_size);
     add_range(ranges,ext1_offset,ext1.size(),profile.file_size);
     add_range(ranges,ext2_offset,ext2.size(),profile.file_size);

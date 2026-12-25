@@ -18,6 +18,8 @@
 #include <optional>
 
 #include <libslic3r/OpenVDBUtils.hpp>
+#include <libslic3r/Exception.hpp>
+#include <map>
 #include <libslic3r/TriangleMesh.hpp>
 #include <libslic3r/TriangleMeshSlicer.hpp>
 #include <libslic3r/SLA/Hollowing.hpp>
@@ -127,6 +129,84 @@ static InteriorPtr generate_interior_verbose(const TriangleMesh & mesh,
     return interior;
 }
 
+// Keep an actual closed cavity boundary, not a guessed XY projection.
+// Generated VDB surfaces are expected to be consistently wound. An opposite
+// winding component can bound a nested solid island; never fill it by
+// treating every surface as a separate cavity. Refuse ambiguous topology.
+static bool keep_largest_closed_cavity(Interior &interior,const JobController &ctl)
+{
+    if(interior.mesh.empty() || !interior.gridptr)return false;
+    if(interior.mesh.indices.size()>2000000 || interior.mesh.vertices.size()>2000000)return false;
+    auto parts=its_split(interior.mesh);
+    if(parts.empty() || parts.size()>1024)return false;
+    auto closed_wound=[](const indexed_triangle_set& mesh) {
+        if(mesh.empty())return false;
+        for(const auto& v:mesh.vertices)if(!v.allFinite())return false;
+        // Every undirected edge must have precisely two opposite incidences.
+        std::map<std::pair<int,int>,std::pair<int,int>> edges;
+        for(const auto& f:mesh.indices) {
+            for(int k=0;k<3;++k)if(f[k]<0 || size_t(f[k])>=mesh.vertices.size())return false;
+            if(f[0]==f[1] || f[1]==f[2] || f[2]==f[0])return false;
+            for(int k=0;k<3;++k) {
+                const int a=f[k],b=f[(k+1)%3];
+                auto& count=edges[{std::min(a,b),std::max(a,b)}];
+                if(++count.first>2)return false;
+                count.second+=a<b?1:-1;
+            }
+        }
+        for(const auto& edge:edges)if(edge.second.first!=2 || edge.second.second!=0)return false;
+        return true;
+    };
+    size_t largest=0;double max_volume=0.,total_volume=0.;
+    int sign=0;
+    for(size_t i=0;i<parts.size();++i) {
+        if(ctl.stopcondition())return false;
+        if(!closed_wound(parts[i]))return false;
+        const double volume=its_volume(parts[i]);
+        if(!std::isfinite(volume) || std::abs(volume)<=EPSILON)return false;
+        const int current_sign=volume<0.?-1:1;
+        if(sign && sign!=current_sign)return false;
+        sign=current_sign;total_volume+=std::abs(volume);
+        if(std::abs(volume)>max_volume){largest=i;max_volume=std::abs(volume);}
+    }
+    if(parts.size()==1)return true; // retain original mesh and grid byte-for-byte
+    if(ctl.stopcondition())return false;
+    // Rebuild the SDF of the exact chosen native cavity at zero isovalue.
+    // Its original mesh remains the authoritative boundary for both the
+    // native 3D preview and the layer subtraction. The SDF is also replaced
+    // so internal-triangle trimming cannot act on a filled-away cavity.
+    auto outward=parts[largest];
+    if(sign<0)swap_normals(outward);
+    auto replacement=mesh_to_grid(outward,{},float(interior.voxel_scale),
+        float(interior.nb_out),float(interior.nb_in));
+    if(ctl.stopcondition() || !replacement)return false;
+    auto check=grid_to_mesh(*replacement,0.,0.);
+    if(ctl.stopcondition() || check.empty() || check.indices.size()>2000000 ||
+       its_number_of_patches(check)!=1 || !closed_wound(check))return false;
+    const double rebuilt_volume=std::abs(double(its_volume(check)));
+    if(!std::isfinite(rebuilt_volume) || std::abs(rebuilt_volume-max_volume)>std::max(.05,max_volume*.10))
+        return false;
+    const auto mesh_bounds=[](const indexed_triangle_set& mesh) {
+        Vec3d lo=mesh.vertices.front().cast<double>(),hi=lo;
+        for(const auto& v:mesh.vertices) {const Vec3d p=v.cast<double>();lo=lo.cwiseMin(p);hi=hi.cwiseMax(p);}
+        return std::make_pair(lo,hi);
+    };
+    const auto expected=mesh_bounds(parts[largest]);
+    // The grid must agree with the chosen cavity's location and scale to
+    // within two native voxels, not merely have a similar volume.
+    const auto actual=mesh_bounds(check);
+    const double tolerance=2./interior.voxel_scale;
+    if((actual.first-expected.first).cwiseAbs().maxCoeff()>tolerance ||
+       (actual.second-expected.second).cwiseAbs().maxCoeff()>tolerance)return false;
+    interior.accessor.reset();
+    interior.gridptr=std::move(replacement);
+    interior.mesh=std::move(parts[largest]);
+    interior.closing_distance=0.;
+    BOOST_LOG_TRIVIAL(info)<<"Native SLA main cavity: retained one of "<<parts.size()
+        <<", kept volume mm3="<<max_volume<<", filled cavity volume mm3="<<total_volume-max_volume;
+    return true;
+}
+
 InteriorPtr generate_interior(const TriangleMesh &   mesh,
                               const HollowingConfig &hc,
                               const JobController &  ctl)
@@ -161,6 +241,13 @@ InteriorPtr generate_interior(const TriangleMesh &   mesh,
 
         // flip normals back...
         swap_normals(interior->mesh);
+    }
+    if(hc.keep_largest_cavity) {
+        if(ctl.stopcondition())return {};
+        if(!interior || !keep_largest_closed_cavity(*interior,ctl)) {
+            if(ctl.stopcondition())return {};
+            throw Slic3r::SlicingError(L("Cannot isolate a verified main hollow cavity. Use all cavities or repair the model."));
+        }
     }
 
     return interior;

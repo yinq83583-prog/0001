@@ -199,6 +199,8 @@ try {
                 $log -notmatch 'Workspace smoke: actual SLA stored pillar link edited and physically regenerated' -or
                 $log -notmatch 'Workspace smoke: one undo restored edited SLA manual pillar link endpoints and diameter' -or
                 $log -notmatch 'Workspace smoke: one undo removed manual SLA pillar connection' -or
+                $log -notmatch 'Workspace smoke: actual SLA main cavity dialog retained one of two closed cavities' -or
+                $log -notmatch 'Workspace smoke: one undo restored two native SLA hollow cavities and layer sections' -or
                 $log -notmatch 'Workspace smoke: real SLA curved mesh patch click crossed ridge, points=[1-9]' -or
                 $log -notmatch 'Workspace smoke: one undo restored original curved patch contact set' -or
                 $log -notmatch 'Workspace smoke: actual SLA export button wrote SL1, matched preview layers=[1-9]' -or

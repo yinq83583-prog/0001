@@ -820,6 +820,56 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 m_plater->get_ui_job_worker().is_idle() &&
                 !m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false);
         };
+        auto* main_cavity=new wxButton(workspace,wxID_ANY,_L("Hollow cavity options"));
+        main_cavity->SetName("entropy-sla-main-cavity");
+        workspace_sizer->Add(main_cavity,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        main_cavity->Bind(wxEVT_UPDATE_UI,[this,main_cavity,workspace,points_ready](wxUpdateUIEvent& e) {
+            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
+            if(main_cavity->IsShown()!=visible){main_cavity->Show(visible);workspace->Layout();}
+            e.Enable(points_ready() && m_plater->get_selection().is_from_single_object());
+        });
+        main_cavity->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&) {
+            if(!points_ready() || !m_plater->get_selection().is_from_single_object())return;
+            const int index=m_plater->get_selection().get_object_idx();
+            auto& objects=m_plater->model().objects;
+            if(index<0 || size_t(index)>=objects.size())return;
+            const auto id=objects[size_t(index)]->id();
+            const auto* printed=m_plater->sla_print().get_print_object_by_model_object_id(id);
+            const auto* local=objects[size_t(index)]->config.get().option<ConfigOptionBool>("hollowing_keep_largest_cavity");
+            const auto* enabled=objects[size_t(index)]->config.get().option<ConfigOptionBool>("hollowing_enable");
+            const auto full=wxGetApp().preset_bundle->full_config();
+            const auto* preset=full.option<ConfigOptionBool>("hollowing_keep_largest_cavity");
+            const auto* preset_enabled=full.option<ConfigOptionBool>("hollowing_enable");
+            const bool keep=local?local->value:(printed?printed->config().hollowing_keep_largest_cavity.value:(preset && preset->value));
+            const bool active=enabled?enabled->value:(printed?printed->config().hollowing_enable.value:(preset_enabled && preset_enabled->value));
+            wxDialog dialog(this,wxID_ANY,_L("Hollow cavity options"),wxDefaultPosition,
+                FromDIP(wxSize(560,270)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-main-cavity-dialog");
+            auto* box=new wxBoxSizer(wxVERTICAL);
+            auto* choice=new wxCheckBox(&dialog,wxID_ANY,_L("Keep only largest hollow cavity"));
+            choice->SetName("entropy-sla-main-cavity-keep");choice->SetValue(keep);
+            box->Add(choice,0,wxALL,FromDIP(10));
+            auto* hint=new wxStaticText(&dialog,wxID_ANY,_L("When enabled, retain the largest verified closed cavity by volume and leave the other cavities solid. Unclear or nested cavity boundaries are refused. This applies to every instance of the selected object. Review existing drain holes after rebuilding."));
+            hint->Wrap(FromDIP(510));box->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
+            if(printed && printed->is_step_done(slaposHollowing) && !printed->hollowed_interior_mesh().empty()) {
+                const auto& mesh=printed->hollowed_interior_mesh();
+                const auto status=_L("Current generated cavity mesh")+
+                    wxString::Format(": %.2f mm³",std::abs(double(its_volume(mesh))));
+                box->Add(new wxStaticText(&dialog,wxID_ANY,status),0,wxALL,FromDIP(10));
+            }
+            box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
+            dialog.SetSizer(box);dialog.CentreOnParent();
+            if(dialog.ShowModal()!=wxID_OK || !points_ready() ||
+               !m_plater->get_selection().is_from_single_object() || m_plater->get_selection().get_object_idx()!=index ||
+               size_t(index)>=objects.size() || objects[size_t(index)]->id()!=id)return;
+            const bool requested=choice->GetValue();
+            if(active && requested==keep)return;
+            auto& object=*objects[size_t(index)];
+            m_plater->take_snapshot("SLA hollow cavity options");
+            object.config.set_key_value("hollowing_enable",new ConfigOptionBool(true));
+            object.config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(requested));
+            m_plater->reslice_SLA_hollowing(object);
+        });
         edit_points->Bind(wxEVT_UPDATE_UI, [this, edit_points, workspace, points_ready](wxUpdateUIEvent& event) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
             if (edit_points->IsShown() != visible) {

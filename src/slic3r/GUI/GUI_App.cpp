@@ -3110,6 +3110,93 @@ void GUI_App::post_init()
                                 report.crossbridges!=*repair_before || !printed->config().support_manual_crossbrace_links.value.empty())
                                 throw std::runtime_error("Manual pillar link survived native undo regeneration");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo removed manual SLA pillar connection";
+                            // Two distinct closed solids in the same real selected object.
+                            // Use unequal size cavities so picking by actual volume is observable.
+                            if(object->volumes.size()!=1 || object->instances.size()!=1)
+                                throw std::runtime_error("Unexpected main cavity fixture");
+                            auto large=make_cube(20,20,20);auto small=make_cube(12,12,12);
+                            small.translate(25.f,0.f,0.f);large.merge(small);
+                            auto* volume=object->volumes.front();volume->set_mesh(std::move(large));
+                            volume->set_new_unique_id();volume->calculate_convex_hull();volume->invalidate_convex_hull_2d();
+                            object->invalidate_bounding_box();
+                            object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("hollowing_enable",new ConfigOptionBool(true));
+                            object->config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(false));
+                            object->config.set_key_value("hollowing_min_thickness",new ConfigOptionFloat(1.5));
+                            object->config.set_key_value("hollowing_quality",new ConfigOptionFloat(.3));
+                            object->config.set_key_value("hollowing_closing_distance",new ConfigOptionFloat(.5));
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            plater_->changed_mesh(0);plater_->select_all();
+                            *repair_stage=170;plater_->reslice_SLA_hollowing(*object);return;
+                        }
+                        if(*repair_stage==170 || *repair_stage==171 || *repair_stage==173) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposObjectSlice) ||
+                                printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp)return;
+                            const auto& interior=printed->hollowed_interior_mesh();
+                            if(interior.empty())throw std::runtime_error("Main cavity native mesh missing");
+                            const auto parts=its_split(interior);
+                            const bool kept=*repair_stage==171;
+                            size_t max_holes=0;
+                            for(const auto& record:printed->get_slice_index()) {
+                                size_t holes=0;
+                                for(const auto& polygon:record.get_slice(soModel))holes+=polygon.holes.size();
+                                max_holes=std::max(max_holes,holes);
+                            }
+                            if(parts.size()!=(kept?1:2) || max_holes!=(kept?1:2) ||
+                               printed->config().hollowing_keep_largest_cavity.value!=kept)
+                                throw std::runtime_error("Actual hollow mesh or model layer holes do not match cavity option");
+                            if(*repair_stage==170) {
+                                const double greatest=std::max(std::abs(double(its_volume(parts[0]))),std::abs(double(its_volume(parts[1]))));
+                                if(!std::isfinite(greatest) || greatest<=0.)throw std::runtime_error("Invalid actual cavity volume");
+                                *repair_before=size_t(std::llround(greatest*1000.));
+                                *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                                plater_->select_all();
+                                auto* button=wxWindow::FindWindowByName("entropy-sla-main-cavity",mainframe);
+                                if(button)button->UpdateWindowUI();
+                                if(!button || !button->IsEnabled())throw std::runtime_error("Main cavity options button unavailable");
+                                timer->Stop();
+                                auto checked=std::make_shared<bool>(false);
+                                CallAfter([checked] {
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-main-cavity-dialog"));
+                                    if(!dialog)return;
+                                    auto* keep=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-main-cavity-keep",dialog));
+                                    if(keep && !keep->GetValue()) {keep->SetValue(true);*checked=true;}
+                                    dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);
+                                button->GetEventHandler()->ProcessEvent(click);
+                                object=find_object();
+                                const auto* option=object?object->config.get().option<ConfigOptionBool>("hollowing_keep_largest_cavity"):nullptr;
+                                if(!*checked || !option || !option->value)throw std::runtime_error("Actual main cavity choice did not apply");
+                                *repair_stage=171;timer->Start(1800);return;
+                            }
+                            if(kept) {
+                                const double volume=std::abs(double(its_volume(parts.front())));
+                                if(std::abs(volume-double(*repair_before)/1000.)>std::max(.01,volume*.001))
+                                    throw std::runtime_error("Native main cavity did not keep largest original volume");
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA main cavity dialog retained one of two closed cavities";
+                                if(!plater_->can_undo())throw std::runtime_error("Main cavity editing is not undoable");
+                                *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                                *repair_stage=172;plater_->undo();return;
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored two native SLA hollow cavities and layer sections";
+                            object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(false));
+                            object->config.set_key_value("supports_enable",new ConfigOptionBool(true));
+                            *repair_stage=174;
+                        }
+                        if(*repair_stage==172) {
+                            auto* object=find_object();
+                            const auto* option=object?object->config.get().option<ConfigOptionBool>("hollowing_keep_largest_cavity"):nullptr;
+                            if(!object || !option || option->value)throw std::runtime_error("Main cavity option survived undo");
+                            *repair_stage=173;plater_->reslice_SLA_hollowing(*object);return;
+                        }
+                        if(*repair_stage==174) {
+                            auto* object=find_object();
+                            if(!object)throw std::runtime_error("Main cavity fixture lost object");
                             // Closed roof prism: two real roof slopes meet at a
                             // 28-degree ridge, with sharp walls and a flat base.
                             if(object->volumes.size()!=1 || object->instances.size()!=1)

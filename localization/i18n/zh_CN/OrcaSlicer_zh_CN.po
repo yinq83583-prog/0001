@@ -41163,3 +41163,18 @@ msgstr "包含"
 
 msgid "Surface contact"
 msgstr "表面接触"
+
+msgid "Hollow cavity options"
+msgstr "掏空腔选项"
+
+msgid "Keep only largest hollow cavity"
+msgstr "仅保留最大掏空腔"
+
+msgid "When enabled, retain the largest verified closed cavity by volume and leave the other cavities solid. Unclear or nested cavity boundaries are refused. This applies to every instance of the selected object. Review existing drain holes after rebuilding."
+msgstr "启用时，按实际体积保留最大且已验证的封闭空腔，其余腔体保持实体。无法确认或嵌套的空腔边界会被拒绝。此设置作用于所选对象的所有实例。重建后请复核已有排液孔。"
+
+msgid "Current generated cavity mesh"
+msgstr "当前生成的空腔网格"
+
+msgid "Cannot isolate a verified main hollow cavity. Use all cavities or repair the model."
+msgstr "无法分离出经过验证的主掏空腔。请选择保留所有空腔或修复模型。"

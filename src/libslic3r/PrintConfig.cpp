@@ -9832,6 +9832,11 @@ void PrintConfigDef::init_sla_params()
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("hollowing_keep_largest_cavity", coBool);
+    def->label = L("Keep only largest hollow cavity");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("hollowing_min_thickness", coFloat);
     //def->label = L("");
     //def->category = L("");

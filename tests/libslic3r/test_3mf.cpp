@@ -3006,6 +3006,8 @@ TEST_CASE("SLA individual crossbrace width overrides survive native 3MF independ
         REQUIRE(p1);REQUIRE(p2);
         REQUIRE(sla::add_manual_crossbrace_link(links,{*p1,*p2,20+i,80,80+i}));
         object->config.set_key_value("support_manual_crossbrace_links",new ConfigOptionString(sla::serialize_manual_crossbrace_links(links)));
+        object->config.set_key_value("hollowing_enable",new ConfigOptionBool(true));
+        object->config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(i==0));
     }
     DynamicPrintConfig config=DynamicPrintConfig::full_print_config();
     config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
@@ -3032,6 +3034,9 @@ TEST_CASE("SLA individual crossbrace width overrides survive native 3MF independ
         REQUIRE(width);
         CHECK(saved->value==expected[size_t(i)]);
         CHECK(width->getInt()==100+10*i);
+        const auto* keep=(*found)->config.get().option<ConfigOptionBool>("hollowing_keep_largest_cavity");
+        const auto* hollow=(*found)->config.get().option<ConfigOptionBool>("hollowing_enable");
+        REQUIRE(keep);REQUIRE(hollow);CHECK(hollow->value);CHECK(keep->value==(i==0));
         std::vector<sla::CrossbraceWidthOverride> values;
         REQUIRE(sla::parse_crossbrace_width_overrides(saved->value,values));
         CHECK(values.size()==size_t(i==0?2:1));

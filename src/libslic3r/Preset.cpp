@@ -1702,6 +1702,7 @@ static std::vector<std::string> s_Preset_sla_print_options {
     "pad_object_connector_width",
     "pad_object_connector_penetration",
     "hollowing_enable",
+    "hollowing_keep_largest_cavity",
     "hollowing_min_thickness",
     "hollowing_quality",
     "hollowing_closing_distance",

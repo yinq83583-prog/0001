@@ -24,6 +24,7 @@ struct HollowingConfig
     double quality          = 0.5;
     double closing_distance = 0.5;
     bool enabled = true;
+    bool keep_largest_cavity = false; // opt-in, leave other regions solid
 };
 
 enum HollowingFlags { hfRemoveInsideTriangles = 0x1 };

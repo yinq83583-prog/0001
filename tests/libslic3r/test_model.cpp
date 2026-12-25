@@ -305,6 +305,82 @@ TEST_CASE("ModelObject SLA support point snapshots preserve edits independently"
 }
 
 
+TEST_CASE("SLA main cavity option keeps the largest actual cavity and fills other regions", "[Model][SLA]")
+{
+    auto large=make_cube(20,20,20);
+    auto small=make_cube(12,12,12);
+    small.translate(25.f,0.f,0.f);
+    TriangleMesh combined=large;
+    combined.merge(small);
+    sla::HollowingConfig hollow{1.5,.3,.5};
+    auto all=sla::generate_interior(combined,hollow);
+    REQUIRE(all);
+    const auto parts=its_split(sla::get_mesh(*all));
+    REQUIRE(parts.size()==2);
+    const double largest=std::max(std::abs(double(its_volume(parts[0]))),std::abs(double(its_volume(parts[1]))));
+    REQUIRE(largest>0.);
+    CHECK(sla::get_distance(Vec3f(10,10,10),*all)<0.);
+    CHECK(sla::get_distance(Vec3f(31,6,6),*all)<0.);
+    hollow.keep_largest_cavity=true;
+    auto main=sla::generate_interior(combined,hollow);
+    REQUIRE(main);
+    const auto& retained=sla::get_mesh(*main);
+    REQUIRE(its_number_of_patches(retained)==1);
+    CHECK(std::abs(double(its_volume(retained)))==Catch::Approx(largest).epsilon(.001));
+    CHECK(bounding_box(retained).max.x()<20.);
+    CHECK(sla::get_distance(Vec3f(10,10,10),*main)<0.);
+    CHECK(sla::get_distance(Vec3f(31,6,6),*main)>0.);
+    // A single cavity must keep the same physical boundary without regridding.
+    hollow.keep_largest_cavity=false;
+    auto single=sla::generate_interior(large,hollow);
+    REQUIRE(single);
+    hollow.keep_largest_cavity=true;
+    auto single_main=sla::generate_interior(large,hollow);
+    REQUIRE(single_main);
+    CHECK(std::abs(double(its_volume(sla::get_mesh(*single_main))))==
+        Catch::Approx(std::abs(double(its_volume(sla::get_mesh(*single))))).epsilon(.001));
+
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(combined,ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(10.,10.,0.));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;options.pad_enable.value=false;
+    options.hollowing_enable.value=true;
+    options.hollowing_min_thickness.value=1.5;options.hollowing_quality.value=.3;
+    options.hollowing_closing_distance.value=.5;options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    REQUIRE_FALSE(options.hollowing_keep_largest_cavity.value);
+    SLAPrint print;
+    auto slice=[&] {
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        PrintBase::TaskParams task;task.to_object_step=slaposSliceSupports;print.set_task(task);
+        print.process();print.finalize();
+        REQUIRE(print.objects().size()==1);
+        REQUIRE(print.is_step_done(slaposObjectSlice));
+        double area=0.;size_t max_holes=0;
+        for(const auto& layer:print.objects().front()->get_slice_index()) {
+            size_t holes=0;
+            for(const auto& polygon:layer.get_slice(soModel)){area+=polygon.area();holes+=polygon.holes.size();}
+            max_holes=std::max(max_holes,holes);
+        }
+        return std::make_pair(area,max_holes);
+    };
+    const auto all_slices=slice();
+    REQUIRE(all_slices.second==2);
+    object->config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(true));
+    const auto main_slices=slice();
+    CHECK(main_slices.second==1);
+    CHECK(main_slices.first>all_slices.first);
+    CHECK(its_number_of_patches(print.objects().front()->hollowed_interior_mesh())==1);
+    object->config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(false));
+    const auto restored=slice();
+    CHECK(restored.second==2);
+    CHECK(restored.first==Catch::Approx(all_slices.first));
+}
+
 TEST_CASE("Native SLA updates model slices when drain holes or hollowing change", "[Model][SLA]")
 {
     Model model;

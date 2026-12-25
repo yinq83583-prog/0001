@@ -2134,15 +2134,16 @@ void GUI_App::post_init()
                                 auto* tilt=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-tilt",dialog));
                                 auto* az=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-azimuth",dialog));
                                 auto* through=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-drain-through",dialog));
-                                if (dia && dep && tilt && az && through) {
-                                    dia->SetValue("2"); tilt->SetValue("0"); az->SetValue("0");
+                                auto* inner=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-end-diameter",dialog));
+                                if (dia && dep && tilt && az && through && inner) {
+                                    dia->SetValue("2"); inner->SetValue("0");tilt->SetValue("0"); az->SetValue("0");
                                     dep->SetValue("0.5"); // deliberately ignored in automatic mode
                                     through->SetValue(true);
                                     wxCommandEvent toggle(wxEVT_CHECKBOX,through->GetId());
                                     toggle.SetEventObject(through);
                                     toggle.SetInt(1);
                                     through->GetEventHandler()->ProcessEvent(toggle);
-                                    *configured=!dep->IsEnabled();
+                                    *configured=!dep->IsEnabled() && inner->IsEnabled();
                                 }
                                 dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
                             });
@@ -2792,6 +2793,136 @@ void GUI_App::post_init()
                             if(!object || !object->sla_drain_holes.empty())
                                 throw std::runtime_error("One undo did not restore original tapered hole state");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original tapered drain holes";
+                            auto* view=plater_->get_view3D_canvas3D();
+                            plater_->select_all();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
+                            if(button)button->UpdateWindowUI();
+                            if(!view || !button || !button->IsEnabled())throw std::runtime_error("Automatic taper configuration unavailable");
+                            timer->Stop();
+                            auto configured=std::make_shared<bool>(false);
+                            CallAfter([configured] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-config"));
+                                if(!dialog)return;
+                                auto* dia=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-diameter",dialog));
+                                auto* dep=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-depth",dialog));
+                                auto* inner=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-end-diameter",dialog));
+                                auto* tilt=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-tilt",dialog));
+                                auto* az=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-azimuth",dialog));
+                                auto* through=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-drain-through",dialog));
+                                if(dia && dep && inner && tilt && az && through) {
+                                    dia->SetValue("3");dep->SetValue("0.5");inner->SetValue("1");tilt->SetValue("15");az->SetValue("0");
+                                    through->SetValue(true);
+                                    wxCommandEvent toggle(wxEVT_CHECKBOX,through->GetId());
+                                    toggle.SetEventObject(through);toggle.SetInt(1);through->GetEventHandler()->ProcessEvent(toggle);
+                                    *configured=!dep->IsEnabled() && inner->IsEnabled() && inner->GetValue()=="1";
+                                }
+                                dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            if(!*configured || !view->sla_drain_through() || std::abs(view->sla_drain_end_diameter()-1.)>1.e-6)
+                                throw std::runtime_error("Actual automatic taper setting not active");
+                            view->select_view("top");view->zoom_to_selection();
+                            if(auto* notifications=plater_->get_notification_manager())
+                                notifications->remove_notification_of_type(NotificationType::CustomNotification);
+                            view->enable_render(true);view->render(false);
+                            const GLVolume* displayed=nullptr;
+                            for(const auto* v:view->get_volumes().volumes)
+                                if(v && v->object_idx()==0 && v->instance_idx()==0 && v->volume_idx()>=0 &&
+                                    v->is_active && !v->disabled && !v->is_modifier){displayed=v;break;}
+                            if(!displayed)throw std::runtime_error("Automatic taper fixture unavailable");
+                            Transform3d scene=displayed->get_instance_transformation().get_matrix();
+                            scene.translation().z()+=displayed->get_sla_shift_z();
+                            const auto box=object->raw_mesh().bounding_box();
+                            Vec3d target=box.center();target.z()=box.max.z();target.x()+=.35;target=scene*target;
+                            const auto screen=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{target});
+                            if(screen.size()!=1)throw std::runtime_error("Could not project automatic taper fixture");
+                            auto mouse=[&](wxEventType type,bool down) {
+                                wxMouseEvent event(type);event.SetEventObject(view->get_wxglcanvas());
+                                event.SetX(int(screen[0].x()));event.SetY(int(screen[0].y()));
+                                event.SetControlDown(true);event.SetShiftDown(true);event.SetLeftDown(down);
+                                view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(event);
+                            };
+                            mouse(wxEVT_MOTION,false);view->render(false);
+                            mouse(wxEVT_LEFT_DOWN,true);mouse(wxEVT_LEFT_UP,false);
+                            if(object->sla_drain_holes.size()!=1)throw std::runtime_error("Automatic tapered placement did not add a hole");
+                            const auto& hole=object->sla_drain_holes.front();
+                            if(!hole.tapered() || std::abs(hole.radius-1.5f)>1.e-5 || std::abs(hole.end_radius-.5f)>1.e-5 ||
+                               hole.height<=10.f || hole.height>100.f || (scene*hole.pos.cast<double>()-target).norm()>.5)
+                                throw std::runtime_error("Actual auto taper physical dimensions or depth invalid");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA automatic tapered drain placement, depth="<<hole.height;
+                            *repair_stage=190;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==190) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposObjectSlice))return;
+                            const auto cutters=printed->transformed_drainhole_points();
+                            if(cutters.size()!=1 || object->sla_drain_holes.size()!=1 ||
+                               printed->model_object()->sla_drain_holes!=object->sla_drain_holes)
+                                throw std::runtime_error("Native automatic tapered cutter not available");
+                            const auto& saved=object->sla_drain_holes.front();const auto& cutter=cutters.front();
+                            const Vec3d anchor=printed->trafo()*saved.pos.cast<double>(),axis=cutter.normal.cast<double>();
+                            const double cosine=-axis.z(),sine=std::sqrt(std::max(0.,1.-cosine*cosine));
+                            const double e=double(cutter.height)-double(saved.height);
+                            const double k=double(saved.radius-saved.end_radius)/double(saved.height);
+                            if(std::abs(cosine-std::cos(15.*PI/180.))>1.e-5 ||
+                               std::abs(cutter.radius-(saved.radius+k*e))>1.e-4 ||
+                               std::abs(cutter.end_radius-saved.end_radius)>1.e-5 ||
+                               e*cosine-double(cutter.radius)*sine<cosine-.005 ||
+                               !(cutter.pos.cast<double>()+axis*double(cutter.height)).isApprox(anchor+axis*double(saved.height),1.e-5))
+                                throw std::runtime_error("Automatic native tapered outer or inner cap geometry invalid");
+                            // Independently verify that every original triangle
+                            // overlapping the entry-radius square lies before the cap.
+                            const auto raw=object->raw_mesh();
+                            const Vec3d u=axis.unitOrthogonal(),v=axis.cross(u);
+                            double bound=0.;
+                            for(const auto& face:raw.its.indices) {
+                                double min_u=1.e100,max_u=-1.e100,min_v=1.e100,max_v=-1.e100,ax=-1.e100;
+                                for(int i=0;i<3;++i) {
+                                    const Vec3d delta=printed->trafo()*raw.its.vertices[face[i]].cast<double>()-anchor;
+                                    const double uu=delta.dot(u),vv=delta.dot(v);
+                                    min_u=std::min(min_u,uu);max_u=std::max(max_u,uu);
+                                    min_v=std::min(min_v,vv);max_v=std::max(max_v,vv);ax=std::max(ax,delta.dot(axis));
+                                }
+                                if(min_u<=saved.radius && max_u>=-saved.radius && min_v<=saved.radius && max_v>=-saved.radius)
+                                    bound=std::max(bound,ax);
+                            }
+                            if(double(saved.height)<bound+.95)throw std::runtime_error("Automatic taper cap not beyond full conservative far bore");
+                            const auto rotation=Eigen::Quaterniond::FromTwoVectors(Vec3d::UnitZ(),axis.normalized());
+                            size_t checked=0;bool entry=false,exit=false;
+                            for(const auto& record:printed->get_slice_index()) {
+                                const double down=anchor.z()-record.slice_level();
+                                const bool near_entry=down>.1 && down<.8,near_exit=down>9.2 && down<9.99;
+                                if(!near_entry && !near_exit)continue;
+                                std::vector<Vec3d> ring;
+                                for(int i=0;i<32;++i) {
+                                    const double phi=2.*PI*i/32.;
+                                    const Vec3d radial=rotation*Vec3d(std::cos(phi),std::sin(phi),0.);
+                                    const Vec3d a=anchor-e*axis+(double(saved.radius)+k*e)*radial,
+                                        b=anchor+double(saved.height)*axis+double(saved.end_radius)*radial;
+                                    const double t=(record.slice_level()-a.z())/(b.z()-a.z());
+                                    if(t<0. || t>1.){ring.clear();break;}
+                                    ring.push_back(a+t*(b-a));
+                                }
+                                if(ring.size()!=32)continue;
+                                double area=0.;
+                                for(size_t i=0;i<ring.size();++i){const auto& a=ring[i];const auto& b=ring[(i+1)%ring.size()];area+=a.x()*b.y()-b.x()*a.y();}
+                                const auto& section=record.get_slice(soModel);
+                                if(section.size()!=1 || section.front().holes.size()!=1 ||
+                                   std::abs(std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR-std::abs(area)*.5)>.35)
+                                    throw std::runtime_error("Actual automatic tapered bore missing physical entry or far exit section");
+                                entry|=near_entry;exit|=near_exit;++checked;
+                            }
+                            if(!entry || !exit || checked<2)throw std::runtime_error("Automatic taper did not verify both real end sections");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: automatic tilted SLA taper verified entry and far exit layers="<<checked;
+                            if(!plater_->can_undo())throw std::runtime_error("Automatic taper placement not undoable");
+                            *repair_stage=191;plater_->undo();return;
+                        }
+                        if(*repair_stage==191) {
+                            auto* object=find_object();
+                            if(!object || !object->sla_drain_holes.empty())throw std::runtime_error("Automatic tapered placement survived undo");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original automatic tapered hole state";
                             // New real two-contact fixture on the underside of the
                             // existing solid cube. Exercise tree generation, not
                             // merely the configuration field.

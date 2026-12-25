@@ -193,6 +193,9 @@ try {
                 $log -notmatch 'Workspace smoke: one undo restored normal native SLA taper after tilted edit' -or
                 $log -notmatch 'Workspace smoke: one undo restored original SLA hole profile' -or
                 $log -notmatch 'Workspace smoke: one undo restored original tapered drain holes' -or
+                $log -notmatch 'Workspace smoke: real SLA automatic tapered drain placement, depth=[1-9]' -or
+                $log -notmatch 'Workspace smoke: automatic tilted SLA taper verified entry and far exit layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored original automatic tapered hole state' -or
                 $log -notmatch 'Workspace smoke: real SLA crossbrace diameter regenerated, widened=[1-9]' -or
                 $log -notmatch 'Workspace smoke: one undo restored nominal SLA crossbrace tree' -or
                 $log -notmatch 'Workspace smoke: real SLA individual crossbrace override regenerated, widened=1' -or

@@ -448,8 +448,12 @@ std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_sc
 std::optional<DrainHole> through_drain_hole_from_surface(const TriangleMesh& local_mesh,
     const Transform3d& object_to_scene, const Vec3d& scene_position,
     const Vec3d& scene_outward_normal, double diameter,
-    double tilt_degrees, double azimuth_degrees)
+    double tilt_degrees, double azimuth_degrees,double end_diameter)
 {
+    // Determine depth using the conservative entry-radius cylinder. The
+    // inward taper only narrows, so no part of it escapes this envelope.
+    if(!std::isfinite(end_diameter) || end_diameter<0. ||
+       (end_diameter>0. && (end_diameter<.5 || end_diameter>diameter)))return std::nullopt;
     auto hole=drain_hole_from_surface(object_to_scene,scene_position,scene_outward_normal,
                                      diameter,1.,tilt_degrees,azimuth_degrees);
     if (!hole || local_mesh.its.indices.empty() || local_mesh.its.indices.size()>3000000)
@@ -525,6 +529,17 @@ std::optional<DrainHole> through_drain_hole_from_surface(const TriangleMesh& loc
     // Never silently truncate a through-hole into a blind hole.
     if (!std::isfinite(depth) || depth>100.) return std::nullopt;
     hole->height=float(depth);
+    if(end_diameter>0. && end_diameter<diameter) {
+        // The inner radius is specified at the final verified cap, not a
+        // guessed manual depth. Validate actual physical slope and widened
+        // outer cap against the snapped original surface before saving.
+        hole->end_radius=float(end_diameter*.5);
+        if(!hole->valid_taper())return std::nullopt;
+        DrainHole physical=*hole;
+        physical.pos=(object_to_scene*hole->pos.cast<double>()).cast<float>();
+        physical.normal=axis.cast<float>();
+        if(!verified_tapered_drain_entry_extension(surface,physical))return std::nullopt;
+    }
     return hole;
 }
 

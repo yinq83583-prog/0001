@@ -2532,6 +2532,92 @@ TEST_CASE("SLA auto through-hole verifies actual crossings and clears the full f
     CHECK(top);
 }
 
+TEST_CASE("SLA automatic tapered through hole uses conservative far envelope and real tapered layers", "[Model][SLA]")
+{
+    const auto cube=make_cube(20,20,20);
+    const auto pose=Transform3d::Identity();
+    const Vec3d base(10,10,0),outward(0,0,-1);
+    const auto straight=sla::through_drain_hole_from_surface(cube,pose,base,outward,4.,0.,0.,1.5);
+    REQUIRE(straight);
+    CHECK(straight->height==Catch::Approx(21.));
+    CHECK(straight->radius==Catch::Approx(2.));
+    CHECK(straight->end_radius==Catch::Approx(.75));
+    auto distant=cube;auto tall=make_cube(20,20,120);tall.translate(50.f,0.f,0.f);distant.merge(tall);
+    const auto near=sla::through_drain_hole_from_surface(distant,pose,base,outward,4.,0.,0.,1.5);
+    REQUIRE(near);CHECK(near->height==Catch::Approx(21.));
+    auto shells=cube;auto upper=make_cube(20,20,10);upper.translate(0.f,0.f,30.f);shells.merge(upper);
+    const auto multi=sla::through_drain_hole_from_surface(shells,pose,base,outward,4.,0.,0.,1.5);
+    REQUIRE(multi);CHECK(multi->height==Catch::Approx(41.));
+    CHECK_FALSE(sla::through_drain_hole_from_surface(cube,pose,base,outward,4.,0.,0.,.4));
+    CHECK_FALSE(sla::through_drain_hole_from_surface(cube,pose,base,outward,4.,0.,0.,5.));
+    CHECK_FALSE(sla::through_drain_hole_from_surface(make_cube(20,20,120),pose,base,outward,4.,0.,0.,1.5));
+    auto open=cube;open.its.indices.erase(std::remove_if(open.its.indices.begin(),open.its.indices.end(),[&](const Vec3i32& f) {
+        return open.its.vertices[f[0]].z()>19.99f && open.its.vertices[f[1]].z()>19.99f && open.its.vertices[f[2]].z()>19.99f;
+    }),open.its.indices.end());
+    CHECK_FALSE(sla::through_drain_hole_from_surface(open,pose,base,outward,4.,0.,0.,1.5));
+    Transform3d mirrored=Transform3d::Identity();mirrored.linear()=Vec3d(-1.2,.8,1.5).asDiagonal();
+    const auto scaled=sla::through_drain_hole_from_surface(cube,mirrored,mirrored*base,outward,4.,0.,0.,1.5);
+    REQUIRE(scaled);CHECK(scaled->height==Catch::Approx(31.).margin(.001));
+    const auto cylindrical=sla::through_drain_hole_from_surface(cube,pose,base,outward,4.,15.,0.);
+    const auto tapered=sla::through_drain_hole_from_surface(cube,pose,base,outward,4.,15.,0.,1.5);
+    REQUIRE(cylindrical);REQUIRE(tapered);REQUIRE(tapered->tapered());
+    CHECK(tapered->height==cylindrical->height);
+    CHECK(tapered->pos==cylindrical->pos);
+    CHECK(tapered->normal.isApprox(cylindrical->normal,1.e-6f));
+    CHECK(tapered->height>20./std::cos(15.*PI/180.)+.5);
+
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(cube,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    object->sla_drain_holes={*tapered};
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;options.supports_enable.value=false;options.pad_enable.value=false;
+    options.hollowing_enable.value=false;options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+    REQUIRE(print.exposure_stack_ready());REQUIRE(print.objects().size()==1);
+    const auto* po=print.objects().front();const auto cutters=po->transformed_drainhole_points();
+    REQUIRE(cutters.size()==1);
+    const auto& cutter=cutters.front();
+    const Vec3d anchor=po->trafo()*tapered->pos.cast<double>(),axis=cutter.normal.cast<double>();
+    const double cos_t=axis.z(),sin_t=std::sqrt(std::max(0.,1.-cos_t*cos_t));
+    const double k=double(tapered->radius-tapered->end_radius)/double(tapered->height);
+    const double e=(cos_t+double(tapered->radius)*sin_t)/(cos_t-k*sin_t);
+    CHECK(cutter.height==Catch::Approx(double(tapered->height)+e).margin(.001));
+    CHECK(cutter.radius==Catch::Approx(double(tapered->radius)+k*e).margin(.001));
+    CHECK(cutter.end_radius==tapered->end_radius);
+    CHECK((cutter.pos.cast<double>()+axis*double(cutter.height)).isApprox(anchor+axis*double(tapered->height),1.e-5));
+    const auto rotation=Eigen::Quaterniond::FromTwoVectors(Vec3d::UnitZ(),axis.normalized());
+    size_t checked=0;bool bottom=false,top=false;
+    for(const auto& record:po->get_slice_index()) {
+        const double z=record.slice_level(),dz=z-anchor.z();
+        if(dz<.1 || dz>19.99)continue;
+        std::vector<Vec3d> ring;
+        for(int i=0;i<32;++i) {
+            const double phi=2.*PI*i/32.;
+            const Vec3d radial=rotation*Vec3d(std::cos(phi),std::sin(phi),0.);
+            const Vec3d a=anchor-e*axis+(double(tapered->radius)+k*e)*radial,
+                b=anchor+double(tapered->height)*axis+double(tapered->end_radius)*radial;
+            const double t=(z-a.z())/(b.z()-a.z());
+            REQUIRE(t>=0.);REQUIRE(t<=1.);
+            ring.push_back(a+t*(b-a));
+        }
+        double area=0.;
+        for(size_t i=0;i<ring.size();++i){const auto& a=ring[i];const auto& b=ring[(i+1)%ring.size()];area+=a.x()*b.y()-b.x()*a.y();}
+        const auto& section=record.get_slice(soModel);
+        REQUIRE(section.size()==1);REQUIRE(section.front().holes.size()==1);
+        const double real_area=std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(real_area==Catch::Approx(std::abs(area)*.5).margin(.18));
+        bottom|=dz<.6;top|=dz>19.4;++checked;
+    }
+    CHECK(checked>=38);CHECK(bottom);CHECK(top);
+    CHECK(object->sla_drain_holes.front()==*tapered);
+}
+
 TEST_CASE("SLA wall risk markers are bounded actual samples across disjoint thin regions", "[Model][SLA]")
 {
     auto slab=make_cube(10,10,.4);

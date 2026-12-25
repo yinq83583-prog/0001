@@ -41214,3 +41214,15 @@ msgstr "无法验证所选孔的锚点、原始网格或锥孔外端净空，未
 
 msgid "Tapered drain hole cannot clear the original surface. Reduce its tilt or taper and reslice."
 msgstr "锥孔外端无法完全越过原始表面。请减小其倾角或锥度后重新切片。"
+
+msgid "Through hole depth or tapered cap could not be verified within the limits. No hole was added."
+msgstr "无法在限制范围内验证贯穿深度或锥孔外端净空，未添加孔。"
+
+msgid "Automatic depth is calculated at the clicked original surface using the conservative entry-diameter envelope. A taper may pass through multiple shells; its inner diameter is at the calculated far cap. All copies share the saved depth; check the resulting slice."
+msgstr "自动深度基于点击的真实原始表面及保守入口直径包络计算。锥孔可贯穿多个壳体，内径位于实际计算的远端盖面。所有副本共用保存的深度，请复核切片。"
+
+msgid "Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Manual and automatic depth support safe tilt. Automatic mode verifies the tapered outer cap using calculated depth. Older versions cannot preserve tapered hole metadata."
+msgstr "锥孔向内收窄（内径至少0.5mm，锥度不超过45°）。手动与自动深度均支持安全斜向钻孔；自动模式按计算深度验证锥孔外端净空。旧版本无法保留锥孔元数据。"
+
+msgid "Invalid tapered hole or outer cap clearance. Reduce the tilt or taper and use a valid inner diameter."
+msgstr "锥孔或外端净空无效。请减小倾角或锥度并使用有效内径。"

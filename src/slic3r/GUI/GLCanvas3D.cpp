@@ -6143,13 +6143,13 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         if (m_sla_drain_through) {
             wxBusyCursor busy;
             hole=sla::through_drain_hole_from_surface(object->raw_mesh(),to_scene,hit.position.cast<double>(),
-                hit.normal.cast<double>(),m_sla_drain_diameter,m_sla_drain_tilt,m_sla_drain_azimuth);
+                hit.normal.cast<double>(),m_sla_drain_diameter,m_sla_drain_tilt,m_sla_drain_azimuth,m_sla_drain_end_diameter);
         } else
             hole=sla::drain_hole_from_surface(to_scene,hit.position.cast<double>(),
                 hit.normal.cast<double>(),m_sla_drain_diameter,m_sla_drain_depth,
                 m_sla_drain_tilt,m_sla_drain_azimuth,m_sla_drain_end_diameter);
         if (!hole) {
-            notify(m_sla_drain_through ? _u8L("Through hole could not be verified within 100 mm. No hole was added.") :
+            notify(m_sla_drain_through ? _u8L("Through hole depth or tapered cap could not be verified within the limits. No hole was added.") :
                 _u8L("Drain hole dimensions or surface direction are invalid."), true);
             return;
         }

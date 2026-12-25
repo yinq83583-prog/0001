@@ -2894,7 +2894,10 @@ TEST_CASE("SLA tapered and cylindrical holes survive native and legacy 3MF round
     const sla::DrainHole cylinder(Vec3f(14,14,20),Vec3f(0,0,-1),1.5f,4.f);
     const auto tilted=sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(6,14,20),Vec3d::UnitZ(),4.,6.,25.,0.,2.);
     REQUIRE(tilted.has_value());
-    object->sla_drain_holes={cone,cylinder,*tilted};
+    const auto automatic=sla::through_drain_hole_from_surface(object->raw_mesh(),Transform3d::Identity(),
+        Vec3d(14,6,0),Vec3d(0,0,-1),2.4,0.,0.,1.);
+    REQUIRE(automatic);CHECK(automatic->height==Catch::Approx(21.));
+    object->sla_drain_holes={cone,cylinder,*tilted,*automatic};
     auto* other=model.add_object();
     other->name="Plain cylinder shell";
     other->add_volume(make_cube(10,10,10),ModelVolumeType::MODEL_PART,false);

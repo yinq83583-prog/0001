@@ -1234,16 +1234,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 through->SetName("entropy-sla-drain-through");
                 through->SetValue(canvas->sla_drain_through());
                 dep->Enable(!through->GetValue());
-                end_dia->Enable(!through->GetValue());
-                through->Bind(wxEVT_CHECKBOX,[dep,end_dia,through](wxCommandEvent&){
-                    dep->Enable(!through->GetValue());end_dia->Enable(!through->GetValue());
-                    if(through->GetValue())end_dia->SetValue("0");
+                // Automatic mode computes the physical depth at the clicked
+                // surface. The requested inner diameter remains independent.
+                end_dia->Enable(true);
+                through->Bind(wxEVT_CHECKBOX,[dep,through](wxCommandEvent&){
+                    dep->Enable(!through->GetValue());
                 });
                 layout->Add(through,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
-                auto* through_hint=new wxStaticText(&config,wxID_ANY,_L("Automatic depth is calculated at the clicked original surface for this instance. It can pass through multiple shells of this object. All copies share the saved depth; check the resulting slice."));
+                auto* through_hint=new wxStaticText(&config,wxID_ANY,_L("Automatic depth is calculated at the clicked original surface using the conservative entry-diameter envelope. A taper may pass through multiple shells; its inner diameter is at the calculated far cap. All copies share the saved depth; check the resulting slice."));
                 through_hint->Wrap(FromDIP(420));
                 layout->Add(through_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
-                auto* taper_hint=new wxStaticText(&config,wxID_ANY,_L("Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Manual depth and tilt are supported when the widening outer cap can clear the surface. Older versions cannot preserve tapered hole metadata."));
+                auto* taper_hint=new wxStaticText(&config,wxID_ANY,_L("Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Manual and automatic depth support safe tilt. Automatic mode verifies the tapered outer cap using calculated depth. Older versions cannot preserve tapered hole metadata."));
                 taper_hint->Wrap(FromDIP(450));layout->Add(taper_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
                 auto* hint=new wxStaticText(&config,wxID_ANY,_L("Azimuth zero follows projected scene X (scene Y when parallel to the surface normal). Hold Ctrl+Shift and click to place the configured hole."));
                 hint->Wrap(FromDIP(410));
@@ -1255,7 +1256,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 double diameter=0.,depth=canvas->sla_drain_depth(),angle=0.,bearing=0.,inner=0.;
                 if (!dia->GetValue().ToDouble(&diameter) || (!through->GetValue() && !dep->GetValue().ToDouble(&depth)) ||
                     !tilt->GetValue().ToDouble(&angle) || !az->GetValue().ToDouble(&bearing) ||
-                    (!through->GetValue() && !end_dia->GetValue().ToDouble(&inner)) ||
+                    !end_dia->GetValue().ToDouble(&inner) ||
                     !std::isfinite(diameter) || diameter<0.5 || diameter>30. ||
                     !std::isfinite(depth) || depth<0.5 || depth>100. ||
                     !std::isfinite(angle) || angle<0. || angle>60. ||
@@ -1264,10 +1265,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     return;
                 }
                 if (!std::isfinite(inner) || inner<0. || (inner>0. &&
-                    (inner<.5 || inner>diameter || (diameter-inner)*.5>depth ||
-                     (inner<diameter && !sla::tapered_drain_cap_extension(diameter*.5,inner*.5,depth,
-                        std::cos(angle*0.017453292519943295)))))) {
-                    wxMessageBox(_L("Invalid tapered hole or outer cap clearance. Reduce the tilt or taper, use manual depth and a valid inner diameter."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
+                    (inner<.5 || inner>diameter || (!through->GetValue() &&
+                     ((diameter-inner)*.5>depth || (inner<diameter &&
+                      !sla::tapered_drain_cap_extension(diameter*.5,inner*.5,depth,std::cos(angle*0.017453292519943295)))))))) {
+                    wxMessageBox(_L("Invalid tapered hole or outer cap clearance. Reduce the tilt or taper and use a valid inner diameter."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
                     return;
                 }
                 canvas->set_sla_drain_dimensions(diameter,depth);

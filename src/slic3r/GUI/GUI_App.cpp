@@ -5299,7 +5299,7 @@ void GUI_App::post_init()
                                 else if(expected_member.valid)matches=matches&&text.Contains(_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³",expected_member.overlap_volume_mm3));
                                 else matches=matches&&text.Contains(_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified."))&&!text.Contains(_L("Validated solid intersection volume"));
                                 if(!matches){quality_dialog->EndModal(wxID_CANCEL);return;}
-                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real support member closed-mesh exact overlap inspected, valid="<<expected_member.valid;
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real support member closed-mesh exact overlap inspected, valid="<<static_cast<int>(expected_member.valid);
                                 auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",quality_dialog);
                                 if(!button||!button->IsEnabled()){quality_dialog->EndModal(wxID_CANCEL);return;}
                                 wxGetApp().CallAfter([checked,fi,si,ha,hb]{

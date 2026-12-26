@@ -285,7 +285,17 @@ try {
                 $log -notmatch 'Workspace smoke: original SL1 layer preview and byte-identical PNG save verified, layer=2' -or
                 $log -notmatch 'Workspace smoke: original SL1 full archive GUI copy verified byte-identical, bytes=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual sliced SLA project backup completed' -or
-                $log -notmatch 'Workspace smoke: LCD exposure ZIP completed, layers=[1-9]') { throw 'Actual SLA import, slicing, preview and LCD export regression was not completed' }
+                $log -notmatch 'Workspace smoke: LCD exposure ZIP completed, layers=[1-9]') {
+                # Keep all mandatory conditions above. Report the exact missing
+                # marker(s) to make a failed GUI gate diagnosable.
+                $scriptSource = Get-Content -LiteralPath $PSCommandPath -Raw
+                $requirements = [regex]::Matches($scriptSource, '\$log -notmatch ''([^'']*Workspace smoke:[^'']*)''')
+                foreach ($requirement in $requirements) {
+                    $required = $requirement.Groups[1].Value
+                    if ($log -notmatch $required) { Write-Host "Missing mandatory GUI marker: $required" }
+                }
+                throw 'Actual SLA import, slicing, preview and LCD export regression was not completed'
+            }
             if ($proc.HasExited) { throw "GUI exited after workspace switch: $($proc.ExitCode)" }
             Write-Host 'Workspace GUI smoke: PASS (four original button callbacks, with event-loop intervals)'
             exit 0

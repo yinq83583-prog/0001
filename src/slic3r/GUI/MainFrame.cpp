@@ -2328,6 +2328,23 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         static_cast<unsigned long long>(i+1),row.first[0]/1000.,row.first[1]/1000.,row.first_height,
                         row.second[0]/1000.,row.second[1]/1000.,row.second_height,row.diameter_percent));
                 }
+                struct CascadeOption { size_t root=0,removed=0; };
+                std::vector<CascadeOption> cascades;
+                for(size_t i=0;i<root_axes.size();++i)if(root_axes[i]){
+                    bool unique=true;
+                    for(const auto& key:*root_axes[i]){
+                        size_t owners=0;
+                        for(const auto& axes:root_axes)if(axes&&std::find(axes->begin(),axes->end(),key)!=axes->end())++owners;
+                        if(owners!=1){unique=false;break;}
+                    }
+                    if(!unique)continue;
+                    auto proposal=manual_links;size_t removed=0;
+                    if(sla::remove_manual_root_with_dependents(proposal,i,*root_axes[i],removed)){
+                        cascades.push_back({i,removed});
+                        operation->Append(_L("Remove root and dependent branches (one undo)")+wxString::Format(" #%llu | %llu",
+                            static_cast<unsigned long long>(i+1),static_cast<unsigned long long>(removed)));
+                    }
+                }
                 operation->SetSelection(available_pillars.size()>=2?0:1);
                 box->Add(operation,0,wxEXPAND|wxALL,FromDIP(8));
                 auto* grid=new wxFlexGridSizer(2,FromDIP(6),FromDIP(6));grid->AddGrowableCol(1,1);
@@ -2503,7 +2520,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         return;
                     }
                 }
-                if(op>0 && op<=count){next.erase(next.begin()+op-1);valid=true;}
+                if(op>2*count&&size_t(op-2*count-1)<cascades.size()){
+                    const auto& choice=cascades[size_t(op-2*count-1)];
+                    size_t removed=0;
+                    if(choice.root<root_axes.size()&&root_axes[choice.root]&&sla::remove_manual_root_with_dependents(next,choice.root,*root_axes[choice.root],removed)&&removed==choice.removed)
+                        valid=true;
+                }
+                else if(op>0 && op<=count){next.erase(next.begin()+op-1);valid=true;}
                 else if(op==0 || (op>count && op<=2*count)) {
                     const int a=first->GetSelection(),b=second->GetSelection();
                     long ha=0,hb=0,d=0,jp=0;double jx=0.,jy=0.,jz=0.;

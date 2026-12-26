@@ -42558,3 +42558,6 @@ msgstr "连接立柱、自动斜杆或一根根部手动杆"
 
 msgid "Remove the dependent branch before editing or removing its root manual rod."
 msgstr "请先移除依附的分支，再编辑或删除其根部手动支撑杆。"
+
+msgid "Remove root and dependent branches (one undo)"
+msgstr "移除根杆及依附分支（一次撤销）"

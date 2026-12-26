@@ -266,6 +266,8 @@ try {
                 $log -notmatch 'Workspace smoke: real split support path regenerated two native rods with a shared joint' -or
                 $log -notmatch 'Workspace smoke: actual v5 dependent branch attached to native root manual rod, manual rods=3' -or
                 $log -notmatch 'Workspace smoke: dependent branch undo restored root split metadata' -or
+                $log -notmatch 'Workspace smoke: actual root cascade removed parent and child in one native rebuild' -or
+                $log -notmatch 'Workspace smoke: one undo restored v5 root and dependent branch metadata' -or
                 $log -notmatch 'Workspace smoke: actual support joint preview drew native legs, rejected invalid input and restored valid route' -or
                 $log -notmatch 'Workspace smoke: actual redundant model collision repair plan reviewed, recommended=[0-9]' -or
                 $log -notmatch 'Workspace smoke: real split joint merged back to a single native rod' -or

@@ -909,6 +909,31 @@ bool replace_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,s
     entries.swap(next);return true;
 }
 
+bool remove_manual_root_with_dependents(std::vector<ManualCrossbraceLink>& entries,size_t root_index,
+    const std::vector<CrossbraceAxisKey>& actual_axes,size_t& removed)
+{
+    removed=0;
+    if(entries.size()>32||root_index>=entries.size()||entries[root_index].first_manual||entries[root_index].second_manual||
+       actual_axes.size()!=(entries[root_index].joint_percent?2u:1u))return false;
+    auto axes=actual_axes;
+    std::sort(axes.begin(),axes.end());
+    if(std::adjacent_find(axes.begin(),axes.end())!=axes.end()||
+       std::any_of(axes.begin(),axes.end(),[](const auto& key){return !valid_manual_axis_key(key)||valid_manual_pillar_key(key);}))return false;
+    std::vector<ManualCrossbraceLink> next;next.reserve(entries.size());
+    size_t children=0;
+    for(size_t i=0;i<entries.size();++i){
+        if(i==root_index)continue;
+        const auto& link=entries[i];
+        if((link.first_manual&&std::binary_search(axes.begin(),axes.end(),link.first))||
+           (link.second_manual&&std::binary_search(axes.begin(),axes.end(),link.second))){
+            ++children;continue;
+        }
+        next.push_back(link);
+    }
+    if(!children)return false;
+    entries.swap(next);removed=children+1;return true;
+}
+
 bool parse_manual_crossbrace_links(const std::string& value,std::vector<ManualCrossbraceLink>& out)
 {
     if(value.empty()){out.clear();return true;}

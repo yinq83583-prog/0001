@@ -3382,6 +3382,22 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     const auto roots_after=sla::actual_manual_root_axes(*split_request,depended_members,PI/4,20.,-17.);
     REQUIRE(roots_after);CHECK(*roots_after==*root_keys);
     CHECK_FALSE(sla::actual_manual_root_axes(*child_request,depended_members,PI/4,20.,-17.).has_value());
+    auto cascade=dependency_cfg.manual_crossbrace_links;
+    // A separate root remains byte-identical; removing a dependent index
+    // or supplying incomplete output axes never mutates the stored metadata.
+    REQUIRE(sla::add_manual_crossbrace_link(cascade,decoded[0]));
+    const std::string cascade_before=sla::serialize_manual_crossbrace_links(cascade);
+    size_t removed=99;
+    CHECK_FALSE(sla::remove_manual_root_with_dependents(cascade,1,*root_keys,removed));CHECK(removed==0);
+    CHECK_FALSE(sla::remove_manual_root_with_dependents(cascade,0,{root_keys->front()},removed));CHECK(removed==0);
+    CHECK(sla::serialize_manual_crossbrace_links(cascade)==cascade_before);
+    REQUIRE(sla::remove_manual_root_with_dependents(cascade,0,*root_keys,removed));
+    CHECK(removed==2);REQUIRE(cascade.size()==1);
+    CHECK(sla::serialize_manual_crossbrace_links(cascade)==sla::serialize_manual_crossbrace_links(decoded));
+    auto cascade_only=dependency_cfg.manual_crossbrace_links;
+    REQUIRE(sla::remove_manual_root_with_dependents(cascade_only,0,*root_keys,removed));CHECK(cascade_only.empty());CHECK(removed==2);
+    CHECK_FALSE(sla::remove_manual_root_with_dependents(cascade_only,0,*root_keys,removed));
+
     dependency_cfg.manual_crossbrace_links.erase(dependency_cfg.manual_crossbrace_links.begin());
     const auto orphan=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,dependency_cfg));REQUIRE(orphan);
     const auto orphan_report=orphan->member_clearance_report();

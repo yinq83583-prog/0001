@@ -5742,7 +5742,7 @@ void GUI_App::post_init()
                             if(!*checked)throw std::runtime_error("Actual split-to-straight edit did not restore joint settings");
                             *repair_stage=282;timer->Start(1800);return;
                         }
-                        if(*repair_stage==290){
+                        if(*repair_stage==290||*repair_stage==295){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             const auto report=printed->support_quality().member_clearance;
@@ -5753,8 +5753,57 @@ void GUI_App::post_init()
                                object->sla_support_points!=*repair_points)
                                 throw std::runtime_error("Actual dependent branch did not rebuild on root manual rod");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual v5 dependent branch attached to native root manual rod, manual rods=3";
+                            if(*repair_stage==290){
+                                *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                                plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                                if(quality)quality->UpdateWindowUI();
+                                if(!quality||!quality->IsEnabled())throw std::runtime_error("Root cascade editor unavailable");
+                                timer->Stop();auto checked=std::make_shared<bool>(false);
+                                CallAfter([checked]{
+                                    auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                    if(!dlg)return;
+                                    auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",dlg);
+                                    if(!button||!button->IsEnabled()){dlg->EndModal(wxID_CANCEL);return;}
+                                    wxGetApp().CallAfter([checked]{
+                                        auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
+                                        if(!edit)return;
+                                        auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
+                                        if(op&&op->GetCount()==6&&op->GetString(5).Contains(_L("Remove root and dependent branches (one undo)"))){
+                                            op->SetSelection(5);wxCommandEvent choose(wxEVT_CHOICE,op->GetId());choose.SetEventObject(op);choose.SetInt(5);op->GetEventHandler()->ProcessEvent(choose);
+                                            *checked=true;
+                                        }
+                                        edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                    });
+                                    wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                    if(!*checked&&dlg->IsModal())dlg->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);quality->GetEventHandler()->ProcessEvent(click);
+                                if(!*checked)throw std::runtime_error("Actual explicit root cascade operation unavailable");
+                                *repair_stage=293;timer->Start(1800);return;
+                            }
+
                             if(!plater_->can_undo())throw std::runtime_error("Dependent branch not undoable");
                             *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=291;plater_->undo();return;
+                        }
+                        if(*repair_stage==293){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if((saved&&!saved->value.empty())||report.manual_links_applied||report.manual_crossbridges||report.manual_links_requested||
+                               object->sla_support_points!=*repair_points||
+                               std::abs(std::abs(double(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
+                                throw std::runtime_error("Actual root cascade did not restore original automatic geometry");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual root cascade removed parent and child in one native rebuild";
+                            if(!plater_->can_undo())throw std::runtime_error("Root cascade not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=294;plater_->undo();return;
+                        }
+                        if(*repair_stage==294){
+                            auto* object=find_object();if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("Root cascade undo modified original support points");
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if(!saved||saved->value.rfind("v5 ",0)!=0)throw std::runtime_error("Root cascade undo did not restore v5 dependency");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored v5 root and dependent branch metadata";
+                            *repair_stage=295;plater_->reslice_SLA_supports(*object);return;
                         }
                         if(*repair_stage==291){
                             auto* object=find_object();if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("Dependent branch undo modified original points");

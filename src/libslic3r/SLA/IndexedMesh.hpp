@@ -260,6 +260,10 @@ std::string serialize_manual_crossbrace_links(const std::vector<ManualCrossbrace
 bool add_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink spec);
 // Atomic replacement: preserve the original on invalid/duplicate requests and list order.
 bool replace_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,size_t index,ManualCrossbraceLink spec);
+// Explicit atomic removal of one verified root and only the v5 children
+// that refer to its actual generated axes. Caller must resolve actual axes.
+bool remove_manual_root_with_dependents(std::vector<ManualCrossbraceLink>& entries,size_t root_index,
+    const std::vector<CrossbraceAxisKey>& actual_axes,size_t& removed);
 struct CrossbraceModelRepairFinding {
     CrossbraceAxisKey axis{};
     size_t source_index=0;

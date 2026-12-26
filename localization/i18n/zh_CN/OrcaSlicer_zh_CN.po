@@ -42243,3 +42243,27 @@ msgstr "已验证区段边界及完整二值曝光数据。CBDDLP 仅只读，�
 
 msgid "CBDDLP exposure inspection only; CTB template conversion is disabled."
 msgstr "CBDDLP 仅用于曝光检查；CTB 模板转换已禁用。"
+
+msgid "Unencrypted CTB v2 and single-level CBDDLP v2 exposure preview and exact template export. Encrypted or other variants are not supported."
+msgstr "未加密 CTB v2 和单层级 CBDDLP v2 曝光预览及精确模板导出。不支持加密或其他版本。"
+
+msgid "Section bounds and full bilevel runs verified. This is not printer compatibility or safety validation."
+msgstr "已验证区段边界和完整二值曝光数据。此验证不代表打印机兼容或安全认证。"
+
+msgid "Convert SL1 using this CBDDLP v2 template"
+msgstr "使用此 CBDDLP v2 模板转换 SL1"
+
+msgid "Only exact binary exposure (0 or 255) and matching CBDDLP template settings are supported; no thresholding or gray rounding."
+msgstr "仅支持精确二值曝光（0 或 255）以及匹配的 CBDDLP 模板设置；不进行阈值化或灰度舍入。"
+
+msgid "Save CBDDLP with template settings"
+msgstr "使用模板设置保存 CBDDLP"
+
+msgid "CBDDLP saved and verified with template settings. Verify on the intended printer before use."
+msgstr "CBDDLP 已按模板设置保存并验证。使用前请在目标打印机上验证。"
+
+msgid "CBDDLP conversion canceled. No output created."
+msgstr "CBDDLP 转换已取消，未创建输出。"
+
+msgid "The SL1 contains non-binary exposure values. CBDDLP single-level conversion would be lossy."
+msgstr "SL1 含非二值曝光值，单层级 CBDDLP 转换会损失原始数据。"

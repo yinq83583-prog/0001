@@ -37,6 +37,9 @@ CtbLayerImage read_ctb_family_v2_layer(const std::string& filename,const CtbInsp
 // Encodes exact representable expanded 7-bit intensities (0 or odd >=3).
 // Rejects quantization rather than silently changing original exposure.
 std::vector<uint8_t> encode_ctb_v2_exposure(const std::vector<uint8_t>& pixels);
+std::vector<uint8_t> encode_cbddlp_v2_exposure(const std::vector<uint8_t>& pixels);
+bool export_cbddlp_v2_with_template(const std::string& sl1_source,const std::string& cbddlp_template,
+    const std::string& destination,const std::function<bool(int)>& progress={});
 bool export_ctb_v2_with_template(const std::string& sl1_source,const std::string& ctb_template,
     const std::string& destination,const std::function<bool(int)>& progress={});
 } // namespace Slic3r

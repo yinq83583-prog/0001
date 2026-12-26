@@ -2521,7 +2521,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         });
         auto* ctb_check=new wxButton(workspace,wxID_ANY,_L("Check CTB / CBDDLP v2"));
         ctb_check->SetName("entropy-sla-ctb-check");
-        ctb_check->SetToolTip(_L("Unencrypted CTB v2 and single-level CBDDLP v2 exposure preview. CTB exact template export only; other versions and encrypted or multi-level CBDDLP are not supported."));
+        ctb_check->SetToolTip(_L("Unencrypted CTB v2 and single-level CBDDLP v2 exposure preview and exact template export. Encrypted or other variants are not supported."));
         workspace_sizer->Add(ctb_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         ctb_check->Bind(wxEVT_UPDATE_UI,[this,ctb_check,workspace](wxUpdateUIEvent& evt) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
@@ -2565,7 +2565,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     _L("Layer height")+wxString::Format(": %.4f mm\n",inspected.layer_height)+
                     _L("Black / gray / white pixels")+wxString::Format(": %llu / %llu / %llu\n",static_cast<unsigned long long>(inspected.black),
                         static_cast<unsigned long long>(inspected.gray),static_cast<unsigned long long>(inspected.white))+
-                    (inspected.cbddlp?_L("Section bounds and full bilevel runs verified. CBDDLP is read-only; this is not printer compatibility or safety validation."):_L("Section bounds and full 7-bit exposure runs verified. CTB v2 has no stored layer checksum; this is not printer compatibility or safety validation."));
+                    (inspected.cbddlp?_L("Section bounds and full bilevel runs verified. This is not printer compatibility or safety validation."):_L("Section bounds and full 7-bit exposure runs verified. CTB v2 has no stored layer checksum; this is not printer compatibility or safety validation."));
                 auto* detail=new wxTextCtrl(&dialog,wxID_ANY,report,wxDefaultPosition,FromDIP(wxSize(820,150)),wxTE_MULTILINE|wxTE_READONLY);
                 detail->SetName("entropy-sla-ctb-detail");layout->Add(detail,0,wxALL|wxEXPAND,FromDIP(8));
                 auto* row=new wxBoxSizer(wxHORIZONTAL);
@@ -2578,15 +2578,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-ctb-preview");
                 layout->Add(preview,1,wxALIGN_CENTER|wxALL,FromDIP(8));
                 
-                auto* convert=new wxButton(&dialog,wxID_ANY,_L("Convert SL1 using this CTB v2 template"));
-                convert->SetName("entropy-sla-ctb-convert");convert->Enable(!inspected.cbddlp&&!inspected.machine.empty());
+                auto* convert=new wxButton(&dialog,wxID_ANY,inspected.cbddlp?_L("Convert SL1 using this CBDDLP v2 template"):_L("Convert SL1 using this CTB v2 template"));
+                convert->SetName("entropy-sla-ctb-convert");convert->Enable(!inspected.machine.empty());
                 layout->Add(convert,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* conversion_status=new wxStaticText(&dialog,wxID_ANY,
-                    inspected.cbddlp?_L("CBDDLP exposure inspection only; CTB template conversion is disabled."):_L("Only exact 7-bit exposure values and matching template settings are supported; no gray rounding."));
+                    inspected.cbddlp?_L("Only exact binary exposure (0 or 255) and matching CBDDLP template settings are supported; no thresholding or gray rounding."):_L("Only exact 7-bit exposure values and matching template settings are supported; no gray rounding."));
                 conversion_status->SetName("entropy-sla-ctb-conversion-status");
                 conversion_status->Wrap(FromDIP(800));layout->Add(conversion_status,0,wxEXPAND|wxALL,FromDIP(4));
                 convert->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
-                    if(inspected.cbddlp)return;
                     try {
                         std::string source_path,destination;bool conversion_smoke=false;
                         wxString source_fixture,target_fixture;
@@ -2596,7 +2595,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             const auto file=std::filesystem::u8path(path);
                             const auto src=std::filesystem::u8path(into_u8(source_fixture)),dest=std::filesystem::u8path(into_u8(target_fixture));
                             if(src.parent_path()==file.parent_path() && dest.parent_path()==file.parent_path() &&
-                               src.filename()=="workspace-ctb-source.sl1" && dest.filename()=="workspace-ctb-converted.ctb") {
+                               src.filename()==(inspected.cbddlp?"workspace-cbddlp-source.sl1":"workspace-ctb-source.sl1") && dest.filename()==(inspected.cbddlp?"workspace-cbddlp-converted.cbddlp":"workspace-ctb-converted.ctb")) {
                                 source_path=into_u8(source_fixture);destination=into_u8(target_fixture);conversion_smoke=true;
                             }
                         }
@@ -2604,22 +2603,24 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             wxFileDialog source(&dialog,_L("Choose native SL1 exposure archive"),"","","SL1 (*.sl1)|*.sl1",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                             if(source.ShowModal()!=wxID_OK)return;
                             source_path=into_u8(source.GetPath());
-                            wxFileDialog target(&dialog,_L("Save CTB with template settings"),"","result.ctb","CTB (*.ctb)|*.ctb",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                            wxFileDialog target(&dialog,inspected.cbddlp?_L("Save CBDDLP with template settings"):_L("Save CTB with template settings"),"",inspected.cbddlp?"result.cbddlp":"result.ctb",inspected.cbddlp?"CBDDLP (*.cbddlp)|*.cbddlp":"CTB (*.ctb)|*.ctb",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                             if(target.ShowModal()!=wxID_OK)return;
                             destination=into_u8(target.GetPath());
                         }
                         bool saved=false;
-                        if(conversion_smoke)saved=export_ctb_v2_with_template(source_path,path,destination);
+                        if(conversion_smoke)saved=inspected.cbddlp?export_cbddlp_v2_with_template(source_path,path,destination):export_ctb_v2_with_template(source_path,path,destination);
                         else {
-                            wxProgressDialog progress(_L("Convert SL1 using this CTB v2 template"),
+                            wxProgressDialog progress(inspected.cbddlp?_L("Convert SL1 using this CBDDLP v2 template"):_L("Convert SL1 using this CTB v2 template"),
                                 _L("Validating template and verifying all converted exposure pixels..."),100,&dialog,wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);
-                            saved=export_ctb_v2_with_template(source_path,path,destination,[&](int n){return progress.Update(n);});
+                            saved=inspected.cbddlp?export_cbddlp_v2_with_template(source_path,path,destination,[&](int n){return progress.Update(n);}):export_ctb_v2_with_template(source_path,path,destination,[&](int n){return progress.Update(n);});
                         }
-                        conversion_status->SetLabel(saved?_L("CTB saved and verified with template settings. Verify on the intended printer before use.") :
-                            _L("CTB conversion canceled. No output created."));
+                        conversion_status->SetLabel(saved?(inspected.cbddlp?_L("CBDDLP saved and verified with template settings. Verify on the intended printer before use."):_L("CTB saved and verified with template settings. Verify on the intended printer before use.")) :
+                            (inspected.cbddlp?_L("CBDDLP conversion canceled. No output created."):_L("CTB conversion canceled. No output created.")));
                     }catch(const std::exception& e){
                         if(std::string(e.what())=="The SL1 contains gray values not exactly representable in CTB v2 (7-bit). No lossy conversion was performed.")
                             conversion_status->SetLabel(_L("The SL1 contains gray values not exactly representable in CTB v2 (7-bit). No lossy conversion was performed."));
+                        else if(std::string(e.what())=="The SL1 contains non-binary exposure values. CBDDLP single-level conversion would be lossy.")
+                            conversion_status->SetLabel(_L("The SL1 contains non-binary exposure values. CBDDLP single-level conversion would be lossy."));
                         else conversion_status->SetLabel(from_u8(e.what()));
                     }
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();

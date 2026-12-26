@@ -253,6 +253,19 @@ std::vector<uint8_t> encode_ctb_v2_exposure(const std::vector<uint8_t>& pixels) 
     CtbLayerInfo checked;decode_runs(out,pixels.size(),checked,nullptr);
     return out;
 }
+std::vector<uint8_t> encode_cbddlp_v2_exposure(const std::vector<uint8_t>& pixels)
+{
+    require(!pixels.empty()&&pixels.size()<=max_pixels,"CBDDLP exposure pixel count exceeds limits.");
+    std::vector<uint8_t> out;
+    for(size_t i=0;i<pixels.size();){
+        const uint8_t value=pixels[i];
+        require(value==0||value==255,"The SL1 contains non-binary exposure values. CBDDLP single-level conversion would be lossy.");
+        size_t end=i+1;while(end<pixels.size()&&pixels[end]==value&&end-i<125)++end;
+        out.push_back(uint8_t((value?128u:0u)|unsigned(end-i)));
+        require(out.size()<=max_payload,"CBDDLP encoded layer exceeds limit.");i=end;
+    }
+    CtbLayerInfo checked;decode_cbddlp_runs(out,pixels.size(),checked,nullptr);return out;
+}
 namespace {
 void put32(uint8_t* p,uint32_t v){for(size_t i=0;i<4;++i)p[i]=uint8_t(v>>(8*i));}
 struct CtbTemporary {
@@ -311,20 +324,21 @@ struct CtbPreviewTemplate {
         header(h),header_field(field),projection(le32(h.data()),le32(h.data()+4),w,ht){}
 };
 }
-bool export_ctb_v2_with_template(const std::string& sl1_source,const std::string& ctb_template,
-    const std::string& destination,const std::function<bool(int)>& progress)
+static bool export_ctb_family_impl(const std::string& sl1_source,const std::string& ctb_template,
+    const std::string& destination,const std::function<bool(int)>& progress,bool cbddlp)
 {
     auto proceed=[&](int v){return !progress || progress(v);};
     const auto target=std::filesystem::u8path(destination);
     auto ext=target.extension().string();std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char x){return char(std::tolower(x));});
-    require(ext==".ctb" && !std::filesystem::exists(target),"Choose a new CTB output filename.");
+    require(ext==(cbddlp?".cbddlp":".ctb")&&!std::filesystem::exists(target),"Choose a new output filename with the exact template format extension.");
     const auto source_path=std::filesystem::u8path(sl1_source);
     const auto source_size=std::filesystem::file_size(source_path);const auto source_stamp=std::filesystem::last_write_time(source_path);
     auto source_same=[&]{return std::filesystem::file_size(source_path)==source_size && std::filesystem::last_write_time(source_path)==source_stamp;};
     const auto source=inspect_sl1_archive(sl1_source,[&](size_t i,size_t n){return proceed(int(15*i/n));});
     if(source.canceled)return false;
-    const auto profile=inspect_ctb_v2(ctb_template,[&](size_t i,size_t n){return proceed(15+int(15*i/n));});
+    const auto profile=inspect_ctb_family_impl(ctb_template,[&](size_t i,size_t n){return proceed(15+int(15*i/n));},cbddlp);
     if(profile.canceled)return false;
+    require(profile.cbddlp==cbddlp,"The CTB/CBDDLP template is not the selected output format.");
     auto matches=[](double a,double b){return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=1.e-4*std::max(1.,std::abs(a));};
     // UVtools' actual CTB ProjectorType is normal or horizontal mirror only.
     require(!source.portrait && !source.mirror_y && source.mirror_x==profile.mirrored &&
@@ -412,7 +426,7 @@ bool export_ctb_v2_with_template(const std::string& sl1_source,const std::string
             png::ImageGreyscale image{};
             require(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},image) &&
                 image.cols==profile.width && image.rows==profile.height,"Cannot decode original SL1 exposure.");
-            auto payload=encode_ctb_v2_exposure(image.buf);
+            auto payload=cbddlp?encode_cbddlp_v2_exposure(image.buf):encode_ctb_v2_exposure(image.buf);
             for(auto& preview:previews)preview.projection.accumulate(image.buf,profile.width,profile.height);
             const uint32_t offset=position();
             require(uint64_t(offset)+payload.size()<=max_file,"CTB output exceeds limit.");
@@ -433,9 +447,9 @@ bool export_ctb_v2_with_template(const std::string& sl1_source,const std::string
     out.seekp(0);write(header.data(),header.size());out.close();require(bool(out),"Cannot finish temporary CTB output.");
     if(!proceed(65))return false;
     const auto tmp=ctb_utf8(temp.path);
-    const auto checked=inspect_ctb_v2(tmp,[&](size_t i,size_t n){return proceed(65+int(15*i/n));});
+    const auto checked=inspect_ctb_family_impl(tmp,[&](size_t i,size_t n){return proceed(65+int(15*i/n));},cbddlp);
     if(checked.canceled)return false;
-    require(checked.width==profile.width && checked.height==profile.height && checked.machine==profile.machine &&
+    require(checked.cbddlp==cbddlp&&checked.width==profile.width && checked.height==profile.height && checked.machine==profile.machine &&
         checked.layers.size()==source.expected_layers && checked.previews==profile.previews,"CTB output metadata mismatch.");
     std::ifstream staged(temp.path,std::ios::binary);require(bool(staged),"Cannot verify CTB output.");
     std::array<uint8_t,header_size> check_header{};read_at(staged,0,check_header.data(),check_header.size(),checked.file_size);
@@ -448,7 +462,7 @@ bool export_ctb_v2_with_template(const std::string& sl1_source,const std::string
         [&](size_t i,const std::vector<uint8_t>& png_bytes) {
             png::ImageGreyscale image{};
             require(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},image),"Cannot verify original SL1 exposure.");
-            const auto actual=read_ctb_v2_layer(tmp,checked,i);
+            const auto actual=read_ctb_family_v2_layer(tmp,checked,i);
             require(actual.pixels==image.buf,"CTB output changed exposure values.");
             std::array<uint8_t,layer_record_size> a{},b{};
             read_at(in,uint64_t(profile.layer_table)+i*layer_record_size,a.data(),a.size(),profile.file_size);
@@ -464,5 +478,11 @@ bool export_ctb_v2_with_template(const std::string& sl1_source,const std::string
         std::filesystem::last_write_time(temp.path)==checked.modified,"Source or temporary CTB output changed.");
     staged.close();in.close();commit_ctb_new_file(temp.path,target);
     return true;
+}
+bool export_ctb_v2_with_template(const std::string& source,const std::string& templ,const std::string& destination,const std::function<bool(int)>& progress){
+    return export_ctb_family_impl(source,templ,destination,progress,false);
+}
+bool export_cbddlp_v2_with_template(const std::string& source,const std::string& templ,const std::string& destination,const std::function<bool(int)>& progress){
+    return export_ctb_family_impl(source,templ,destination,progress,true);
 }
 } // namespace Slic3r

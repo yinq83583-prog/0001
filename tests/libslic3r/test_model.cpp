@@ -601,12 +601,13 @@ TEST_CASE("Unencrypted CTB v2 verifies offsets and exact seven-bit exposure runs
     write(bad.string(),corrupt_name);CHECK_THROWS(inspect_ctb_v2(bad.string()));
     const std::array<std::array<uint8_t,8>,2> masks={{{255,255,33,33,33,0,0,0},{9,11,201,201,255,0,129,127}}};
     ScopedTemporaryFile sl1(".sl1"),out(".ctb");
-    auto write_source=[&](const std::string& file,bool lossy,bool mirror=true) {
+    const std::array<std::array<uint8_t,8>,2> cbd_masks={{{255,0,255,0,0,255,255,0},{0,255,0,255,255,0,0,255}}};
+    auto write_source=[&](const std::string& file,bool lossy,bool mirror=true,bool binary=false) {
         Zipper zip(file,Zipper::NO_COMPRESSION);
         zip.add_entry("config.ini");zip<<"jobDir = ctb_source\nnumFast = 1\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 3\nexpTimeFirst = 20\n";
         zip.add_entry("prusaslicer.ini");zip<<"display_pixels_x = 4\ndisplay_pixels_y = 2\ndisplay_width = 4\ndisplay_height = 2\ndisplay_orientation = landscape\ndisplay_mirror_x = "<<(mirror?1:0)<<"\ndisplay_mirror_y = 0\nlayer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 3\ninitial_exposure_time = 20\n";
         for(size_t i=0;i<masks.size();++i) {
-            auto pixels=masks[i];if(lossy && i==0)pixels[2]=32;
+            auto pixels=binary?cbd_masks[i]:masks[i];if(lossy && i==0)pixels[2]=32;
             const auto png=sla::PNGRasterEncoder{}(pixels.data(),4,2,1);REQUIRE(png.size()>0);
             zip.add_entry("ctb_source0000"+std::to_string(i)+".png",png.data(),png.size());
         }
@@ -653,6 +654,38 @@ TEST_CASE("Unencrypted CTB v2 verifies offsets and exact seven-bit exposure runs
     CHECK((encode_ctb_v2_exposure(std::vector<uint8_t>{0,3,5,255})==std::vector<uint8_t>{0,1,2,127}));
     CHECK((encode_ctb_v2_exposure(std::vector<uint8_t>(128,255))==std::vector<uint8_t>{0xff,0x80,0x80}));
     CHECK_THROWS(encode_ctb_v2_exposure(std::vector<uint8_t>{1,32}));
+    // True CBDDLP v2 layout with fully populated, matching template metadata.
+    auto cbd_template=complete;put32(cbd_template,0,0x12fd0019);put32(cbd_template,128,4);
+    put32(cbd_template,326,0);put32(cbd_template,334,1);
+    cbd_template[220]=0x82;cbd_template[221]=2;cbd_template[222]=0x81;cbd_template[223]=3;
+    std::fill(cbd_template.begin()+224,cbd_template.begin()+228,0);
+    cbd_template[228]=4;cbd_template[229]=0x84;
+    write(cbd_file.string(),cbd_template);
+    const auto cp=inspect_ctb_family_v2(cbd_file.string());REQUIRE(cp.cbddlp);CHECK(cp.machine==machine);
+    ScopedTemporaryFile cbd_sl1(".sl1"),cbd_out(".cbddlp"),cbd_refused(".cbddlp");
+    write_source(cbd_sl1.string(),false,true,true);
+    REQUIRE(export_cbddlp_v2_with_template(cbd_sl1.string(),cbd_file.string(),cbd_out.string()));
+    const auto cbd_output=inspect_ctb_family_v2(cbd_out.string());REQUIRE(cbd_output.cbddlp);CHECK(cbd_output.gray==0);
+    CHECK(cbd_output.machine==machine);CHECK(cbd_output.previews==cp.previews);
+    for(size_t i=0;i<cbd_masks.size();++i){
+        const auto layer=read_ctb_family_v2_layer(cbd_out.string(),cbd_output,i);
+        CHECK(std::equal(layer.pixels.begin(),layer.pixels.end(),cbd_masks[i].begin(),cbd_masks[i].end()));
+        CHECK(cbd_output.layers[i].exposure==cp.layers[i].exposure);
+        CHECK(cbd_output.layers[i].light_off==cp.layers[i].light_off);
+    }
+    CHECK_THROWS(export_cbddlp_v2_with_template(sl1.string(),cbd_file.string(),cbd_refused.string())); // colored source not silently thresholded
+    CHECK_FALSE(boost::filesystem::exists(cbd_refused.path()));
+    CHECK_THROWS(export_cbddlp_v2_with_template(cbd_sl1.string(),templ.string(),cbd_refused.string())); // strict format
+    CHECK_FALSE(boost::filesystem::exists(cbd_refused.path()));
+    CHECK_FALSE(export_cbddlp_v2_with_template(cbd_sl1.string(),cbd_file.string(),cbd_refused.string(),[](int n){return n<65;}));
+    CHECK_FALSE(boost::filesystem::exists(cbd_refused.path()));
+    CHECK_THROWS(export_cbddlp_v2_with_template(cbd_sl1.string(),cbd_file.string(),cbd_out.string()));
+    std::ifstream cbd_in(std::filesystem::u8path(cbd_file.string()),std::ios::binary);
+    const std::vector<uint8_t> cbd_unchanged((std::istreambuf_iterator<char>(cbd_in)),std::istreambuf_iterator<char>());
+    CHECK(cbd_unchanged==cbd_template);
+    CHECK((encode_cbddlp_v2_exposure(std::vector<uint8_t>{0,0,255,255,0})==std::vector<uint8_t>{2,0x82,1}));
+    CHECK((encode_cbddlp_v2_exposure(std::vector<uint8_t>(126,255))==std::vector<uint8_t>{0xfd,0x81}));
+    CHECK_THROWS(encode_cbddlp_v2_exposure(std::vector<uint8_t>{0,1,255}));
 }
 
 // convex_hull_2d does not clip geometry below the bed, so these cases avoid

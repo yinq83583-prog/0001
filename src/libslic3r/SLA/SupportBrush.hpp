@@ -2,6 +2,7 @@
 #define SLIC3R_SLA_SUPPORT_BRUSH_HPP
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <set>
@@ -32,6 +33,65 @@ inline bool support_brush_add(SupportPoints& points, const Vec3d& model_pos,
     }
     points.emplace_back(model_pos.cast<float>(), float(radius), false);
     return true;
+}
+
+// Atomic batch equivalent of repeatedly invoking support_brush_add, but
+// physical spatial buckets avoid comparisons against distant manual tips.
+// A candidate is checked against existing *stored float* contacts, including
+// previously accepted points in original order, exactly as the single add.
+struct SupportBrushBatchResult {size_t added=0,comparisons=0;bool invalid=false,limited=false;};
+inline SupportBrushBatchResult support_brush_add_batch(SupportPoints& points,
+    const std::vector<Vec3d>& candidates,const Transform3d& to_print,double spacing,double radius,
+    size_t comparison_limit=8000000)
+{
+    SupportBrushBatchResult out;
+    if(!to_print.matrix().allFinite()||!std::isfinite(spacing)||spacing<.2||spacing>30.||
+       !std::isfinite(radius)||radius<=0.||radius>100.){out.invalid=true;return out;}
+    if(points.size()>200000||candidates.size()>2048){out.limited=true;return out;}
+    double max_radius=std::max(radius,double(float(radius)));
+    for(const auto& p:points) {
+        if(!p.pos.allFinite()||!std::isfinite(p.head_front_radius)||p.head_front_radius<=0.f||p.head_front_radius>100.f) {
+            out.invalid=true;return out;
+        }
+        max_radius=std::max(max_radius,double(p.head_front_radius));
+    }
+    // A collision distance is never greater than this pitch, so only the
+    // current and 26 neighboring cells can contain conflicting contacts.
+    const double pitch=std::max(spacing,radius+max_radius)*(1.+1e-12);
+    using Cell=std::array<int64_t,3>;
+    auto key=[&](const Vec3d& p){Cell c{};for(int k=0;k<3;++k)c[k]=int64_t(std::floor(p[k]/pitch));return c;};
+    auto valid=[](const Vec3d& p){return p.allFinite()&&p.cwiseAbs().maxCoeff()<=1e6;};
+    std::map<Cell,std::vector<size_t>> grid;
+    std::vector<Vec3d> physical;physical.reserve(points.size()+candidates.size());
+    SupportPoints working=points;working.reserve(points.size()+candidates.size());
+    for(size_t i=0;i<points.size();++i) {
+        const Vec3d p=to_print*points[i].pos.cast<double>();
+        if(!valid(p)){out.invalid=true;return out;}
+        physical.push_back(p);grid[key(p)].push_back(i);
+    }
+    for(const auto& local:candidates) {
+        const Vec3d pos=to_print*local;
+        if(!local.allFinite()||!valid(pos)){out.invalid=true;out.added=0;return out;}
+        const Cell c=key(pos);bool conflict=false;
+        for(int dx=-1;dx<=1&&!conflict;++dx)for(int dy=-1;dy<=1&&!conflict;++dy)for(int dz=-1;dz<=1&&!conflict;++dz) {
+            const auto it=grid.find({c[0]+dx,c[1]+dy,c[2]+dz});
+            if(it==grid.end())continue;
+            for(size_t i:it->second) {
+                if(out.comparisons>=comparison_limit){out.limited=true;out.added=0;return out;}
+                ++out.comparisons;
+                const double limit=std::max(spacing,radius+double(working[i].head_front_radius));
+                if((physical[i]-pos).squaredNorm()<limit*limit){conflict=true;break;}
+            }
+        }
+        if(conflict)continue;
+        const Vec3f stored=local.cast<float>();const float stored_radius=float(radius);
+        const Vec3d stored_pos=to_print*stored.cast<double>();
+        if(!stored.allFinite()||!std::isfinite(stored_radius)||!valid(stored_pos)){out.invalid=true;out.added=0;return out;}
+        const size_t index=working.size();
+        working.emplace_back(stored,stored_radius,false);physical.push_back(stored_pos);grid[key(stored_pos)].push_back(index);
+        ++out.added;
+    }
+    points.swap(working);return out;
 }
 
 template<class Visible>

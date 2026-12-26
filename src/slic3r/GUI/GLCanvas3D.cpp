@@ -2094,10 +2094,16 @@ void GLCanvas3D::fill_sla_support_plane()
             return sla::support_brush_topology_samples(mesh,stroke.to_print,scene.inverse()*origin,stroke.distance,2048,200000,stroke.mode==7);
         }();
         const auto topology_ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-started).count();
-        // Abort instead of partially filling a connected patch when either
-        // the geometry scan or duplicate-distance comparisons exceed budget.
-        const double comparisons=double(samples.positions.size())*(double(stroke.working.size())+double(samples.positions.size()));
-        if(!samples.evaluated || samples.limited || comparisons>8000000.) {
+        // Use bounded spatial point checks rather than a pessimistic
+        // candidate-count times existing-contact-count product. The batch
+        // is atomic: any invalid point or actual work-limit hit leaves the
+        // previously edited support set untouched.
+        sla::SupportBrushBatchResult batch;
+        if(samples.evaluated&&!samples.limited) {
+            wxBusyCursor busy;
+            batch=sla::support_brush_add_batch(stroke.working,samples.positions,stroke.to_print,stroke.distance,stroke.tip_radius);
+        }
+        if(!samples.evaluated || samples.limited || batch.invalid || batch.limited) {
             if(auto* notifications=wxGetApp().notification_manager())
                 notifications->push_notification(NotificationType::CustomNotification,
                     NotificationManager::NotificationLevel::WarningNotificationLevel,
@@ -2105,11 +2111,10 @@ void GLCanvas3D::fill_sla_support_plane()
                     _u8L("Mesh plane fill exceeded its work limit or could not verify the original surface. No points were added."));
             return;
         }
-        for(const auto& contact:samples.positions)
-            sla::support_brush_add(stroke.working,contact,stroke.to_print,stroke.distance,stroke.tip_radius);
         BOOST_LOG_TRIVIAL(info)<<"SLA topology fill: mode="<<stroke.mode<<", connected faces="<<samples.connected_faces
             <<", candidates="<<samples.positions.size()<<", added="<<(stroke.working.size()-stroke.original.size())
-            <<", actual mesh faces="<<mesh.its.indices.size()<<", topology_ms="<<topology_ms;
+            <<", actual mesh faces="<<mesh.its.indices.size()<<", topology_ms="<<topology_ms
+            <<", actual point comparisons="<<batch.comparisons;
         return;
     }
     const auto dim = get_canvas_size();

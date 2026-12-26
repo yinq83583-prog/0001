@@ -4888,3 +4888,51 @@ TEST_CASE("SLA compact topology supports dense connected mesh beyond the old fac
         <<", plane_ms="<<std::chrono::duration_cast<std::chrono::milliseconds>(mid-begin).count()
         <<", curved_ms="<<std::chrono::duration_cast<std::chrono::milliseconds>(end-mid).count()<<std::endl;
 }
+
+
+TEST_CASE("SLA spatial batch support contact placement is identical and atomic", "[Model][SLA]")
+{
+    Transform3d pose=Transform3d::Identity();
+    pose.linear()=Vec3d(-1.5,.75,1.).asDiagonal();
+    pose.translation()=Vec3d(40.,20.,5.);
+    sla::SupportPoints original;
+    for(int y=0;y<9;++y)for(int x=0;x<9;++x)
+        original.emplace_back(Vec3f(float(x*2),float(y*4),0.f),float(.25+.05*((x+y)%5)),(x+y)%2==0);
+    std::vector<Vec3d> candidates;
+    for(int y=0;y<12;++y)for(int x=0;x<12;++x)
+        candidates.emplace_back(double(x*2)+.3,double(y*4)+.2,0.);
+    auto reference=original;
+    size_t expected=0;
+    for(const auto& p:candidates)expected+=sla::support_brush_add(reference,p,pose,2.,.4);
+    auto actual=original;
+    const auto result=sla::support_brush_add_batch(actual,candidates,pose,2.,.4);
+    CHECK_FALSE(result.limited);CHECK_FALSE(result.invalid);
+    CHECK(result.added==expected);CHECK(actual==reference);
+    CHECK(result.comparisons<candidates.size()*original.size());
+    auto atomic=original;
+    const std::vector<Vec3d> limited_points{Vec3d(100.,100.,0.),original.front().pos.cast<double>()};
+    const auto limited=sla::support_brush_add_batch(atomic,limited_points,pose,2.,.4,0);
+    CHECK(limited.limited);CHECK(limited.added==0);CHECK(atomic==original);
+    auto invalid_points=limited_points;invalid_points[1].x()=std::numeric_limits<double>::quiet_NaN();
+    const auto invalid=sla::support_brush_add_batch(atomic,invalid_points,pose,2.,.4);
+    CHECK(invalid.invalid);CHECK(invalid.added==0);CHECK(atomic==original);
+}
+
+TEST_CASE("SLA spatial support batch handles ten thousand existing contacts", "[Model][SLA]")
+{
+    sla::SupportPoints points;
+    for(int y=0;y<100;++y)for(int x=0;x<100;++x)points.emplace_back(Vec3f(float(x*3),float(y*3),0.f),.3f,false);
+    const auto original=points;
+    std::vector<Vec3d> candidates;
+    for(size_t i=0;i<1024;++i)candidates.push_back(points[i].pos.cast<double>());
+    for(int y=0;y<32;++y)for(int x=0;x<32;++x)candidates.emplace_back(3.*x,320.+3.*y,0.);
+    const auto begin=std::chrono::steady_clock::now();
+    const auto result=sla::support_brush_add_batch(points,candidates,Transform3d::Identity(),2.,.4);
+    const auto duration=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-begin).count();
+    CHECK_FALSE(result.invalid);CHECK_FALSE(result.limited);CHECK(result.added==1024);
+    REQUIRE(points.size()==11024);CHECK(std::equal(original.begin(),original.end(),points.begin()));
+    for(size_t i=0;i<1024;++i)CHECK(points[10000+i].pos.isApprox(candidates[1024+i].cast<float>(),1e-6f));
+    CHECK(result.comparisons<100000);
+    std::cout<<"SLA spatial support batch: existing=10000, candidates=2048, added="<<result.added
+        <<", comparisons="<<result.comparisons<<", elapsed_ms="<<duration<<std::endl;
+}

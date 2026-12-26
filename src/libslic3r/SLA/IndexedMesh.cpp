@@ -867,6 +867,11 @@ double clear_pillar_override_radius(const IndexedMesh& model,const std::vector<S
     return proposed;
 }
 
+static bool valid_manual_axis_key(const CrossbraceAxisKey& key)
+{
+    const std::array<int,3> first{key[0],key[1],key[2]},second{key[3],key[4],key[5]};
+    return first<second&&std::none_of(key.begin(),key.end(),[](int v){return v < -1000000000 || v > 1000000000;});
+}
 static bool valid_manual_pillar_key(const CrossbraceAxisKey& key)
 {
     return key[0]==key[3] && key[1]==key[4] && key[2]<key[5] &&
@@ -875,8 +880,8 @@ static bool valid_manual_pillar_key(const CrossbraceAxisKey& key)
 
 bool add_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink spec)
 {
-    if(entries.size()>=32 || !valid_manual_pillar_key(spec.first) ||
-        !valid_manual_pillar_key(spec.second) || spec.first==spec.second ||
+    if(entries.size()>=32 || !valid_manual_axis_key(spec.first) || !valid_manual_axis_key(spec.second) ||
+        (!valid_manual_pillar_key(spec.first)&&!valid_manual_pillar_key(spec.second)) || spec.first==spec.second ||
         spec.first_height<10 || spec.first_height>90 || spec.second_height<10 ||
         spec.second_height>90 || spec.diameter_percent<50 || spec.diameter_percent>100)return false;
     if(spec.second<spec.first) {std::swap(spec.first,spec.second);std::swap(spec.first_height,spec.second_height);}
@@ -904,14 +909,14 @@ bool parse_manual_crossbrace_links(const std::string& value,std::vector<ManualCr
     if(value.size()>8192)return false;
     std::istringstream in(value);in.imbue(std::locale::classic());
     std::string version;int count=0;
-    if(!(in>>version>>count) || version!="v1" || count<0 || count>32)return false;
+    if(!(in>>version>>count) || (version!="v1"&&version!="v2") || count<0 || count>32)return false;
     std::vector<ManualCrossbraceLink> parsed;
     for(int i=0;i<count;++i) {
         ManualCrossbraceLink spec;
         for(int& v:spec.first)if(!(in>>v))return false;
         for(int& v:spec.second)if(!(in>>v))return false;
         if(!(in>>spec.first_height>>spec.second_height>>spec.diameter_percent) ||
-            !(spec.first<spec.second) || !add_manual_crossbrace_link(parsed,spec))return false;
+            !(spec.first<spec.second) || (version=="v1"&&(!valid_manual_pillar_key(spec.first)||!valid_manual_pillar_key(spec.second))) || !add_manual_crossbrace_link(parsed,spec))return false;
     }
     std::string extra;if(in>>extra)return false;
     out=std::move(parsed);return true;
@@ -921,7 +926,8 @@ std::string serialize_manual_crossbrace_links(const std::vector<ManualCrossbrace
 {
     if(entries.empty())return {};
     std::ostringstream out;out.imbue(std::locale::classic());
-    out<<"v1 "<<entries.size();
+    const bool branch=std::any_of(entries.begin(),entries.end(),[](const auto& row){return !valid_manual_pillar_key(row.first)||!valid_manual_pillar_key(row.second);});
+    out<<(branch?"v2 ":"v1 ")<<entries.size();
     for(const auto& row:entries) {
         for(int v:row.first)out<<' '<<v;
         for(int v:row.second)out<<' '<<v;
@@ -934,8 +940,10 @@ std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& 
     const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z)
 {
     std::vector<ManualCrossbraceLink> once;
-    if(!add_manual_crossbrace_link(once,spec) || first.kind!=SupportMemberKind::Pillar ||
-        second.kind!=SupportMemberKind::Pillar || crossbrace_axis_key(first.start,first.end)!=std::optional<CrossbraceAxisKey>{spec.first} ||
+    const bool branch=first.kind!=SupportMemberKind::Pillar||second.kind!=SupportMemberKind::Pillar;
+    auto eligible=[](const SupportMember& m){return m.kind==SupportMemberKind::Pillar||m.kind==SupportMemberKind::Crossbridge;};
+    if(!add_manual_crossbrace_link(once,spec) || !eligible(first)||!eligible(second)||
+        (first.kind!=SupportMemberKind::Pillar&&second.kind!=SupportMemberKind::Pillar)||crossbrace_axis_key(first.start,first.end)!=std::optional<CrossbraceAxisKey>{spec.first} ||
         crossbrace_axis_key(second.start,second.end)!=std::optional<CrossbraceAxisKey>{spec.second} ||
         !std::isfinite(slope_rad) || slope_rad<0. || slope_rad>=PI*.5 || !std::isfinite(max_length) ||
         max_length<=0. || !std::isfinite(minimum_z))return {};
@@ -946,11 +954,19 @@ std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& 
     if(!std::isfinite(first_radius) || !std::isfinite(second_radius) || first_radius<=0. || second_radius<=0.)return {};
     const double radius=std::min(first_radius,second_radius)*double(spec.diameter_percent)*.01;
     auto anchor=[&](const SupportMember& member,int height)->std::optional<Vec3d> {
-        const Vec3d low=member.start.z()<member.end.z()?member.start:member.end;
-        const Vec3d high=member.start.z()<member.end.z()?member.end:member.start;
-        if((high-low).head<2>().norm()>1.e-5)return {};
+        Vec3d low=member.start,high=member.end;
+        if(member.kind==SupportMemberKind::Pillar){
+            if(low.z()>high.z())low.swap(high);
+            if((high-low).head<2>().norm()>1.e-5)return {};
+        }else{
+            // Exactly the same canonical physical endpoint order as the stored
+            // quantized axis key. 0% is endpoint A, 100% is endpoint B.
+            const auto key=crossbrace_axis_key(low,high);if(!key||valid_manual_pillar_key(*key))return {};
+            const std::array<int,3> start_key{int(std::llround(low.x()*1000.)),int(std::llround(low.y()*1000.)),int(std::llround(low.z()*1000.))};
+            if(start_key!=std::array<int,3>{(*key)[0],(*key)[1],(*key)[2]})low.swap(high);
+        }
         const Vec3d point=low+(double(height)/100.)*(high-low);
-        if(point.z()-low.z()<2.*radius || high.z()-point.z()<2.*radius || point.z()-radius<minimum_z)return {};
+        if((point-low).norm()<2.*radius||(high-point).norm()<2.*radius||point.z()-radius<minimum_z)return {};
         return point;
     };
     const auto pa=anchor(first,spec.first_height),pb=anchor(second,spec.second_height);
@@ -961,14 +977,39 @@ std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& 
     const double length=delta.norm(),horizontal=delta.head<2>().norm();
     if(!std::isfinite(length) || length>max_length || horizontal<=first_radius+second_radius ||
         delta.z()<=0. || delta.z()+1.e-8<horizontal*std::tan(slope_rad))return {};
+    if(branch){
+        const Vec3d axis=delta/length;
+        for(const auto* member:{&first,&second}){
+            const Vec3d target=member->end-member->start;
+            if(target.norm()<1.e-8||std::abs(axis.dot(target.normalized()))>.985)return {};
+        }
+    }
     return SupportMember{a,b,radius,radius,SupportMemberKind::ManualCrossbridge};
+}
+
+bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,
+    const CrossbraceAxisKey& first,const CrossbraceAxisKey& second)
+{
+    if(original.size()>50000||!link.start.allFinite()||!link.end.allFinite()||!std::isfinite(link.start_radius)||link.start_radius<=0.)return false;
+    size_t matched_first=0,matched_second=0;
+    for(const auto& other:original){
+        const auto key=crossbrace_axis_key(other.start,other.end);
+        if(!key||!std::isfinite(other.start_radius)||!std::isfinite(other.end_radius)||other.start_radius<=0.||other.end_radius<=0.)return false;
+        if(*key==first){++matched_first;continue;}if(*key==second){++matched_second;continue;}
+        const double bound=link.start_radius+std::max(other.start_radius,other.end_radius)+.05;
+        const Vec3d lo=(link.start.cwiseMin(link.end).array()-bound).matrix(),hi=(link.start.cwiseMax(link.end).array()+bound).matrix();
+        if((other.start.cwiseMax(other.end).array()<lo.array()).any()||(other.start.cwiseMin(other.end).array()>hi.array()).any())continue;
+        const double d2=member_segment_distance_sq(link.start,link.end,other.start,other.end);
+        if(!std::isfinite(d2)||d2<=bound*bound)return false;
+    }
+    return matched_first==1&&matched_second==1;
 }
 
 bool add_manual_crossbrace_series(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink base,
     const SupportMember& first,const SupportMember& second,const IndexedMesh& model,
     int count,int step,double slope_rad,double max_length,double minimum_z,double safety_mm)
 {
-    if(count<2 || count>5 || step < -40 || step > 40 || std::abs(step)<2 ||
+    if(first.kind!=SupportMemberKind::Pillar||second.kind!=SupportMemberKind::Pillar||count<2 || count>5 || step < -40 || step > 40 || std::abs(step)<2 ||
        base.first_height<10 || base.first_height>90 || base.second_height<10 || base.second_height>90 ||
        entries.size()>32 || entries.size()+size_t(count)>32 || !std::isfinite(safety_mm) || safety_mm<0.)return false;
     auto next=entries;

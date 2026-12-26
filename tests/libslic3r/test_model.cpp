@@ -2837,6 +2837,22 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     CHECK((rod->start-Vec3d(6,0,15.8)).norm()<1.e-8);
     CHECK((rod->end-Vec3d(0,0,4.6)).norm()<1.e-8);
     CHECK(rod->start_radius==Catch::Approx(.4));
+    const SupportMember brace{Vec3d(6,0,14),Vec3d(10,0,10),.45,.45,SupportMemberKind::Crossbridge};
+    const auto kc=sla::crossbrace_axis_key(brace.start,brace.end);REQUIRE(kc);
+    sla::ManualCrossbraceLink branch_spec{*ka,*kc,10,50,80};
+    std::vector<sla::ManualCrossbraceLink> branch_rows;
+    REQUIRE(sla::add_manual_crossbrace_link(branch_rows,branch_spec));
+    const auto v2=sla::serialize_manual_crossbrace_links(branch_rows);
+    CHECK(v2.rfind("v2 ",0)==0);std::vector<sla::ManualCrossbraceLink> branch_roundtrip;
+    REQUIRE(sla::parse_manual_crossbrace_links(v2,branch_roundtrip));CHECK(branch_roundtrip.size()==1);
+    CHECK_FALSE(sla::parse_manual_crossbrace_links("v1"+v2.substr(2),branch_roundtrip));
+    const auto branch=sla::make_manual_crossbrace(branch_spec,pa,brace,PI/4,20.,1.);
+    REQUIRE(branch);CHECK((branch->start-Vec3d(8,0,12)).norm()<1e-8);
+    CHECK((branch->end-Vec3d(0,0,2)).norm()<1e-8);CHECK(branch->start_radius==Catch::Approx(.36));
+    CHECK(sla::manual_branch_clear(*branch,{pa,brace},*ka,*kc));
+    const SupportMember blocker{Vec3d(4,0,0),Vec3d(4,0,20),.5,.5,SupportMemberKind::Pillar};
+    CHECK_FALSE(sla::manual_branch_clear(*branch,{pa,brace,blocker},*ka,*kc));
+    CHECK_FALSE(sla::manual_branch_clear(*branch,{pa,brace,brace},*ka,*kc));
     CHECK_FALSE(sla::make_manual_crossbrace(decoded[0],pa,pb,PI/4,5.,1.).has_value());
     CHECK_FALSE(sla::make_manual_crossbrace(decoded[0],pa,pb,PI/4,20.,5.).has_value());
     auto level=decoded[0];level.second_height=level.first_height;
@@ -2942,6 +2958,35 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     CHECK(rejected.manual_links_applied==0);
     CHECK(rejected.manual_crossbridges==0);
     CHECK(rejected.crossbridges==baseline.crossbridges);
+    // Find a true generated pillar-to-crossbrace route in the actual native
+    // tree, then verify real regeneration and geometry-keyed persistence.
+    std::vector<SupportMember> original_members;
+    for(const auto& row:baseline.inspections)original_members.push_back(row.member);
+    std::optional<sla::ManualCrossbraceLink> selected_branch;
+    std::optional<SupportMember> selected_geometry;
+    for(const auto& a:original_members)for(const auto& b:original_members){
+        if(a.kind!=SupportMemberKind::Pillar||b.kind!=SupportMemberKind::Crossbridge)continue;
+        const auto akey=sla::crossbrace_axis_key(a.start,a.end),bkey=sla::crossbrace_axis_key(b.start,b.end);
+        if(!akey||!bkey)continue;
+        for(int h1=10;h1<=90&&!selected_branch;h1+=5)for(int h2=10;h2<=90&&!selected_branch;h2+=5){
+            const sla::ManualCrossbraceLink spec{*akey,*bkey,h1,h2,50};
+            auto candidate=sla::make_manual_crossbrace(spec,a,b,PI/4,20.,-17.);
+            if(candidate&&sla::manual_branch_clear(*candidate,original_members,*akey,*bkey)&&
+               sla::crossbrace_envelope_clear(mesh,candidate->start,candidate->end,candidate->start_radius,.5)){
+                selected_branch=spec;selected_geometry=candidate;
+            }
+        }
+    }
+    REQUIRE(selected_branch);REQUIRE(selected_geometry);
+    cfg.manual_crossbrace_links.clear();REQUIRE(sla::add_manual_crossbrace_link(cfg.manual_crossbrace_links,*selected_branch));
+    auto branched=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(branched);
+    const auto actual_branch=branched->member_clearance_report();
+    REQUIRE(actual_branch.manual_links_applied==1);CHECK(actual_branch.crossbridges==baseline.crossbridges);
+    auto found=std::find_if(actual_branch.inspections.begin(),actual_branch.inspections.end(),[](const auto& row){return row.member.kind==SupportMemberKind::ManualCrossbridge;});
+    REQUIRE(found!=actual_branch.inspections.end());
+    CHECK((found->member.start-selected_geometry->start).norm()<1e-6);CHECK((found->member.end-selected_geometry->end).norm()<1e-6);
+    CHECK(found->member.start_radius==Catch::Approx(selected_geometry->start_radius));
+    CHECK(its_volume(branched->retrieve_mesh(sla::MeshType::Support))>its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
 }
 
 TEST_CASE("SLA native print report keeps exposure and tilt times in physical layer order", "[Model][SLA]")

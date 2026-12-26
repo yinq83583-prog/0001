@@ -42123,3 +42123,24 @@ msgstr "弱连接层编号"
 
 msgid "Select a valid completed weak contact layer and percentage."
 msgstr "请选择已完成切片的有效弱连接层和百分比。"
+
+msgid "Manual pillar and branch connections..."
+msgstr "手动支撑柱与分支连接…"
+
+msgid "Add connection between pillars or a pillar and an automatic crossbrace"
+msgstr "添加两柱之间或支撑柱与自动加强杆之间的连接"
+
+msgid "First generated support member"
+msgstr "第一个已生成支撑构件"
+
+msgid "Second generated support member"
+msgstr "第二个已生成支撑构件"
+
+msgid "First position along axis A–B (%)"
+msgstr "第一构件沿轴 A–B 位置（%）"
+
+msgid "Second position along axis A–B (%)"
+msgstr "第二构件沿轴 A–B 位置（%）"
+
+msgid "Choose two distinct pillars or one pillar and an automatic crossbrace, with valid axis positions and diameter. Branches require a clear path and a single link; obstructed or out-of-range requests are not saved."
+msgstr "请选择两根不同的支撑柱，或一根支撑柱和一根自动加强杆，并设置有效轴线位置及直径。分支须有净空路径且仅添加单根连接；阻挡或越界请求不会保存。"

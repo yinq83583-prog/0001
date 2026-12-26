@@ -414,6 +414,7 @@ public:
     inline const std::vector<Head>   &heads() const { return m_heads; }
     inline const std::vector<Bridge> &bridges() const { return m_bridges; }
     inline const std::vector<Bridge> &crossbridges() const { return m_crossbridges; }
+    inline const std::vector<DiffBridge>& diffbridges() const { return m_diffbridges; }
     void suppress_redundant_crossbraces(const std::vector<CrossbraceAxisKey>& requests);
     void apply_pillar_width_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm);
     void set_manual_link_counts(size_t requested,size_t applied) {

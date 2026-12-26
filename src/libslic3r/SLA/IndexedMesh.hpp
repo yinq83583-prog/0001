@@ -255,6 +255,9 @@ std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& 
     const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z);
 bool crossbrace_envelope_clear(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
     double radius,double safety_mm);
+// A branch may touch only its two uniquely matched generated target axes.
+bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,
+    const CrossbraceAxisKey& first,const CrossbraceAxisKey& second);
 // Whole-request atomic metadata addition for a row of parallel/staggered
 // links on two real pillars. Positive or negative step is a percentage of
 // each pillar's own height. All new axes must be physically separated.

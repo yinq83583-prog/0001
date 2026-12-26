@@ -246,6 +246,8 @@ try {
                 $log -notmatch 'Workspace smoke: one undo restored original SLA pillar diameter' -or
                 $log -notmatch 'Workspace smoke: real SLA manual pillar link series regenerated, links=2' -or
                 $log -notmatch 'Workspace smoke: one undo removed complete SLA manual link series' -or
+                $log -notmatch 'Workspace smoke: real pillar to automatic crossbrace branch regenerated' -or
+                $log -notmatch 'Workspace smoke: one undo restored actual manual support branch' -or
                 $log -notmatch 'Workspace smoke: real SLA precise translation moved two surface contacts' -or
                 $log -notmatch 'Workspace smoke: one undo restored precise SLA contact translation' -or
                 $log -notmatch 'Workspace smoke: real SLA contact rotation and scale regenerated two surface contacts' -or

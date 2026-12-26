@@ -1331,12 +1331,19 @@ void SupportTreeBuildsteps::append_manual_crossbraces()
     // Limit the matching pass; never add based on unmatched or ambiguous
     // stored keys. Automatic supports remain unchanged.
     const auto& pillars=m_builder.pillars();
-    if(requests.size()>32 || pillars.size()>50000)return;
+    if(requests.size()>32 || pillars.size()>50000||m_builder.crossbridges().size()>250000)return;
     auto find=[&](const CrossbraceAxisKey& key)->std::optional<SupportMember> {
         std::optional<SupportMember> found;
         for(const auto& p:pillars)if(crossbrace_axis_key(p.startpoint(),p.endpoint())==std::optional<CrossbraceAxisKey>{key}) {
             if(found)return {};
             found=SupportMember{p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar};
+        }
+        // A nonvertical target is one real original automatic crossbrace.
+        // Never anchor a new branch on a previously added manual branch.
+        if(key[0]!=key[3]||key[1]!=key[4])for(const auto& bridge:m_builder.crossbridges()){
+            if(bridge.manual_crossbrace||crossbrace_axis_key(bridge.startp,bridge.endp)!=std::optional<CrossbraceAxisKey>{key})continue;
+            if(found)return {};
+            found=SupportMember{bridge.startp,bridge.endp,bridge.r,bridge.r,SupportMemberKind::Crossbridge};
         }
         return found;
     };
@@ -1344,6 +1351,9 @@ void SupportTreeBuildsteps::append_manual_crossbraces()
         m_thr();
         const auto first=find(request.first),second=find(request.second);
         if(!first || !second)continue;
+        const bool branch=first->kind!=SupportMemberKind::Pillar||second->kind!=SupportMemberKind::Pillar;
+        if(branch&&(std::find(m_cfg.crossbrace_suppressions.begin(),m_cfg.crossbrace_suppressions.end(),request.first)!=m_cfg.crossbrace_suppressions.end()||
+                    std::find(m_cfg.crossbrace_suppressions.begin(),m_cfg.crossbrace_suppressions.end(),request.second)!=m_cfg.crossbrace_suppressions.end()))continue;
         const auto link=make_manual_crossbrace(request,*first,*second,m_cfg.bridge_slope,
             m_cfg.max_bridge_length_mm,m_builder.ground_level+m_cfg.base_height_mm);
         if(!link)continue;
@@ -1357,6 +1367,16 @@ void SupportTreeBuildsteps::append_manual_crossbraces()
         };
         if(m_builder.crossbridges().size()>250000 || m_builder.bridges().size()>250000 ||
             duplicates(m_builder.crossbridges()) || duplicates(m_builder.bridges()))continue;
+        if(branch){
+            const size_t total=pillars.size()+m_builder.bridges().size()+m_builder.crossbridges().size()+m_builder.diffbridges().size();
+            if(total>50000)continue;
+            std::vector<SupportMember> actual;actual.reserve(total);
+            for(const auto& p:pillars)actual.push_back({p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar});
+            for(const auto& b:m_builder.bridges())actual.push_back({b.startp,b.endp,b.r,b.r,SupportMemberKind::Bridge});
+            for(const auto& b:m_builder.crossbridges())actual.push_back({b.startp,b.endp,b.r,b.r,b.manual_crossbrace?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge});
+            for(const auto& b:m_builder.diffbridges())actual.push_back({b.startp,b.endp,b.r,b.end_r,SupportMemberKind::TaperedBridge});
+            if(!manual_branch_clear(*link,actual,request.first,request.second))continue;
+        }
         if(!crossbrace_envelope_clear(m_mesh,link->start,link->end,link->start_radius,m_cfg.safety_distance_mm) ||
             !(bridge_mesh_distance(link->start,dirv(link->start,link->end),link->start_radius)>=(link->end-link->start).norm()))continue;
         m_builder.add_crossbridge(link->start,link->end,link->start_radius,true);

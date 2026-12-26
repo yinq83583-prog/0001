@@ -1297,12 +1297,16 @@ void GUI_App::post_init()
         auto individual_brace_axis=std::make_shared<std::optional<sla::CrossbraceAxisKey>>();
         auto sl1_preview_bytes=std::make_shared<std::vector<std::vector<uint8_t>>>();
         auto repair_object_id = std::make_shared<size_t>(0);
+        auto dependency_original=std::make_shared<std::string>();
+        auto dependency_expected=std::make_shared<std::string>();
+        auto dependency_old_axis=std::make_shared<std::optional<sla::CrossbraceAxisKey>>();
+        auto dependency_new_axis=std::make_shared<std::optional<sla::CrossbraceAxisKey>>();
         if (*expected != ptSLA) {
             BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL expected SLA at first GUI initialization";
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, dependency_original, dependency_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -5742,7 +5746,7 @@ void GUI_App::post_init()
                             if(!*checked)throw std::runtime_error("Actual split-to-straight edit did not restore joint settings");
                             *repair_stage=282;timer->Start(1800);return;
                         }
-                        if(*repair_stage==290||*repair_stage==295){
+                        if(*repair_stage==290||*repair_stage==295||*repair_stage==298){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             const auto report=printed->support_quality().member_clearance;
@@ -5754,6 +5758,60 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual dependent branch did not rebuild on root manual rod");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual v5 dependent branch attached to native root manual rod, manual rods=3";
                             if(*repair_stage==290){
+                                std::vector<sla::SupportMember> all;for(const auto& row:report.inspections)all.push_back(row.member);
+                                const auto config=make_support_cfg(printed->config());double ground=std::numeric_limits<double>::infinity();
+                                for(const auto& m:all)if(m.kind==sla::SupportMemberKind::Pillar)ground=std::min({ground,m.start.z(),m.end.z()});
+                                const sla::IndexedMesh indexed(printed->get_mesh_to_print().its);
+                                int ha=0,hb=0;bool found=false;
+                                auto candidate=requests[1];
+                                for(int a=10;a<=90&&!found;a+=5)for(int b=10;b<=90&&!found;b+=5){
+                                    if(a==requests[1].first_height&&b==requests[1].second_height)continue;
+                                    candidate=requests[1];candidate.first_height=a;candidate.second_height=b;
+                                    const auto preview=sla::preview_manual_dependent_relocation(requests[1],candidate,all,indexed,
+                                        config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
+                                    if(preview.source_verified&&preview.proposed.geometry_valid&&preview.proposed.model_clear&&preview.other_members_clear&&
+                                       preview.old_axis&&preview.new_axis&&preview.old_axis!=preview.new_axis){
+                                        found=true;ha=a;hb=b;*dependency_old_axis=preview.old_axis;*dependency_new_axis=preview.new_axis;
+                                    }
+                                }
+                                if(!found)throw std::runtime_error("Actual dependent branch fixture has no verified relocation");
+                                auto expected=requests;if(!sla::replace_manual_crossbrace_link(expected,1,candidate))throw std::runtime_error("Dependent relocation metadata malformed");
+                                *dependency_original=saved->value;*dependency_expected=sla::serialize_manual_crossbrace_links(expected);
+                                *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                                plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                                if(quality)quality->UpdateWindowUI();
+                                if(!quality||!quality->IsEnabled())throw std::runtime_error("Dependent relocation editor unavailable");
+                                timer->Stop();auto checked=std::make_shared<bool>(false);
+                                CallAfter([checked,ha,hb]{
+                                    auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                    if(!dlg)return;
+                                    auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",dlg);
+                                    if(!button||!button->IsEnabled()){dlg->EndModal(wxID_CANCEL);return;}
+                                    wxGetApp().CallAfter([checked,ha,hb]{
+                                        auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
+                                        if(!edit)return;
+                                        auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
+                                        auto* h1=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-first-height",edit));
+                                        auto* h2=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-second-height",edit));
+                                        auto* preview=wxWindow::FindWindowByName("entropy-sla-manual-preview",edit);
+                                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-preview-detail",edit));
+                                        if(op&&op->GetCount()==6&&h1&&h2&&preview&&detail){
+                                            op->SetSelection(4);wxCommandEvent choose(wxEVT_CHOICE,op->GetId());choose.SetEventObject(op);choose.SetInt(4);op->GetEventHandler()->ProcessEvent(choose);
+                                            h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));
+                                            wxCommandEvent draw(wxEVT_BUTTON,preview->GetId());draw.SetEventObject(preview);preview->GetEventHandler()->ProcessEvent(draw);
+                                            *checked=detail->GetValue().Contains(_L("Other member clearance for relocation")+": "+_L("Other members clear"))&&
+                                                detail->GetValue().Contains(_L("Model envelope screening")+": "+_L("Envelope clear"));
+                                        }
+                                        edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                    });
+                                    wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                    if(!*checked&&dlg->IsModal())dlg->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);quality->GetEventHandler()->ProcessEvent(click);
+                                if(!*checked)throw std::runtime_error("Actual dependent relocation preview did not verify other members");
+                                *repair_stage=296;timer->Start(1800);return;
+                            }
+                            if(*repair_stage==298){
                                 *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
                                 plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
                                 if(quality)quality->UpdateWindowUI();
@@ -5784,6 +5842,29 @@ void GUI_App::post_init()
 
                             if(!plater_->can_undo())throw std::runtime_error("Dependent branch not undoable");
                             *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=291;plater_->undo();return;
+                        }
+                        if(*repair_stage==296){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if(!saved||saved->value!=*dependency_expected||report.manual_links_applied!=2||report.manual_crossbridges!=3||
+                               object->sla_support_points!=*repair_points||
+                               std::count_if(report.inspections.begin(),report.inspections.end(),[&](const auto& row){
+                                   return row.member.kind==sla::SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==*dependency_new_axis;})!=1||
+                               std::any_of(report.inspections.begin(),report.inspections.end(),[&](const auto& row){
+                                   return row.member.kind==sla::SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==*dependency_old_axis;}))
+                                throw std::runtime_error("Actual dependent relocation did not replace old rod with verified axis");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual dependent relocation rebuilt only the verified child axis";
+                            if(!plater_->can_undo())throw std::runtime_error("Dependent relocation not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=297;plater_->undo();return;
+                        }
+                        if(*repair_stage==297){
+                            auto* object=find_object();if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("Dependent relocation undo modified points");
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if(!saved||saved->value!=*dependency_original)throw std::runtime_error("Dependent relocation undo did not restore exact original v5 request");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored exact original dependent rod request";
+                            *repair_stage=298;plater_->reslice_SLA_supports(*object);return;
                         }
                         if(*repair_stage==293){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;

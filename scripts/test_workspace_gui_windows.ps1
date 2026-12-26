@@ -265,6 +265,8 @@ try {
                 $log -notmatch 'Workspace smoke: one undo restored dual crossbrace connection' -or
                 $log -notmatch 'Workspace smoke: real split support path regenerated two native rods with a shared joint' -or
                 $log -notmatch 'Workspace smoke: actual v5 dependent branch attached to native root manual rod, manual rods=3' -or
+                $log -notmatch 'Workspace smoke: actual dependent relocation rebuilt only the verified child axis' -or
+                $log -notmatch 'Workspace smoke: one undo restored exact original dependent rod request' -or
                 $log -notmatch 'Workspace smoke: dependent branch undo restored root split metadata' -or
                 $log -notmatch 'Workspace smoke: actual root cascade removed parent and child in one native rebuild' -or
                 $log -notmatch 'Workspace smoke: one undo restored v5 root and dependent branch metadata' -or

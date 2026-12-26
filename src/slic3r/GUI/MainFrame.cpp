@@ -2424,13 +2424,26 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         const auto config=make_support_cfg(latest->config());double ground=std::numeric_limits<double>::infinity();
                         for(const auto& item:available_pillars)ground=std::min({ground,item.member.start.z(),item.member.end.z()});
                         const sla::IndexedMesh indexed(latest->get_mesh_to_print().its);
-                        const auto report=sla::preview_manual_crossbrace(*spec,available_pillars[size_t(first->GetSelection())].member,
+                        const int op=operation->GetSelection(),count=int(manual_links.size());
+                        const bool relocating=op>count&&op<=2*count&&
+                            (manual_links[size_t(op-count-1)].first_manual||manual_links[size_t(op-count-1)].second_manual);
+                        sla::ManualDependentRelocationPreview relocation;
+                        auto report=sla::preview_manual_crossbrace(*spec,available_pillars[size_t(first->GetSelection())].member,
                             available_pillars[size_t(second->GetSelection())].member,indexed,config.bridge_slope,config.max_bridge_length_mm,
                             ground+config.base_height_mm,config.safety_distance_mm);
+                        if(relocating){
+                            relocation=sla::preview_manual_dependent_relocation(manual_links[size_t(op-count-1)],*spec,inspected_members,indexed,
+                                config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
+                            if(!relocation.source_verified){preview_details->ChangeValue(_L("Existing dependent rod is missing or ambiguous; relocation is not applied."));return;}
+                            report=relocation.proposed;
+                        }
                         if(!report.geometry_valid){preview_details->ChangeValue(_L("Proposed link is outside the native slope, length, diameter or joint limits."));return;}
                         wxString detail=_L("Proposed physical sections")+wxString::Format(": %llu\n",static_cast<unsigned long long>(report.sections.size()))+
                             _L("Total proposed rod length")+wxString::Format(": %.3f mm\n",report.total_length_mm);
                         detail+=_L("Model envelope screening")+": "+(report.model_clear?_L("Envelope clear"):_L("Envelope obstructed"))+"\n";
+                        if(relocating)detail+=_L("Other member clearance for relocation")+": "+
+                            (relocation.other_members_clear?_L("Other members clear"):_L("Other members obstructed"))+"\n";
+
                         for(size_t i=0;i<report.sections.size();++i){
                             const auto& leg=report.sections[i];const Vec3d delta=leg.end-leg.start;
                             detail+=wxString::Format("#%llu | %.3f mm | %.2f° | Ø %.3f mm | ",static_cast<unsigned long long>(i+1),
@@ -2549,9 +2562,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             const auto config=make_support_cfg(latest->config());double ground=std::numeric_limits<double>::infinity();
                             for(const auto& item:available_pillars)ground=std::min({ground,item.member.start.z(),item.member.end.z()});
                             const sla::IndexedMesh indexed(latest->get_mesh_to_print().its);
-                            const auto preview=sla::preview_manual_crossbrace(spec,first_member,second_member,indexed,config.bridge_slope,
-                                config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
-                            if(preview.geometry_valid&&preview.model_clear)valid=sla::replace_manual_crossbrace_link(next,size_t(op-count-1),spec);
+                            const size_t edit_index=size_t(op-count-1);
+                            const auto& current=next[edit_index];
+                            if(current.first_manual||current.second_manual){
+                                const auto relocation=sla::preview_manual_dependent_relocation(current,spec,inspected_members,indexed,config.bridge_slope,
+                                    config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
+                                if(relocation.source_verified&&relocation.proposed.geometry_valid&&relocation.proposed.model_clear&&relocation.other_members_clear)
+                                    valid=sla::replace_manual_crossbrace_link(next,edit_index,spec);
+                            }else{
+                                const auto preview=sla::preview_manual_crossbrace(spec,first_member,second_member,indexed,config.bridge_slope,
+                                    config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
+                                if(preview.geometry_valid&&preview.model_clear)valid=sla::replace_manual_crossbrace_link(next,edit_index,spec);
+                            }
                         }
                         else {
                             long n=0,step=0;

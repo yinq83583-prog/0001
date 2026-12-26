@@ -300,6 +300,16 @@ ManualCrossbracePreview preview_manual_crossbrace(const ManualCrossbraceLink& sp
 // Returns no value if output or source axes are missing or ambiguous.
 std::optional<std::vector<CrossbraceAxisKey>> actual_manual_root_axes(const ManualCrossbraceLink& spec,
     const std::vector<SupportMember>& members,double slope_rad,double max_length,double minimum_z);
+// Relocate an actual v5 child, excluding only its own uniquely matched old
+// generated rod from conservative straight-member clearance screening.
+struct ManualDependentRelocationPreview {
+    ManualCrossbracePreview proposed;
+    std::optional<CrossbraceAxisKey> old_axis,new_axis;
+    bool source_verified=false,other_members_clear=false;
+};
+ManualDependentRelocationPreview preview_manual_dependent_relocation(const ManualCrossbraceLink& current,
+    const ManualCrossbraceLink& proposed,const std::vector<SupportMember>& members,const IndexedMesh& model,
+    double slope_rad,double max_length,double minimum_z,double safety_mm);
 // A branch may touch only its two uniquely matched generated target axes.
 bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,
     const CrossbraceAxisKey& first,const CrossbraceAxisKey& second);

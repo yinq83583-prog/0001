@@ -3382,6 +3382,30 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     const auto roots_after=sla::actual_manual_root_axes(*split_request,depended_members,PI/4,20.,-17.);
     REQUIRE(roots_after);CHECK(*roots_after==*root_keys);
     CHECK_FALSE(sla::actual_manual_root_axes(*child_request,depended_members,PI/4,20.,-17.).has_value());
+    const auto child_saved=dependency_cfg.manual_crossbrace_links[1];
+    std::optional<sla::ManualCrossbraceLink> relocated_spec;
+    std::optional<sla::CrossbraceAxisKey> relocated_axis;
+    for(int ha=10;ha<=90&&!relocated_spec;ha+=5)for(int hb=10;hb<=90&&!relocated_spec;hb+=5){
+        if(ha==child_saved.first_height&&hb==child_saved.second_height)continue;
+        auto proposal=child_saved;proposal.first_height=ha;proposal.second_height=hb;
+        const auto result=sla::preview_manual_dependent_relocation(child_saved,proposal,depended_members,mesh,PI/4,20.,-17.,.5);
+        if(result.source_verified&&result.proposed.geometry_valid&&result.proposed.model_clear&&result.other_members_clear&&
+           result.new_axis&&result.old_axis&&result.new_axis!=result.old_axis){relocated_spec=proposal;relocated_axis=result.new_axis;}
+    }
+    REQUIRE(relocated_spec);REQUIRE(relocated_axis);
+    auto duplicate_members=depended_members;
+    const auto duplicate=std::find_if(depended_members.begin(),depended_members.end(),[&](const auto& m){return sla::crossbrace_axis_key(m.start,m.end)==child_key;});
+    REQUIRE(duplicate!=depended_members.end());duplicate_members.push_back(*duplicate);
+    CHECK_FALSE(sla::preview_manual_dependent_relocation(child_saved,*relocated_spec,duplicate_members,mesh,PI/4,20.,-17.,.5).source_verified);
+    auto relocation_cfg=dependency_cfg;REQUIRE(sla::replace_manual_crossbrace_link(relocation_cfg.manual_crossbrace_links,1,*relocated_spec));
+    const auto relocated_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,relocation_cfg));REQUIRE(relocated_tree);
+    const auto relocated_report=relocated_tree->member_clearance_report();
+    REQUIRE(relocated_report.manual_links_applied==2);CHECK(relocated_report.manual_crossbridges==3);
+    CHECK(std::count_if(relocated_report.inspections.begin(),relocated_report.inspections.end(),[&](const auto& row){
+        return row.member.kind==SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==relocated_axis;})==1);
+    CHECK(std::none_of(relocated_report.inspections.begin(),relocated_report.inspections.end(),[&](const auto& row){
+        return row.member.kind==SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==child_key;}));
+
     auto cascade=dependency_cfg.manual_crossbrace_links;
     // A separate root remains byte-identical; removing a dependent index
     // or supplying incomplete output axes never mutates the stored metadata.

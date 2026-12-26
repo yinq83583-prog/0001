@@ -1145,6 +1145,48 @@ bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMemb
     return matched_first==1&&matched_second==1;
 }
 
+ManualDependentRelocationPreview preview_manual_dependent_relocation(const ManualCrossbraceLink& current,
+    const ManualCrossbraceLink& proposed,const std::vector<SupportMember>& members,const IndexedMesh& model,
+    double slope_rad,double max_length,double minimum_z,double safety_mm)
+{
+    ManualDependentRelocationPreview result;
+    if(members.size()>50000||current.first_manual==current.second_manual||proposed.first_manual==proposed.second_manual||
+       current.joint_percent||proposed.joint_percent)return result;
+    auto resolve=[&](const CrossbraceAxisKey& key,bool manual)->const SupportMember*{
+        const SupportMember* found=nullptr;
+        for(const auto& m:members)if(crossbrace_axis_key(m.start,m.end)==std::optional<CrossbraceAxisKey>{key}){
+            if(found)return nullptr;found=&m;
+        }
+        if(!found)return nullptr;
+        return (manual?found->kind==SupportMemberKind::ManualCrossbridge:
+            found->kind==SupportMemberKind::Pillar||found->kind==SupportMemberKind::Crossbridge)?found:nullptr;
+    };
+    const auto* first=resolve(current.first,current.first_manual);
+    const auto* second=resolve(current.second,current.second_manual);
+    if(!first||!second)return result;
+    const auto old=make_manual_crossbrace(current,*first,*second,slope_rad,max_length,minimum_z);
+    if(!old)return result;
+    result.old_axis=crossbrace_axis_key(old->start,old->end);
+    if(!result.old_axis)return result;
+    const auto* old_actual=resolve(*result.old_axis,true);
+    if(!old_actual)return result;
+    if((old_actual->start-old->start).norm()>1.e-6||(old_actual->end-old->end).norm()>1.e-6||
+       std::abs(old_actual->start_radius-old->start_radius)>1.e-6||std::abs(old_actual->end_radius-old->end_radius)>1.e-6)return result;
+    result.source_verified=true;
+    if(proposed.first==*result.old_axis||proposed.second==*result.old_axis)return result;
+    first=resolve(proposed.first,proposed.first_manual);second=resolve(proposed.second,proposed.second_manual);
+    if(!first||!second)return result;
+    result.proposed=preview_manual_crossbrace(proposed,*first,*second,model,slope_rad,max_length,minimum_z,safety_mm);
+    if(!result.proposed.geometry_valid||result.proposed.sections.size()!=1)return result;
+    const auto& leg=result.proposed.sections.front();
+    result.new_axis=crossbrace_axis_key(leg.start,leg.end);
+    if(!result.new_axis)return result;
+    std::vector<SupportMember> others;others.reserve(members.size()-1);
+    for(const auto& m:members)if(&m!=old_actual)others.push_back(m);
+    result.other_members_clear=manual_branch_clear(leg,others,proposed.first,proposed.second);
+    return result;
+}
+
 bool add_manual_crossbrace_series(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink base,
     const SupportMember& first,const SupportMember& second,const IndexedMesh& model,
     int count,int step,double slope_rad,double max_length,double minimum_z,double safety_mm)

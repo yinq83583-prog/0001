@@ -42561,3 +42561,15 @@ msgstr "请先移除依附的分支，再编辑或删除其根部手动支撑杆
 
 msgid "Remove root and dependent branches (one undo)"
 msgstr "移除根杆及依附分支（一次撤销）"
+
+msgid "Existing dependent rod is missing or ambiguous; relocation is not applied."
+msgstr "原依附杆缺失或匹配不唯一，不能重新定位。"
+
+msgid "Other member clearance for relocation"
+msgstr "重新定位与其他支撑构件净空"
+
+msgid "Other members clear"
+msgstr "其他构件净空"
+
+msgid "Other members obstructed"
+msgstr "其他构件阻挡"

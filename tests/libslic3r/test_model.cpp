@@ -5224,6 +5224,12 @@ TEST_CASE("SLA completed native plate reports actual aligned overlapping instanc
     CHECK(exact.second_volume_mm3==Catch::Approx(400.).margin(.02));
     CHECK(exact.overlap_volume_mm3==Catch::Approx(160.).margin(.02));
     CHECK_FALSE(print.plate_exact_overlap(0,0).valid);CHECK_FALSE(print.plate_exact_overlap(0,2).valid);
+    const auto batch=print.plate_exact_collision_report();
+    CHECK_FALSE(batch.limited);CHECK(batch.components==2);CHECK(batch.cross_instance_pairs==1);
+    CHECK(batch.separated_pairs==0);CHECK(batch.exact_attempts==1);CHECK(batch.positive_pairs==1);
+    CHECK(batch.zero_pairs==0);CHECK(batch.unverified_pairs==0);CHECK(batch.unchecked_pairs==0);
+    REQUIRE(batch.findings.size()==1);CHECK(batch.findings[0].verified);
+    CHECK(batch.findings[0].overlap_volume_mm3==Catch::Approx(160.).margin(.02));
     const auto overlap=print.plate_overlap_report();
     CHECK_FALSE(overlap.limited);CHECK_FALSE(overlap.invalid);
     REQUIRE(overlap.affected_layers>0);CHECK(overlap.checked_layers==print.print_layers().size());
@@ -5243,6 +5249,18 @@ TEST_CASE("SLA completed native plate reports actual aligned overlapping instanc
     CHECK_FALSE(triple.limited);CHECK_FALSE(triple.invalid);
     REQUIRE(triple.affected_layers>0);CHECK(triple.peak_area_mm2==Catch::Approx(100.).margin(.02));
     for(const auto& f:triple.findings)CHECK(f.pairs==3);
+    const auto exact_triple=print.plate_exact_collision_report();
+    CHECK_FALSE(exact_triple.limited);CHECK(exact_triple.cross_instance_pairs==3);
+    CHECK(exact_triple.exact_attempts==3);CHECK(exact_triple.positive_pairs==3);
+    REQUIRE(exact_triple.findings.size()==3);
+    std::vector<double> volumes;for(const auto& row:exact_triple.findings){CHECK(row.verified);volumes.push_back(row.overlap_volume_mm3);}
+    std::sort(volumes.begin(),volumes.end());
+    CHECK(volumes[0]==Catch::Approx(160.).margin(.02));CHECK(volumes[1]==Catch::Approx(160.).margin(.02));CHECK(volumes[2]==Catch::Approx(400.).margin(.02));
+    const auto limited_batch=print.plate_exact_collision_report(false,1,1000000);
+    CHECK(limited_batch.limited);CHECK(limited_batch.cross_instance_pairs==3);CHECK(limited_batch.exact_attempts==1);
+    CHECK(limited_batch.unchecked_pairs==2);CHECK(limited_batch.positive_pairs==1);
+    const auto no_work=print.plate_exact_collision_report(false,32,0);
+    CHECK(no_work.limited);CHECK(no_work.exact_attempts==0);CHECK(no_work.unchecked_pairs==3);CHECK(no_work.zero_pairs==0);
     ic->set_offset(Vec3d(175,25,0));
     REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{ia->id(),ib->id()}));
     ib->set_offset(Vec3d(65,25,0));process();
@@ -5255,6 +5273,10 @@ TEST_CASE("SLA completed native plate reports actual aligned overlapping instanc
     CHECK(clear_overlap.affected_layers==0);CHECK(clear_overlap.overlap_volume_mm3==0.);
     const auto exact_clear=print.plate_exact_overlap(0,1);
     REQUIRE(exact_clear.valid);CHECK(exact_clear.empty);CHECK(exact_clear.overlap_volume_mm3==0.);
+    const auto exact_clear_batch=print.plate_exact_collision_report();
+    CHECK_FALSE(exact_clear_batch.limited);CHECK(exact_clear_batch.cross_instance_pairs==1);
+    CHECK(exact_clear_batch.separated_pairs==1);CHECK(exact_clear_batch.exact_attempts==0);
+    CHECK(exact_clear_batch.positive_pairs==0);CHECK(exact_clear_batch.unverified_pairs==0);CHECK(exact_clear_batch.unchecked_pairs==0);
     CHECK(ic->get_offset().isApprox(Vec3d(175,25,0)));
 }
 

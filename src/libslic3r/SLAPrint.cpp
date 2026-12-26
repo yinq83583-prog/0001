@@ -1926,6 +1926,65 @@ SLAExactOverlapResult SLAPrint::plate_exact_overlap(size_t first,size_t second,b
     return report;
 }
 
+SLAExactPlateReport SLAPrint::plate_exact_collision_report(bool try_shell_union,size_t pair_budget,size_t face_budget) const
+{
+    if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));
+    SLAExactPlateReport report;
+    for(const auto* object:m_objects)if(object&&(!object->model_object()||object->get_mesh_to_print().empty()||
+        (object->config().hollowing_enable.value&&(&object->get_mesh_to_print()==&object->transformed_mesh()))))
+        report.unavailable_instances+=object->instances().size();
+    const auto refs=exact_native_component_refs(m_objects);
+    report.components=refs.size();
+    for(const auto& r:refs)report.choices.push_back({r.object->model_object()->name,r.instance->instance_id.id,r.mesh->its.indices.size(),r.kind});
+    auto different=[&](size_t i,size_t j){return refs[i].instance->instance_id.id!=refs[j].instance->instance_id.id;};
+    for(size_t i=0;i<refs.size();++i)for(size_t j=i+1;j<refs.size();++j)if(different(i,j))++report.cross_instance_pairs;
+    if(!report.cross_instance_pairs)return report;
+    // Fixed caps even for programmatic callers. The bounding boxes are
+    // derived from the same physical transformed float meshes as the Boolean.
+    pair_budget=std::min(pair_budget,size_t(32));face_budget=std::min(face_budget,size_t(1000000));
+    size_t source_faces=0,source_vertices=0;
+    for(const auto& r:refs){
+        if(r.mesh->its.indices.size()>1000000-source_faces||r.mesh->its.vertices.size()>1000000-source_vertices){
+            report.limited=true;report.unchecked_pairs=report.cross_instance_pairs;return report;
+        }
+        source_faces+=r.mesh->its.indices.size();source_vertices+=r.mesh->its.vertices.size();
+    }
+    struct Bounds{BoundingBoxf3 box;bool valid=false;};
+    std::vector<Bounds> bounds(refs.size());
+    auto finite_mesh=[](const TriangleMesh& mesh){
+        return !mesh.empty()&&!mesh.its.vertices.empty()&&
+            std::none_of(mesh.its.vertices.begin(),mesh.its.vertices.end(),[](const Vec3f& v){return !v.allFinite()||v.cwiseAbs().maxCoeff()>1e7f;})&&
+            std::none_of(mesh.its.indices.begin(),mesh.its.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.its.vertices.size();});
+    };
+    for(size_t i=0;i<refs.size();++i){
+        if(!finite_mesh(*refs[i].mesh)){++report.invalid_components;continue;}
+        const auto mesh=exact_native_component_mesh(refs[i]);
+        if(!finite_mesh(mesh)){++report.invalid_components;continue;}
+        bounds[i]={mesh.bounding_box(),true};
+    }
+    size_t spent=0;
+    for(size_t i=0;i<refs.size();++i)for(size_t j=i+1;j<refs.size();++j){
+        if(!different(i,j))continue;
+        if(!bounds[i].valid||!bounds[j].valid){++report.unverified_pairs;continue;}
+        const auto& a=bounds[i].box;const auto& b=bounds[j].box;
+        if((a.max.array()+1e-4<b.min.array()).any()||(b.max.array()+1e-4<a.min.array()).any()){
+            ++report.separated_pairs;continue; // conservative spatial separation, not closed-solid certification
+        }
+        const size_t faces=refs[i].mesh->its.indices.size()+refs[j].mesh->its.indices.size();
+        if(report.exact_attempts>=pair_budget||faces>face_budget-spent){
+            report.limited=true;++report.unchecked_pairs;continue;
+        }
+        spent+=faces;++report.exact_attempts;
+        const auto exact=plate_exact_overlap(i,j,try_shell_union);
+        if(exact.valid){
+            if(exact.overlap_volume_mm3>0.)++report.positive_pairs;else ++report.zero_pairs;
+        }else ++report.unverified_pairs;
+        report.limited|=exact.limited;
+        report.findings.push_back({i,j,exact.valid,exact.limited,exact.overlap_volume_mm3});
+    }
+    return report;
+}
+
 SLAPlateCollisionReport SLAPrint::plate_collision_report() const
 {
     if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));

@@ -94,6 +94,18 @@ struct SLAExactOverlapResult {
     size_t first_shells=0,second_shells=0;
     double first_volume_mm3=0.,second_volume_mm3=0.,overlap_volume_mm3=0.;
 };
+struct SLAExactPlatePair {
+    size_t first=0,second=0;
+    bool verified=false,limited=false;
+    double overlap_volume_mm3=0.;
+};
+struct SLAExactPlateReport {
+    size_t components=0,unavailable_instances=0,invalid_components=0;
+    size_t cross_instance_pairs=0,separated_pairs=0,exact_attempts=0,positive_pairs=0,zero_pairs=0,unverified_pairs=0,unchecked_pairs=0;
+    bool limited=false;
+    std::vector<SLAExactComponentChoice> choices;
+    std::vector<SLAExactPlatePair> findings;
+};
 struct SLAPlateCollisionPair {
     size_t first_instance=0, second_instance=0;
     int first_component=0, second_component=0; // 0 model, 1 supports, 2 pad
@@ -817,6 +829,7 @@ public:
     SLAPlateCollisionReport plate_collision_report() const;
     std::vector<SLAExactComponentChoice> plate_exact_components() const;
     SLAExactOverlapResult plate_exact_overlap(size_t first,size_t second,bool try_shell_union=false) const;
+    SLAExactPlateReport plate_exact_collision_report(bool try_shell_union=false,size_t pair_budget=32,size_t face_budget=1000000) const;
     SLAPlateOverlapReport plate_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
     SLASupportOverlapReport support_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
     void export_geometry_components(Zipper &zipper) const;

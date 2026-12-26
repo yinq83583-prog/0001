@@ -3563,6 +3563,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             layout->Add(exact_row,0,wxEXPAND|wxALL,FromDIP(4));
             auto* exact_union=new wxCheckBox(&dialog,wxID_ANY,_L("If needed, union separate verified closed shells for analysis only"));
             exact_union->SetName("entropy-sla-exact-union");exact_union->Enable(exact_choices.size()>=2);layout->Add(exact_union,0,wxALL,FromDIP(4));
+            auto* exact_all=new wxButton(&dialog,wxID_ANY,_L("Review all cross-instance exact overlaps"));
+            exact_all->SetName("entropy-sla-exact-all");exact_all->Enable(!exact_choices.empty());layout->Add(exact_all,0,wxEXPAND|wxALL,FromDIP(4));
             std::optional<size_t> focus_layer,peak_layer,worst_layer,inner_peak_layer;
             std::vector<size_t> weak_layers;double weak_ratio=0.;bool focus_weak=false;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
@@ -3593,6 +3595,42 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         text+=_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³\n",result.overlap_volume_mm3);
                     }
                     text+=_L("Uses actual native printed meshes in their shared plate coordinates, without changing the project. Intended support penetration may overlap, and an unverified result is not zero.");
+                    detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+            });
+            exact_all->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,exact_union,&message](wxCommandEvent&){
+                if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
+                   m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp){
+                    detail->SetValue(message+"\n"+_L("Plate geometry changed. Reopen the print report."));return;
+                }
+                try{
+                    wxBusyCursor busy;
+                    const auto result=m_plater->sla_print().plate_exact_collision_report(exact_union->GetValue());
+                    wxString text="\n\n"+_L("Cross-instance exact solid overlap review")+"\n";
+                    auto row=[&](const wxString& label,size_t count){text+=label+wxString::Format(": %llu\n",static_cast<unsigned long long>(count));};
+                    row(_L("Cross-instance component pairs"),result.cross_instance_pairs);
+                    row(_L("Spatially separated pairs"),result.separated_pairs);
+                    row(_L("Exact Boolean attempts"),result.exact_attempts);
+                    row(_L("Verified positive-volume pairs"),result.positive_pairs);
+                    row(_L("Verified zero-volume pairs"),result.zero_pairs);
+                    row(_L("Unverified component pairs"),result.unverified_pairs);
+                    row(_L("Unchecked component pairs (work limit)"),result.unchecked_pairs);
+                    row(_L("Unavailable printable instances"),result.unavailable_instances);
+                    row(_L("Invalid geometry components"),result.invalid_components);
+                    if(result.limited||result.unavailable_instances||result.unverified_pairs)
+                        text+=_L("Exact review incomplete. Unverified and unchecked pairs are not classified as clear.")+"\n";
+                    auto label=[&](size_t index){
+                        const auto& c=result.choices.at(index);
+                        return from_u8(c.object_name)+" "+wxString::Format("#%llu",static_cast<unsigned long long>(c.instance_id))+" / "+
+                            (c.kind==0?_L("Model components"):c.kind==1?_L("Support components"):_L("Pad components"));
+                    };
+                    for(const auto& f:result.findings){
+                        text+=label(f.first)+"  ↔  "+label(f.second)+" | ";
+                        if(f.verified)text+=wxString::Format("%.4f mm³",f.overlap_volume_mm3);
+                        else text+=(f.limited?_L("Selected meshes exceed the exact overlap work limit."):_L("Unverified component pairs"));
+                        text+="\n";
+                    }
+                    text+=_L("Same-instance connections are excluded. Spatial separation is not closed-solid validation. Pairwise intersection volumes are not summed because triple overlaps may be counted more than once.");
                     detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
                 }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
             });

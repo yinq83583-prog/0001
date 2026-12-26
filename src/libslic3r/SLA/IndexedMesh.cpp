@@ -18,7 +18,12 @@
 
 #include <limits>
 #include <numeric>
+#include <array>
+#include <map>
+#include <cstdint>
 #include <vector>
+#include <sstream>
+#include <locale>
 
 #ifdef SLIC3R_HOLE_RAYCASTER
 #include <libslic3r/SLA/Hollowing.hpp>
@@ -45,6 +50,14 @@ public:
         }
         m_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(
             its.vertices, its.indices);
+    }
+
+    void visit_intersecting_faces(const Vec3f& lo, const Vec3f& hi,
+                                  const std::function<bool(size_t)>& visitor) const
+    {
+        const Eigen::AlignedBox<float,3> box(lo, hi);
+        AABBTreeIndirect::traverse(m_tree, AABBTreeIndirect::intersecting(box),
+            [&](const auto& node) { return visitor(node.idx); });
     }
 
     void intersect_ray(const indexed_triangle_set &its,
@@ -328,6 +341,1072 @@ double IndexedMesh::squared_distance(const Vec3d &p, int& i, Vec3d& c) const {
     return sqdst;
 }
 
+
+
+void IndexedMesh::visit_intersecting_faces(const Vec3f& lo, const Vec3f& hi,
+    const std::function<bool(size_t)>& visitor) const
+{
+    if (m_aabb && lo.allFinite() && hi.allFinite() && (lo.array() <= hi.array()).all())
+        m_aabb->visit_intersecting_faces(lo, hi, visitor);
+}
+
+namespace {
+using CollisionTriangle = std::array<Vec3d,3>;
+
+bool collision_triangle(const std::vector<Vec3f>& vertices, const Vec3i32& face, CollisionTriangle& t)
+{
+    for (int i=0; i<3; ++i) {
+        if (face[i] < 0 || size_t(face[i]) >= vertices.size()) return false;
+        t[i] = vertices[size_t(face[i])].cast<double>();
+        if (!t[i].allFinite()) return false;
+    }
+    return (t[1]-t[0]).cross(t[2]-t[0]).squaredNorm() > 1e-24;
+}
+
+// Separating-axis test of two closed triangles. Their face normals and all
+// edge cross-products suffice in noncoplanar cases; in-plane edge normals
+// also cover coplanar disjoint triangles whose AABBs overlap.
+bool collision_triangles_intersect(const CollisionTriangle& a, const CollisionTriangle& b)
+{
+    constexpr double eps = 1e-6;
+    const std::array<Vec3d,3> ea{a[1]-a[0], a[2]-a[1], a[0]-a[2]};
+    const std::array<Vec3d,3> eb{b[1]-b[0], b[2]-b[1], b[0]-b[2]};
+    const Vec3d na = ea[0].cross(ea[1]), nb = eb[0].cross(eb[1]);
+    auto separated = [&](const Vec3d& axis) {
+        const double length = axis.norm();
+        if (!(length > 1e-12) || !std::isfinite(length)) return false;
+        const Vec3d n = axis / length;
+        // Relative origin limits precision loss at large world coordinates.
+        double amin = 0., amax = 0.;
+        double bmin = (b[0]-a[0]).dot(n), bmax = bmin;
+        for (int k=1; k<3; ++k) {
+            const double p = (a[k]-a[0]).dot(n), q = (b[k]-a[0]).dot(n);
+            amin = std::min(amin,p); amax = std::max(amax,p);
+            bmin = std::min(bmin,q); bmax = std::max(bmax,q);
+        }
+        return amax < bmin - eps || bmax < amin - eps;
+    };
+    if (separated(na) || separated(nb)) return false;
+    for (const Vec3d& e : ea) {
+        if (separated(e.cross(na))) return false;
+        for (const Vec3d& f : eb)
+            if (separated(e.cross(f))) return false;
+    }
+    for (const Vec3d& f : eb)
+        if (separated(f.cross(nb))) return false;
+    return true;
+}
+} // namespace
+
+SupportMeshIntersectionReport assess_support_mesh_intersections(
+    const IndexedMesh& model, const SupportPoints& contacts,
+    const indexed_triangle_set& support, double allowed_penetration_mm, size_t pair_limit)
+{
+    SupportMeshIntersectionReport r;
+    r.support_faces = support.indices.size();
+    if (model.indices().empty() || model.vertices().empty() || support.indices.empty()) return r;
+    r.evaluated = true;
+    if (!std::isfinite(allowed_penetration_mm) || allowed_penetration_mm < 0.)
+        allowed_penetration_mm = 0.;
+    // Local intended-contact neighborhoods. A convex spherical envelope
+    // can contain an entire support triangle iff it contains every vertex.
+    struct Tip { Vec3d pos; double radius; };
+    std::vector<Tip> tips;
+    double cell_size = 0.1;
+    for (const auto& p : contacts) {
+        if (!p.pos.allFinite() || p.pos.cwiseAbs().maxCoeff() > 1e7f ||
+            !std::isfinite(p.head_front_radius) || p.head_front_radius <= 0.f ||
+            p.head_front_radius > 100.f) continue;
+        const double envelope = allowed_penetration_mm + 2.*double(p.head_front_radius) + 0.2;
+        if (!std::isfinite(envelope) || envelope > 1e6) continue;
+        tips.push_back({p.pos.cast<double>(), envelope});
+        cell_size = std::max(cell_size,envelope);
+    }
+    using Cell = std::array<int64_t,3>;
+    auto cell_of = [&](const Vec3d& pos) {
+        Cell c{};
+        for (int d=0; d<3; ++d) c[d] = int64_t(std::floor(pos[d]/cell_size));
+        return c;
+    };
+    std::map<Cell,std::vector<size_t>> grid;
+    for (size_t i=0; i<tips.size(); ++i) grid[cell_of(tips[i].pos)].push_back(i);
+    auto near_tip = [&](const CollisionTriangle& t) {
+        // If all vertices fit the same envelope, its center must be in a
+        // neighboring cell of the first vertex. Do not suppress merely
+        // because one tip vertex, or a broad-phase box, is near a contact.
+        const Cell c = cell_of(t[0]);
+        for (int dx=-1; dx<=1; ++dx) for (int dy=-1; dy<=1; ++dy) for (int dz=-1; dz<=1; ++dz) {
+            const auto it = grid.find({c[0]+dx,c[1]+dy,c[2]+dz});
+            if (it == grid.end()) continue;
+            for (size_t i : it->second) {
+                const auto& tip = tips[i];
+                const double rr = tip.radius*tip.radius;
+                if (std::all_of(t.begin(),t.end(),[&](const Vec3d& p){ return (p-tip.pos).squaredNorm() <= rr; }))
+                    return true;
+            }
+        }
+        return false;
+    };
+    // Every valid support triangle is queried against the existing model
+    // BVH. The budget limits actual candidate work, not vertex subsampling.
+    for (const auto& face : support.indices) {
+        CollisionTriangle t;
+        if (!collision_triangle(support.vertices,face,t) ||
+            t[0].cwiseAbs().maxCoeff() > 1e7 || t[1].cwiseAbs().maxCoeff() > 1e7 ||
+            t[2].cwiseAbs().maxCoeff() > 1e7) { ++r.invalid_faces; continue; }
+        Vec3f lo = t[0].cast<float>(), hi = lo;
+        for (int k=1; k<3; ++k) {
+            const Vec3f p = t[k].cast<float>();
+            lo = lo.cwiseMin(p); hi = hi.cwiseMax(p);
+        }
+        lo.array() -= 1e-6f; hi.array() += 1e-6f;
+        bool classified = false, inside_tip = false, outside_tip_face = false;
+        model.visit_intersecting_faces(lo,hi,[&](size_t i) {
+            if (r.candidate_pairs >= pair_limit) { r.limited = true; return false; }
+            ++r.candidate_pairs;
+            if (i >= model.indices().size()) { ++r.invalid_faces; return true; }
+            CollisionTriangle m;
+            if (!collision_triangle(model.vertices(),model.indices(i),m)) {
+                ++r.invalid_faces; return true;
+            }
+            if (!collision_triangles_intersect(t,m)) return true;
+            ++r.intersection_pairs;
+            if (!classified) { inside_tip = near_tip(t); classified = true; }
+            if (inside_tip) ++r.near_tip_pairs;
+            else { ++r.outside_tip_pairs; outside_tip_face=true; }
+            return true;
+        });
+        if(outside_tip_face) {
+            ++r.outside_tip_faces;
+            if(r.outside_tip_face_markers.size()<1000)
+                r.outside_tip_face_markers.push_back((t[0]+t[1]+t[2])/3.);
+        }
+        if (r.limited) break;
+        ++r.reviewed_faces;
+    }
+    return r;
+}
+
+
+SupportContainmentReport assess_support_containment(const IndexedMesh& model,
+    const SupportPoints& contacts, const indexed_triangle_set& support,
+    double allowed_penetration_mm, size_t query_limit)
+{
+    SupportContainmentReport result;
+    result.support_in_model.vertices = support.vertices.size();
+    result.model_in_support.vertices = model.vertices().size();
+    if (model.indices().empty() || model.vertices().empty() ||
+        support.indices.empty() || support.vertices.empty()) return result;
+    if (!std::isfinite(allowed_penetration_mm) || allowed_penetration_mm < 0.)
+        allowed_penetration_mm = 0.;
+
+    // A point has an intended-contact envelope only when it is locally
+    // near a valid tip and no deeper than its configured penetration plus
+    // tip radius. A large tip somewhere else cannot hide a collision here.
+    struct Tip { Vec3d pos; double radius, depth; };
+    using Cell = std::array<int64_t,3>;
+    std::vector<Tip> tips;
+    double pitch = 0.1;
+    for (const auto& p : contacts) {
+        if (!p.pos.allFinite() || p.pos.cwiseAbs().maxCoeff() > 1e7f ||
+            !std::isfinite(p.head_front_radius) || p.head_front_radius <= 0.f ||
+            p.head_front_radius > 100.f) continue;
+        const double r = allowed_penetration_mm + 2.*double(p.head_front_radius) + .2;
+        if (!std::isfinite(r) || r > 1e6) continue;
+        tips.push_back({p.pos.cast<double>(),r,allowed_penetration_mm+double(p.head_front_radius)+.2});
+        pitch = std::max(pitch,r);
+    }
+    auto cell_of = [&](const Vec3d& p) {
+        Cell c{};
+        for (int d=0; d<3; ++d) c[d] = int64_t(std::floor(p[d]/pitch));
+        return c;
+    };
+    std::map<Cell,std::vector<size_t>> grid;
+    for (size_t i=0; i<tips.size(); ++i) grid[cell_of(tips[i].pos)].push_back(i);
+    auto near_tip = [&](const Vec3d& p,double depth) {
+        const Cell c = cell_of(p);
+        for (int dx=-1; dx<=1; ++dx) for (int dy=-1; dy<=1; ++dy) for (int dz=-1; dz<=1; ++dz) {
+            const auto it = grid.find({c[0]+dx,c[1]+dy,c[2]+dz});
+            if (it == grid.end()) continue;
+            for (size_t i : it->second) {
+                const auto& tip = tips[i];
+                if (depth <= tip.depth && (p-tip.pos).squaredNorm() <= tip.radius*tip.radius)
+                    return true;
+            }
+        }
+        return false;
+    };
+
+    const Vec3d a = Vec3d(1.,0.371,0.593).normalized();
+    const Vec3d b = Vec3d(-0.283,1.,0.419).normalized();
+    constexpr double surface_epsilon_mm = 1e-4;
+    auto scan = [&](const std::vector<Vec3f>& source, const IndexedMesh& target,
+                    SupportContainmentDirection& out) {
+        Eigen::AlignedBox<double,3> bounds;
+        bounds.setEmpty();
+        for (const auto& v : target.vertices())
+            if (v.allFinite()) bounds.extend(v.cast<double>());
+        if (bounds.isEmpty()) return;
+        out.evaluated = true;
+        // Exhaustively walk the vertex list. A bounding-box rejection is
+        // exact for containment, and avoids expensive queries outside it.
+        // Only actual KD/BVH/geometric queries consume the budget.
+        for (const auto& v : source) {
+            const Vec3d p = v.cast<double>();
+            if (!p.allFinite() || p.cwiseAbs().maxCoeff() > 1e7) {
+                ++out.invalid; ++out.reviewed; continue;
+            }
+            if (!bounds.contains(p)) { ++out.reviewed; continue; }
+            if (out.geometric_queries >= query_limit) { out.limited = true; break; }
+            ++out.geometric_queries; ++out.reviewed;
+            const double sq = target.squared_distance(p);
+            if (!std::isfinite(sq) || sq < 0.) { ++out.invalid; continue; }
+            if (sq <= surface_epsilon_mm*surface_epsilon_mm) continue;
+            const auto ha = target.query_ray_hit(p,a), hb = target.query_ray_hit(p,b);
+            const bool ia = ha.is_inside(), ib = hb.is_inside();
+            if (ia != ib) { ++out.ambiguous; continue; }
+            if (!(ia && ib)) continue;
+            const double depth = std::sqrt(sq);
+            if (near_tip(p,depth)) ++out.near_tip;
+            else {
+                ++out.outside_tip;
+                out.max_suspect_depth_mm = std::max(out.max_suspect_depth_mm,depth);
+                if(out.outside_tip_vertex_markers.size()<1000)
+                    out.outside_tip_vertex_markers.push_back(p);
+            }
+        }
+    };
+
+    scan(support.vertices, model, result.support_in_model);
+    // Build the reverse index only for a finite, valid support mesh. Retain
+    // a bounded allocation limit and explicitly mark unavailable, never
+    // presenting an omitted reverse check as a completed clean result.
+    constexpr size_t reverse_face_limit = 1000000;
+    if (support.indices.size() > reverse_face_limit || support.vertices.size() > reverse_face_limit ||
+        std::any_of(support.vertices.begin(),support.vertices.end(),
+            [](const Vec3f& v){ return !v.allFinite() || v.cwiseAbs().maxCoeff() > 1e7f; }) ||
+        std::any_of(support.indices.begin(),support.indices.end(),[&](const Vec3i32& f){
+            return (f.array() < 0).any() || size_t(f.maxCoeff()) >= support.vertices.size();
+        })) {
+        result.reverse_unavailable = true;
+        result.model_in_support.limited = true;
+        return result;
+    }
+    const IndexedMesh support_index(support);
+    scan(model.vertices(),support_index,result.model_in_support);
+    return result;
+}
+
+namespace {
+
+// Squared distance between two finite segments. Endpoint projections cover
+// parallel, collinear and endpoint cases; the interior stationary point
+// covers nonparallel crossings. Degenerate segments are handled as points.
+double member_segment_distance_sq(const Vec3d& a, const Vec3d& b,
+    const Vec3d& c, const Vec3d& d)
+{
+    auto point_segment = [](const Vec3d& p, const Vec3d& x, const Vec3d& y) {
+        const Vec3d v = y-x;
+        const double vv = v.squaredNorm();
+        const double t = vv > 0. ? std::clamp((p-x).dot(v)/vv,0.,1.) : 0.;
+        return (p-x-t*v).squaredNorm();
+    };
+    double best = std::min({point_segment(a,c,d),point_segment(b,c,d),
+                            point_segment(c,a,b),point_segment(d,a,b)});
+    const Vec3d u=b-a, v=d-c, w=a-c;
+    const double uu=u.squaredNorm(), vv=v.squaredNorm(), uv=u.dot(v);
+    const double uw=u.dot(w), vw=v.dot(w);
+    const double det=u.cross(v).squaredNorm();
+    if (det > 1e-14*uu*vv && uu > 0. && vv > 0.) {
+        const double s=(uv*vw-vv*uw)/det, t=(uu*vw-uv*uw)/det;
+        if (s >= 0. && s <= 1. && t >= 0. && t <= 1.)
+            best=std::min(best,(w+s*u-t*v).squaredNorm());
+    }
+    return best;
+}
+
+} // namespace
+
+std::optional<CrossbraceAxisKey> crossbrace_axis_key(const Vec3d& a,const Vec3d& b)
+{
+    if(!a.allFinite() || !b.allFinite() || a.cwiseAbs().maxCoeff()>1.e6 || b.cwiseAbs().maxCoeff()>1.e6)return {};
+    std::array<int,3> x{},y{};
+    for(int k=0;k<3;++k) {x[k]=int(std::llround(a[k]*1000.));y[k]=int(std::llround(b[k]*1000.));}
+    if(x==y)return {};
+    if(y<x)std::swap(x,y);
+    return CrossbraceAxisKey{x[0],x[1],x[2],y[0],y[1],y[2]};
+}
+
+bool parse_crossbrace_width_overrides(const std::string& value,std::vector<CrossbraceWidthOverride>& out)
+{
+    if(value.empty()) {out.clear();return true;}
+    if(value.size()>8192)return false;
+    std::istringstream in(value);in.imbue(std::locale::classic());
+    std::string version;int count=0;
+    if(!(in>>version>>count) || version!="v1" || count<0 || count>64)return false;
+    std::vector<CrossbraceWidthOverride> parsed;
+    parsed.reserve(size_t(count));
+    for(int i=0;i<count;++i) {
+        CrossbraceAxisKey key{};
+        for(int& v:key)if(!(in>>v) || v < -1000000000 || v > 1000000000)return false;
+        int percent=0;
+        if(!(in>>percent) || percent<100 || percent>150)return false;
+        const std::array<int,3> a{key[0],key[1],key[2]},b{key[3],key[4],key[5]};
+        if(!(a<b) || std::any_of(parsed.begin(),parsed.end(),[&](const auto& row){return row.axis==key;}))return false;
+        parsed.push_back({key,percent});
+    }
+    std::string extra;
+    if(in>>extra)return false;
+    out=std::move(parsed);
+    return true;
+}
+
+std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWidthOverride>& entries)
+{
+    if(entries.empty())return {};
+    std::ostringstream out;out.imbue(std::locale::classic());
+    out<<"v1 "<<entries.size();
+    for(const auto& row:entries) {
+        for(int v:row.axis)out<<' '<<v;
+        out<<' '<<row.percent;
+    }
+    return out.str();
+}
+
+bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& key,int percent)
+{
+    if(percent!=0 && (percent<100 || percent>150))return false;
+    const std::array<int,3> a{key[0],key[1],key[2]},b{key[3],key[4],key[5]};
+    if(!(a<b) || std::any_of(key.begin(),key.end(),[](int v){return v < -1000000000 || v > 1000000000;}))return false;
+    auto row=std::find_if(entries.begin(),entries.end(),[&](const auto& item){return item.axis==key;});
+    if(percent==0) {
+        if(row!=entries.end())entries.erase(row);
+    } else if(row!=entries.end())row->percent=percent;
+    else {
+        if(entries.size()>=64)return false;
+        entries.push_back({key,percent});
+    }
+    return true;
+}
+
+bool add_crossbrace_suppression(std::vector<CrossbraceAxisKey>& entries,const CrossbraceAxisKey& key)
+{
+    const std::array<int,3> a{key[0],key[1],key[2]}, b{key[3],key[4],key[5]};
+    if (!(a<b) || entries.size()>=64 ||
+        std::any_of(key.begin(),key.end(),[](int v){return v < -1000000000 || v > 1000000000;}) ||
+        std::find(entries.begin(),entries.end(),key)!=entries.end()) return false;
+    entries.push_back(key); return true;
+}
+
+bool parse_crossbrace_suppressions(const std::string& value,std::vector<CrossbraceAxisKey>& out)
+{
+    if (value.empty()) {out.clear();return true;}
+    if (value.size()>8192) return false;
+    std::istringstream in(value);in.imbue(std::locale::classic());
+    std::string version;int count=0;
+    if (!(in>>version>>count) || version!="v1" || count<0 || count>64) return false;
+    std::vector<CrossbraceAxisKey> parsed;
+    for (int i=0;i<count;++i) {
+        CrossbraceAxisKey key{};
+        for (int& v:key) if (!(in>>v)) return false;
+        if (!add_crossbrace_suppression(parsed,key)) return false;
+    }
+    std::string extra;
+    if (in>>extra) return false;
+    out=std::move(parsed); return true;
+}
+
+std::string serialize_crossbrace_suppressions(const std::vector<CrossbraceAxisKey>& entries)
+{
+    if (entries.empty()) return {};
+    std::ostringstream out;out.imbue(std::locale::classic());
+    out<<"v1 "<<entries.size();
+    for (const auto& key:entries) for (int v:key) out<<' '<<v;
+    return out.str();
+}
+
+std::vector<size_t> plan_crossbrace_suppressions(const std::vector<SupportMember>& members,
+    const std::vector<CrossbraceAxisKey>& requests)
+{
+    std::vector<size_t> removed;
+    if (requests.empty() || requests.size()>64 || members.size()>300000) return removed;
+    using XY=std::array<int,2>;
+    using Pair=std::array<size_t,2>;
+    struct PillarAxis { size_t id=0; int lower=0,upper=0; bool unique=true; };
+    std::map<XY,PillarAxis> pillars;
+    std::map<CrossbraceAxisKey,std::vector<size_t>> axes;
+    for(size_t i=0;i<members.size();++i) {
+        const auto& m=members[i];
+        if (m.kind!=SupportMemberKind::Pillar && m.kind!=SupportMemberKind::Crossbridge) continue;
+        if (!std::isfinite(m.start_radius) || !std::isfinite(m.end_radius) ||
+            m.start_radius<=0. || m.end_radius<=0.) continue;
+        const auto key=crossbrace_axis_key(m.start,m.end);
+        if (!key) continue;
+        if (m.kind==SupportMemberKind::Pillar) {
+            if ((*key)[0]!=(*key)[3] || (*key)[1]!=(*key)[4] || (*key)[2]==(*key)[5]) continue;
+            auto found=pillars.emplace(XY{(*key)[0],(*key)[1]},PillarAxis{i,(*key)[2],(*key)[5],true});
+            // Ambiguous stacked or duplicate pillar axes are not editable.
+            if (!found.second) found.first->second.unique=false;
+        } else axes[*key].push_back(i);
+    }
+    auto match=[&](const CrossbraceAxisKey& key)->std::optional<Pair> {
+        const auto a=pillars.find(XY{key[0],key[1]}),b=pillars.find(XY{key[3],key[4]});
+        if (a==pillars.end() || b==pillars.end() || a==b || !a->second.unique || !b->second.unique ||
+            key[2]<a->second.lower || key[2]>a->second.upper ||
+            key[5]<b->second.lower || key[5]>b->second.upper) return {};
+        return Pair{std::min(a->second.id,b->second.id),std::max(a->second.id,b->second.id)};
+    };
+    std::map<Pair,size_t> remaining;
+    for(const auto& entry:axes) if (entry.second.size()==1) {
+        if (const auto pair=match(entry.first)) ++remaining[*pair];
+    }
+    // Keep at least one proven automatic crossbrace between the same
+    // two pillars. Manual braces and ordinary support bridges cannot
+    // establish redundancy; duplicate axes cannot act as a fallback.
+    for (const auto& key:requests) {
+        const auto found=axes.find(key);
+        if (found==axes.end() || found->second.size()!=1) continue;
+        const size_t id=found->second.front();
+        if (std::find(removed.begin(),removed.end(),id)!=removed.end()) continue;
+        const auto pair=match(key);
+        if (!pair) continue;
+        auto count=remaining.find(*pair);
+        if (count==remaining.end() || count->second<=1) continue;
+        --count->second; removed.push_back(id);
+    }
+    std::sort(removed.begin(),removed.end());
+    return removed;
+}
+
+// Conservatively extend only a nominal crossbrace that already passed the
+// ordinary routing test. Treat additional model-envelope uncertainty as blocked.
+bool crossbrace_envelope_clear(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
+    double radius,double safety_mm)
+{
+    if(!std::isfinite(radius) ||
+        radius<=0. || !std::isfinite(safety_mm) || safety_mm<0. ||
+        !start.allFinite() || !end.allFinite() || (end-start).norm()<=1.e-9)return false;
+    const auto* mesh=model.get_triangle_mesh();
+    if(!mesh || mesh->indices.empty() || mesh->vertices.empty())return false;
+    const double envelope=radius+safety_mm;
+    if(!std::isfinite(envelope) || envelope>1.e4 || start.cwiseAbs().maxCoeff()>1.e6 ||
+        end.cwiseAbs().maxCoeff()>1.e6)return false;
+    // Subdivide the diagonal into bounded boxes to avoid rejecting empty
+    // regions far from the axis. These boxes cover the entire expanded
+    // segment capsule, including both end caps. Reject any BVH overlap;
+    // no sparse ray acceptance can override a possible surface contact.
+    const double length=(end-start).norm();
+    const size_t n=size_t(std::ceil(length/std::max(envelope,0.25)));
+    if(!n || n>256)return false;
+    const Vec3d axis=end-start;
+    for(size_t i=0;i<n;++i) {
+        const Vec3d a=start+(double(i)/n)*axis,b=start+(double(i+1)/n)*axis;
+        const double fuzz=1.e-5+4.*std::numeric_limits<float>::epsilon()*
+            std::max({1.,a.cwiseAbs().maxCoeff(),b.cwiseAbs().maxCoeff(),envelope});
+        const Vec3f lo=(a.cwiseMin(b).array()-envelope-fuzz).matrix().cast<float>();
+        const Vec3f hi=(a.cwiseMax(b).array()+envelope+fuzz).matrix().cast<float>();
+        bool possible=false;
+        model.visit_intersecting_faces(lo,hi,[&](size_t){possible=true;return false;});
+        if(possible)return false;
+    }
+    // A closed body could wholly contain an envelope without intersecting
+    // its surface. Check two independent ray signs at its actual center.
+    // This still assumes consistent mesh orientation, not a strength proof.
+    const Vec3d center=(start+end)*.5;
+    const Vec3d dirs[]={Vec3d(1.,.173,.291).normalized(),Vec3d(-.211,1.,.419).normalized()};
+    for(const auto& dir:dirs) {
+        const auto hit=model.query_ray_hit(center,dir);
+        if(hit.is_hit() && (hit.is_inside() || !std::isfinite(hit.distance()) ||
+            !hit.normal().allFinite() || std::abs(hit.normal().dot(dir))<1.e-5))return false;
+    }
+    return true;
+}
+
+double clear_crossbrace_radius(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
+    double nominal_radius,int diameter_percent,double safety_mm)
+{
+    if(diameter_percent<=100 || diameter_percent>150)return nominal_radius;
+    const double requested=nominal_radius*double(diameter_percent)*.01;
+    return crossbrace_envelope_clear(model,start,end,requested,safety_mm)?requested:nominal_radius;
+}
+
+double clear_pillar_override_radius(const IndexedMesh& model,const std::vector<SupportMember>& members,
+    size_t index,int percent,double safety_mm)
+{
+    if(index>=members.size())return 0.;
+    const auto& pillar=members[index];
+    const double nominal=pillar.start_radius;
+    if(members.size()>50000 || pillar.kind!=SupportMemberKind::Pillar ||
+        !pillar.start.allFinite() || !pillar.end.allFinite() ||
+        (pillar.end-pillar.start).head<2>().norm()>1.e-5 ||
+        !std::isfinite(nominal) || nominal<=0. || !std::isfinite(pillar.end_radius) ||
+        std::abs(pillar.end_radius-nominal)>1.e-6 || percent<=100 || percent>150 ||
+        !std::isfinite(safety_mm) || safety_mm<0.)return nominal;
+    const double proposed=clear_crossbrace_radius(model,pillar.start,pillar.end,nominal,percent,safety_mm);
+    if(proposed<=nominal)return nominal;
+    for(size_t i=0;i<members.size();++i) {
+        if(i==index)continue;
+        const auto& other=members[i];
+        const double r=std::max(other.start_radius,other.end_radius);
+        if(!other.start.allFinite() || !other.end.allFinite() || !std::isfinite(r) || r<=0. ||
+           !std::isfinite(other.start_radius)||!std::isfinite(other.end_radius))return nominal;
+        const double bound=proposed+r+safety_mm;
+        // Cheap conservative AABB rejection before exact finite axis distance.
+        const Vec3d lo=(pillar.start.cwiseMin(pillar.end).array()-bound).matrix();
+        const Vec3d hi=(pillar.start.cwiseMax(pillar.end).array()+bound).matrix();
+        if((other.start.cwiseMax(other.end).array()<lo.array()).any() ||
+           (other.start.cwiseMin(other.end).array()>hi.array()).any())continue;
+        const double distance=std::sqrt(member_segment_distance_sq(pillar.start,pillar.end,other.start,other.end));
+        if(!std::isfinite(distance))return nominal;
+        // Independent neighboring pillars must remain separated. Existing
+        // bridge joints are retained; don't create a new proximity pair.
+        if(other.kind==SupportMemberKind::Pillar) {
+            if(distance<=bound)return nominal;
+        }else if(distance>nominal+r+1.e-5 && distance<=bound)return nominal;
+    }
+    return proposed;
+}
+
+static bool valid_manual_axis_key(const CrossbraceAxisKey& key)
+{
+    const std::array<int,3> first{key[0],key[1],key[2]},second{key[3],key[4],key[5]};
+    return first<second&&std::none_of(key.begin(),key.end(),[](int v){return v < -1000000000 || v > 1000000000;});
+}
+static bool valid_manual_pillar_key(const CrossbraceAxisKey& key)
+{
+    return key[0]==key[3] && key[1]==key[4] && key[2]<key[5] &&
+        std::none_of(key.begin(),key.end(),[](int v){return v < -1000000000 || v > 1000000000;});
+}
+
+bool add_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink spec)
+{
+    if(entries.size()>=32 || !valid_manual_axis_key(spec.first) || !valid_manual_axis_key(spec.second) ||
+        spec.first==spec.second ||
+        spec.first_height<10 || spec.first_height>90 || spec.second_height<10 ||
+        spec.second_height>90 || spec.diameter_percent<50 || spec.diameter_percent>100)return false;
+    if(spec.joint_percent==0){
+        if(spec.joint_offset_um!=std::array<int,3>{0,0,0})return false;
+    }else if(spec.joint_percent<20||spec.joint_percent>80||!valid_manual_pillar_key(spec.first)||!valid_manual_pillar_key(spec.second)||
+        std::any_of(spec.joint_offset_um.begin(),spec.joint_offset_um.end(),[](int v){return v < -3000 || v > 3000;}))return false;
+    if(spec.second<spec.first) {std::swap(spec.first,spec.second);std::swap(spec.first_height,spec.second_height);}
+    if(std::any_of(entries.begin(),entries.end(),[&](const auto& row){
+        return row.first==spec.first && row.second==spec.second && row.first_height==spec.first_height && row.second_height==spec.second_height;
+    }))return false;
+    entries.push_back(spec);
+    return true;
+}
+
+bool replace_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,size_t index,ManualCrossbraceLink spec)
+{
+    if(index>=entries.size() || entries.size()>32)return false;
+    auto next=entries;
+    next.erase(next.begin()+index);
+    if(!add_manual_crossbrace_link(next,spec))return false;
+    const auto replacement=next.back();next.pop_back();
+    next.insert(next.begin()+index,replacement);
+    entries.swap(next);return true;
+}
+
+bool parse_manual_crossbrace_links(const std::string& value,std::vector<ManualCrossbraceLink>& out)
+{
+    if(value.empty()){out.clear();return true;}
+    if(value.size()>8192)return false;
+    std::istringstream in(value);in.imbue(std::locale::classic());
+    std::string version;int count=0;
+    if(!(in>>version>>count) || (version!="v1"&&version!="v2"&&version!="v3"&&version!="v4") || count<0 || count>32)return false;
+    std::vector<ManualCrossbraceLink> parsed;
+    for(int i=0;i<count;++i) {
+        ManualCrossbraceLink spec;
+        for(int& v:spec.first)if(!(in>>v))return false;
+        for(int& v:spec.second)if(!(in>>v))return false;
+        if(!(in>>spec.first_height>>spec.second_height>>spec.diameter_percent))return false;
+        if(version=="v4"){
+            if(!(in>>spec.joint_percent))return false;
+            for(int& v:spec.joint_offset_um)if(!(in>>v))return false;
+        }
+        if(!(spec.first<spec.second) || (version=="v1"&&(!valid_manual_pillar_key(spec.first)||!valid_manual_pillar_key(spec.second))) ||
+            (version=="v2"&&!valid_manual_pillar_key(spec.first)&&!valid_manual_pillar_key(spec.second)) || !add_manual_crossbrace_link(parsed,spec))return false;
+    }
+    std::string extra;if(in>>extra)return false;
+    out=std::move(parsed);return true;
+}
+
+std::string serialize_manual_crossbrace_links(const std::vector<ManualCrossbraceLink>& entries)
+{
+    if(entries.empty())return {};
+    std::ostringstream out;out.imbue(std::locale::classic());
+    const bool branch=std::any_of(entries.begin(),entries.end(),[](const auto& row){return !valid_manual_pillar_key(row.first)||!valid_manual_pillar_key(row.second);});
+    const bool dual=std::any_of(entries.begin(),entries.end(),[](const auto& row){return !valid_manual_pillar_key(row.first)&&!valid_manual_pillar_key(row.second);});
+    const bool split=std::any_of(entries.begin(),entries.end(),[](const auto& row){return row.joint_percent!=0;});
+    out<<(split?"v4 ":dual?"v3 ":branch?"v2 ":"v1 ")<<entries.size();
+    for(const auto& row:entries) {
+        for(int v:row.first)out<<' '<<v;
+        for(int v:row.second)out<<' '<<v;
+        out<<' '<<row.first_height<<' '<<row.second_height<<' '<<row.diameter_percent;
+        if(split){out<<' '<<row.joint_percent;for(int v:row.joint_offset_um)out<<' '<<v;}
+    }
+    return out.str();
+}
+
+std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& spec,
+    const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z)
+{
+    std::vector<ManualCrossbraceLink> once;
+    const bool branch=first.kind!=SupportMemberKind::Pillar||second.kind!=SupportMemberKind::Pillar;
+    auto eligible=[](const SupportMember& m){return m.kind==SupportMemberKind::Pillar||m.kind==SupportMemberKind::Crossbridge;};
+    if(spec.joint_percent!=0||!add_manual_crossbrace_link(once,spec) || !eligible(first)||!eligible(second)||
+        crossbrace_axis_key(first.start,first.end)!=std::optional<CrossbraceAxisKey>{spec.first} ||
+        crossbrace_axis_key(second.start,second.end)!=std::optional<CrossbraceAxisKey>{spec.second} ||
+        !std::isfinite(slope_rad) || slope_rad<0. || slope_rad>=PI*.5 || !std::isfinite(max_length) ||
+        max_length<=0. || !std::isfinite(minimum_z))return {};
+    for(double r:{first.start_radius,first.end_radius,second.start_radius,second.end_radius})
+        if(!std::isfinite(r) || r<=0.)return {};
+    const double first_radius=std::min(first.start_radius,first.end_radius);
+    const double second_radius=std::min(second.start_radius,second.end_radius);
+    if(!std::isfinite(first_radius) || !std::isfinite(second_radius) || first_radius<=0. || second_radius<=0.)return {};
+    const double radius=std::min(first_radius,second_radius)*double(spec.diameter_percent)*.01;
+    auto anchor=[&](const SupportMember& member,int height)->std::optional<Vec3d> {
+        Vec3d low=member.start,high=member.end;
+        if(member.kind==SupportMemberKind::Pillar){
+            if(low.z()>high.z())low.swap(high);
+            if((high-low).head<2>().norm()>1.e-5)return {};
+        }else{
+            // Exactly the same canonical physical endpoint order as the stored
+            // quantized axis key. 0% is endpoint A, 100% is endpoint B.
+            const auto key=crossbrace_axis_key(low,high);if(!key||valid_manual_pillar_key(*key))return {};
+            const std::array<int,3> start_key{int(std::llround(low.x()*1000.)),int(std::llround(low.y()*1000.)),int(std::llround(low.z()*1000.))};
+            if(start_key!=std::array<int,3>{(*key)[0],(*key)[1],(*key)[2]})low.swap(high);
+        }
+        const Vec3d point=low+(double(height)/100.)*(high-low);
+        if((point-low).norm()<2.*radius||(high-point).norm()<2.*radius||point.z()-radius<minimum_z)return {};
+        return point;
+    };
+    const auto pa=anchor(first,spec.first_height),pb=anchor(second,spec.second_height);
+    if(!pa || !pb)return {};
+    // Return the actual downward connection for the native route query.
+    Vec3d a=*pa,b=*pb;if(a.z()<b.z())a.swap(b);
+    const Vec3d delta=a-b;
+    const double length=delta.norm(),horizontal=delta.head<2>().norm();
+    if(!std::isfinite(length) || length>max_length || horizontal<=first_radius+second_radius ||
+        delta.z()<=0. || delta.z()+1.e-8<horizontal*std::tan(slope_rad))return {};
+    if(branch){
+        const Vec3d axis=delta/length;
+        for(const auto* member:{&first,&second}){
+            const Vec3d target=member->end-member->start;
+            if(target.norm()<1.e-8||std::abs(axis.dot(target.normalized()))>.985)return {};
+        }
+    }
+    return SupportMember{a,b,radius,radius,SupportMemberKind::ManualCrossbridge};
+}
+
+std::optional<std::array<SupportMember,2>> make_split_manual_crossbrace(const ManualCrossbraceLink& spec,
+    const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z)
+{
+    std::vector<ManualCrossbraceLink> validated;
+    if(!spec.joint_percent||!add_manual_crossbrace_link(validated,spec)||
+       first.kind!=SupportMemberKind::Pillar||second.kind!=SupportMemberKind::Pillar)return {};
+    auto straight_spec=spec;straight_spec.joint_percent=0;straight_spec.joint_offset_um={0,0,0};
+    const auto direct=make_manual_crossbrace(straight_spec,first,second,slope_rad,max_length,minimum_z);
+    if(!direct)return {};
+    const Vec3d offset=Vec3d(double(spec.joint_offset_um[0]),double(spec.joint_offset_um[1]),double(spec.joint_offset_um[2]))*.001;
+    const Vec3d joint=direct->start+(double(spec.joint_percent)*.01)*(direct->end-direct->start)+offset;
+    const double radius=direct->start_radius;
+    if(!joint.allFinite()||joint.z()-radius<minimum_z)return {};
+    const Vec3d upper=direct->start-joint,lower=joint-direct->end;
+    const double l1=upper.norm(),l2=lower.norm();
+    if(!std::isfinite(l1)||!std::isfinite(l2)||l1+l2>max_length||l1<4.*radius||l2<4.*radius||
+       upper.z()<=0.||lower.z()<=0.||upper.head<2>().norm()<=radius||lower.head<2>().norm()<=radius||
+       upper.z()+1.e-8<upper.head<2>().norm()*std::tan(slope_rad)||lower.z()+1.e-8<lower.head<2>().norm()*std::tan(slope_rad))return {};
+    // An excessively folded or nearly vertical connection could create a
+    // new long overlapping joint, instead of two useful distinct branches.
+    if(upper.normalized().dot(lower.normalized())<.5||
+       std::abs(upper.normalized().z())>.985||std::abs(lower.normalized().z())>.985)return {};
+    const bool start_on_first=(direct->start-first.start).head<2>().norm()<1.e-5;
+    const auto& top=start_on_first?first:second;const auto& bottom=start_on_first?second:first;
+    auto clear_other=[&](const Vec3d& a,const Vec3d& b,const SupportMember& target){
+        const double bound=radius+std::max(target.start_radius,target.end_radius)+.05;
+        const double d2=member_segment_distance_sq(a,b,target.start,target.end);
+        return std::isfinite(d2)&&d2>bound*bound;
+    };
+    if(!clear_other(direct->start,joint,bottom)||!clear_other(joint,direct->end,top))return {};
+    return std::array<SupportMember,2>{SupportMember{direct->start,joint,radius,radius,SupportMemberKind::ManualCrossbridge},
+        SupportMember{joint,direct->end,radius,radius,SupportMemberKind::ManualCrossbridge}};
+}
+
+bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,
+    const CrossbraceAxisKey& first,const CrossbraceAxisKey& second)
+{
+    if(original.size()>50000||!link.start.allFinite()||!link.end.allFinite()||!std::isfinite(link.start_radius)||link.start_radius<=0.)return false;
+    size_t matched_first=0,matched_second=0;
+    for(const auto& other:original){
+        const auto key=crossbrace_axis_key(other.start,other.end);
+        if(!key||!std::isfinite(other.start_radius)||!std::isfinite(other.end_radius)||other.start_radius<=0.||other.end_radius<=0.)return false;
+        if(*key==first){++matched_first;continue;}if(*key==second){++matched_second;continue;}
+        const double bound=link.start_radius+std::max(other.start_radius,other.end_radius)+.05;
+        const Vec3d lo=(link.start.cwiseMin(link.end).array()-bound).matrix(),hi=(link.start.cwiseMax(link.end).array()+bound).matrix();
+        if((other.start.cwiseMax(other.end).array()<lo.array()).any()||(other.start.cwiseMin(other.end).array()>hi.array()).any())continue;
+        const double d2=member_segment_distance_sq(link.start,link.end,other.start,other.end);
+        if(!std::isfinite(d2)||d2<=bound*bound)return false;
+    }
+    return matched_first==1&&matched_second==1;
+}
+
+bool add_manual_crossbrace_series(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink base,
+    const SupportMember& first,const SupportMember& second,const IndexedMesh& model,
+    int count,int step,double slope_rad,double max_length,double minimum_z,double safety_mm)
+{
+    if(base.joint_percent!=0||first.kind!=SupportMemberKind::Pillar||second.kind!=SupportMemberKind::Pillar||count<2 || count>5 || step < -40 || step > 40 || std::abs(step)<2 ||
+       base.first_height<10 || base.first_height>90 || base.second_height<10 || base.second_height>90 ||
+       entries.size()>32 || entries.size()+size_t(count)>32 || !std::isfinite(safety_mm) || safety_mm<0.)return false;
+    auto next=entries;
+    std::vector<SupportMember> actual;
+    actual.reserve(size_t(count)+entries.size());
+    // Existing manual connections on this same pillar pair must not be
+    // duplicated or overlapped by a new series.
+    for(const auto& existing:entries) {
+        if(existing.joint_percent!=0&&((existing.first==base.first&&existing.second==base.second)||(existing.first==base.second&&existing.second==base.first)))return false;
+        std::optional<SupportMember> link;
+        if(existing.first==base.first && existing.second==base.second)
+            link=make_manual_crossbrace(existing,first,second,slope_rad,max_length,minimum_z);
+        else if(existing.first==base.second && existing.second==base.first)
+            link=make_manual_crossbrace(existing,second,first,slope_rad,max_length,minimum_z);
+        if(link)actual.push_back(*link);
+    }
+    for(int n=0;n<count;++n) {
+        auto spec=base;
+        spec.first_height+=n*step;spec.second_height+=n*step;
+        if(!add_manual_crossbrace_link(next,spec))return false;
+        auto link=make_manual_crossbrace(spec,first,second,slope_rad,max_length,minimum_z);
+        if(!link || !crossbrace_envelope_clear(model,link->start,link->end,link->start_radius,safety_mm))return false;
+        for(const auto& other:actual) {
+            const double distance=std::sqrt(member_segment_distance_sq(link->start,link->end,other.start,other.end));
+            if(!std::isfinite(distance) || distance<=link->start_radius+other.start_radius+.05)return false;
+        }
+        actual.push_back(*link);
+    }
+    entries.swap(next);return true;
+}
+
+// Two physical endpoint rings, four generators and the actual axis.
+// Wire geometry is an inspection aid, not a substitute for the merged mesh.
+std::vector<Vec3d> support_member_outline(const SupportMember& member)
+{
+    const Vec3d delta=member.end-member.start;
+    const double length=delta.norm();
+    if(!member.start.allFinite() || !member.end.allFinite() || !std::isfinite(length) || length<=1e-9 ||
+        member.start.cwiseAbs().maxCoeff()>1.e7 || member.end.cwiseAbs().maxCoeff()>1.e7 ||
+        !std::isfinite(member.start_radius) || !std::isfinite(member.end_radius) ||
+        member.start_radius<=0. || member.end_radius<=0. ||
+        member.start_radius>1.e7 || member.end_radius>1.e7)return {};
+    const Vec3d axis=delta/length,u=axis.unitOrthogonal(),v=axis.cross(u);
+    std::vector<Vec3d> lines;
+    lines.reserve(74);
+    auto line=[&](const Vec3d& a,const Vec3d& b){lines.push_back(a);lines.push_back(b);};
+    auto direction=[&](int i)->Vec3d {
+        const double a=2.*PI*double(i)/16.;
+        return std::cos(a)*u+std::sin(a)*v;
+    };
+    for(int i=0;i<16;++i) {
+        const Vec3d a=direction(i),b=direction(i+1);
+        line(member.start+member.start_radius*a,member.start+member.start_radius*b);
+        line(member.end+member.end_radius*a,member.end+member.end_radius*b);
+        if(i%4==0)line(member.start+member.start_radius*a,member.end+member.end_radius*a);
+    }
+    line(member.start,member.end);
+    return lines;
+}
+
+SupportMemberClearanceReport assess_support_member_clearance(
+    const std::vector<SupportMember>& members, size_t pair_limit)
+{
+    SupportMemberClearanceReport out;
+    out.evaluated = true;
+    out.members = members.size();
+    if (members.size() > 250000) { out.limited=true; return out; }
+    struct Bounds { size_t index; Vec3d lo, hi; double length, max_r, min_r; };
+    std::vector<Bounds> bounds;
+    bounds.reserve(members.size());
+    std::vector<int> rows(members.size(),-1);
+    for (size_t i=0; i<members.size(); ++i) {
+        const auto& m=members[i];
+        switch(m.kind) {
+            case SupportMemberKind::Pillar: ++out.pillars; break;
+            case SupportMemberKind::Bridge: ++out.bridges; break;
+            case SupportMemberKind::Crossbridge: ++out.crossbridges; break;
+            case SupportMemberKind::TaperedBridge: ++out.tapered_bridges; break;
+            case SupportMemberKind::ManualCrossbridge: ++out.manual_crossbridges; break;
+        }
+        const double len=(m.end-m.start).norm();
+        if (!m.start.allFinite() || !m.end.allFinite() || !std::isfinite(len) || len<=1e-9 ||
+            !std::isfinite(m.start_radius) || !std::isfinite(m.end_radius) ||
+            m.start_radius<=0. || m.end_radius<=0.) { ++out.invalid_members; continue; }
+        const double r=std::max(m.start_radius,m.end_radius);
+        const Vec3d lo=(m.start.cwiseMin(m.end).array()-r).matrix();
+        const Vec3d hi=(m.start.cwiseMax(m.end).array()+r).matrix();
+        if (!lo.allFinite() || !hi.allFinite()) { ++out.invalid_members; continue; }
+        bounds.push_back({i,lo,hi,len,r,std::min(m.start_radius,m.end_radius)});
+        if(out.inspections.size()<500 && m.start.cwiseAbs().maxCoeff()<=1.e7 &&
+            m.end.cwiseAbs().maxCoeff()<=1.e7 && r<=1.e7) {
+            rows[i]=int(out.inspections.size());
+            out.inspections.push_back({i,m,0,0});
+        }
+    }
+    out.valid_members=bounds.size();
+    std::sort(bounds.begin(),bounds.end(),[](const Bounds& a,const Bounds& b){
+        return a.lo.x() < b.lo.x() || (a.lo.x()==b.lo.x() && a.index<b.index);
+    });
+    for (size_t i=0;i<bounds.size();++i) {
+        const auto& a=bounds[i];
+        const auto& ma=members[a.index];
+        for (size_t j=i+1;j<bounds.size() && bounds[j].lo.x()<=a.hi.x();++j) {
+            if (out.candidate_pairs>=pair_limit) { out.limited=true; return out; }
+            ++out.candidate_pairs; // includes rejected yz spans: cap real sweep work
+            const auto& b=bounds[j];
+            if (a.hi.y()<b.lo.y() || b.hi.y()<a.lo.y() ||
+                a.hi.z()<b.lo.z() || b.hi.z()<a.lo.z()) continue;
+            const auto& mb=members[b.index];
+            const double envelope=a.max_r+b.max_r;
+            if (member_segment_distance_sq(ma.start,ma.end,mb.start,mb.end) >= envelope*envelope)
+                continue;
+            // Only classify a potential body overlap when the clearance
+            // remains low after trimming BOTH members by a full joint
+            // envelope. Short or taper-only pairs remain end/envelope
+            // candidates, not asserted collisions.
+            const double radius=a.min_r+b.min_r;
+            if (a.length>2*envelope && b.length>2*envelope) {
+                const Vec3d da=(ma.end-ma.start)*(envelope/a.length);
+                const Vec3d db=(mb.end-mb.start)*(envelope/b.length);
+                if (member_segment_distance_sq(ma.start+da,ma.end-da,
+                    mb.start+db,mb.end-db)<radius*radius) {
+                    ++out.body_proximity_pairs;
+                    if(rows[a.index]>=0)++out.inspections[size_t(rows[a.index])].body_pairs;
+                    if(rows[b.index]>=0)++out.inspections[size_t(rows[b.index])].body_pairs;
+                    continue;
+                }
+            }
+            ++out.end_region_pairs;
+            if(rows[a.index]>=0)++out.inspections[size_t(rows[a.index])].end_pairs;
+            if(rows[b.index]>=0)++out.inspections[size_t(rows[b.index])].end_pairs;
+        }
+    }
+    return out;
+}
+
+WallThicknessReport assess_wall_thickness(const indexed_triangle_set& mesh,
+    double threshold_mm, size_t sample_limit)
+{
+    WallThicknessReport out;
+    out.threshold_mm=threshold_mm;
+    out.faces=mesh.indices.size();
+    if (!std::isfinite(threshold_mm) || threshold_mm<=0. || mesh.indices.empty() || mesh.vertices.empty()) {
+        out.geometry_unavailable=true;
+        return out;
+    }
+    // An invalid index/non-finite coordinate must not enter the BVH.
+    // Large meshes are explicitly unavailable rather than silently simplified.
+    if (mesh.indices.size()>1000000 || mesh.vertices.size()>1000000) {
+        out.geometry_unavailable=true; out.limited=true; return out;
+    }
+    for (const auto& v : mesh.vertices)
+        if (!v.allFinite()) ++out.invalid_vertices;
+    for (const auto& f : mesh.indices)
+        for (int k=0;k<3;++k)
+            if (f[k]<0 || size_t(f[k])>=mesh.vertices.size()) ++out.invalid_indices;
+    if (out.invalid_indices || out.invalid_vertices) {
+        out.geometry_unavailable=true;
+        return out;
+    }
+
+    out.evaluated=true;
+    const size_t possible=mesh.indices.size()*4;
+    const size_t n=std::min({possible,sample_limit,size_t(40000)});
+    out.limited=n<possible;
+    if (!n) return out;
+    const IndexedMesh index(mesh);
+    const std::array<Vec3d,4> weights{Vec3d(1./3.,1./3.,1./3.),Vec3d(.6,.2,.2),
+        Vec3d(.2,.6,.2),Vec3d(.2,.2,.6)};
+    // Four interior barycentric positions per face, deterministically
+    // stratified across the full face index range when limited.
+    struct Measurement { size_t face; Vec3d p; double thickness; bool valid; };
+    std::vector<Measurement> results(n);
+    ccr::for_each(size_t(0),n,[&](size_t i) {
+        const size_t sample=size_t((uint64_t(i)*uint64_t(possible))/uint64_t(n));
+        const size_t face=sample/4;
+        auto& result=results[i];
+        result.face=face;
+        result.valid=false;
+        const auto& f=mesh.indices[face];
+        const Vec3d a=mesh.vertices[f[0]].cast<double>(), b=mesh.vertices[f[1]].cast<double>(),
+                    c=mesh.vertices[f[2]].cast<double>();
+        Vec3d normal=(b-a).cross(c-a);
+        const double norm=normal.norm();
+        if (!std::isfinite(norm) || norm<=1e-12) return;
+        const Vec3d dir=-normal/norm;
+        const Vec3d& w=weights[sample%4];
+        const Vec3d p=w.x()*a+w.y()*b+w.z()*c;
+        const double eps=std::max(1e-6,4.*std::numeric_limits<float>::epsilon()*
+            std::max(1.,p.cwiseAbs().maxCoeff()));
+        // Distances below numerical resolution remain unknown, never safe.
+        if (eps>threshold_mm*0.01) return;
+        const auto forward=index.query_ray_hit(p+eps*dir,dir);
+        if (!forward.is_hit() || forward.face()==int(face) || !std::isfinite(forward.distance()) ||
+            forward.distance()<=eps || !forward.normal().allFinite() || forward.normal().dot(dir)<=0.1) return;
+        const Vec3d q=forward.position();
+        const auto reverse=index.query_ray_hit(q-eps*dir,-dir);
+        if (!reverse.is_hit() || reverse.face()==forward.face() || !std::isfinite(reverse.distance()) ||
+            reverse.distance()<=eps || !reverse.normal().allFinite() || reverse.normal().dot(-dir)<=0.1 ||
+            (reverse.position()-p).norm()>std::max(1e-4,eps*8.)) return;
+        result.p=p;
+        result.thickness=forward.distance()+eps;
+        result.valid=std::isfinite(result.thickness);
+    });
+    size_t last_face=mesh.indices.size();
+    out.samples=n;
+    for (const auto& r:results) {
+        if (r.face!=last_face) { ++out.sampled_faces; last_face=r.face; }
+        if (!r.valid) { ++out.uncertain; continue; }
+        if (!out.measured || r.thickness<out.min_measured_mm) out.min_measured_mm=r.thickness;
+        ++out.measured;
+        if (r.thickness>=threshold_mm) continue;
+        ++out.thin;
+        // Keep at most 100 smallest risk samples for inspection.
+        WallThicknessFinding finding{r.face,r.p,r.thickness};
+        if (out.findings.size()<100) out.findings.push_back(finding);
+        else {
+            auto worst=std::max_element(out.findings.begin(),out.findings.end(),
+                [](const auto& x,const auto& y){ return x.thickness_mm<y.thickness_mm; });
+            if (finding.thickness_mm<worst->thickness_mm) *worst=finding;
+        }
+    }
+    std::stable_sort(out.findings.begin(),out.findings.end(),
+        [](const auto& a,const auto& b){ return a.thickness_mm<b.thickness_mm; });
+    // For visualization, distribute the available marker budget over the
+    // full ordered thin-sample sequence rather than showing only the
+    // first (or the thinnest 100) closely clustered samples. Unknown and
+    // above-threshold regions are never marked as safe.
+    const size_t marker_count=std::min(out.thin,size_t(2000));
+    out.risk_markers.reserve(marker_count);
+    size_t rank=0,next=0;
+    for (const auto& r:results) {
+        if (!r.valid || r.thickness>=threshold_mm) continue;
+        if (next<marker_count && rank==size_t(uint64_t(next)*uint64_t(out.thin)/uint64_t(marker_count))) {
+            out.risk_markers.push_back({r.face,r.p,r.thickness});
+            ++next;
+        }
+        ++rank;
+    }
+    return out;
+}
+
+SupportQualityReport assess_support_quality(const IndexedMesh &mesh, const SupportPoints &points,
+    const std::vector<Vec3f> &support_vertices, double allowed_penetration_mm)
+{
+    SupportQualityReport result;
+    result.contacts = points.size();
+    if (mesh.indices().empty() || mesh.vertices().empty()) {
+        result.invalid_contacts = points.size();
+        return result;
+    }
+    if (!std::isfinite(allowed_penetration_mm) || allowed_penetration_mm < 0.)
+        allowed_penetration_mm = 0.;
+    constexpr double contact_tolerance = 0.15;
+    std::vector<bool> valid(points.size(), false), flagged(points.size(), false);
+    double max_radius = 0.;
+    for (size_t i = 0; i < points.size(); ++i) {
+        const auto &p = points[i];
+        if (!p.pos.allFinite() || !std::isfinite(p.head_front_radius) ||
+            p.head_front_radius <= 0.f || p.pos.cwiseAbs().maxCoeff() > 1e7f ||
+            p.head_front_radius > 100.f) {
+            ++result.invalid_contacts;
+            flagged[i] = true;
+            continue;
+        }
+        valid[i] = true;
+        max_radius = std::max(max_radius, double(p.head_front_radius));
+        int face = -1;
+        Vec3d closest = Vec3d::Zero();
+        const Vec3d pos = p.pos.cast<double>();
+        const double sq = mesh.squared_distance(pos, face, closest);
+        if (!std::isfinite(sq) || sq < 0. || face < 0 || size_t(face) >= mesh.indices().size()) {
+            ++result.invalid_contacts;
+            flagged[i] = true;
+            valid[i] = false;
+            continue;
+        }
+        const double distance = std::sqrt(sq);
+        result.worst_surface_distance_mm = std::max(result.worst_surface_distance_mm, distance);
+        const Vec3d n = mesh.normal_by_face_id(face);
+        // Nearest oriented face is a local sign hint, not a guarantee on an open mesh.
+        const double signed_side = n.allFinite() ? (pos-closest).dot(n) : 0.;
+        if (distance > contact_tolerance + double(p.head_front_radius) && signed_side >= 0.) {
+            ++result.detached_contacts;
+            flagged[i] = true;
+        } else if (distance > allowed_penetration_mm + contact_tolerance && signed_side < 0.) {
+            ++result.deep_contacts;
+            flagged[i] = true;
+        }
+    }
+
+    // Spatial grid limits most overlap comparisons to nearby contacts.
+    // Bound pathological duplicates rather than freezing the user's UI.
+    using Cell = std::array<int64_t, 3>;
+    std::map<Cell, std::vector<size_t>> buckets;
+    const double cell_size = std::max(0.1, 2. * max_radius);
+    constexpr size_t comparison_limit = 2000000;
+    size_t comparisons = 0;
+    for (size_t i = 0; i < points.size() && !result.overlap_scan_limited; ++i) {
+        if (!valid[i]) continue;
+        const Vec3d pos = points[i].pos.cast<double>();
+        Cell cell{};
+        for (int a=0; a<3; ++a) cell[a] = int64_t(std::floor(pos[a]/cell_size));
+        for (int dx=-1; dx<=1 && !result.overlap_scan_limited; ++dx)
+            for (int dy=-1; dy<=1 && !result.overlap_scan_limited; ++dy)
+                for (int dz=-1; dz<=1 && !result.overlap_scan_limited; ++dz) {
+                    const Cell adjacent{cell[0]+dx, cell[1]+dy, cell[2]+dz};
+                    const auto it = buckets.find(adjacent);
+                    if (it == buckets.end()) continue;
+                    for (size_t j : it->second) {
+                        if (++comparisons > comparison_limit) { result.overlap_scan_limited = true; break; }
+                        const double r = double(points[i].head_front_radius) + double(points[j].head_front_radius);
+                        if ((pos - points[j].pos.cast<double>()).squaredNorm() < r*r) {
+                            ++result.overlapping_pairs;
+                            flagged[i] = flagged[j] = true;
+                        }
+                    }
+                }
+        buckets[cell].push_back(i);
+    }
+    for (size_t i=0; i<flagged.size(); ++i) {
+        if(flagged[i] && result.suspect_contact_indices.size()<16)
+            result.suspect_contact_indices.push_back(i);
+        const auto& pos=points[i].pos;
+        if(!pos.allFinite() || pos.cwiseAbs().maxCoeff()>1e7f)continue;
+        auto& markers=flagged[i]?result.flagged_contact_markers:result.unflagged_contact_markers;
+        if(markers.size()<1000)markers.push_back(pos.cast<double>());
+    }
+
+    // Flag only deep samples beyond the permitted tip contact zone, using
+    // two independent inside rays to reduce edge/concavity false positives.
+    constexpr size_t sample_limit = 4096;
+    const size_t count = std::min(sample_limit, support_vertices.size());
+    const double depth_limit = allowed_penetration_mm + max_radius + 0.2;
+    const Vec3d ray_a = Vec3d(1., 0.371, 0.593).normalized();
+    const Vec3d ray_b = Vec3d(-0.283, 1., 0.419).normalized();
+    for (size_t k=0; k<count; ++k) {
+        const size_t v = count == 1 ? 0 :
+            std::min(support_vertices.size()-1, size_t(double(k)*double(support_vertices.size()-1)/double(count-1)));
+        const Vec3d p = support_vertices[v].cast<double>();
+        if (!p.allFinite()) continue;
+        ++result.sampled_vertices;
+        const double sq = mesh.squared_distance(p);
+        if (!std::isfinite(sq) || sq <= depth_limit*depth_limit) continue;
+        const auto a = mesh.query_ray_hit(p, ray_a);
+        if (!a.is_inside()) continue;
+        const auto b = mesh.query_ray_hit(p, ray_b);
+        if (b.is_inside()) ++result.suspected_penetrating_vertices;
+    }
+    return result;
+}
 
 static bool point_on_edge(const Vec3d& p, const Vec3d& e1, const Vec3d& e2,
                           double eps = 0.05)

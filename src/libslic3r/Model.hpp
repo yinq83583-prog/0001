@@ -412,6 +412,50 @@ public:
     // the SLA gizmo and the backend).
     sla::PointsStatus       sla_points_status = sla::PointsStatus::NoPoints;
 
+    // Editing helpers for the native SLA support gizmo. Every user edit marks
+    // the points as user-owned so SLAPrint::apply() invalidates the support
+    // point, support tree, pad and support-slice steps consistently.
+    void replace_sla_support_points(sla::SupportPoints points)
+    {
+        sla_support_points = std::move(points);
+        sla_points_status = sla::PointsStatus::UserModified;
+    }
+
+    void add_sla_support_point(const sla::SupportPoint& point)
+    {
+        sla_support_points.emplace_back(point);
+        sla_points_status = sla::PointsStatus::UserModified;
+    }
+
+    bool update_sla_support_point(std::size_t index, const sla::SupportPoint& point)
+    {
+        if (index >= sla_support_points.size())
+            return false;
+
+        if (sla_support_points[index] == point)
+            return true;
+
+        sla_support_points[index] = point;
+        sla_points_status = sla::PointsStatus::UserModified;
+        return true;
+    }
+
+    bool erase_sla_support_point(std::size_t index)
+    {
+        if (index >= sla_support_points.size())
+            return false;
+
+        sla_support_points.erase(sla_support_points.begin() + index);
+        sla_points_status = sla::PointsStatus::UserModified;
+        return true;
+    }
+
+    void clear_sla_support_points()
+    {
+        sla_support_points.clear();
+        sla_points_status = sla::PointsStatus::UserModified;
+    }
+
     // Holes to be drilled into the object so resin can flow out
     sla::DrainHoles         sla_drain_holes;
 

@@ -25,6 +25,7 @@
 #include "slic3r/GUI/IMSlider.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/LayOnFace.hpp"
 #include <memory>
 #include "slic3r/GUI/SceneRaycaster.hpp"
 #include "slic3r/GUI/Camera.hpp"
@@ -35,10 +36,13 @@
 #include "libslic3r/PrintBase.hpp"
 #include <tuple>
 #include "libslic3r/SLA/SupportPoint.hpp"
+#include "libslic3r/SLA/SupportBrush.hpp"
 #include "slic3r/GUI/MeshUtils.hpp"
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
 #include <wx/window.h>
+#include <wx/choicdlg.h>
+#include <wx/textdlg.h>
 #include "slic3r/GUI/GLTexture.hpp"
 #include <ratio>
 #include <wx/string.h>
@@ -66,6 +70,7 @@
 #include <string_view>
 #include "slic3r/GUI/Selection.hpp"
 #include "GLCanvas3D.hpp"
+#include <wx/busycursor.h>
 #include "SequentialPrintClearance.hpp"
 #ifdef SLIC3R_CAD
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"   // Design tab: interactive 2D sketch tool
@@ -1843,8 +1848,541 @@ const float GLCanvas3D::get_scale() const
 #endif
 }
 
+void GLCanvas3D::cancel_sla_point_drag()
+{
+    const bool owned_capture = m_sla_point_drag_origin.has_value() || m_sla_point_box.has_value() || m_sla_brush_stroke.has_value();
+    m_sla_brush_stroke.reset();
+    m_sla_point_box.reset();
+    m_sla_point_drag_origin.reset();
+    m_sla_point_drag_preview.reset();
+    m_sla_point_drag_moved = false;
+    m_sla_pending_point_move.reset();
+    if (owned_capture && m_canvas && m_canvas->HasCapture())
+        m_canvas->ReleaseMouse();
+    m_dirty = true;
+}
+
+void GLCanvas3D::configure_sla_support_brush(int mode, double distance, double diameter)
+{
+    cancel_sla_point_drag();
+    m_sla_brush_mode = std::clamp(mode, 0, 8);
+    if (std::isfinite(distance)) m_sla_brush_distance = std::clamp(distance, 0.2, 30.);
+    if (std::isfinite(diameter)) m_sla_brush_tip_radius = 0.5 * std::clamp(diameter, 0.05, 5.);
+    m_dirty = true;
+}
+
+bool GLCanvas3D::start_sla_support_brush(const Vec2d& screen)
+{
+    auto* plater = wxGetApp().plater();
+    if (!m_sla_brush_mode || !plater || !m_model || !m_process || m_process->running() ||
+        current_printer_technology() != ptSLA || !m_selection.is_from_single_object() ||
+        plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+        !plater->get_ui_job_worker().is_idle()) return false;
+    const int idx = m_selection.get_object_idx();
+    if (idx < 0 || size_t(idx) >= m_model->objects.size()) return false;
+    auto* object = m_model->objects[size_t(idx)];
+    int instance = m_selection.get_instance_idx();
+    if (instance < 0 && object->instances.size() == 1) instance = 0;
+    if (instance < 0 || size_t(instance) >= object->instances.size()) return false;
+    const auto* print = sla_print();
+    const auto* po = print ? print->get_print_object_by_model_object_id(object->id()) : nullptr;
+    if (!po || !po->config().supports_enable.getBool() || !po->is_step_done(slaposSupportPoints) ||
+        !po->trafo().matrix().allFinite() || std::abs(po->trafo().linear().determinant()) < 1e-12)
+        return false;
+    auto points = object->sla_support_points;
+    if (object->sla_points_status != sla::PointsStatus::UserModified) {
+        points = po->get_support_points();
+        const Transform3f inverse = po->trafo().inverse().cast<float>();
+        for (auto& p : points) p.pos = inverse * p.pos;
+    }
+    cancel_sla_point_drag();
+    m_sla_brush_stroke = SLASupportBrushStroke{
+        object->id().id, instance, po->step_state_with_timestamp(slaposSupportPoints).timestamp,
+        object->sla_points_status, points, points, screen, po->trafo(),
+        m_sla_brush_mode, m_sla_brush_distance, m_sla_brush_tip_radius, {} };
+    if (m_canvas && !m_canvas->HasCapture()) m_canvas->CaptureMouse();
+    if (m_sla_brush_mode >= 3) m_sla_brush_stroke->outline.push_back(screen);
+    else sample_sla_support_brush(screen);
+    m_dirty = true;
+    return true;
+}
+
+bool GLCanvas3D::sample_sla_support_brush(const Vec2d& screen)
+{
+    if (!m_sla_brush_stroke) return false;
+    auto& stroke = *m_sla_brush_stroke;
+    auto* plater = wxGetApp().plater();
+    if (!plater || !m_model || !m_process || m_process->running() ||
+        current_printer_technology() != ptSLA || !m_selection.is_from_single_object() ||
+        plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+        !plater->get_ui_job_worker().is_idle()) return false;
+    const int idx = m_selection.get_object_idx();
+    if (idx < 0 || size_t(idx) >= m_model->objects.size() ||
+        m_model->objects[size_t(idx)]->id().id != stroke.object_id) return false;
+    const auto* object = m_model->objects[size_t(idx)];
+    const int selected_instance = m_selection.get_instance_idx();
+    if ((selected_instance >= 0 && selected_instance != stroke.instance_idx) ||
+        (selected_instance < 0 && object->instances.size() != 1)) return false;
+    const auto* print = sla_print();
+    const auto* po = print ? print->get_print_object_by_model_object_id(object->id()) : nullptr;
+    if (!po || !po->is_step_done(slaposSupportPoints) ||
+        po->step_state_with_timestamp(slaposSupportPoints).timestamp != stroke.support_stamp ||
+        !po->trafo().matrix().isApprox(stroke.to_print.matrix())) return false;
+    const auto clip = get_raycaster_clipping_plane();
+    const auto& camera = plater->get_camera();
+    const auto hit_mode = stroke.mode == 5 ? SceneRaycaster::EHitMode::VolumesOnly : SceneRaycaster::EHitMode::Picking;
+    auto pick = [&](const Vec2d& at, bool allow_support) -> const GLVolume* {
+        const auto hit = m_scene_raycaster.hit(at, camera, &clip, hit_mode);
+        if (!hit.is_valid() || hit.type != SceneRaycaster::EType::Volume || hit.raycaster_id < 0 ||
+            size_t(hit.raycaster_id) >= m_volumes.volumes.size()) return nullptr;
+        const auto* vol = m_volumes.volumes[hit.raycaster_id];
+        if (!vol || !vol->is_active || vol->disabled || vol->is_modifier ||
+            vol->object_idx() != idx || vol->instance_idx() != stroke.instance_idx ||
+            (vol->volume_idx() < 0 && (!allow_support || vol->volume_idx() != -int(slaposSupportTree)))) return nullptr;
+        return vol;
+    };
+    const auto* volume = pick(screen, stroke.mode == 2);
+    if (!volume) return false;
+    const auto hit = m_scene_raycaster.hit(screen, camera, &clip, hit_mode);
+    Transform3d instance = volume->get_instance_transformation().get_matrix();
+    instance.translation().z() += volume->get_sla_shift_z();
+    if (!instance.matrix().allFinite() || std::abs(instance.linear().determinant()) < 1e-12) return false;
+    const Vec3d model_pos = instance.inverse() * hit.position.cast<double>();
+    if (!model_pos.allFinite()) return false;
+    if (stroke.mode != 2) {
+        return sla::support_brush_add(stroke.working, model_pos, stroke.to_print, stroke.distance, stroke.tip_radius);
+    }
+    // Erase only tips visible from the selected instance's current camera.
+    // A brush crossing a thin wall must not delete hidden rear tips.
+    const auto erased = sla::support_brush_erase(stroke.working, model_pos, stroke.to_print, stroke.distance,
+        [&](const sla::SupportPoint& point) {
+            const Vec3d center = instance * point.pos.cast<double>();
+            if (!center.allFinite() || clip.is_point_clipped(center) ||
+                (camera.get_view_matrix() * center).z() >= 0.) return false;
+            const std::vector<Vec3d> positions{center};
+            const auto projection = CameraUtils::project(camera, positions);
+            if (projection.empty()) return false;
+            const Vec2d at = projection.front().cast<double>();
+            if (!pick(at, true)) return false;
+            const auto surface = m_scene_raycaster.hit(at, camera, &clip);
+            const double tolerance = std::clamp(double(point.head_front_radius) + 0.35, 0.5, 1.5);
+            return (surface.position.cast<double>() - center).squaredNorm() <= tolerance * tolerance;
+        });
+    return erased > 0;
+}
+
+void GLCanvas3D::move_sla_support_brush(const Vec2d& screen)
+{
+    if (!m_sla_brush_stroke) return;
+    if (m_sla_brush_stroke->mode >= 5) {
+        m_sla_brush_stroke->last_screen = screen;
+        return;
+    }
+    if (m_sla_brush_stroke->mode >= 3) {
+        const auto dim = get_canvas_size();
+        if (!screen.allFinite() || screen.x() < 0. || screen.y() < 0. ||
+            screen.x() >= dim.get_width() || screen.y() >= dim.get_height()) return;
+        auto& outline = m_sla_brush_stroke->outline;
+        // Avoid redundant event vertices and bound contour complexity. If the
+        // cap is reached, cancel instead of closing an incomplete path.
+        if (outline.size() >= 2048) { finish_sla_support_brush(false); return; }
+        if (outline.empty() || (outline.back()-screen).squaredNorm() >= 4.) outline.push_back(screen);
+        m_sla_brush_stroke->last_screen = screen;
+        m_dirty = true;
+        return;
+    }
+    const Vec2d from = m_sla_brush_stroke->last_screen;
+    const Vec2d delta = screen - from;
+    // Resample quick mouse motion, but bound raycasts per event.
+    if (!delta.allFinite()) return;
+    const int n = int(std::clamp(std::ceil(delta.norm() / 5.), 1., 128.));
+    for (int i = 1; i <= n; ++i) sample_sla_support_brush(from + (double(i)/n)*delta);
+    m_sla_brush_stroke->last_screen = screen;
+    m_dirty = true;
+}
+
+std::optional<SceneRaycaster::HitResult> GLCanvas3D::pick_sla_visible_face(const Vec2d &screen) const
+{
+    if(current_printer_technology()!=ptSLA || m_canvas_type!=CanvasView3D ||
+       !m_model || !m_selection.is_single_full_instance())return {};
+    auto* plater=wxGetApp().plater();
+    if(!plater)return {};
+    const int oi=m_selection.get_object_idx(),ii=m_selection.get_instance_idx();
+    if(oi<0 || size_t(oi)>=m_model->objects.size() || ii<0)return {};
+    const auto* object=m_model->objects[size_t(oi)];
+    if(!object || size_t(ii)>=object->instances.size())return {};
+    // GLCanvas3D::on_mouse has already converted the event to framebuffer coordinates.
+    // Ignore convex-hull gizmo overlays, but not occluding scene volumes.
+    // The closest actual visible volume must belong to the selected instance.
+    const auto clip=get_raycaster_clipping_plane();
+    const auto hit=m_scene_raycaster.hit(screen,plater->get_camera(),&clip,SceneRaycaster::EHitMode::VolumesOnly);
+    if(!hit.is_valid() || hit.type!=SceneRaycaster::EType::Volume || hit.raycaster_id<0 ||
+       size_t(hit.raycaster_id)>=m_volumes.volumes.size())return {};
+    const auto* volume=m_volumes.volumes[size_t(hit.raycaster_id)];
+    if(!volume || !volume->is_active || volume->disabled || volume->is_modifier || volume->is_sla_pad() ||
+       volume->is_sla_support() || volume->object_idx()!=oi || volume->instance_idx()!=ii ||
+       volume->volume_idx()<0 || size_t(volume->volume_idx())>=object->volumes.size() ||
+       !object->volumes[size_t(volume->volume_idx())]->is_model_part() || !hit.position.allFinite() ||
+       !hit.normal.allFinite())return {};
+    return hit;
+}
+
+bool GLCanvas3D::align_sla_visible_face(const Vec2d &screen)
+{
+    if (current_printer_technology()!=ptSLA) return false;
+    auto* plater=wxGetApp().plater();
+    if(!plater || !m_process || m_process->running() ||
+       plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+       !plater->get_ui_job_worker().is_idle()) return true;
+    const auto hit=pick_sla_visible_face(screen);
+    if(!hit)return true;
+    const auto* volume=m_volumes.volumes[size_t(hit->raycaster_id)];
+    const auto normal=lay_on_face_world_normal(hit->normal.cast<double>(),
+        volume->get_instance_transformation().get_matrix());
+    if(!normal)return true;
+    // Same native transform, snapshot, auto-drop policy and SLA invalidation
+    // as the existing hull-based Lay on Face tool. For a recessed surface
+    // the selected normal points down, while the lowest solid point lands.
+    m_selection.flattening_rotate(*normal);
+    do_rotate(L("Gizmo-Place on Face"));
+    return true;
+}
+
+void GLCanvas3D::fill_sla_support_plane()
+{
+    if (!m_sla_brush_stroke || m_sla_brush_stroke->mode < 5 ||
+        m_sla_brush_stroke->outline.empty()) return;
+    auto& stroke = *m_sla_brush_stroke;
+    // Plane mode is deliberately a click, not a lasso stroke.
+    const Vec2d seed = stroke.outline.front();
+    if ((stroke.last_screen - seed).squaredNorm() > 36.) return;
+    auto* plater = wxGetApp().plater();
+    if (!plater || !m_model || !m_process || m_process->running() ||
+        current_printer_technology() != ptSLA || !m_selection.is_from_single_object() ||
+        plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+        !plater->get_ui_job_worker().is_idle()) return;
+    const int idx = m_selection.get_object_idx();
+    if (idx < 0 || size_t(idx) >= m_model->objects.size() ||
+        m_model->objects[size_t(idx)]->id().id != stroke.object_id) return;
+    const auto& camera = plater->get_camera();
+    const auto clip = get_raycaster_clipping_plane();
+    auto is_model_hit = [&](const SceneRaycaster::HitResult& hit) {
+        if (!hit.is_valid() || hit.type != SceneRaycaster::EType::Volume || hit.raycaster_id < 0 ||
+            size_t(hit.raycaster_id) >= m_volumes.volumes.size()) return false;
+        const auto* vol = m_volumes.volumes[hit.raycaster_id];
+        return vol && vol->is_active && !vol->disabled && !vol->is_modifier &&
+            vol->volume_idx() >= 0 && vol->object_idx() == idx && vol->instance_idx() == stroke.instance_idx;
+    };
+    const auto selected = m_scene_raycaster.hit(seed, camera, &clip, SceneRaycaster::EHitMode::VolumesOnly);
+    if (!is_model_hit(selected)) return;
+    const Vec3d origin = selected.position.cast<double>(), normal = selected.normal.cast<double>();
+    if(stroke.mode==6 || stroke.mode==7 || stroke.mode==8) {
+        auto* object=m_model->objects[size_t(idx)];
+        const auto* print=sla_print();
+        const auto* po=print?print->get_print_object_by_model_object_id(object->id()):nullptr;
+        if(!po || !po->is_step_done(slaposSupportPoints) ||
+            po->step_state_with_timestamp(slaposSupportPoints).timestamp!=stroke.support_stamp ||
+            !po->trafo().matrix().isApprox(stroke.to_print.matrix()))return;
+        const auto* volume=m_volumes.volumes[size_t(selected.raycaster_id)];
+        Transform3d scene=volume->get_instance_transformation().get_matrix();
+        scene.translation().z()+=volume->get_sla_shift_z();
+        if(!scene.matrix().allFinite() || std::abs(scene.linear().determinant())<1e-12)return;
+        const auto mesh=object->raw_mesh();
+        const auto started=std::chrono::steady_clock::now();
+        const auto samples=[&]{
+            wxBusyCursor busy;
+            return sla::support_brush_topology_samples(mesh,stroke.to_print,scene.inverse()*origin,stroke.distance,2048,200000,stroke.mode>=7,stroke.mode==8);
+        }();
+        const auto topology_ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-started).count();
+        // Use bounded spatial point checks rather than a pessimistic
+        // candidate-count times existing-contact-count product. The batch
+        // is atomic: any invalid point or actual work-limit hit leaves the
+        // previously edited support set untouched.
+        sla::SupportBrushBatchResult batch;
+        if(samples.evaluated&&!samples.limited) {
+            wxBusyCursor busy;
+            batch=sla::support_brush_add_batch(stroke.working,samples.positions,stroke.to_print,stroke.distance,stroke.tip_radius);
+        }
+        if(!samples.evaluated || samples.limited || batch.invalid || batch.limited) {
+            if(auto* notifications=wxGetApp().notification_manager())
+                notifications->push_notification(NotificationType::CustomNotification,
+                    NotificationManager::NotificationLevel::WarningNotificationLevel,
+                    stroke.mode>=7 ? _u8L("Curved patch fill exceeded its work limit or could not verify the original surface. No points were added.") :
+                    _u8L("Mesh plane fill exceeded its work limit or could not verify the original surface. No points were added."));
+            return;
+        }
+        BOOST_LOG_TRIVIAL(info)<<"SLA topology fill: mode="<<stroke.mode<<", connected faces="<<samples.connected_faces
+            <<", candidates="<<samples.positions.size()<<", added="<<(stroke.working.size()-stroke.original.size())
+            <<", actual mesh faces="<<mesh.its.indices.size()<<", topology_ms="<<topology_ms
+            <<", actual point comparisons="<<batch.comparisons;
+        return;
+    }
+    const auto dim = get_canvas_size();
+    const auto samples = sla::support_brush_plane_samples(seed,
+        Vec2d(double(dim.get_width()), double(dim.get_height())), [&](const Vec2d& at) {
+            const auto hit = m_scene_raycaster.hit(at, camera, &clip, SceneRaycaster::EHitMode::VolumesOnly);
+            return is_model_hit(hit) && sla::support_brush_same_plane(origin, normal,
+                hit.position.cast<double>(), hit.normal.cast<double>());
+        });
+    for (const auto& at : samples.positions) sample_sla_support_brush(at);
+    if (samples.coarsened)
+        if (auto* notifications = wxGetApp().notification_manager())
+            notifications->push_notification(NotificationType::CustomNotification,
+                NotificationManager::NotificationLevel::WarningNotificationLevel,
+                _u8L("Large plane: screen sampling was coarsened. Zoom in for more precise support placement."));
+}
+
+void GLCanvas3D::finish_sla_support_brush(bool commit)
+{
+    if (!m_sla_brush_stroke) return;
+    if (commit && m_sla_brush_stroke->mode >= 5) fill_sla_support_plane();
+    else if (commit && m_sla_brush_stroke->mode >= 3) {
+        const auto samples = sla::support_brush_region_samples(
+            m_sla_brush_stroke->outline, m_sla_brush_stroke->mode == 3);
+        for (const auto& screen : samples.positions) sample_sla_support_brush(screen);
+        BOOST_LOG_TRIVIAL(info) << "SLA lasso samples: mode=" << m_sla_brush_stroke->mode
+            << ", vertices=" << m_sla_brush_stroke->outline.size()
+            << ", candidates=" << samples.positions.size()
+            << ", accepted=" << (m_sla_brush_stroke->working.size() - m_sla_brush_stroke->original.size());
+        if (samples.coarsened)
+            if (auto* notifications = wxGetApp().notification_manager())
+                notifications->push_notification(NotificationType::CustomNotification,
+                    NotificationManager::NotificationLevel::WarningNotificationLevel,
+                    _u8L("Large region: screen sampling was coarsened. Zoom in for more precise support placement."));
+    }
+    auto stroke = std::move(*m_sla_brush_stroke);
+    m_sla_brush_stroke.reset();
+    if (m_canvas && m_canvas->HasCapture()) m_canvas->ReleaseMouse();
+    m_dirty = true;
+    if (!commit || stroke.original == stroke.working) return;
+    auto* plater = wxGetApp().plater();
+    if (!plater || !m_model || !m_process || m_process->running() ||
+        current_printer_technology() != ptSLA || !m_selection.is_from_single_object() ||
+        plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+        !plater->get_ui_job_worker().is_idle()) return;
+    const int idx = m_selection.get_object_idx();
+    if (idx < 0 || size_t(idx) >= m_model->objects.size()) return;
+    auto* object = m_model->objects[size_t(idx)];
+    const int instance = m_selection.get_instance_idx();
+    if (object->id().id != stroke.object_id || object->sla_points_status != stroke.original_status ||
+        (instance >= 0 && instance != stroke.instance_idx) ||
+        (instance < 0 && object->instances.size() != 1)) return;
+    const auto* print = sla_print();
+    const auto* po = print ? print->get_print_object_by_model_object_id(object->id()) : nullptr;
+    if (!po || !po->config().supports_enable.getBool() || !po->is_step_done(slaposSupportPoints) ||
+        po->step_state_with_timestamp(slaposSupportPoints).timestamp != stroke.support_stamp ||
+        !po->trafo().matrix().isApprox(stroke.to_print.matrix())) return;
+    if (stroke.original_status == sla::PointsStatus::UserModified && object->sla_support_points != stroke.original)
+        return;
+    plater->take_snapshot(stroke.mode == 2 ? "Erase SLA support points" :
+        stroke.mode == 3 ? "Place SLA outline support points" : stroke.mode == 4 ? "Fill SLA region support points" :
+        stroke.mode == 5 ? "Fill SLA coplanar support points" :
+        stroke.mode == 6 ? "Fill SLA connected mesh plane support points" :
+        stroke.mode == 7 ? "Fill SLA connected curved patch support points" :
+        stroke.mode == 8 ? "Fill SLA smooth surface wrap support points" : "Paint SLA support points");
+    object->replace_sla_support_points(std::move(stroke.working));
+    plater->reslice_SLA_supports(*object);
+    if (auto* notifications = wxGetApp().notification_manager())
+        notifications->push_notification(NotificationType::CustomNotification,
+            NotificationManager::NotificationLevel::RegularNotificationLevel,
+            _u8L("Support brush stroke applied. Rebuilding supports once."));
+}
+
+void GLCanvas3D::edit_sla_points_in_box(const SLAPointBox& box)
+{
+    auto* plater = wxGetApp().plater();
+    auto notify = [](const std::string& message, bool warning) {
+        if (auto* notifications = wxGetApp().notification_manager())
+            notifications->push_notification(NotificationType::CustomNotification,
+                warning ? NotificationManager::NotificationLevel::WarningNotificationLevel :
+                          NotificationManager::NotificationLevel::RegularNotificationLevel, message);
+    };
+    if (!plater || !m_model || !m_process || m_process->running() ||
+        current_printer_technology() != ptSLA || !m_selection.is_from_single_object() ||
+        plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+        !plater->get_ui_job_worker().is_idle())
+        return;
+    const int object_idx = m_selection.get_object_idx();
+    if (object_idx < 0 || static_cast<size_t>(object_idx) >= m_model->objects.size())
+        return;
+    ModelObject* object = m_model->objects[static_cast<size_t>(object_idx)];
+    if (object->id().id != box.object_id || box.instance_idx < 0 ||
+        static_cast<size_t>(box.instance_idx) >= object->instances.size())
+        return;
+    const int selection_instance = m_selection.get_instance_idx();
+    if ((selection_instance >= 0 && selection_instance != box.instance_idx) ||
+        (selection_instance < 0 && object->instances.size() != 1))
+        return;
+
+    const GLVolume* instance_volume = nullptr;
+    for (const GLVolume* volume : m_volumes.volumes)
+        if (volume && volume->is_active && !volume->disabled && !volume->is_modifier &&
+            volume->object_idx() == object_idx && volume->instance_idx() == box.instance_idx &&
+            volume->volume_idx() >= 0) {
+            instance_volume = volume;
+            break;
+        }
+    if (!instance_volume)
+        return;
+
+    const SLAPrintObject* printed = nullptr;
+    if (const auto* print = sla_print())
+        for (const auto* candidate : print->objects())
+            if (candidate->model_object()->id() == object->id() && candidate->is_step_done(slaposSupportPoints)) {
+                printed = candidate;
+                break;
+            }
+    if (!printed || !printed->config().supports_enable.getBool())
+        return;
+
+    auto points = object->sla_support_points;
+    if (object->sla_points_status != sla::PointsStatus::UserModified) {
+        points = printed->get_support_points();
+        const Transform3f inverse = printed->trafo().inverse().cast<float>();
+        for (auto& point : points)
+            point.pos = inverse * point.pos;
+    }
+    if (points.empty())
+        return;
+
+    const auto& camera = plater->get_camera();
+    const auto clip = get_raycaster_clipping_plane();
+    Transform3d instance = instance_volume->get_instance_transformation().get_matrix();
+    instance.translation().z() += instance_volume->get_sla_shift_z();
+    std::vector<Vec3d> positions;
+    std::vector<size_t> indices;
+    positions.reserve(points.size());
+    indices.reserve(points.size());
+    for (size_t i = 0; i < points.size(); ++i) {
+        const Vec3d center = instance * points[i].pos.cast<double>();
+        if (center.allFinite() && !clip.is_point_clipped(center) &&
+            (camera.get_view_matrix() * center).z() < 0.) {
+            positions.push_back(center);
+            indices.push_back(i);
+        }
+    }
+    if (positions.empty())
+        return;
+    const Points projected = CameraUtils::project(camera, positions);
+    const Vec2d lo = box.origin.cwiseMin(box.cursor);
+    const Vec2d hi = box.origin.cwiseMax(box.cursor);
+    std::vector<bool> selected(points.size(), false);
+    size_t selected_count = 0;
+    for (size_t i = 0; i < projected.size(); ++i) {
+        const Vec2d screen = projected[i].cast<double>();
+        if (screen.x() < lo.x() || screen.x() > hi.x() || screen.y() < lo.y() || screen.y() > hi.y())
+            continue;
+        // Test depth at the projected contact point, so a box on the front
+        // cannot silently remove points hidden behind other model surfaces.
+        const auto hit = m_scene_raycaster.hit(screen, camera, &clip);
+        if (!hit.is_valid() || hit.type != SceneRaycaster::EType::Volume ||
+            hit.raycaster_id < 0 || static_cast<size_t>(hit.raycaster_id) >= m_volumes.volumes.size())
+            continue;
+        const GLVolume* hit_volume = m_volumes.volumes[hit.raycaster_id];
+        if (!hit_volume || !hit_volume->is_active || hit_volume->disabled || hit_volume->is_modifier ||
+            hit_volume->object_idx() != object_idx || hit_volume->instance_idx() != box.instance_idx ||
+            (hit_volume->volume_idx() < 0 && hit_volume->volume_idx() != -int(slaposSupportTree)))
+            continue;
+        const double tolerance = std::clamp(double(points[indices[i]].head_front_radius) + 0.35, 0.5, 1.5);
+        if ((hit.position.cast<double>() - positions[i]).squaredNorm() > tolerance * tolerance)
+            continue;
+        selected[indices[i]] = true;
+        ++selected_count;
+    }
+    if (selected_count == 0) {
+        notify(_u8L("No visible support points in the selection box."), true);
+        return;
+    }
+
+    // A box is a multi-selection, not an immediate destructive operation.
+    // Offer both batch edits without requiring a second selection.
+    wxArrayString actions;
+    actions.Add(_L("Change selected support tip diameters"));
+    actions.Add(_L("Delete selected support points"));
+    wxSingleChoiceDialog action(m_canvas,
+        wxString::Format(_L("Selected support points: %u"), static_cast<unsigned>(selected_count)),
+        _L("Edit support points"), actions);
+    if (action.ShowModal() != wxID_OK)
+        return;
+    const bool resize = action.GetSelection() == 0;
+    if (!resize && selected_count >= points.size()) {
+        notify(_u8L("Keep at least one support point, or disable supports in the process settings."), true);
+        return;
+    }
+    float radius = 0.f;
+    if (resize) {
+        const size_t first = static_cast<size_t>(std::find(selected.begin(), selected.end(), true) - selected.begin());
+        wxTextEntryDialog dialog(m_canvas, _L("Support tip diameter in mm (0.05 - 5.0)"),
+            _L("Support tip diameter"), wxString::Format("%.3f", double(points[first].head_front_radius) * 2.));
+        if (dialog.ShowModal() != wxID_OK)
+            return;
+        double diameter = 0.;
+        if (!dialog.GetValue().ToDouble(&diameter) || !std::isfinite(diameter) || diameter < 0.05 || diameter > 5.) {
+            notify(_u8L("Enter a valid diameter between 0.05 and 5.0 mm."), true);
+            return;
+        }
+        radius = static_cast<float>(diameter * 0.5);
+    }
+
+    // Modal dialogs can dispatch events. Reacquire the model and backend
+    // rather than retaining stale pointers or applying to changed points.
+    if (!m_model || !m_process || m_process->running() || current_printer_technology() != ptSLA ||
+        !m_selection.is_from_single_object() || m_selection.get_object_idx() != object_idx ||
+        static_cast<size_t>(object_idx) >= m_model->objects.size() ||
+        plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+        !plater->get_ui_job_worker().is_idle())
+        return;
+    object = m_model->objects[static_cast<size_t>(object_idx)];
+    if (object->id().id != box.object_id)
+        return;
+    auto current_points = object->sla_support_points;
+    if (object->sla_points_status != sla::PointsStatus::UserModified) {
+        const SLAPrintObject* current_printed = nullptr;
+        if (const auto* print = sla_print())
+            for (const auto* candidate : print->objects())
+                if (candidate->model_object()->id() == object->id() && candidate->is_step_done(slaposSupportPoints)) {
+                    current_printed = candidate;
+                    break;
+                }
+        if (!current_printed || !current_printed->config().supports_enable.getBool())
+            return;
+        current_points = current_printed->get_support_points();
+        const Transform3f inverse = current_printed->trafo().inverse().cast<float>();
+        for (auto& point : current_points)
+            point.pos = inverse * point.pos;
+    }
+    if (current_points != points) {
+        notify(_u8L("Support points changed. Select them again."), true);
+        return;
+    }
+    sla::SupportPoints remaining;
+    remaining.reserve(resize ? points.size() : points.size() - selected_count);
+    bool changed = !resize;
+    for (size_t i = 0; i < points.size(); ++i) {
+        if (!resize && selected[i])
+            continue;
+        auto point = points[i];
+        if (resize && selected[i]) {
+            changed |= std::abs(point.head_front_radius - radius) > 1e-6f;
+            point.head_front_radius = radius;
+        }
+        remaining.push_back(point);
+    }
+    if (!changed) {
+        notify(_u8L("The selected support tips already have this diameter."), false);
+        return;
+    }
+    plater->take_snapshot(resize ? "Box resize SLA support tips" : "Box remove SLA support points");
+    object->replace_sla_support_points(std::move(remaining));
+    plater->reslice_SLA_supports(*object);
+    notify(resize ? _u8L("Selected support tip diameters updated. Rebuilding supports once.") :
+                    _u8L("Selected support points removed. Rebuilding supports once."), false);
+}
+
 void GLCanvas3D::reset_volumes()
 {
+    set_sla_island_triangles({});
+    cancel_sla_point_drag();
     if (!m_initialized)
         return;
 
@@ -2010,11 +2548,19 @@ ModelInstanceEPrintVolumeState GLCanvas3D::check_volumes_outside_state(ObjectFil
     }
     //assert(m_initialized);
 
-    ModelInstanceEPrintVolumeState state;
-    m_volumes.check_outside_state(m_bed.build_volume(), &state, object_results);
+    ModelInstanceEPrintVolumeState state = ModelInstancePVS_Inside;
+    // A geometry-only query (including SLA preview reload) passes nullptr.
+    // Resin has no FDM filament assignment or extruder-specific diagnostics.
+    const bool collect_fdm_details =
+        object_results != nullptr && current_printer_technology() == ptFFF;
+    m_volumes.check_outside_state(m_bed.build_volume(), &state,
+                                  collect_fdm_details ? object_results : nullptr);
 
-    construct_error_string(*object_results, get_object_clashed_text());
-    construct_extruder_unprintable_error(*object_results, get_left_extruder_unprintable_text(), get_right_extruder_unprintable_text());
+    if (collect_fdm_details) {
+        construct_error_string(*object_results, get_object_clashed_text());
+        construct_extruder_unprintable_error(*object_results,
+            get_left_extruder_unprintable_text(), get_right_extruder_unprintable_text());
+    }
     return state;
 }
 
@@ -2208,6 +2754,7 @@ void GLCanvas3D::set_config(const DynamicPrintConfig* config)
 
 void GLCanvas3D::set_model(Model* model)
 {
+    cancel_sla_point_drag();
     m_model = model;
     m_selection.set_model(m_model);
 }
@@ -2542,6 +3089,11 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     if (!_is_shown_on_screen() || !_set_current() || !wxGetApp().init_opengl())
         return;
 
+    const bool trace_workspace_frame = m_workspace_frame_trace_pending;
+    if (trace_workspace_frame) {
+        BOOST_LOG_TRIVIAL(info) << "Workspace frame: GL context ready, initialize=" << !is_initialized();
+        scene_dirty = true;
+    }
     if (!is_initialized() && !init())
         return;
 
@@ -2607,6 +3159,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     if (_update_inactive_plates_visibility())
         scene_dirty = true;
 
+    if (trace_workspace_frame) BOOST_LOG_TRIVIAL(info) << "Workspace frame: picking";
     if (m_picking_enabled && !m_benchmarking) {
         if (m_rectangle_selection.is_dragging())
             // picking pass using rectangle selection
@@ -2637,6 +3190,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
         m_frame_profiler.begin_frame();
     Slic3r::ScopeGuard profiler_guard([this]() { m_frame_profiler.end_frame(); });
     if (!reuse_scene) {
+        if (trace_workspace_frame) BOOST_LOG_TRIVIAL(info) << "Workspace frame: draw scene";
         _render_scene(camera, cnv_size);
         if (!overlay_tick)
             m_render_stats.increment_scene_fps_counter();
@@ -2649,6 +3203,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     }
 
     // draw overlays
+    if (trace_workspace_frame) BOOST_LOG_TRIVIAL(info) << "Workspace frame: draw overlay";
     _render_overlays();
     m_frame_profiler.mark("ui");
 
@@ -2736,6 +3291,26 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     // IMEX ghost hover overlay: layered on top of the normal tooltip pass.
     _render_imex_ghost_tooltip();
 
+    if (m_sla_brush_stroke && m_sla_brush_stroke->mode >= 3 &&
+        m_sla_brush_stroke->outline.size() >= 2) {
+        std::vector<ImVec2> outline;
+        outline.reserve(m_sla_brush_stroke->outline.size());
+        for (const auto& p : m_sla_brush_stroke->outline) outline.emplace_back(float(p.x()), float(p.y()));
+        auto* draw = ImGui::GetForegroundDrawList();
+        const ImU32 color = m_sla_brush_stroke->mode == 3 ? IM_COL32(50,220,255,255) : IM_COL32(65,255,145,255);
+        draw->AddPolyline(outline.data(), int(outline.size()), color, ImDrawFlags_Closed, 2.f);
+        for (const auto& p : outline) draw->AddCircleFilled(p, 2.f, color);
+    }
+
+    if (m_sla_point_box) {
+        const Vec2d lo = m_sla_point_box->origin.cwiseMin(m_sla_point_box->cursor);
+        const Vec2d hi = m_sla_point_box->origin.cwiseMax(m_sla_point_box->cursor);
+        const ImVec2 a(float(lo.x()), float(lo.y())), b(float(hi.x()), float(hi.y()));
+        auto* draw = ImGui::GetForegroundDrawList();
+        draw->AddRectFilled(a, b, IM_COL32(255, 128, 45, 35));
+        draw->AddRect(a, b, IM_COL32(255, 150, 60, 255), 0.f, 0, 1.5f);
+    }
+
     wxGetApp().plater()->get_mouse3d_controller().render_settings_dialog(*this);
 
     if (m_canvas_type != ECanvasType::CanvasAssembleView) {
@@ -2770,6 +3345,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
         m_scene_cache.render(m_background);
     }
 
+    if (trace_workspace_frame) BOOST_LOG_TRIVIAL(info) << "Workspace frame: draw toolbars";
     _render_overlay_toolbars();
     m_frame_profiler.mark("toolbars");
 
@@ -2784,7 +3360,12 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     // belongs to: on Mesa/X11 that is a fatal BadMatch, not the no-op it is on other platforms. Draws
     // already issued before this point cannot be redirected - only this swap is protected.
     if (m_canvas->IsShownOnScreen() && _set_current()) {
+        if (trace_workspace_frame) BOOST_LOG_TRIVIAL(info) << "Workspace frame: swap buffers";
         m_canvas->SwapBuffers();
+        if (trace_workspace_frame) {
+            BOOST_LOG_TRIVIAL(info) << "Workspace frame: presented successfully";
+            m_workspace_frame_trace_pending = false;
+        }
         m_frame_profiler.mark("swap");
         if (!overlay_tick)
             m_render_stats.increment_fps_counter();
@@ -2884,6 +3465,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
         m_gcode_viewer.set_clipping_plane(_get_section_view_plane());
         _render_objects(GLVolumeCollection::ERenderType::Opaque, !m_gizmos.is_running());
         _render_sla_slices();
+        _render_sla_island_overlay();
         _render_selection();
         m_frame_profiler.mark("objects");
         _render_bed(camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), m_show_world_axes);
@@ -2949,6 +3531,206 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
 
     // After the occlusion pass, which would shade it as the surface behind it.
     m_center_of_mass.render(*this);
+
+    // Show editable SLA contact points only during the viewport shortcut.
+    // Batch all visible-instance crosses in a single draw and respect the
+    // scene depth so points on the back of a model do not obscure its front.
+    if (m_canvas_type == CanvasView3D && !m_design_canvas && m_model && m_process &&
+        !m_process->running() && current_printer_technology() == ptSLA &&
+        ((wxGetKeyState(WXK_CONTROL) && wxGetKeyState(WXK_ALT)) || m_sla_brush_stroke.has_value()) &&
+        m_gizmos.get_current() == nullptr && m_selection.is_from_single_object()) {
+        const int selected_idx = m_selection.get_object_idx();
+        const int selected_instance = m_selection.get_instance_idx();
+        if (selected_idx >= 0 && static_cast<size_t>(selected_idx) < m_model->objects.size()) {
+            const ModelObject* object = m_model->objects[static_cast<size_t>(selected_idx)];
+            const SLAPrint* resin_print = sla_print();
+            const SLAPrintObject* printed = nullptr;
+            if (resin_print)
+                for (const auto* candidate : resin_print->objects())
+                    if (candidate->model_object()->id() == object->id() &&
+                        candidate->is_step_done(slaposSupportPoints)) {
+                        printed = candidate;
+                        break;
+                    }
+            if (printed && printed->config().supports_enable.getBool()) {
+                const bool brushing = m_sla_brush_stroke && m_sla_brush_stroke->object_id == object->id().id;
+                const bool manual = brushing || object->sla_points_status == sla::PointsStatus::UserModified;
+                const auto& points = brushing ? m_sla_brush_stroke->working :
+                    (manual ? object->sla_support_points : printed->get_support_points());
+                const Transform3d to_model = manual ? Transform3d::Identity() :
+                                                     Transform3d(printed->trafo().inverse());
+                const ClippingPlane clip = get_raycaster_clipping_plane();
+                GLModel::Geometry data;
+                data.format = { GLModel::Geometry::EPrimitiveType::Lines, GLModel::Geometry::EVertexLayout::P3 };
+                data.color = (wxGetKeyState(WXK_SHIFT) || (brushing && m_sla_brush_stroke->mode == 2)) ? ColorRGBA(1.f, 0.35f, 0.12f, 1.f) :
+                                                       ColorRGBA(0.1f, 0.95f, 0.95f, 1.f);
+                GLModel::Geometry selected_data;
+                selected_data.format = data.format;
+                selected_data.color = ColorRGBA(1.f, 0.9f, 0.15f, 1.f);
+                GLModel::Geometry preview_data;
+                preview_data.format = data.format;
+                preview_data.color = ColorRGBA(0.15f, 1.f, 0.35f, 1.f);
+                std::set<int> drawn_instances;
+                for (const GLVolume* volume : m_volumes.volumes) {
+                    if (!volume || !volume->is_active || volume->disabled || volume->is_modifier ||
+                        volume->object_idx() != selected_idx || volume->volume_idx() < 0 ||
+                        (selected_instance >= 0 && volume->instance_idx() != selected_instance) ||
+                        !drawn_instances.insert(volume->instance_idx()).second)
+                        continue;
+                    Transform3d instance = volume->get_instance_transformation().get_matrix();
+                    instance.translation().z() += volume->get_sla_shift_z();
+                    const Transform3d to_scene = instance * to_model;
+                    for (const auto& point : points) {
+                        const Vec3d center = to_scene * point.pos.cast<double>();
+                        if (!center.allFinite() || clip.is_point_clipped(center))
+                            continue;
+                        const Vec3d local = to_model * point.pos.cast<double>();
+                        const bool selected = m_sla_pending_point_move &&
+                            m_sla_pending_point_move->object_id == object->id().id &&
+                            m_sla_pending_point_move->instance_idx == volume->instance_idx() &&
+                            (local - m_sla_pending_point_move->position.cast<double>()).squaredNorm() < 1e-6 &&
+                            std::abs(point.head_front_radius - m_sla_pending_point_move->radius) < 1e-5f;
+                        GLModel::Geometry& geometry = selected ? selected_data : data;
+                        const float radius = std::clamp(point.head_front_radius + 0.15f, 0.35f, 1.2f) *
+                                             (selected ? 1.5f : 1.f);
+                        for (int axis = 0; axis < 3; ++axis) {
+                            Vec3f a = center.cast<float>(), b = a;
+                            a(axis) -= radius;
+                            b(axis) += radius;
+                            const unsigned int id = static_cast<unsigned int>(geometry.vertices_count());
+                            geometry.add_vertex(a);
+                            geometry.add_vertex(b);
+                            geometry.add_line(id, id + 1);
+                        }
+                        if (selected && m_sla_point_drag_preview) {
+                            const Vec3f target = m_sla_point_drag_preview->cast<float>();
+                            const unsigned int line_id = static_cast<unsigned int>(preview_data.vertices_count());
+                            const Vec3f start = center.cast<float>();
+                            preview_data.add_vertex(start);
+                            preview_data.add_vertex(target);
+                            preview_data.add_line(line_id, line_id + 1);
+                            for (int axis = 0; axis < 3; ++axis) {
+                                Vec3f a = target, b = target;
+                                a(axis) -= radius;
+                                b(axis) += radius;
+                                const unsigned int id = static_cast<unsigned int>(preview_data.vertices_count());
+                                preview_data.add_vertex(a);
+                                preview_data.add_vertex(b);
+                                preview_data.add_line(id, id + 1);
+                            }
+                        }
+                    }
+                }
+                if (data.vertices_count() > 0 || selected_data.vertices_count() > 0 || preview_data.vertices_count() > 0)
+                    if (auto* shader = wxGetApp().get_shader("flat")) {
+                        const bool depth_enabled = ::glIsEnabled(GL_DEPTH_TEST);
+                        glsafe(::glEnable(GL_DEPTH_TEST));
+                        shader->start_using();
+                        shader->set_uniform("view_model_matrix", camera.get_view_matrix());
+                        shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+                        auto draw_markers = [](GLModel::Geometry& geometry) {
+                            if (geometry.vertices_count() == 0)
+                                return;
+                            GLModel markers;
+                            markers.init_from(std::move(geometry));
+                            markers.render();
+                        };
+                        draw_markers(data);
+                        draw_markers(selected_data);
+                        draw_markers(preview_data);
+                        shader->stop_using();
+                        if (!depth_enabled)
+                            glsafe(::glDisable(GL_DEPTH_TEST));
+                    }
+            }
+        }
+    }
+
+    _render_sla_wall_risk_points();
+    _render_sla_support_quality_markers();
+    _render_sla_member_inspection();
+    _render_sla_cavity_outlines();
+
+    // Draw the actual saved drain-hole mouths (physical radius) and axes
+    // while the placement shortcut is held. Depth testing hides rear holes.
+    if (m_canvas_type == CanvasView3D && !m_design_canvas && m_model &&
+        current_printer_technology() == ptSLA && m_selection.is_from_single_object() &&
+        wxGetKeyState(WXK_CONTROL) && wxGetKeyState(WXK_SHIFT) && !wxGetKeyState(WXK_ALT)) {
+        const int idx = m_selection.get_object_idx();
+        if (idx >= 0 && size_t(idx) < m_model->objects.size()) {
+            const auto* object = m_model->objects[size_t(idx)];
+            GLModel::Geometry rings;
+            rings.format = { GLModel::Geometry::EPrimitiveType::Lines, GLModel::Geometry::EVertexLayout::P3 };
+            rings.color = ColorRGBA(0.95f, 0.68f, 0.12f, 1.f);
+            const auto clipping = get_raycaster_clipping_plane();
+            std::set<int> instances;
+            const int selected_instance = m_selection.get_instance_idx();
+            for (const auto* vol : m_volumes.volumes) {
+                if (!vol || !vol->is_active || vol->disabled || vol->is_modifier ||
+                    vol->object_idx() != idx || vol->volume_idx() < 0 ||
+                    (selected_instance >= 0 && selected_instance != vol->instance_idx()) ||
+                    !instances.insert(vol->instance_idx()).second)
+                    continue;
+                Transform3d transform = vol->get_instance_transformation().get_matrix();
+                transform.translation().z() += vol->get_sla_shift_z();
+                if (std::abs(transform.linear().determinant()) < 1e-12 || !transform.matrix().allFinite())
+                    continue;
+                const auto normal_matrix = transform.linear().inverse().transpose().eval();
+                for (const auto& hole : object->sla_drain_holes) {
+                    const Vec3d center = transform * hole.pos.cast<double>();
+                    const Vec3d n = normal_matrix * hole.normal.cast<double>();
+                    if (!center.allFinite() || !n.allFinite() || n.squaredNorm() < 1e-12 ||
+                        !std::isfinite(hole.radius) || hole.radius <= 0.f || clipping.is_point_clipped(center))
+                        continue;
+                    const Vec3d axis = n.normalized();
+                    const Vec3d u = axis.unitOrthogonal() * double(hole.radius);
+                    const Vec3d v = axis.cross(u);
+                    // Offset slightly to the visible side so coplanar rings
+                    // don't z-fight with the mesh surface.
+                    const Vec3d mouth = center - 0.08 * axis;
+                    auto line = [&](const Vec3d& a, const Vec3d& b) {
+                        const unsigned int id = static_cast<unsigned int>(rings.vertices_count());
+                        rings.add_vertex(Vec3f(a.cast<float>()));
+                        rings.add_vertex(Vec3f(b.cast<float>()));
+                        rings.add_line(id, id+1);
+                    };
+                    constexpr int segments = 24;
+                    for (int i=0; i<segments; ++i) {
+                        const double a = 6.283185307179586 * i / segments;
+                        const double b = 6.283185307179586 * (i+1) / segments;
+                        line(mouth + std::cos(a)*u + std::sin(a)*v,
+                             mouth + std::cos(b)*u + std::sin(b)*v);
+                    }
+                    line(mouth - 0.7*axis, mouth);
+                    if (std::isfinite(hole.height) && hole.height>0.f) {
+                        const Vec3d end=center+double(hole.height)*axis;
+                        line(mouth,end);
+                        if(hole.tapered() && hole.valid_taper()) {
+                            const double ratio=hole.end_radius/hole.radius;
+                            for(int i=0;i<segments;++i) {
+                                const double a=2.*PI*i/segments,b=2.*PI*(i+1)/segments;
+                                line(end+ratio*(std::cos(a)*u+std::sin(a)*v),end+ratio*(std::cos(b)*u+std::sin(b)*v));
+                                if(i%6==0)line(mouth+std::cos(a)*u+std::sin(a)*v,end+ratio*(std::cos(a)*u+std::sin(a)*v));
+                            }
+                        }
+                    }
+                }
+            }
+            if (rings.vertices_count() > 0)
+                if (auto* shader = wxGetApp().get_shader("flat")) {
+                    const bool depth_enabled = ::glIsEnabled(GL_DEPTH_TEST);
+                    glsafe(::glEnable(GL_DEPTH_TEST));
+                    shader->start_using();
+                    shader->set_uniform("view_model_matrix", camera.get_view_matrix());
+                    shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+                    GLModel markers;
+                    markers.init_from(std::move(rings));
+                    markers.render();
+                    shader->stop_using();
+                    if (!depth_enabled) glsafe(::glDisable(GL_DEPTH_TEST));
+                }
+        }
+    }
 
     if (_is_fxaa_enabled()) {
         _render_fxaa_pass(static_cast<unsigned int>(cnv_size.get_width()), static_cast<unsigned int>(cnv_size.get_height()));
@@ -3197,6 +3979,7 @@ void GLCanvas3D::mirror_selection(Axis axis)
 // 5) Out of bed collision status & message overlay (texture)
 void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_refresh)
 {
+    cancel_sla_point_drag();
     if (m_canvas == nullptr || m_config == nullptr || m_model == nullptr)
         return;
 
@@ -3319,16 +4102,16 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
     std::sort(model_volume_state.begin(), model_volume_state.end(), model_volume_state_lower);
     std::sort(aux_volume_state.begin(), aux_volume_state.end(), model_volume_state_lower);
 
-    // BBS: normalize painting data with current filament count
-    for (unsigned int obj_idx = 0; obj_idx < (unsigned int)m_model->objects.size(); ++obj_idx) {
+    // Preserve FDM painting data during resin workspace switches.
+    if (printer_technology == ptFFF) for (unsigned int obj_idx = 0; obj_idx < (unsigned int)m_model->objects.size(); ++obj_idx) {
         const ModelObject& model_object = *m_model->objects[obj_idx];
         for (int volume_idx = 0; volume_idx < (int)model_object.volumes.size(); ++volume_idx) {
             ModelVolume& model_volume = *model_object.volumes[volume_idx];
             if (!model_volume.is_model_part())
                 continue;
 
-            unsigned int filaments_count = (unsigned int)dynamic_cast<const ConfigOptionStrings*>(m_config->option("filament_colour"))->values.size();
-            model_volume.update_extruder_count(filaments_count);
+            const auto *colors = m_config->option<ConfigOptionStrings>("filament_colour");
+            if (colors) model_volume.update_extruder_count(static_cast<unsigned int>(colors->values.size()));
         }
     }
 
@@ -3740,8 +4523,31 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
     //BBS:exclude the assmble view
     if (m_canvas_type != ECanvasType::CanvasAssembleView) {
         _update_slice_error_status();
+        // Resin uses its own native geometry/print validation. In particular,
+        // neither nozzle nor filament compatibility keys exist in a resin
+        // full_config, and the FDM checks below may dereference them.
+        if (printer_technology == ptSLA) {
+            ModelInstanceEPrintVolumeState state = ModelInstancePVS_Inside;
+            const bool fits = !m_volumes.empty() && m_volumes.check_outside_state(m_bed.build_volume(), &state, nullptr);
+            const bool model_fits = fits && !m_model->objects.empty() && state != ModelInstancePVS_Partly_Outside;
+            _set_warning_notification(EWarning::FlushingVolumeZero, false);
+            _set_warning_notification(EWarning::ObjectClashed, false);
+            _set_warning_notification(EWarning::LeftExtruderPrintableError, false);
+            _set_warning_notification(EWarning::RightExtruderPrintableError, false);
+            _set_warning_notification(EWarning::TPUPrintableError, false);
+            _set_warning_notification(EWarning::FilamentPrintableError, false);
+            _set_warning_notification(EWarning::MixUsePLAAndPETG, false);
+            _set_warning_notification(EWarning::SingleExtruderMixedFilament, false);
+            _set_warning_notification(EWarning::PrimeTowerOutside, false);
+            _set_warning_notification(EWarning::MultiExtruderPrintableError, false);
+            _set_warning_notification(EWarning::MultiExtruderHeightOutside, false);
+            _set_warning_notification(EWarning::NozzleFilamentIncompatible, false);
+            _set_warning_notification(EWarning::MixtureFilamentIncompatible, false);
+            post_event(Event<bool>(EVT_GLCANVAS_ENABLE_ACTION_BUTTONS, model_fits));
+            ppl.get_curr_plate()->update_slice_ready_status(model_fits);
+        }
         // checks for geometry outside the print volume to render it accordingly
-        if (!m_volumes.empty()) {
+        else if (!m_volumes.empty()) {
             ModelInstanceEPrintVolumeState state;
             ObjectFilamentResults object_results;
             const bool contained_min_one = m_volumes.check_outside_state(m_bed.build_volume(), &state, &object_results);
@@ -3912,9 +4718,13 @@ void GLCanvas3D::load_sla_preview()
         _set_current();
 	    // Release OpenGL data before generating new data.
 	    reset_volumes();
+        // Drop cached section caps because object geometry or ordering may have changed.
+        reset_clipping_planes_cache();
         _load_sla_shells();
         _update_sla_shells_outside_state();
         _set_warning_notification_if_needed(EWarning::SlaSupportsOutside);
+        set_as_dirty();
+        request_extra_frame();
     }
 }
 
@@ -3975,6 +4785,8 @@ void GLCanvas3D::bind_event_handlers()
                         down = false;
                 }
                 m_navigator_dragging = false;
+                if (m_sla_point_drag_origin || m_sla_point_box || m_sla_brush_stroke)
+                    cancel_sla_point_drag();
                 render();
             });
         m_event_handlers_bound = true;
@@ -4423,6 +5235,10 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
     auto       imgui         = wxGetApp().imgui();
     const int  keyCode       = evt.GetKeyCode();
     const bool imgui_claimed = imgui->claim_key_event(evt);
+    // Modifier transitions invalidate the cached frame containing SLA markers.
+    if (m_canvas_type == CanvasView3D && current_printer_technology() == ptSLA &&
+        (keyCode == WXK_CONTROL || keyCode == WXK_ALT || keyCode == WXK_SHIFT))
+        m_dirty = true;
     if (evt.GetEventType() == wxEVT_KEY_DOWN)
         m_key_down = { keyCode, key_repeats(keyCode) };
     else if (evt.GetEventType() == wxEVT_KEY_UP)
@@ -4436,6 +5252,11 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
         render();
     if (!imgui_claimed)
     {
+        if (evt.GetEventType() == wxEVT_KEY_DOWN && keyCode == WXK_ESCAPE &&
+            (m_sla_pending_point_move || m_sla_point_box || m_sla_brush_stroke)) {
+            cancel_sla_point_drag();
+            return;
+        }
         // Before the gizmos and the selection, which Esc also closes.
         if (evt.GetEventType() == wxEVT_KEY_DOWN && keyCode == WXK_ESCAPE &&
             (std::exchange(m_section_view->panel_open, false) || m_center_of_mass.hide_details(*this))) {
@@ -4818,9 +5639,113 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     // while a non-ImGui drag is already in progress (gizmo grabber, object move, rectangle selection, layer editing),
     // don't let ImGui/ImGuizmo claim the event just because the cursor is hovering something like the navigator cube
     // that incorrectly suppresses the active drag's tooltip and can interrupt its processing. The active drag always takes priority.
-    const bool other_drag_active = m_gizmos.is_dragging() || m_mouse.dragging || m_rectangle_selection.is_dragging() || m_layers_editing.state == LayersEditing::Editing;
+    const bool other_drag_active = m_gizmos.is_dragging() || m_mouse.dragging || m_rectangle_selection.is_dragging() ||
+        m_layers_editing.state == LayersEditing::Editing || m_sla_point_drag_origin.has_value() ||
+        m_sla_point_box.has_value() || m_sla_brush_stroke.has_value();
+    const bool imgui_mouse_claimed = imgui->update_mouse_data(evt);
+    bool sla_drag_release = false;
+    bool sla_box_click = false;
 
-    if (imgui->update_mouse_data(evt) && !other_drag_active) {
+    if (m_sla_brush_stroke) {
+        m_mouse.position = pos.cast<double>();
+        m_dirty = true;
+        // The outline owns mouse capture once a valid canvas press started it.
+        // ImGui's transient hover state (e.g. a notification from the previous
+        // stroke) must not cancel the active closed contour. A new gesture over
+        // an ImGui control is still blocked by the initial press guard, and
+        // samples must still hit the selected visible model.
+        const bool captured_outline = m_sla_brush_stroke->mode >= 3 && m_canvas && m_canvas->HasCapture();
+        if (evt.LeftUp()) {
+            const bool commit = (captured_outline || !imgui_mouse_claimed)
+                && evt.ControlDown() && evt.AltDown() && !evt.ShiftDown();
+            if (commit) move_sla_support_brush(pos.cast<double>());
+            finish_sla_support_brush(commit);
+            m_mouse.ignore_left_up = true;
+        } else if (evt.Dragging() && evt.LeftIsDown()) {
+            if (!evt.ControlDown() || !evt.AltDown() || evt.ShiftDown()) finish_sla_support_brush(false);
+            else if (captured_outline || !imgui_mouse_claimed) move_sla_support_brush(pos.cast<double>());
+            else if (m_sla_brush_stroke->mode >= 3) finish_sla_support_brush(false);
+            else m_sla_brush_stroke->last_screen = pos.cast<double>();
+        }
+        return;
+    }
+
+    if (m_sla_point_box) {
+        if (evt.LeftUp()) {
+            auto box = *m_sla_point_box;
+            box.cursor = pos.cast<double>();
+            m_sla_point_box.reset();
+            if (m_canvas && m_canvas->HasCapture())
+                m_canvas->ReleaseMouse();
+            m_mouse.ignore_left_up = true;
+            m_mouse.position = box.cursor;
+            m_dirty = true;
+            if (imgui_mouse_claimed || !evt.ControlDown() || !evt.AltDown() || !evt.ShiftDown())
+                return;
+            if ((box.cursor - box.origin).cwiseAbs().maxCoeff() >= 5.) {
+                edit_sla_points_in_box(box);
+                return;
+            }
+            sla_box_click = true; // A click still deletes a single nearby tip.
+        } else if (evt.Dragging() && evt.LeftIsDown()) {
+            m_sla_point_box->cursor = pos.cast<double>();
+            m_mouse.position = pos.cast<double>();
+            m_dirty = true;
+            return;
+        } else if (evt.Moving() || evt.Entering() || evt.Leaving()) {
+            return;
+        }
+    }
+
+    // Own mouse motion and release while dragging a selected SLA tip. Preview
+    // is display-only; no project or support-tree mutation until valid release.
+    if (m_sla_point_drag_origin && m_sla_pending_point_move) {
+        if (evt.LeftUp()) {
+            const bool moved = m_sla_point_drag_moved ||
+                (pos.cast<double>() - *m_sla_point_drag_origin).squaredNorm() >= 16.;
+            m_sla_point_drag_origin.reset();
+            m_sla_point_drag_preview.reset();
+            m_sla_point_drag_moved = false;
+            if (m_canvas && m_canvas->HasCapture())
+                m_canvas->ReleaseMouse();
+            m_mouse.position = pos.cast<double>();
+            m_mouse.ignore_left_up = true;
+            m_dirty = true;
+            if (!moved)
+                return; // Preserve the previously available two-click move.
+            if (imgui_mouse_claimed || !evt.ControlDown() || !evt.AltDown() || evt.ShiftDown()) {
+                m_sla_pending_point_move.reset();
+                return;
+            }
+            sla_drag_release = true;
+        } else if (evt.Dragging() && evt.LeftIsDown()) {
+            m_sla_point_drag_moved |=
+                (pos.cast<double>() - *m_sla_point_drag_origin).squaredNorm() >= 16.;
+            m_sla_point_drag_preview.reset();
+            m_mouse.position = pos.cast<double>();
+            if (m_sla_point_drag_moved && !imgui_mouse_claimed && m_process &&
+                !m_process->running() && m_model && m_canvas_type == CanvasView3D &&
+                current_printer_technology() == ptSLA) {
+                const ClippingPlane clip = get_raycaster_clipping_plane();
+                const auto hit = m_scene_raycaster.hit(pos.cast<double>(), wxGetApp().plater()->get_camera(), &clip);
+                if (hit.is_valid() && hit.type == SceneRaycaster::EType::Volume &&
+                    hit.raycaster_id >= 0 && static_cast<size_t>(hit.raycaster_id) < m_volumes.volumes.size()) {
+                    const GLVolume* volume = m_volumes.volumes[hit.raycaster_id];
+                    if (volume && volume->is_active && !volume->disabled && !volume->is_modifier &&
+                        volume->volume_idx() >= 0 && volume->instance_idx() == m_sla_pending_point_move->instance_idx &&
+                        volume->object_idx() >= 0 && static_cast<size_t>(volume->object_idx()) < m_model->objects.size() &&
+                        m_model->objects[volume->object_idx()]->id().id == m_sla_pending_point_move->object_id)
+                        m_sla_point_drag_preview = hit.position.cast<double>();
+                }
+            }
+            m_dirty = true;
+            return;
+        } else if (evt.Leaving() || evt.Moving() || evt.Entering()) {
+            return;
+        }
+    }
+
+    if (imgui_mouse_claimed && !other_drag_active) {
         if ((evt.LeftDown() || (evt.Moving() && (evt.AltDown() || evt.ShiftDown()))) && m_canvas != nullptr)
             m_canvas->SetFocus();
         m_mouse.position = evt.Leaving() ? Vec2d(-1.0, -1.0) : pos.cast<double>();
@@ -4901,7 +5826,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     const int layer_editing_object_idx = is_layers_editing_enabled() ? selected_object_idx : -1;
     const bool mouse_in_layer_editing  = layer_editing_object_idx != -1 && m_layers_editing.bar_rect_contains(*this, pos(0), pos(1));
 
-    if (!mouse_in_layer_editing && m_main_toolbar.on_mouse(evt, *this)) {
+    if (!sla_drag_release && !sla_box_click && !mouse_in_layer_editing && m_main_toolbar.on_mouse(evt, *this)) {
         if (m_main_toolbar.is_any_item_pressed())
             m_gizmos.reset_all_states();
         if (evt.LeftUp() || evt.MiddleUp() || evt.RightUp())
@@ -4911,14 +5836,14 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     }
 
     //BBS: GUI refactor: GLToolbar
-    if (!mouse_in_layer_editing && m_assemble_view_toolbar.on_mouse(evt, *this)) {
+    if (!sla_drag_release && !sla_box_click && !mouse_in_layer_editing && m_assemble_view_toolbar.on_mouse(evt, *this)) {
         if (evt.LeftUp() || evt.MiddleUp() || evt.RightUp())
             mouse_up_cleanup();
         m_mouse.set_start_position_3D_as_invalid();
         return;
     }
 
-    if (!mouse_in_layer_editing && collapse_toolbar().on_mouse(evt, *this)) {
+    if (!sla_drag_release && !sla_box_click && !mouse_in_layer_editing && collapse_toolbar().on_mouse(evt, *this)) {
         if (evt.LeftUp() || evt.MiddleUp() || evt.RightUp())
             mouse_up_cleanup();
         m_mouse.set_start_position_3D_as_invalid();
@@ -4947,7 +5872,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         m_dirty = true;
     };
 
-    if (!mouse_in_layer_editing && m_gizmos.on_mouse(evt)) {
+    if (!sla_drag_release && !sla_box_click && !mouse_in_layer_editing && m_gizmos.on_mouse(evt)) {
         if (m_gizmos.is_running()) {
             _deactivate_arrange_menu();
             _deactivate_orient_menu();
@@ -5010,6 +5935,298 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     if (evt.ButtonDown() && wxWindow::FindFocus() != m_canvas)
         // Grab keyboard focus on any mouse click event.
         m_canvas->SetFocus();
+
+    // A configured brush owns the Ctrl+Alt gesture on the selected SLA
+    // instance. Shift still invokes the existing box/delete operation.
+    if (m_sla_brush_mode && evt.LeftDown() && evt.ControlDown() && evt.AltDown() && !evt.ShiftDown() &&
+        m_canvas_type == CanvasView3D && !m_design_canvas && current_printer_technology() == ptSLA &&
+        !mouse_in_layer_editing && !other_drag_active && !imgui_mouse_claimed && m_gizmos.get_current() == nullptr) {
+        m_mouse.ignore_left_up = true;
+        if (!start_sla_support_brush(pos.cast<double>()))
+            if (auto* notifications = wxGetApp().notification_manager())
+                notifications->push_notification(NotificationType::CustomNotification,
+                    NotificationManager::NotificationLevel::WarningNotificationLevel,
+                    _u8L("Select one model instance and generate supports before using the support brush."));
+        return;
+    }
+
+    // SLA direct editing: Ctrl+Alt+click on a free surface adds a point;
+    // clicking an existing tip selects it for a second-click move. Shift removes.
+    if (evt.LeftDown() && (!evt.ControlDown() || !evt.AltDown())) {
+        if (m_sla_pending_point_move) {
+            m_sla_pending_point_move.reset();
+            m_dirty = true;
+        }
+    }
+    if ((evt.LeftDown() || sla_drag_release || sla_box_click) && evt.ControlDown() && evt.AltDown() &&
+        m_canvas_type == CanvasView3D && !m_design_canvas &&
+        current_printer_technology() == ptSLA && !mouse_in_layer_editing &&
+        (!other_drag_active || sla_drag_release || sla_box_click) && m_gizmos.get_current() == nullptr) {
+        const bool remove_point = evt.ShiftDown();
+        if (remove_point)
+            m_sla_pending_point_move.reset();
+        auto* plater = wxGetApp().plater();
+        auto notify = [](const std::string& message, bool warning) {
+            if (auto* notifications = wxGetApp().notification_manager())
+                notifications->push_notification(NotificationType::CustomNotification,
+                    warning ? NotificationManager::NotificationLevel::WarningNotificationLevel :
+                              NotificationManager::NotificationLevel::RegularNotificationLevel,
+                    message);
+        };
+        m_mouse.ignore_left_up = true;
+        m_mouse.position = pos.cast<double>();
+        m_dirty = true;
+        if (!plater || !m_model || !m_process || m_process->running() ||
+            plater->is_export_gcode_scheduled() ||
+            plater->is_background_process_update_scheduled() ||
+            !plater->get_ui_job_worker().is_idle()) {
+            notify(_u8L("Wait until support generation finishes before editing support points."), true);
+            return;
+        }
+        const int object_idx = m_selection.get_object_idx();
+        if (!m_selection.is_from_single_object() || object_idx < 0 ||
+            static_cast<size_t>(object_idx) >= m_model->objects.size()) {
+            notify(_u8L("Select one model before editing support points."), true);
+            return;
+        }
+        if (remove_point && evt.LeftDown()) {
+            const auto* object = m_model->objects[static_cast<size_t>(object_idx)];
+            int instance_idx = m_selection.get_instance_idx();
+            if (instance_idx < 0 && object->instances.size() == 1)
+                instance_idx = 0;
+            if (instance_idx < 0 || static_cast<size_t>(instance_idx) >= object->instances.size()) {
+                notify(_u8L("Select a single model instance before box-editing support points."), true);
+                return;
+            }
+            m_sla_point_box = SLAPointBox{object->id().id, instance_idx, pos.cast<double>(), pos.cast<double>()};
+            if (m_canvas && !m_canvas->HasCapture())
+                m_canvas->CaptureMouse();
+            return;
+        }
+        const ClippingPlane clipping_plane = get_raycaster_clipping_plane();
+        const auto hit = m_scene_raycaster.hit(pos.cast<double>(), plater->get_camera(), &clipping_plane);
+        if (!hit.is_valid() || hit.type != SceneRaycaster::EType::Volume ||
+            hit.raycaster_id < 0 || static_cast<size_t>(hit.raycaster_id) >= m_volumes.volumes.size()) {
+            notify(_u8L("Click a visible surface of the selected model."), true);
+            return;
+        }
+        const GLVolume* volume = m_volumes.volumes[hit.raycaster_id];
+        if (!volume || !volume->is_active || volume->disabled || volume->is_modifier ||
+            volume->object_idx() != object_idx ||
+            (volume->volume_idx() < 0 && volume->volume_idx() != -int(slaposSupportTree))) {
+            notify(_u8L("Click the model surface or a support tip."), true);
+            return;
+        }
+        ModelObject* object = m_model->objects[static_cast<size_t>(object_idx)];
+        const SLAPrint* print = sla_print();
+        const SLAPrintObject* printed = nullptr;
+        if (print)
+            for (const auto* candidate : print->objects())
+                if (candidate->model_object()->id() == object->id() &&
+                    candidate->is_step_done(slaposSupportPoints)) {
+                    printed = candidate;
+                    break;
+                }
+        if (!printed || !printed->config().supports_enable.getBool()) {
+            notify(_u8L("Generate automatic supports before editing points in the viewport."), true);
+            return;
+        }
+
+        auto points = object->sla_support_points;
+        if (object->sla_points_status != sla::PointsStatus::UserModified) {
+            points = printed->get_support_points();
+            const Transform3f inverse = printed->trafo().inverse().cast<float>();
+            for (auto& point : points)
+                point.pos = inverse * point.pos;
+        }
+        // SLA display elevation is separate from the model instance transform.
+        // Store the hit in the same model coordinates as existing points.
+        Transform3d instance_trafo = volume->get_instance_transformation().get_matrix();
+        instance_trafo.translation().z() += volume->get_sla_shift_z();
+        const Vec3d model_pos = instance_trafo.inverse() * hit.position.cast<double>();
+        if (!model_pos.allFinite())
+            return;
+        // A drag release must finish on the selected model's actual surface.
+        if (sla_drag_release && volume->volume_idx() < 0)
+            return;
+        const Vec3d print_pos = printed->trafo() * model_pos;
+        // Bounded nearest-tip selection for delete and the first half of a move.
+        auto nearest = points.end();
+        double best_distance = std::numeric_limits<double>::infinity();
+        for (auto it = points.begin(); it != points.end(); ++it) {
+            const Vec3d existing = printed->trafo() * it->pos.cast<double>();
+            const double distance = (existing - print_pos).squaredNorm();
+            const double tolerance = std::clamp(double(it->head_front_radius) + 0.35, 0.5, 1.5);
+            if (distance <= tolerance * tolerance && distance < best_distance) {
+                nearest = it;
+                best_distance = distance;
+            }
+        }
+        bool moved_point = false;
+        if (remove_point) {
+            if (nearest == points.end()) {
+                notify(_u8L("Click closer to an existing support tip to remove it."), true);
+                return;
+            }
+            if (points.size() <= 1) {
+                notify(_u8L("Keep at least one support point, or disable supports in the process settings."), true);
+                return;
+            }
+            points.erase(nearest);
+        } else if (m_sla_pending_point_move) {
+            const auto pending = *m_sla_pending_point_move;
+            if (pending.object_id != object->id().id || pending.instance_idx != volume->instance_idx()) {
+                m_sla_pending_point_move.reset();
+                notify(_u8L("Selection changed. Select a support tip again to move it."), true);
+                return;
+            }
+            auto source = std::find_if(points.begin(), points.end(), [&](const sla::SupportPoint& point) {
+                return (point.pos - pending.position).squaredNorm() < 1e-6f &&
+                    std::abs(point.head_front_radius - pending.radius) < 1e-5f;
+            });
+            if (source == points.end()) {
+                m_sla_pending_point_move.reset();
+                notify(_u8L("Support points changed. Select the tip again."), true);
+                return;
+            }
+            if (volume->volume_idx() < 0) {
+                if (nearest == source) {
+                    m_sla_pending_point_move.reset();
+                    notify(_u8L("Support point move canceled."), false);
+                } else {
+                    notify(_u8L("Click the new position on the model surface."), true);
+                }
+                return;
+            }
+            const Vec3d source_pos = printed->trafo() * source->pos.cast<double>();
+            if ((source_pos - print_pos).squaredNorm() < 0.15 * 0.15) {
+                m_sla_pending_point_move.reset();
+                notify(_u8L("Support point move canceled."), false);
+                return;
+            }
+            for (auto it = points.begin(); it != points.end(); ++it) {
+                if (it == source)
+                    continue;
+                const Vec3d existing = printed->trafo() * it->pos.cast<double>();
+                if ((existing - print_pos).squaredNorm() < 0.15 * 0.15) {
+                    notify(_u8L("Another support point already exists near this position."), true);
+                    return;
+                }
+            }
+            // Preserve the selected tip's radius and island metadata; apply
+            // only its position, and rebuild once after the confirmed move.
+            source->pos = model_pos.cast<float>();
+            m_sla_pending_point_move.reset();
+            moved_point = true;
+        } else if (nearest != points.end()) {
+            m_sla_pending_point_move = SLAPendingPointMove{
+                object->id().id, volume->instance_idx(), nearest->pos, nearest->head_front_radius };
+            m_sla_point_drag_origin = pos.cast<double>();
+            m_sla_point_drag_moved = false;
+            m_sla_point_drag_preview.reset();
+            if (m_canvas && !m_canvas->HasCapture())
+                m_canvas->CaptureMouse();
+            notify(_u8L("Support point selected. Drag to a new position, or Ctrl+Alt+click a new location. Esc cancels."), false);
+            return;
+        } else {
+            if (volume->volume_idx() < 0) {
+                notify(_u8L("Click the model surface to add a support point."), true);
+                return;
+            }
+            const bool duplicate = std::any_of(points.begin(), points.end(), [&](const sla::SupportPoint& point) {
+                const Vec3d existing = printed->trafo() * point.pos.cast<double>();
+                return (existing - print_pos).squaredNorm() < 0.15 * 0.15;
+            });
+            if (duplicate) {
+                notify(_u8L("A support point already exists near this position."), true);
+                return;
+            }
+            const float radius = static_cast<float>(0.5 * printed->config().support_head_front_diameter.getFloat());
+            if (!std::isfinite(radius) || radius <= 0.f)
+                return;
+            points.emplace_back(model_pos.cast<float>(), radius, false);
+        }
+        plater->take_snapshot(remove_point ? "Remove SLA support point" :
+                              moved_point ? "Move SLA support point" : "Add SLA support point");
+        object->replace_sla_support_points(std::move(points));
+        plater->reslice_SLA_supports(*object);
+        notify(remove_point ? _u8L("Support point removed. Rebuilding supports.") :
+               moved_point ? _u8L("Support point moved. Rebuilding supports.") :
+                             _u8L("Support point added. Rebuilding supports."), false);
+        return;
+    }
+
+    // Ctrl+Shift+click places a drain hole on the selected resin model.
+    // Keep this independent from the Ctrl+Alt support-point gesture.
+    if (evt.LeftDown() && evt.ControlDown() && evt.ShiftDown() && !evt.AltDown() &&
+        m_canvas_type == CanvasView3D && !m_design_canvas &&
+        current_printer_technology() == ptSLA && !mouse_in_layer_editing &&
+        !other_drag_active && m_gizmos.get_current() == nullptr) {
+        auto notify = [](const std::string& msg, bool warning) {
+            if (auto* manager = wxGetApp().notification_manager())
+                manager->push_notification(NotificationType::CustomNotification,
+                    warning ? NotificationManager::NotificationLevel::WarningNotificationLevel :
+                              NotificationManager::NotificationLevel::RegularNotificationLevel, msg);
+        };
+        m_mouse.ignore_left_up = true;
+        m_dirty = true;
+        auto* plater = wxGetApp().plater();
+        if (!plater || !m_model || !m_process || m_process->running() ||
+            plater->is_export_gcode_scheduled() || plater->is_background_process_update_scheduled() ||
+            !plater->get_ui_job_worker().is_idle()) {
+            notify(_u8L("Wait for resin processing before editing drain holes."), true);
+            return;
+        }
+        const int index = m_selection.get_object_idx();
+        if (!m_selection.is_from_single_object() || index < 0 ||
+            size_t(index) >= m_model->objects.size()) {
+            notify(_u8L("Select one model before editing drain holes."), true);
+            return;
+        }
+        const ClippingPlane clip = get_raycaster_clipping_plane();
+        const auto hit = m_scene_raycaster.hit(pos.cast<double>(), plater->get_camera(), &clip);
+        if (!hit.is_valid() || hit.type != SceneRaycaster::EType::Volume ||
+            hit.raycaster_id < 0 || size_t(hit.raycaster_id) >= m_volumes.volumes.size()) {
+            notify(_u8L("Click a visible surface of the selected model."), true);
+            return;
+        }
+        const GLVolume* volume = m_volumes.volumes[hit.raycaster_id];
+        if (!volume || !volume->is_active || volume->disabled || volume->is_modifier ||
+            volume->object_idx() != index || volume->volume_idx() < 0) {
+            notify(_u8L("Click a visible surface of the selected model."), true);
+            return;
+        }
+        auto* object = m_model->objects[size_t(index)];
+        Transform3d to_scene = volume->get_instance_transformation().get_matrix();
+        to_scene.translation().z() += volume->get_sla_shift_z();
+        std::optional<sla::DrainHole> hole;
+        if (m_sla_drain_through) {
+            wxBusyCursor busy;
+            hole=sla::through_drain_hole_from_surface(object->raw_mesh(),to_scene,hit.position.cast<double>(),
+                hit.normal.cast<double>(),m_sla_drain_diameter,m_sla_drain_tilt,m_sla_drain_azimuth,m_sla_drain_end_diameter);
+        } else
+            hole=sla::drain_hole_from_surface(to_scene,hit.position.cast<double>(),
+                hit.normal.cast<double>(),m_sla_drain_diameter,m_sla_drain_depth,
+                m_sla_drain_tilt,m_sla_drain_azimuth,m_sla_drain_end_diameter);
+        if (!hole) {
+            notify(m_sla_drain_through ? _u8L("Through hole depth or tapered cap could not be verified within the limits. No hole was added.") :
+                _u8L("Drain hole dimensions or surface direction are invalid."), true);
+            return;
+        }
+        for (const auto& existing : object->sla_drain_holes) {
+            if ((to_scene * existing.pos.cast<double>() - to_scene * hole->pos.cast<double>()).squaredNorm() < 0.25) {
+                notify(_u8L("A drain hole already exists at this position."), true);
+                return;
+            }
+        }
+        plater->take_snapshot("Add SLA drain hole");
+        object->config.set_key_value("hollowing_enable", new ConfigOptionBool(true));
+        object->sla_drain_holes.push_back(*hole);
+        plater->reslice_SLA_hollowing(*object);
+        notify(m_sla_drain_through ? _u8L("Through hole added using the calculated depth. Rebuilding hollowing, supports and pad.") :
+            _u8L("Drain hole added. Rebuilding hollowing, supports and pad."), false);
+        return;
+    }
 
     // A click on a center of mass marker shows its details instead of selecting.
     if (evt.LeftDown() && !mouse_in_layer_editing && m_center_of_mass.on_left_down(*this, pos.cast<double>())) {
@@ -6698,7 +7915,7 @@ void GLCanvas3D::_load_layer_time_smooth_menu_settings()
     Tab* tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
     const DynamicPrintConfig* cfg = tab != nullptr ? tab->get_config() : nullptr;
     if (cfg == nullptr) {
-        m_layer_time_smooth_error = "The process preset is unavailable.";
+        m_layer_time_smooth_error = _u8L("The process preset is unavailable.");
         return;
     }
     LayerTimeSmoothToolbarSettings& ui = m_layer_time_smooth_settings;
@@ -6731,6 +7948,8 @@ void GLCanvas3D::_load_layer_time_smooth_menu_settings()
 
 void GLCanvas3D::_render_layer_time_smooth_menu(float left, float right, float bottom, float top)
 {
+    if (current_printer_technology() != ptFFF || !m_main_toolbar.get_item("layer_time_smooth"))
+        return;
     (void)left; (void)right; (void)bottom;
     ImGuiWrapper* imgui = wxGetApp().imgui();
     const float canvas_w = float(get_canvas_size().get_width());
@@ -6786,7 +8005,7 @@ void GLCanvas3D::_render_layer_time_smooth_menu(float left, float right, float b
     if (imgui->button(_L("Apply"))) {
         Tab* tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
         if (tab == nullptr) {
-            m_layer_time_smooth_error = "The process settings tab is unavailable.";
+            m_layer_time_smooth_error = _u8L("The process settings tab is unavailable.");
         } else {
             const auto number = [](float value) { return std::to_string(value); };
             const auto boolean = [](bool value) { return value ? std::string("1") : std::string("0"); };
@@ -6812,7 +8031,7 @@ void GLCanvas3D::_render_layer_time_smooth_menu(float left, float right, float b
                 m_layer_time_smooth_error.clear();
                 _load_layer_time_smooth_menu_settings();
             } catch (const std::exception& error) {
-                m_layer_time_smooth_error = error.what();
+                m_layer_time_smooth_error = _u8L("Failed to apply layer time smoothing settings:") + std::string(" ") + error.what();
             }
         }
     }
@@ -7134,7 +8353,14 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
     } else {
         visible_volumes = volumes.volumes;
     }
-    //BoundingBoxf3 volumes_box = plate_build_volume;
+    // Empty plates (especially after a technology change) have no finite
+    // model bounding box. Avoid passing infinities to camera zoom/projection.
+    // The caller will read the cleared transparent framebuffer as usual.
+    if (visible_volumes.empty()) {
+        glsafe(::glClearColor(0.f, 0.f, 0.f, 0.f));
+        glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+        return;
+    }
     BoundingBoxf3 volumes_box;
     volumes_box.min.z() = 0;
     volumes_box.max.z() = 0;
@@ -7841,7 +9067,13 @@ bool GLCanvas3D::_init_main_toolbar()
     };
     item.right.toggable = false;
     item.right.render_callback = GLToolbarItem::Default_Render_Callback;
-    item.visibility_callback = [this]()->bool { return current_printer_technology() == ptFFF; };
+    item.visibility_callback = [this]()->bool {
+        const bool visible = current_printer_technology() == ptFFF;
+        if (!visible && m_main_toolbar.is_item_visible("layer_time_smooth") &&
+            m_main_toolbar.is_item_pressed("layer_time_smooth"))
+            force_main_toolbar_left_action(get_main_toolbar_item_id("layer_time_smooth"));
+        return visible;
+    };
     item.enabling_callback = []()->bool { return wxGetApp().get_tab(Preset::TYPE_PRINT) != nullptr; };
     if (!m_main_toolbar.add_item(item))
         return false;
@@ -8128,7 +9360,8 @@ BoundingBoxf3 GLCanvas3D::_max_bounding_box(bool include_gizmos, bool include_be
             bb.merge(m_gcode_viewer.get_shell_bounding_box());
     }
 
-    if ((m_canvas_type == CanvasView3D) && (fff_print()->config().print_sequence == PrintSequence::ByObject)) {
+    if (m_canvas_type == CanvasView3D && m_process && current_printer_technology() == ptFFF &&
+        fff_print() && fff_print()->config().print_sequence == PrintSequence::ByObject) {
         float height_to_lid, height_to_rod;
         wxGetApp().plater()->get_partplate_list().get_height_limits(height_to_lid, height_to_rod);
         bb.max.z() = std::max(bb.max.z(), (double)height_to_lid);
@@ -8799,7 +10032,11 @@ bool GLCanvas3D::_is_scene_cache_enabled() const
 
 bool GLCanvas3D::_is_scene_cacheable() const
 {
-    if (!_is_scene_cache_enabled())
+    if (!_is_scene_cache_enabled() || m_sla_wall_dirty || !m_sla_wall_points[0].empty() || !m_sla_wall_points[1].empty() ||
+        m_sla_quality_dirty || !m_sla_quality_points[0].empty() || !m_sla_quality_points[1].empty() ||
+        !m_sla_quality_points[2].empty() || !m_sla_quality_points[3].empty() ||
+        m_sla_member_dirty || !m_sla_member_lines.empty() ||
+        m_sla_cavity_dirty || !m_sla_cavity_lines.empty() || !m_sla_cavity_volume_triangles.empty() || !m_sla_pocket_lines.empty() || !m_sla_vent_lines.empty())
         return false;
 
 #ifdef SLIC3R_CAD
@@ -10331,13 +11568,14 @@ void GLCanvas3D::_render_overlays()
 
     m_gizmos.render_overlay_input_window();
 
-    if (m_layers_editing.last_object_id >= 0 && m_layers_editing.object_max_z() > 0.0f)
+    const bool is_fff = m_process && current_printer_technology() == ptFFF;
+    if (is_fff && m_layers_editing.last_object_id >= 0 && m_layers_editing.object_max_z() > 0.0f)
         m_layers_editing.render_variable_layer_height_dialog(*this);
 
-	auto curr_plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
-    auto curr_print_seq = curr_plate->get_real_print_seq();
-    const Print* print = fff_print();
-    bool sequential_print = (curr_print_seq == PrintSequence::ByObject) || print->config().print_order == PrintOrder::AsObjectList;
+    const auto* curr_plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
+    const Print* print = is_fff ? fff_print() : nullptr;
+    const bool sequential_print = print && curr_plate &&
+        (curr_plate->get_real_print_seq() == PrintSequence::ByObject || print->config().print_order == PrintOrder::AsObjectList);
     std::vector<const ModelInstance*> sorted_instances;
     if (sequential_print) {
         if (print) {
@@ -10379,7 +11617,8 @@ void GLCanvas3D::_render_overlay_toolbars()
     //move gizmos behind of main
     _render_gizmos_overlay();
 
-    if (m_layers_editing.last_object_id >= 0 && m_layers_editing.object_max_z() > 0.0f)
+    if (m_process && current_printer_technology() == ptFFF &&
+        m_layers_editing.last_object_id >= 0 && m_layers_editing.object_max_z() > 0.0f)
         m_layers_editing.render_overlay(*this);
 }
 
@@ -12013,47 +13252,584 @@ void GLCanvas3D::_render_camera_target()
 }
 #endif // ENABLE_SHOW_CAMERA_TARGET
 
+void GLCanvas3D::set_sla_island_triangles(Pointf3s triangles,bool weak_contact)
+{
+    // Setter may be invoked by a wx event outside the GL context. Defer
+    // destruction and upload of the cached mesh until the render pass.
+    if (triangles.empty() && m_sla_island_triangles.empty()) return;
+    m_sla_weak_contact_overlay=weak_contact;
+    m_sla_island_triangles = std::move(triangles);
+    m_sla_island_overlay_dirty = true;
+    m_sla_island_overlay_rendered = false;
+    set_as_dirty();
+}
+
+void GLCanvas3D::set_sla_wall_risk_points(size_t object_id,size_t instance_id,size_t stamp,
+    double threshold,Pointf3s severe,Pointf3s warning)
+{
+    m_sla_wall_object_id=object_id;
+    m_sla_wall_instance_id=instance_id;
+    m_sla_wall_stamp=stamp;
+    m_sla_wall_threshold=threshold;
+    m_sla_wall_points[0]=std::move(severe);
+    m_sla_wall_points[1]=std::move(warning);
+    m_sla_wall_dirty=true;
+    m_sla_wall_rendered=0;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::clear_sla_wall_risk_points()
+{
+    if (m_sla_wall_points[0].empty() && m_sla_wall_points[1].empty() && !m_sla_wall_dirty) return;
+    m_sla_wall_points[0].clear();
+    m_sla_wall_points[1].clear();
+    m_sla_wall_object_id=m_sla_wall_instance_id=m_sla_wall_stamp=m_sla_wall_rendered=0;
+    m_sla_wall_dirty=true;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::_render_sla_wall_risk_points()
+{
+    m_sla_wall_rendered=0;
+    if (m_sla_wall_dirty) {
+        // This method runs with the canvas GL context. Cache actual sample
+        // glyphs instead of uploading thousands of points on every frame.
+        for (size_t bin=0;bin<2;++bin) {
+            auto& model=m_sla_wall_models[bin];
+            model.reset();
+            if (m_sla_wall_points[bin].empty()) continue;
+            GLModel::Geometry data;
+            data.format={GLModel::Geometry::EPrimitiveType::Triangles,GLModel::Geometry::EVertexLayout::P3};
+            data.color=bin==0?ColorRGBA(1.f,.10f,.12f,1.f):ColorRGBA(1.f,.67f,.06f,1.f);
+            data.reserve_vertices(m_sla_wall_points[bin].size()*6);
+            data.reserve_indices(m_sla_wall_points[bin].size()*24);
+            constexpr double r=.38;
+            for (const auto& p:m_sla_wall_points[bin]) {
+                const unsigned int id=static_cast<unsigned int>(data.vertices_count());
+                for (int dim=0;dim<3;++dim) {
+                    Vec3d d=Vec3d::Zero(); d[dim]=r;
+                    data.add_vertex(Vec3f((p+d).cast<float>()));
+                    data.add_vertex(Vec3f((p-d).cast<float>()));
+                }
+                // Octahedral sample glyph, not a filled or interpolated
+                // surface patch. No unsampled region is marked as safe.
+                for (unsigned int x=0;x<2;++x)
+                    for (unsigned int y=2;y<4;++y)
+                        for (unsigned int z=4;z<6;++z)
+                            data.add_triangle(id+x,id+y,id+z);
+            }
+            if (!data.is_empty()) model.init_from(std::move(data));
+        }
+        m_sla_wall_dirty=false;
+    }
+    if (m_sla_wall_points[0].empty() && m_sla_wall_points[1].empty()) return;
+    if (m_canvas_type!=CanvasView3D || m_design_canvas || current_printer_technology()!=ptSLA ||
+        !m_model || !m_selection.is_from_single_instance()) {clear_sla_wall_risk_points(); return;}
+    const int idx=m_selection.get_object_idx(),instance=m_selection.get_instance_idx();
+    if (idx<0 || instance<0 || size_t(idx)>=m_model->objects.size()) {clear_sla_wall_risk_points(); return;}
+    const auto* object=m_model->objects[size_t(idx)];
+    if (object->id().id!=m_sla_wall_object_id || size_t(instance)>=object->instances.size() ||
+        object->instances[size_t(instance)]->id().id!=m_sla_wall_instance_id) {clear_sla_wall_risk_points(); return;}
+    auto* plater=wxGetApp().plater();
+    if (!m_process || m_process->running() || !plater || plater->is_background_process_update_scheduled()) return;
+    const auto* print=sla_print();
+    const auto* po=print?print->get_print_object_by_model_object_id(object->id()):nullptr;
+    if (!po || !po->is_step_done(slaposDrillHoles) ||
+        po->step_state_with_timestamp(slaposDrillHoles).timestamp!=m_sla_wall_stamp) {
+        clear_sla_wall_risk_points(); return;
+    }
+    const GLVolume* visible=nullptr;
+    for (const auto* volume:m_volumes.volumes)
+        if (volume && volume->is_active && !volume->disabled && !volume->is_modifier && volume->volume_idx()>=0 &&
+            volume->object_idx()==idx && volume->instance_idx()==instance) {visible=volume; break;}
+    if (!visible || std::abs(po->trafo().linear().determinant())<1e-12) return;
+    Transform3d scene=visible->get_instance_transformation().get_matrix();
+    scene.translation().z()+=visible->get_sla_shift_z();
+    const Transform3d to_scene=scene*po->trafo().inverse();
+    if (!to_scene.matrix().allFinite()) return;
+    if (auto* shader=wxGetApp().get_shader("flat")) {
+        const Camera& camera=plater->get_camera();
+        const bool depth=::glIsEnabled(GL_DEPTH_TEST),cull=::glIsEnabled(GL_CULL_FACE);
+        // This is intentionally an opt-in X-ray sample overlay: internal
+        // risk samples remain visible. Return both GL states afterwards.
+        glsafe(::glDisable(GL_DEPTH_TEST));
+        glsafe(::glDisable(GL_CULL_FACE));
+        shader->start_using();
+        shader->set_uniform("view_model_matrix",camera.get_view_matrix()*to_scene);
+        shader->set_uniform("projection_matrix",camera.get_projection_matrix());
+        for (size_t bin=0;bin<2;++bin) if (m_sla_wall_models[bin].is_initialized()) {
+            m_sla_wall_models[bin].render();
+            m_sla_wall_rendered+=m_sla_wall_points[bin].size();
+        }
+        shader->stop_using();
+        if (depth) glsafe(::glEnable(GL_DEPTH_TEST));
+        if (cull) glsafe(::glEnable(GL_CULL_FACE));
+    }
+}
+
+void GLCanvas3D::set_sla_support_quality_markers(size_t object_id,size_t instance_id,size_t stamp,std::array<Pointf3s,4> points)
+{
+    if(points[0].size()>1000 || points[1].size()>1000 || points[2].size()>1000 || points[3].size()>2000) {
+        clear_sla_support_quality_markers();return;
+    }
+    m_sla_quality_object_id=object_id;
+    m_sla_quality_instance_id=instance_id;
+    m_sla_quality_stamp=stamp;
+    m_sla_quality_points=std::move(points);
+    m_sla_quality_dirty=true;
+    m_sla_quality_rendered=0;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::clear_sla_support_quality_markers()
+{
+    if(!m_sla_quality_dirty && std::all_of(m_sla_quality_points.begin(),m_sla_quality_points.end(),
+        [](const auto& points){return points.empty();}))return;
+    for(auto& points:m_sla_quality_points)points.clear();
+    m_sla_quality_object_id=m_sla_quality_instance_id=m_sla_quality_stamp=m_sla_quality_rendered=0;
+    m_sla_quality_dirty=true;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::_render_sla_support_quality_markers()
+{
+    m_sla_quality_rendered=0;
+    if (m_sla_quality_dirty) {
+        // This method runs with the canvas GL context. Cache actual sample
+        // glyphs instead of uploading thousands of points on every frame.
+        for (size_t bin=0;bin<4;++bin) {
+            auto& model=m_sla_quality_models[bin];
+            model.reset();
+            if (m_sla_quality_points[bin].empty()) continue;
+            GLModel::Geometry data;
+            data.format={GLModel::Geometry::EPrimitiveType::Triangles,GLModel::Geometry::EVertexLayout::P3};
+            const std::array<ColorRGBA,4> colors={ColorRGBA(.1f,.8f,1.f,1.f),ColorRGBA(1.f,.67f,.06f,1.f),
+                ColorRGBA(.96f,.2f,.96f,1.f),ColorRGBA(1.f,.10f,.12f,1.f)};
+            data.color=colors[bin];
+            data.reserve_vertices(m_sla_quality_points[bin].size()*6);
+            data.reserve_indices(m_sla_quality_points[bin].size()*24);
+            constexpr double r=.32;
+            for (const auto& p:m_sla_quality_points[bin]) {
+                const unsigned int id=static_cast<unsigned int>(data.vertices_count());
+                for (int dim=0;dim<3;++dim) {
+                    Vec3d d=Vec3d::Zero(); d[dim]=r;
+                    data.add_vertex(Vec3f((p+d).cast<float>()));
+                    data.add_vertex(Vec3f((p-d).cast<float>()));
+                }
+                // Octahedral sample glyph, not a filled or interpolated
+                // surface patch. No unsampled region is marked as safe.
+                for (unsigned int x=0;x<2;++x)
+                    for (unsigned int y=2;y<4;++y)
+                        for (unsigned int z=4;z<6;++z)
+                            data.add_triangle(id+x,id+y,id+z);
+            }
+            if (!data.is_empty()) model.init_from(std::move(data));
+        }
+        m_sla_quality_dirty=false;
+    }
+    if (std::all_of(m_sla_quality_points.begin(),m_sla_quality_points.end(),[](const auto& points){return points.empty();})) return;
+    if (m_canvas_type!=CanvasView3D || m_design_canvas || current_printer_technology()!=ptSLA ||
+        !m_model || !m_selection.is_from_single_instance()) {clear_sla_support_quality_markers(); return;}
+    const int idx=m_selection.get_object_idx(),instance=m_selection.get_instance_idx();
+    if (idx<0 || instance<0 || size_t(idx)>=m_model->objects.size()) {clear_sla_support_quality_markers(); return;}
+    const auto* object=m_model->objects[size_t(idx)];
+    if (object->id().id!=m_sla_quality_object_id || size_t(instance)>=object->instances.size() ||
+        object->instances[size_t(instance)]->id().id!=m_sla_quality_instance_id) {clear_sla_support_quality_markers(); return;}
+    auto* plater=wxGetApp().plater();
+    if (!m_process || m_process->running() || !plater || plater->is_background_process_update_scheduled()) return;
+    const auto* print=sla_print();
+    const auto* po=print?print->get_print_object_by_model_object_id(object->id()):nullptr;
+    if (!po || !po->is_step_done(slaposSupportTree) ||
+        po->step_state_with_timestamp(slaposSupportTree).timestamp!=m_sla_quality_stamp) {
+        clear_sla_support_quality_markers(); return;
+    }
+    const GLVolume* visible=nullptr;
+    for (const auto* volume:m_volumes.volumes)
+        if (volume && volume->is_active && !volume->disabled && !volume->is_modifier && volume->volume_idx()>=0 &&
+            volume->object_idx()==idx && volume->instance_idx()==instance) {visible=volume; break;}
+    if (!visible || std::abs(po->trafo().linear().determinant())<1e-12) return;
+    Transform3d scene=visible->get_instance_transformation().get_matrix();
+    scene.translation().z()+=visible->get_sla_shift_z();
+    const Transform3d to_scene=scene*po->trafo().inverse();
+    if (!to_scene.matrix().allFinite()) return;
+    if (auto* shader=wxGetApp().get_shader("flat")) {
+        const Camera& camera=plater->get_camera();
+        const bool depth=::glIsEnabled(GL_DEPTH_TEST),cull=::glIsEnabled(GL_CULL_FACE);
+        // This is intentionally an opt-in X-ray sample overlay: internal
+        // risk samples remain visible. Return both GL states afterwards.
+        glsafe(::glDisable(GL_DEPTH_TEST));
+        glsafe(::glDisable(GL_CULL_FACE));
+        shader->start_using();
+        shader->set_uniform("view_model_matrix",camera.get_view_matrix()*to_scene);
+        shader->set_uniform("projection_matrix",camera.get_projection_matrix());
+        for (size_t bin=0;bin<4;++bin) if (m_sla_quality_models[bin].is_initialized()) {
+            m_sla_quality_models[bin].render();
+            m_sla_quality_rendered+=m_sla_quality_points[bin].size();
+        }
+        shader->stop_using();
+        if (depth) glsafe(::glEnable(GL_DEPTH_TEST));
+        if (cull) glsafe(::glEnable(GL_CULL_FACE));
+    }
+}
+
+void GLCanvas3D::set_sla_member_inspection(size_t object_id,size_t instance_id,size_t stamp,Pointf3s lines)
+{
+    if(lines.size()!=74 || std::any_of(lines.begin(),lines.end(),[](const Vec3d& p){return !p.allFinite();})) {
+        clear_sla_member_inspection();return;
+    }
+    m_sla_member_object_id=object_id;
+    m_sla_member_instance_id=instance_id;
+    m_sla_member_stamp=stamp;
+    m_sla_member_lines=std::move(lines);
+    m_sla_member_dirty=true;
+    m_sla_member_rendered=0;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::clear_sla_member_inspection()
+{
+    if(m_sla_member_lines.empty() && !m_sla_member_dirty)return;
+    m_sla_member_lines.clear();
+    m_sla_member_object_id=m_sla_member_instance_id=m_sla_member_stamp=m_sla_member_rendered=0;
+    m_sla_member_dirty=true;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::_render_sla_member_inspection()
+{
+    m_sla_member_rendered=0;
+    if(m_sla_member_dirty) {
+        m_sla_member_model.reset();
+        m_sla_member_dirty=false;
+        if(!m_sla_member_lines.empty()) {
+            GLModel::Geometry data;
+            data.format={GLModel::Geometry::EPrimitiveType::Lines,GLModel::Geometry::EVertexLayout::P3};
+            data.color=ColorRGBA(1.f,.92f,.12f,1.f);
+            data.reserve_vertices(m_sla_member_lines.size());
+            data.reserve_indices(m_sla_member_lines.size());
+            for(size_t i=0;i+1<m_sla_member_lines.size();i+=2) {
+                const unsigned int id=static_cast<unsigned int>(data.vertices_count());
+                data.add_vertex(Vec3f(m_sla_member_lines[i].cast<float>()));
+                data.add_vertex(Vec3f(m_sla_member_lines[i+1].cast<float>()));
+                data.add_line(id,id+1);
+            }
+            if(!data.is_empty())m_sla_member_model.init_from(std::move(data));
+        }
+    }
+    if(m_sla_member_lines.empty())return;
+    if (m_canvas_type!=CanvasView3D || m_design_canvas || current_printer_technology()!=ptSLA ||
+        !m_model || !m_selection.is_from_single_instance()) {clear_sla_member_inspection(); return;}
+    const int idx=m_selection.get_object_idx(),instance=m_selection.get_instance_idx();
+    if (idx<0 || instance<0 || size_t(idx)>=m_model->objects.size()) {clear_sla_member_inspection(); return;}
+    const auto* object=m_model->objects[size_t(idx)];
+    if (object->id().id!=m_sla_member_object_id || size_t(instance)>=object->instances.size() ||
+        object->instances[size_t(instance)]->id().id!=m_sla_member_instance_id) {clear_sla_member_inspection(); return;}
+    auto* plater=wxGetApp().plater();
+    if (!m_process || m_process->running() || !plater || plater->is_background_process_update_scheduled()) return;
+    const auto* print=sla_print();
+    const auto* po=print?print->get_print_object_by_model_object_id(object->id()):nullptr;
+    if (!po || !po->is_step_done(slaposSupportTree) ||
+        po->step_state_with_timestamp(slaposSupportTree).timestamp!=m_sla_member_stamp) {
+        clear_sla_member_inspection(); return;
+    }
+    const GLVolume* visible=nullptr;
+    for (const auto* volume:m_volumes.volumes)
+        if (volume && volume->is_active && !volume->disabled && !volume->is_modifier && volume->volume_idx()>=0 &&
+            volume->object_idx()==idx && volume->instance_idx()==instance) {visible=volume; break;}
+    if (!visible || std::abs(po->trafo().linear().determinant())<1e-12) return;
+    Transform3d scene=visible->get_instance_transformation().get_matrix();
+    scene.translation().z()+=visible->get_sla_shift_z();
+    const Transform3d to_scene=scene*po->trafo().inverse();
+    if (!to_scene.matrix().allFinite()) return;
+    if(m_sla_member_model.is_initialized())if(auto* shader=wxGetApp().get_shader("flat")) {
+        const Camera& camera=plater->get_camera();
+        const bool depth=::glIsEnabled(GL_DEPTH_TEST);
+        glsafe(::glDisable(GL_DEPTH_TEST));
+        shader->start_using();
+        shader->set_uniform("view_model_matrix",camera.get_view_matrix()*to_scene);
+        shader->set_uniform("projection_matrix",camera.get_projection_matrix());
+        m_sla_member_model.render();
+        m_sla_member_rendered=m_sla_member_lines.size()/2;
+        shader->stop_using();
+        if(depth)glsafe(::glEnable(GL_DEPTH_TEST));
+    }
+}
+
+void GLCanvas3D::set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines,
+    size_t volume_components,Pointf3s volume_triangles,size_t pocket_sections,Pointf3s pocket_lines,size_t vent_sections,Pointf3s vent_lines)
+{
+    if ((!sections && !volume_components && !pocket_sections && !vent_sections) || lines.size()%2 || lines.size()>200000 ||
+        volume_triangles.size()%3 || volume_triangles.size()>450000 ||
+        pocket_lines.size()%2 || pocket_lines.size()>200000 || pocket_sections>100 ||
+        vent_lines.size()%2 || vent_lines.size()>200000 || vent_sections>100 ||
+        (sections>0)!=!lines.empty() || (volume_components>0)!=!volume_triangles.empty() ||
+        (pocket_sections>0)!=!pocket_lines.empty() || (vent_sections>0)!=!vent_lines.empty() ||
+        std::any_of(vent_lines.begin(),vent_lines.end(),[](const Vec3d& p){return !p.allFinite();}) ||
+        std::any_of(pocket_lines.begin(),pocket_lines.end(),[](const Vec3d& p){return !p.allFinite();})) {
+        clear_sla_cavity_outlines(); return;
+    }
+    m_sla_cavity_object_id=object_id;
+    m_sla_cavity_instance_id=instance_id;
+    m_sla_cavity_stamp=stamp;
+    m_sla_cavity_sections=sections;
+    m_sla_cavity_lines=std::move(lines);
+    m_sla_cavity_volume_components=volume_components;
+    m_sla_cavity_volume_triangles=std::move(volume_triangles);
+    m_sla_pocket_sections=pocket_sections;
+    m_sla_pocket_lines=std::move(pocket_lines);
+    m_sla_vent_sections=vent_sections;
+    m_sla_vent_lines=std::move(vent_lines);
+    m_sla_cavity_dirty=true;
+    m_sla_cavity_rendered=m_sla_cavity_volume_rendered=m_sla_pocket_rendered=m_sla_vent_rendered=0;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::clear_sla_cavity_outlines()
+{
+    if (m_sla_cavity_lines.empty() && m_sla_cavity_volume_triangles.empty() && m_sla_pocket_lines.empty() && m_sla_vent_lines.empty() && !m_sla_cavity_dirty) return;
+    m_sla_cavity_lines.clear();
+    m_sla_cavity_volume_triangles.clear();
+    m_sla_pocket_lines.clear();
+    m_sla_vent_lines.clear();m_sla_vent_sections=m_sla_vent_rendered=0;
+    m_sla_pocket_sections=m_sla_pocket_rendered=0;
+    m_sla_cavity_volume_components=m_sla_cavity_volume_rendered=0;
+    m_sla_cavity_object_id=m_sla_cavity_instance_id=m_sla_cavity_stamp=m_sla_cavity_sections=m_sla_cavity_rendered=0;
+    m_sla_cavity_dirty=true;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::clear_sla_restricted_vent_outlines()
+{
+    if(m_sla_vent_lines.empty())return;
+    m_sla_vent_lines.clear();m_sla_vent_sections=m_sla_vent_rendered=0;
+    m_sla_cavity_dirty=true;m_scene_cache.invalidate();set_as_dirty();
+}
+
+void GLCanvas3D::_render_sla_cavity_outlines()
+{
+    m_sla_cavity_rendered=m_sla_cavity_volume_rendered=m_sla_pocket_rendered=m_sla_vent_rendered=0;
+    if (m_sla_cavity_dirty) {
+        m_sla_cavity_model.reset();
+        m_sla_cavity_volume_model.reset();
+        m_sla_pocket_model.reset();
+        m_sla_vent_model.reset();
+        m_sla_cavity_dirty=false;
+        if (!m_sla_cavity_lines.empty()) {
+            GLModel::Geometry data;
+            data.format={GLModel::Geometry::EPrimitiveType::Lines,GLModel::Geometry::EVertexLayout::P3};
+            data.color=ColorRGBA(.92f,.14f,1.f,1.f);
+            data.reserve_vertices(m_sla_cavity_lines.size());
+            data.reserve_indices(m_sla_cavity_lines.size());
+            for (size_t i=0;i+1<m_sla_cavity_lines.size();i+=2) {
+                const unsigned int idx=static_cast<unsigned int>(data.vertices_count());
+                data.add_vertex(Vec3f(m_sla_cavity_lines[i].cast<float>()));
+                data.add_vertex(Vec3f(m_sla_cavity_lines[i+1].cast<float>()));
+                data.add_line(idx,idx+1);
+            }
+            if (!data.is_empty()) m_sla_cavity_model.init_from(std::move(data));
+        }
+        if (!m_sla_pocket_lines.empty()) {
+            GLModel::Geometry data;
+            data.format={GLModel::Geometry::EPrimitiveType::Lines,GLModel::Geometry::EVertexLayout::P3};
+            data.color=ColorRGBA(1.f,.50f,.08f,1.f);
+            data.reserve_vertices(m_sla_pocket_lines.size());
+            data.reserve_indices(m_sla_pocket_lines.size());
+            for (size_t i=0;i+1<m_sla_pocket_lines.size();i+=2) {
+                const unsigned int idx=static_cast<unsigned int>(data.vertices_count());
+                data.add_vertex(Vec3f(m_sla_pocket_lines[i].cast<float>()));
+                data.add_vertex(Vec3f(m_sla_pocket_lines[i+1].cast<float>()));
+                data.add_line(idx,idx+1);
+            }
+            if (!data.is_empty()) m_sla_pocket_model.init_from(std::move(data));
+        }
+        if (!m_sla_vent_lines.empty()) {
+            GLModel::Geometry data;
+            data.format={GLModel::Geometry::EPrimitiveType::Lines,GLModel::Geometry::EVertexLayout::P3};
+            data.color=ColorRGBA(.19f,.84f,1.f,1.f);
+            data.reserve_vertices(m_sla_vent_lines.size());
+            data.reserve_indices(m_sla_vent_lines.size());
+            for (size_t i=0;i+1<m_sla_vent_lines.size();i+=2) {
+                const unsigned int idx=static_cast<unsigned int>(data.vertices_count());
+                data.add_vertex(Vec3f(m_sla_vent_lines[i].cast<float>()));
+                data.add_vertex(Vec3f(m_sla_vent_lines[i+1].cast<float>()));
+                data.add_line(idx,idx+1);
+            }
+            if (!data.is_empty()) m_sla_vent_model.init_from(std::move(data));
+        }
+        if (!m_sla_cavity_volume_triangles.empty()) {
+            GLModel::Geometry data;
+            data.format={GLModel::Geometry::EPrimitiveType::Triangles,GLModel::Geometry::EVertexLayout::P3};
+            data.color=ColorRGBA(.82f,.15f,1.f,.32f);
+            data.reserve_vertices(m_sla_cavity_volume_triangles.size());
+            data.reserve_indices(m_sla_cavity_volume_triangles.size());
+            for(size_t i=0;i+2<m_sla_cavity_volume_triangles.size();i+=3) {
+                const unsigned int idx=static_cast<unsigned int>(data.vertices_count());
+                for(size_t j=0;j<3;++j)data.add_vertex(Vec3f(m_sla_cavity_volume_triangles[i+j].cast<float>()));
+                data.add_triangle(idx,idx+1,idx+2);
+            }
+            if(!data.is_empty())m_sla_cavity_volume_model.init_from(std::move(data));
+        }
+    }
+    if (m_sla_cavity_lines.empty() && m_sla_cavity_volume_triangles.empty() && m_sla_pocket_lines.empty() && m_sla_vent_lines.empty()) return;
+    if (m_canvas_type!=CanvasView3D || m_design_canvas || current_printer_technology()!=ptSLA ||
+        !m_model || !m_selection.is_from_single_instance()) {clear_sla_cavity_outlines(); return;}
+    const int idx=m_selection.get_object_idx(),instance=m_selection.get_instance_idx();
+    if (idx<0 || instance<0 || size_t(idx)>=m_model->objects.size()) {clear_sla_cavity_outlines(); return;}
+    const auto* object=m_model->objects[size_t(idx)];
+    if (object->id().id!=m_sla_cavity_object_id || size_t(instance)>=object->instances.size() ||
+        object->instances[size_t(instance)]->id().id!=m_sla_cavity_instance_id) {clear_sla_cavity_outlines(); return;}
+    auto* plater=wxGetApp().plater();
+    if (!m_process || m_process->running() || !plater || plater->is_background_process_update_scheduled()) return;
+    const auto* print=sla_print();
+    const auto* po=print?print->get_print_object_by_model_object_id(object->id()):nullptr;
+    if (!po || !po->is_step_done(slaposObjectSlice) ||
+        po->step_state_with_timestamp(slaposObjectSlice).timestamp!=m_sla_cavity_stamp) {
+        clear_sla_cavity_outlines(); return;
+    }
+    const GLVolume* visible=nullptr;
+    for (const auto* volume:m_volumes.volumes)
+        if (volume && volume->is_active && !volume->disabled && !volume->is_modifier && volume->volume_idx()>=0 &&
+            volume->object_idx()==idx && volume->instance_idx()==instance) {visible=volume; break;}
+    if (!visible || std::abs(po->trafo().linear().determinant())<1e-12) return;
+    Transform3d scene=visible->get_instance_transformation().get_matrix();
+    scene.translation().z()+=visible->get_sla_shift_z();
+    const Transform3d to_scene=scene*po->trafo().inverse();
+    if (!to_scene.matrix().allFinite()) return;
+    if (auto* shader=wxGetApp().get_shader("flat")) {
+        const Camera& camera=plater->get_camera();
+        const bool depth=::glIsEnabled(GL_DEPTH_TEST);
+        glsafe(::glDisable(GL_DEPTH_TEST));
+        shader->start_using();
+        shader->set_uniform("view_model_matrix",camera.get_view_matrix()*to_scene);
+        shader->set_uniform("projection_matrix",camera.get_projection_matrix());
+        if (m_sla_cavity_volume_model.is_initialized()) {
+            const bool blend=::glIsEnabled(GL_BLEND),cull=::glIsEnabled(GL_CULL_FACE);
+            GLint src_rgb=0,dst_rgb=0,src_alpha=0,dst_alpha=0;
+            glsafe(::glGetIntegerv(GL_BLEND_SRC_RGB,&src_rgb));
+            glsafe(::glGetIntegerv(GL_BLEND_DST_RGB,&dst_rgb));
+            glsafe(::glGetIntegerv(GL_BLEND_SRC_ALPHA,&src_alpha));
+            glsafe(::glGetIntegerv(GL_BLEND_DST_ALPHA,&dst_alpha));
+            glsafe(::glEnable(GL_BLEND));
+            glsafe(::glDisable(GL_CULL_FACE));
+            glsafe(::glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA));
+            m_sla_cavity_volume_model.render();
+            m_sla_cavity_volume_rendered=m_sla_cavity_volume_components;
+            glsafe(::glBlendFuncSeparate(src_rgb,dst_rgb,src_alpha,dst_alpha));
+            if(!blend)glsafe(::glDisable(GL_BLEND));
+            if(cull)glsafe(::glEnable(GL_CULL_FACE));
+        }
+        if (m_sla_cavity_model.is_initialized()) {
+            m_sla_cavity_model.render();
+            m_sla_cavity_rendered=m_sla_cavity_sections;
+        }
+        if (m_sla_pocket_model.is_initialized()) {
+            m_sla_pocket_model.render();
+            m_sla_pocket_rendered=m_sla_pocket_sections;
+        }
+        if (m_sla_vent_model.is_initialized()) {
+            m_sla_vent_model.render();
+            m_sla_vent_rendered=m_sla_vent_sections;
+        }
+        shader->stop_using();
+        if (depth) glsafe(::glEnable(GL_DEPTH_TEST));
+    }
+}
+
+void GLCanvas3D::_render_sla_island_overlay()
+{
+    if (m_sla_island_overlay_dirty) {
+        m_sla_island_overlay.reset();
+        m_sla_island_overlay_dirty = false;
+        if (!m_sla_island_triangles.empty()) {
+            GLModel::Geometry data;
+            data.format = {GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3};
+            data.color = m_sla_weak_contact_overlay ? ColorRGBA(1.f,.60f,.06f,1.f) : ColorRGBA(1.f,0.12f,0.20f,1.f);
+            data.reserve_vertices(m_sla_island_triangles.size());
+            data.reserve_indices(m_sla_island_triangles.size());
+            for (size_t i = 0; i + 2 < m_sla_island_triangles.size(); i += 3) {
+                const unsigned int idx = static_cast<unsigned int>(data.vertices_count());
+                for (size_t j = 0; j < 3; ++j)
+                    data.add_vertex(Vec3f(m_sla_island_triangles[i+j].cast<float>()));
+                data.add_triangle(idx, idx+1, idx+2);
+            }
+            if (!data.is_empty()) m_sla_island_overlay.init_from(std::move(data));
+        }
+    }
+    if (current_printer_technology() != ptSLA || !m_use_clipping_planes ||
+        !m_sla_island_overlay.is_initialized()) return;
+    if (auto* shader = wxGetApp().get_shader("flat")) {
+        const auto &cam = wxGetApp().plater()->get_camera();
+        const bool depth = ::glIsEnabled(GL_DEPTH_TEST);
+        const bool cull = ::glIsEnabled(GL_CULL_FACE);
+        glsafe(::glEnable(GL_DEPTH_TEST));
+        glsafe(::glDisable(GL_CULL_FACE));
+        shader->start_using();
+        shader->set_uniform("view_model_matrix", cam.get_view_matrix());
+        shader->set_uniform("projection_matrix", cam.get_projection_matrix());
+        m_sla_island_overlay.render();
+        shader->stop_using();
+        if (!depth) glsafe(::glDisable(GL_DEPTH_TEST));
+        if (cull) glsafe(::glEnable(GL_CULL_FACE));
+        m_sla_island_overlay_rendered = true;
+    }
+}
+
 void GLCanvas3D::_render_sla_slices()
 {
     if (!m_use_clipping_planes || current_printer_technology() != ptSLA)
         return;
 
     const SLAPrint* print = this->sla_print();
+    // The print object may be cleared while switching printer technology or
+    // rebuilding the SLA scene. Do not dereference it during that transition.
+    if (print == nullptr)
+        return;
+
     const PrintObjects& print_objects = print->objects();
     if (print_objects.empty())
         // nothing to render, return
         return;
 
-    double clip_min_z = -m_clipping_planes[0].get_data()[3];
-    double clip_max_z = m_clipping_planes[1].get_data()[3];
+    const double clip_min_z = -m_clipping_planes[0].get_data()[3];
+    const double clip_max_z = m_clipping_planes[1].get_data()[3];
+
+    // Each plane owns a cache for every object. Invalidate the entire plane
+    // before visiting objects so no later object can reuse a cap at an old Z.
+    if (!m_sla_caps[0].matches(clip_min_z)) {
+        m_sla_caps[0].reset();
+        m_sla_caps[0].z = clip_min_z;
+    }
+    if (!m_sla_caps[1].matches(clip_max_z)) {
+        m_sla_caps[1].reset();
+        m_sla_caps[1].z = clip_max_z;
+    }
+
     for (unsigned int i = 0; i < (unsigned int)print_objects.size(); ++i) {
         const SLAPrintObject* obj = print_objects[i];
 
-        if (!obj->is_step_done(slaposSliceSupports))
+        // Incomplete or invalidated slicing data must not leave a reusable cap.
+        if (obj == nullptr || !obj->is_step_done(slaposSliceSupports) || obj->get_slice_index().empty()) {
+            m_sla_caps[0].triangles.erase(i);
+            m_sla_caps[1].triangles.erase(i);
             continue;
-
-        SlaCap::ObjectIdToModelsMap::iterator it_caps_bottom = m_sla_caps[0].triangles.find(i);
-        SlaCap::ObjectIdToModelsMap::iterator it_caps_top = m_sla_caps[1].triangles.find(i);
-        {
-            if (it_caps_bottom == m_sla_caps[0].triangles.end())
-                it_caps_bottom = m_sla_caps[0].triangles.emplace(i, SlaCap::Triangles()).first;
-            if (!m_sla_caps[0].matches(clip_min_z)) {
-                m_sla_caps[0].z = clip_min_z;
-                it_caps_bottom->second.object.reset();
-                it_caps_bottom->second.supports.reset();
-            }
-            if (it_caps_top == m_sla_caps[1].triangles.end())
-                it_caps_top = m_sla_caps[1].triangles.emplace(i, SlaCap::Triangles()).first;
-            if (!m_sla_caps[1].matches(clip_max_z)) {
-                m_sla_caps[1].z = clip_max_z;
-                it_caps_top->second.object.reset();
-                it_caps_top->second.supports.reset();
-            }
         }
-        GLModel& bottom_obj_triangles = it_caps_bottom->second.object;
-        GLModel& bottom_sup_triangles = it_caps_bottom->second.supports;
-        GLModel& top_obj_triangles = it_caps_top->second.object;
-        GLModel& top_sup_triangles = it_caps_top->second.supports;
+
+        // An existing entry is also a cached empty section. This avoids
+        // repeated slice lookups/triangulation for objects outside a plane.
+        auto bottom = m_sla_caps[0].triangles.try_emplace(i);
+        auto top = m_sla_caps[1].triangles.try_emplace(i);
+        GLModel& bottom_obj_triangles = bottom.first->second.object;
+        GLModel& bottom_sup_triangles = bottom.first->second.supports;
+        GLModel& top_obj_triangles = top.first->second.object;
+        GLModel& top_sup_triangles = top.first->second.supports;
 
         auto init_model = [](GLModel& model, const Pointf3s& triangles, const ColorRGBA& color) {
             GLModel::Geometry init_data;
@@ -12075,17 +13851,20 @@ void GLCanvas3D::_render_sla_slices()
                 model.init_from(std::move(init_data));
         };
 
-        if ((!bottom_obj_triangles.is_initialized() || !bottom_sup_triangles.is_initialized() ||
-            !top_obj_triangles.is_initialized() || !top_sup_triangles.is_initialized()) && !obj->get_slice_index().empty()) {
+        if (bottom.second || top.second) {
             double layer_height         = print->default_object_config().layer_height.value;
             double initial_layer_height = print->material_config().initial_layer_height.value;
             bool   left_handed          = obj->is_left_handed();
 
             coord_t key_zero = obj->get_slice_index().front().print_level();
+            // The scene clipping planes are in the elevated display frame, while
+            // SliceRecord keys are in the object's local slicing frame.
+            const double local_clip_min_z = clip_min_z - obj->get_current_elevation();
+            const double local_clip_max_z = clip_max_z - obj->get_current_elevation();
             // Slice at the center of the slab starting at clip_min_z will be rendered for the lower plane.
-            coord_t key_low  = coord_t((clip_min_z - initial_layer_height + layer_height) / SCALING_FACTOR) + key_zero;
+            coord_t key_low  = coord_t((local_clip_min_z - initial_layer_height + layer_height) / SCALING_FACTOR) + key_zero;
             // Slice at the center of the slab ending at clip_max_z will be rendered for the upper plane.
-            coord_t key_high = coord_t((clip_max_z - initial_layer_height) / SCALING_FACTOR) + key_zero;
+            coord_t key_high = coord_t((local_clip_max_z - initial_layer_height) / SCALING_FACTOR) + key_zero;
 
             const SliceRecord& slice_low  = obj->closest_slice_to_print_level(key_low, coord_t(SCALED_EPSILON));
             const SliceRecord& slice_high = obj->closest_slice_to_print_level(key_high, coord_t(SCALED_EPSILON));
@@ -12093,10 +13872,9 @@ void GLCanvas3D::_render_sla_slices()
             // Offset to avoid OpenGL Z fighting between the object's horizontal surfaces and the triangluated surfaces of the cuts.
             double plane_shift_z = 0.002;
 
-            if (slice_low.is_valid()) {
+            if (bottom.second && slice_low.is_valid()) {
                 const ExPolygons& obj_bottom = slice_low.get_slice(soModel);
                 const ExPolygons& sup_bottom = slice_low.get_slice(soSupport);
-                // calculate model bottom cap
                 // calculate model bottom cap
                 if (!bottom_obj_triangles.is_initialized() && !obj_bottom.empty())
                     init_model(bottom_obj_triangles, triangulate_expolygons_3d(obj_bottom, clip_min_z - plane_shift_z, !left_handed), { 1.0f, 0.37f, 0.0f, 1.0f });
@@ -12105,10 +13883,9 @@ void GLCanvas3D::_render_sla_slices()
                     init_model(bottom_sup_triangles, triangulate_expolygons_3d(sup_bottom, clip_min_z - plane_shift_z, !left_handed), { 1.0f, 0.0f, 0.37f, 1.0f });
             }
 
-            if (slice_high.is_valid()) {
+            if (top.second && slice_high.is_valid()) {
                 const ExPolygons& obj_top = slice_high.get_slice(soModel);
                 const ExPolygons& sup_top = slice_high.get_slice(soSupport);
-                // calculate model top cap
                 // calculate model top cap
                 if (!top_obj_triangles.is_initialized() && !obj_top.empty())
                     init_model(top_obj_triangles, triangulate_expolygons_3d(obj_top, clip_max_z + plane_shift_z, left_handed), { 1.0f, 0.37f, 0.0f, 1.0f });
@@ -12476,7 +14253,8 @@ void GLCanvas3D::_set_warning_notification_if_needed(EWarning warning)
     bool show = false;
     if (!m_volumes.empty()) {
         show = _is_any_volume_outside();
-        show &= m_gcode_viewer.has_data() && m_gcode_viewer.is_contained_in_bed() && m_gcode_viewer.m_conflict_result.has_value();
+        if (warning != EWarning::SlaSupportsOutside)
+            show &= m_gcode_viewer.has_data() && m_gcode_viewer.is_contained_in_bed() && m_gcode_viewer.m_conflict_result.has_value();
     } else {
         if (wxGetApp().is_editor()) {
             if (current_printer_technology() != ptSLA) {

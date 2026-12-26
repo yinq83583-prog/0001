@@ -231,6 +231,24 @@ protected:
     KeyAutoRepeatFilter m_shift_kar_filter;
 
     SelectedFeatures m_selected_features;
+    bool m_sla_direct_measurement=false;
+    bool m_sla_direct_dimension_rendered=false;
+    std::vector<Vec3d> m_sla_angle_points;
+    bool m_sla_angle_dimension_rendered=false;
+    bool m_sla_circle_overlay=true;
+    bool m_sla_circle_dimension_rendered=false;
+    struct SLAPlanePick { Vec3d position,normal; };
+    std::vector<SLAPlanePick> m_sla_plane_picks;
+    bool m_sla_plane_dimension_rendered=false;
+    bool m_sla_edge_attempted=false,m_sla_edge_dimension_rendered=false;
+    std::optional<Measure::SLACircularEdge> m_sla_edge;
+    bool select_sla_circular_edge(const Vec2d& screen);
+    void render_sla_circular_edge();
+    bool select_sla_plane(const Vec2d& screen);
+    void render_sla_planes();
+    bool select_sla_angle_point(const Vec2d& screen);
+    void render_sla_three_point_angle();
+    bool select_sla_surface_point(const Vec2d &screen);
     int m_pending_scale{ 0 };
     bool m_set_center_coincidence{false};
     bool m_editing_distance{ false };
@@ -260,6 +278,17 @@ public:
     bool on_mouse(const wxMouseEvent &mouse_event) override;
 
     void data_changed(bool is_serializing) override;
+    // Native physical point measurement, in mm independent of display units.
+    std::optional<double> sla_direct_distance_mm() const;
+    bool sla_direct_dimension_rendered() const { return m_sla_direct_dimension_rendered; }
+    std::optional<double> sla_angle_degrees() const;
+    bool sla_angle_dimension_rendered() const { return m_sla_angle_dimension_rendered; }
+    std::optional<Measure::SLAThreePointCircle> sla_fitted_circle() const;
+    bool sla_circle_dimension_rendered() const { return m_sla_circle_dimension_rendered; }
+    std::optional<Measure::SLAPlanePair> sla_plane_measurement() const;
+    bool sla_plane_dimension_rendered() const { return m_sla_plane_dimension_rendered; }
+    const std::optional<Measure::SLACircularEdge>& sla_circular_edge() const { return m_sla_edge; }
+    bool sla_edge_dimension_rendered() const { return m_sla_edge_dimension_rendered; }
 
     virtual bool gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_position, bool shift_down, bool alt_down, bool control_down);
 

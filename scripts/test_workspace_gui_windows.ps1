@@ -1,0 +1,338 @@
+param([Parameter(Mandatory=$true)][string]$Exe)
+$ErrorActionPreference = 'Stop'
+if (-not [Environment]::UserInteractive) {
+    Write-Host 'Workspace GUI smoke: NOT RUN (Windows runner has no interactive desktop)'
+    exit 0
+}
+if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing GUI executable: $Exe" }
+$exePath = (Resolve-Path -LiteralPath $Exe).Path
+$data = Join-Path $env:RUNNER_TEMP ("entropy-workspace-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $data | Out-Null
+$env:ENTROPY_WORKSPACE_GUI_SMOKE = '1'
+# Closed base tetrahedron plus a separate elevated tetrahedron in the same STL.
+# The elevated region is a deliberate unsupported test island (not a user model).
+$env:ENTROPY_WORKSPACE_SMOKE_MODEL = Join-Path $data 'workspace-smoke.stl'
+@'
+solid workspace_smoke
+facet normal 0 0 -1
+outer loop
+vertex 0 0 0
+vertex 0 20 0
+vertex 20 0 0
+endloop
+endfacet
+facet normal 0 -1 0
+outer loop
+vertex 0 0 0
+vertex 20 0 0
+vertex 0 0 20
+endloop
+endfacet
+facet normal -1 0 0
+outer loop
+vertex 0 0 0
+vertex 0 0 20
+vertex 0 20 0
+endloop
+endfacet
+facet normal 0.57735 0.57735 0.57735
+outer loop
+vertex 20 0 0
+vertex 0 20 0
+vertex 0 0 20
+endloop
+endfacet
+facet normal 0 0 -1
+outer loop
+vertex 25 0 5
+vertex 25 5 5
+vertex 30 0 5
+endloop
+endfacet
+facet normal 0 -1 0
+outer loop
+vertex 25 0 5
+vertex 30 0 5
+vertex 25 0 10
+endloop
+endfacet
+facet normal -1 0 0
+outer loop
+vertex 25 0 5
+vertex 25 0 10
+vertex 25 5 5
+endloop
+endfacet
+facet normal 0.57735 0.57735 0.57735
+outer loop
+vertex 30 0 5
+vertex 25 5 5
+vertex 25 0 10
+endloop
+endfacet
+endsolid workspace_smoke
+'@ | Set-Content -LiteralPath $env:ENTROPY_WORKSPACE_SMOKE_MODEL -Encoding ascii
+# GitHub's display driver could not initialize GL in Build 54/55, even
+# on a visible canvas. Use the signed official MSYS2 Mesa software GL
+# package in an isolated fixture only. The real release is never modified.
+$originalPath = $env:PATH
+$mesaFixture = Join-Path $env:RUNNER_TEMP ("entropy-mesa-" + [Guid]::NewGuid().ToString("N"))
+$mesaBin = 'C:\msys64\ucrt64\bin'
+$msysBash = 'C:\msys64\usr\bin\bash.exe'
+if (Test-Path -LiteralPath $msysBash) {
+    try {
+        if (-not (Test-Path -LiteralPath (Join-Path $mesaBin 'opengl32.dll'))) {
+            & $msysBash -lc 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-mesa'
+            if ($LASTEXITCODE -ne 0) { throw "MSYS2 Mesa package install returned $LASTEXITCODE" }
+        }
+        if (Test-Path -LiteralPath (Join-Path $mesaBin 'opengl32.dll')) {
+            Copy-Item -LiteralPath (Split-Path $exePath) -Destination $mesaFixture -Recurse -Force
+            $fixtureExe = Join-Path $mesaFixture (Split-Path $exePath -Leaf)
+            Copy-Item -LiteralPath (Join-Path $mesaBin 'opengl32.dll') -Destination $mesaFixture -Force
+            if (Test-Path -LiteralPath (Join-Path $mesaBin 'libgallium_wgl.dll')) {
+                Copy-Item -LiteralPath (Join-Path $mesaBin 'libgallium_wgl.dll') -Destination $mesaFixture -Force
+            }
+            if (-not (Test-Path -LiteralPath $fixtureExe)) { throw "Isolated fixture executable missing" }
+            $env:PATH = "$mesaBin;$originalPath"
+            $env:GALLIUM_DRIVER = 'llvmpipe'
+            $env:LIBGL_ALWAYS_SOFTWARE = '1'
+            $exePath = $fixtureExe
+            Write-Host 'Workspace GUI smoke: isolated Mesa software renderer selected'
+        }
+    } catch {
+        Write-Host "Workspace GUI smoke: software renderer unavailable: $_"
+    }
+}
+$proc = $null
+$started = $false
+$gizmoStarted = $false
+function Read-WorkspaceLog {
+    $log = Get-ChildItem -LiteralPath $data -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '\.log(?:\.|$)' } |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($log) {
+        try { return [string](Get-Content -LiteralPath $log.FullName -Raw -ErrorAction Stop) } catch { return '' }
+    }
+    return ''
+}
+try {
+    $proc = Start-Process -FilePath $exePath -WorkingDirectory (Split-Path $exePath) -ArgumentList @('--datadir', ('"' + $data + '"')) -PassThru
+    $deadline = (Get-Date).AddMinutes(6)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 2
+        $log = Read-WorkspaceLog
+        if ($log -match 'Workspace smoke: START') { $started = $true }
+        if ($log -match 'Initialize gizmo:') { $gizmoStarted = $true }
+        if ($log -match 'Workspace smoke: FAIL') { throw 'Actual GUI workspace button regression failed' }
+        if ($log -match 'Workspace smoke: PASS four GUI transitions') {
+            if (([regex]::Matches($log,'Workspace switch: complete')).Count -lt 4) {
+                throw 'GUI technology changed without completing all four button callbacks'
+            }
+            if ($log -notmatch 'Workspace smoke: first GUI starts with native SLA preset' -or
+                $log -notmatch 'Workspace smoke: two plates=(true|1)') { throw 'Required startup/two-plate fixture was not exercised' }
+            if (([regex]::Matches($log,'Workspace frame: presented successfully')).Count -lt 4) {
+                throw 'Not all workspace transitions presented a real OpenGL frame'
+            }
+            if ($log -notmatch 'Workspace smoke: SLA STL imported, objects=[1-9]' -or
+                $log -notmatch 'PASS four GUI transitions with two plates and SLA STL import and LCD export' -or
+                $log -notmatch 'Workspace smoke: native SLA selected plate origin matched, plate=[0-9]' -or
+                $log -notmatch 'Workspace smoke: native island report and layer jump completed, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: red island geometry presented, regions=[1-9]' -or
+                $log -notmatch 'Workspace smoke: SLA geometry ZIP completed' -or
+                $log -notmatch 'Workspace smoke: island repair action respects disabled supports' -or
+                $log -notmatch 'Workspace smoke: positive island repair clicked, confirmed and resliced' -or
+                $log -notmatch 'Workspace smoke: actual island multi-contact plan applied, contacts=([2-9]|[1-9][0-9]+)' -or
+                $log -notmatch 'Workspace smoke: support repair undo restored original contacts' -or
+                $log -notmatch 'Workspace smoke: real SLA brush mouse stroke applied, points=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored original brush contact set' -or
+                $log -notmatch 'Workspace smoke: real SLA lasso mode=3 added points=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA lasso mode=4 added points=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored original lasso contact set, phase=9' -or
+                $log -notmatch 'Workspace smoke: one undo restored original lasso contact set, phase=12' -or
+                $log -notmatch 'Workspace smoke: real SLA coplanar facet click added points=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored original coplanar contact set' -or
+                $log -notmatch 'Workspace smoke: real SLA connected mesh plane click added points=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored original mesh plane contact set' -or
+                $log -notmatch 'Workspace smoke: real SLA support triangle quality dialog reviewed faces=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA dual containment dialog reviewed support vertices=[1-9].*, model vertices=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA member clearance dialog reviewed members=[1-9]' -or
+                $log -notmatch 'Workspace smoke: actual SLA member mesh dialog reviewed members=[1-9]' -or
+                $log -notmatch 'Workspace smoke: actual SLA auxiliary component review heads=[1-9][0-9]*, bases=[1-9][0-9]*, pairs=[1-9]' -or
+                $log -notmatch 'Workspace smoke: actual SLA auxiliary lazy meshes=[1-9][0-9]*, swept pairs=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA recessed surface oriented down, lowest point on bed' -or
+                $log -notmatch 'Workspace smoke: one undo restored actual SLA surface orientation' -or
+                $log -notmatch 'Workspace smoke: real elevated SLA surface measurement distance=3\.[0-9]+' -or
+                $log -notmatch 'Workspace smoke: real SLA three-point angle degrees=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA three-point fitted circle radius=[1-9]' -or
+                $log -notmatch 'Workspace smoke: SLA three-point angle restarted on fourth click' -or
+                $log -notmatch 'Workspace smoke: real SLA facet plane gap mm=[0-9]' -or
+                $log -notmatch 'Workspace smoke: SLA facet plane measurement restarted on third click' -or
+                $log -notmatch 'Workspace smoke: SLA measurement reset and left model and support geometry unchanged' -or
+                $log -notmatch 'Workspace smoke: real precise SLA horizontal cut produced two closed pieces, volume=712' -or
+                $log -notmatch 'Workspace smoke: one undo restored original SLA cut model and manual metadata' -or
+                $log -notmatch 'Workspace smoke: real SLA vertical plane cut produced two 356 mm3 pieces' -or
+                $log -notmatch 'Workspace smoke: one undo restored original SLA vertical cut model' -or
+                $log -notmatch 'Workspace smoke: real SLA solid Boolean intersection new plate, volume=360' -or
+                $log -notmatch 'Workspace smoke: one undo removed SLA Boolean result plate and preserved inputs' -or
+                $log -notmatch 'Workspace smoke: real GOO V3.0 read-only archive layer preview checked, layers=2' -or
+                $log -notmatch 'Workspace smoke: real GOO template export matched two original SL1 exposure layers' -or
+                $log -notmatch 'Workspace smoke: real GOO original grayscale PNG and full ZIP exported pixel-exact' -or
+                $log -notmatch 'Workspace smoke: real unencrypted CTB v2 read-only archive layer preview checked, layers=2' -or
+                $log -notmatch 'Workspace smoke: real CTB v2 template export matched two original SL1 exposure layers' -or
+                $log -notmatch 'Workspace smoke: real CBDDLP v2 single-level read-only preview checked, layers=2' -or
+                $log -notmatch 'Workspace smoke: real CBDDLP v2 template export preserved two bilevel exposure layers' -or
+                $log -notmatch 'Workspace smoke: real CBDDLP v2 separate exposure planes and layers previewed, records=4' -or
+                $log -notmatch 'Workspace smoke: real selected original exposure PNG and four-plane ZIP exported pixel-exact' -or
+                $log -notmatch 'Workspace smoke: real unencrypted PHZ v2 archive layer preview checked, layers=2' -or
+                $log -notmatch 'Workspace smoke: real PHZ v2 template export matched two original SL1 exposure layers' -or
+                $log -notmatch 'Workspace smoke: real PHZ original grayscale PNG and full ZIP exported pixel-exact' -or
+                $log -notmatch 'Workspace smoke: real legacy ARC SLA job inspection checked layer order and distinct first-layer repeats' -or
+                $log -notmatch 'Workspace smoke: real original ARC SLA layer preview drew two record colors and switched layers and groups' -or
+                $log -notmatch 'Workspace smoke: real ARC whole-job raw trace chart, longest layer and verified CSV exported' -or
+                $log -notmatch 'Workspace smoke: real ARC raw configuration inspection preserved enum and distinct source mismatch' -or
+                $log -notmatch 'Workspace smoke: real dedicated laser SLA workspace gated native geometry and routed ARC source evidence' -or
+                $log -notmatch 'Workspace smoke: real SLA circular mesh edge radius=[0-9].*, vertices=64' -or
+                $log -notmatch 'Workspace smoke: actual circular edge miss cleared result and preserved geometry' -or
+                $log -notmatch 'Workspace smoke: native manual rod surface contact found in actual support mesh pairs' -or
+                $log -notmatch 'Workspace smoke: real SLA support quality markers presented, markers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: stale SLA support quality markers cleared after drilling' -or
+                $log -notmatch 'Workspace smoke: real SLA support member inspected and outlined, lines=37' -or
+                $log -notmatch 'Workspace smoke: stale SLA inspected member cleared after drilling' -or
+                $log -notmatch 'Workspace smoke: real SLA print report dialog and ZIP completed, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA laser vector geometry preview and CSV matched merged layer' -or
+                $log -notmatch 'Workspace smoke: real SLA laser vector stack ZIP matched all native layers, alternating=90' -or
+                $log -notmatch 'Workspace smoke: real SLA wall thickness dialog recalculated samples=[1-9].*, measured=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA wall risk points presented, markers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: stale SLA wall risk points cleared after drilling' -or
+                $log -notmatch 'Workspace smoke: real SLA cavity dialog reviewed layers=[1-9].*, enclosed=[0-9]' -or
+                $log -notmatch 'Workspace smoke: real tilted SLA drain hole placed, angle=30' -or
+                $log -notmatch 'Workspace smoke: tilted SLA drain model resliced with extended cutter' -or
+                $log -notmatch 'Workspace smoke: real combined SLA drain edit dialog exercised' -or
+                $log -notmatch 'Workspace smoke: real selected SLA drain hole reoriented, angle=0' -or
+                $log -notmatch 'Workspace smoke: reoriented SLA drain hole resliced with normal cutter' -or
+                $log -notmatch 'Workspace smoke: one undo restored pre-reorientation drain direction' -or
+                $log -notmatch 'Workspace smoke: one undo restored original drain holes' -or
+                $log -notmatch 'Workspace smoke: real automatic SLA through hole placed, depth=[1-9]' -or
+                $log -notmatch 'Workspace smoke: automatic SLA through hole resliced to far cap' -or
+                $log -notmatch 'Workspace smoke: real SLA drain plug separate plate created, plugs=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo removed SLA drain plug plate and preserved original hole' -or
+                $log -notmatch 'Workspace smoke: one undo restored original automatic drain holes' -or
+                $log -notmatch 'Workspace smoke: real enclosed SLA cavity outlines presented, sections=[1-9]' -or
+                $log -notmatch 'Workspace smoke: stale SLA cavity outlines cleared after geometry reslice' -or
+                $log -notmatch 'Workspace smoke: real enclosed SLA cavity volume presented, components=[1-9].*, triangles=[1-9]' -or
+                $log -notmatch 'Workspace smoke: stale SLA cavity volumes cleared after geometry reslice' -or
+                $log -notmatch 'Workspace smoke: real SLA open cup suction screening, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA open cup restricted vent area analysis, sections=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA restricted vent chart and peak layer matched native area, stale chart cleared' -or
+                $log -notmatch 'Workspace smoke: real SLA cyan restricted vent 3D overlay rendered at native peak, threshold change cleared only vent' -or
+                $log -notmatch 'Workspace smoke: SLA temporary pocket risk cleared on real solid reslice' -or
+                $log -notmatch 'Workspace smoke: real SLA peak suction pocket outlines rendered, sections=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA suction risk layer navigation rendered alternate layer=[1-9]' -or
+                $log -notmatch 'Workspace smoke: SLA peak suction pocket outlines invalidated on real solid reslice' -or
+                $log -notmatch 'Workspace smoke: real SLA tapered drain hole placed, entry=4, end=2' -or
+                $log -notmatch 'Workspace smoke: native SLA tapered cutter and entry slices verified, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA matching tapered plug plate created, base=[1-9].*, tip=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo removed matching SLA taper plug plate and preserved tapered hole' -or
+                $log -notmatch 'Workspace smoke: restored original SLA taper baseline sliced after undo' -or
+                $log -notmatch 'Workspace smoke: real SLA hole profile replaced, entry=5, end=1.5, depth=5' -or
+                $log -notmatch 'Workspace smoke: native SLA edited hole profile resliced, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real tilted SLA taper edit and native frustum sections verified, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored normal native SLA taper after tilted edit' -or
+                $log -notmatch 'Workspace smoke: one undo restored original SLA hole profile' -or
+                $log -notmatch 'Workspace smoke: one undo restored original tapered drain holes' -or
+                $log -notmatch 'Workspace smoke: real SLA automatic tapered drain placement, depth=[1-9]' -or
+                $log -notmatch 'Workspace smoke: automatic tilted SLA taper verified entry and far exit layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored original automatic tapered hole state' -or
+                $log -notmatch 'Workspace smoke: real SLA crossbrace diameter regenerated, widened=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored nominal SLA crossbrace tree' -or
+                $log -notmatch 'Workspace smoke: real SLA individual crossbrace override regenerated, widened=1' -or
+                $log -notmatch 'Workspace smoke: one undo restored individual SLA brace diameter and metadata' -or
+                $log -notmatch 'Workspace smoke: real SLA redundant automatic crossbrace removed, count=1' -or
+                $log -notmatch 'Workspace smoke: one undo restored removed SLA crossbrace and native geometry' -or
+                $log -notmatch 'Workspace smoke: real SLA manual pillar connection regenerated, links=1' -or
+                $log -notmatch 'Workspace smoke: actual SLA stored pillar link edited and physically regenerated' -or
+                $log -notmatch 'Workspace smoke: one undo restored edited SLA manual pillar link endpoints and diameter' -or
+                $log -notmatch 'Workspace smoke: one undo removed manual SLA pillar connection' -or
+                $log -notmatch 'Workspace smoke: real SLA individual pillar diameter regenerated, widened=1' -or
+                $log -notmatch 'Workspace smoke: one undo restored original SLA pillar diameter' -or
+                $log -notmatch 'Workspace smoke: real SLA manual pillar link series regenerated, links=2' -or
+                $log -notmatch 'Workspace smoke: one undo removed complete SLA manual link series' -or
+                $log -notmatch 'Workspace smoke: real pillar to automatic crossbrace branch regenerated' -or
+                $log -notmatch 'Workspace smoke: one undo restored actual manual support branch' -or
+                $log -notmatch 'Workspace smoke: real connection between two original automatic crossbraces regenerated' -or
+                $log -notmatch 'Workspace smoke: real support member closed-mesh exact overlap inspected, valid=[01]' -or
+                $log -notmatch 'Workspace smoke: real native auxiliary component exact overlap inspected, valid=[01]' -or
+                $log -notmatch 'Workspace smoke: one undo restored dual crossbrace connection' -or
+                $log -notmatch 'Workspace smoke: real split support path regenerated two native rods with a shared joint' -or
+                $log -notmatch 'Workspace smoke: actual redundant model collision repair plan reviewed, recommended=[0-9]' -or
+                $log -notmatch 'Workspace smoke: real split joint merged back to a single native rod' -or
+                $log -notmatch 'Workspace smoke: two distinct undos restored split then original support geometry' -or
+                $log -notmatch 'Workspace smoke: real SLA precise translation moved two surface contacts' -or
+                $log -notmatch 'Workspace smoke: one undo restored precise SLA contact translation' -or
+                $log -notmatch 'Workspace smoke: real SLA contact rotation and scale regenerated two surface contacts' -or
+                $log -notmatch 'Workspace smoke: one undo restored SLA contact rotation and scale' -or
+                $log -notmatch 'Workspace smoke: real weak contact repair added verified surface contacts, contacts=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored SLA weak contact repair' -or
+                $log -notmatch 'Workspace smoke: actual SLA main cavity dialog retained one of two closed cavities' -or
+                $log -notmatch 'Workspace smoke: one undo restored two native SLA hollow cavities and layer sections' -or
+                $log -notmatch 'Workspace smoke: real SLA open lattice GUI added native internal material and layer sections' -or
+                $log -notmatch 'Workspace smoke: one undo restored actual SLA cavity mesh and material layers after lattice' -or
+                $log -notmatch 'Workspace smoke: real SLA curved mesh patch click crossed ridge, points=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored original curved patch contact set' -or
+                $log -notmatch 'Workspace smoke: real SLA smooth wrap selected full connected roof without crossing sharp walls, points=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored original smooth wrap contact set' -or
+                $log -notmatch 'Workspace smoke: real SLA plate geometry review presented model, support and pad, excluded own contacts' -or
+                $log -notmatch 'Workspace smoke: actual native layer overlap dialog excluded same-instance model and supports' -or
+                $log -notmatch 'Workspace smoke: real same-instance model support overlap review, pairs=[0-9]' -or
+                $log -notmatch 'Workspace smoke: real two-pillar native model support overlap checked independently, pairs=[0-9]' -or
+                $log -notmatch 'Workspace smoke: actual selected model pad exact Boolean overlap inspected, valid=([01]|true|false)' -or
+                $log -notmatch 'Workspace smoke: actual full plate exact overlap review excluded same-instance components, pairs=0' -or
+                $log -notmatch 'Workspace smoke: actual optional closed shell overlap analysis checked, attempted=([01]|true|false), valid=([01]|true|false)' -or
+                $log -notmatch 'Workspace smoke: actual weak layer contacts classified real merged regions, weak=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real orange weak contact overlay rendered and navigated, hidden on request' -or
+                $log -notmatch 'Workspace smoke: actual SLA export button wrote SL1, matched preview layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: actual read-only SL1 inspection dialog matched layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: original SL1 layer preview and byte-identical PNG save verified, layer=2' -or
+                $log -notmatch 'Workspace smoke: original SL1 full archive GUI copy verified byte-identical, bytes=[1-9]' -or
+                $log -notmatch 'Workspace smoke: actual sliced SLA project backup completed' -or
+                $log -notmatch 'Workspace smoke: LCD exposure ZIP completed, layers=[1-9]') {
+                # Keep all mandatory conditions above. Report the exact missing
+                # marker(s) to make a failed GUI gate diagnosable.
+                $scriptSource = Get-Content -LiteralPath $PSCommandPath -Raw
+                $requirements = [regex]::Matches($scriptSource, '\$log -notmatch ''([^'']*Workspace smoke:[^'']*)''')
+                foreach ($requirement in $requirements) {
+                    $required = $requirement.Groups[1].Value
+                    if ($log -notmatch $required) { Write-Host "Missing mandatory GUI marker: $required" }
+                }
+                throw 'Actual SLA import, slicing, preview and LCD export regression was not completed'
+            }
+            if ($proc.HasExited) { throw "GUI exited after workspace switch: $($proc.ExitCode)" }
+            Write-Host 'Workspace GUI smoke: PASS (four original button callbacks, with event-loop intervals)'
+            exit 0
+        }
+        if ($proc.HasExited) {
+            if ($proc.ExitCode -ne 0 -or $started -or $gizmoStarted -or $log -match 'ACCESS_VIOLATION|Exception Code') {
+                throw "GUI crashed during startup, workspace switch or model import: $($proc.ExitCode)"
+            }
+            Write-Host "Workspace GUI smoke: NOT RUN (application did not reach its initialized GUI; exit $($proc.ExitCode))"
+            exit 0
+        }
+    }
+    if ($started -or $gizmoStarted) { throw 'Actual GUI workspace switch or gizmo initialization timed out after starting' }
+    Write-Host 'Workspace GUI smoke: NOT RUN (interactive/OpenGL startup unavailable or blocked)'
+} finally {
+    $diagnostic = Read-WorkspaceLog
+    if ($diagnostic) {
+        Write-Host '--- GUI stage markers ---'
+        ($diagnostic -split "\r?\n" | Where-Object { $_ -match 'Workspace smoke:|SLA exposure bounds:|SLA selected plate|SLA platform|SLA model or supports extend outside|All generated LCD exposure layers are black|SlicingError' } | Select-Object -Last 40) | ForEach-Object { Write-Host $_ }
+        Write-Host '--- GUI log tail ---'
+        ($diagnostic -split "\r?\n" | Select-Object -Last 100) | ForEach-Object { Write-Host $_ }
+    }
+    if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+    Remove-Item Env:ENTROPY_WORKSPACE_GUI_SMOKE -ErrorAction SilentlyContinue
+    Remove-Item Env:ENTROPY_WORKSPACE_SMOKE_MODEL -ErrorAction SilentlyContinue
+    Remove-Item Env:GALLIUM_DRIVER -ErrorAction SilentlyContinue
+    Remove-Item Env:LIBGL_ALWAYS_SOFTWARE -ErrorAction SilentlyContinue
+    $env:PATH = $originalPath
+    if (Test-Path -LiteralPath $mesaFixture) { Remove-Item -LiteralPath $mesaFixture -Recurse -Force -ErrorAction SilentlyContinue }
+}

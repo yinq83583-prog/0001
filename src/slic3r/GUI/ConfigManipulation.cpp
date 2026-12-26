@@ -338,6 +338,10 @@ bool ConfigManipulation::layer_height_out_of_range_dialog(DynamicPrintConfig* co
 
 void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, const bool is_global_config, const bool is_plate_config)
 {
+    if (config == nullptr || wxGetApp().preset_bundle == nullptr ||
+        wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
+
     // #ys_FIXME_to_delete
     //! Temporary workaround for the correct updates of the TextCtrl (like "layer_height"):
     // KillFocus() for the wxSpinCtrl use CallAfter function. So,
@@ -768,9 +772,16 @@ void ConfigManipulation::apply_null_fff_config(DynamicPrintConfig *config, std::
 
 void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, int variant_index, const bool is_global_config)
 {
-    PresetBundle *preset_bundle  = wxGetApp().preset_bundle;
-
-    const GCodeFlavor gcflavor = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value;
+    PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+    // Resin presets deliberately have no gcode_flavor. Hidden FDM pages may
+    // still receive a queued mode refresh when starting or switching workspace.
+    if (config == nullptr || preset_bundle == nullptr ||
+        preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
+    const auto *flavor = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor");
+    if (flavor == nullptr)
+        return;
+    const GCodeFlavor gcflavor = flavor->value;
 
     // Orca: use booleans to avoid repeated comparisons with enum values
     const bool gcf_is_marlin_firmware = gcflavor == GCodeFlavor::gcfMarlinFirmware;

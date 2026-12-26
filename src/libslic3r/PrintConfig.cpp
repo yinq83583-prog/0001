@@ -9601,6 +9601,29 @@ void PrintConfigDef::init_sla_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SLAPillarConnectionMode>(slapcmDynamic));
 
+    def = this->add("support_crossbrace_diameter_percent", coInt);
+    def->label = L("Crossbrace diameter (%)");
+    def->tooltip = L("Enlarge generated crossbraces only where the model clearance allows it; blocked braces keep the nominal diameter.");
+    def->min = 100;
+    def->max = 150;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(100));
+
+    def = this->add("support_crossbrace_width_overrides", coString);
+    def->label = L("Individual support-member diameter overrides");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("support_crossbrace_suppressions", coString);
+    def->label = L("Redundant crossbrace removal requests");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("support_manual_crossbrace_links", coString);
+    def->label = L("Manual pillar connections");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString(""));
+
     def = this->add("support_buildplate_only", coBool);
     //def->label = L("");
     //def->category = L("");
@@ -9813,6 +9836,26 @@ void PrintConfigDef::init_sla_params()
     //def->tooltip = L("");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("hollowing_keep_largest_cavity", coBool);
+    def->label = L("Keep only largest hollow cavity");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("hollowing_lattice_enable", coBool);
+    def->label = L("Open internal lattice");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("hollowing_lattice_pitch", coFloat);
+    def->label = L("Lattice pitch (mm)");
+    def->min=6;def->max=30;def->mode=comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(8.));
+
+    def = this->add("hollowing_lattice_width", coFloat);
+    def->label = L("Lattice strut width (mm)");
+    def->min=1;def->max=4;def->mode=comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.5));
 
     def = this->add("hollowing_min_thickness", coFloat);
     //def->label = L("");

@@ -18,6 +18,8 @@
 #include <optional>
 
 #include <libslic3r/OpenVDBUtils.hpp>
+#include <libslic3r/Exception.hpp>
+#include <map>
 #include <libslic3r/TriangleMesh.hpp>
 #include <libslic3r/TriangleMeshSlicer.hpp>
 #include <libslic3r/SLA/Hollowing.hpp>
@@ -127,6 +129,196 @@ static InteriorPtr generate_interior_verbose(const TriangleMesh & mesh,
     return interior;
 }
 
+// Keep an actual closed cavity boundary, not a guessed XY projection.
+// Generated VDB surfaces are expected to be consistently wound. An opposite
+// winding component can bound a nested solid island; never fill it by
+// treating every surface as a separate cavity. Refuse ambiguous topology.
+static bool keep_largest_closed_cavity(Interior &interior,const JobController &ctl)
+{
+    if(interior.mesh.empty() || !interior.gridptr)return false;
+    if(interior.mesh.indices.size()>2000000 || interior.mesh.vertices.size()>2000000)return false;
+    // The regular lossless simplifier can leave zero-area collapsed faces
+    // in its welded output. Clean only a verification copy; do not change a
+    // single-cavity result or its original distance field.
+    auto verified=interior.mesh;
+    its_remove_degenerate_faces(verified);
+    its_compactify_vertices(verified);
+    auto parts=its_split(verified);
+    if(parts.empty() || parts.size()>1024){BOOST_LOG_TRIVIAL(warning)<<"Main cavity: no or too many mesh components";return false;}
+    auto closed_wound=[](const indexed_triangle_set& mesh) {
+        if(mesh.empty())return false;
+        for(const auto& v:mesh.vertices)if(!v.allFinite())return false;
+        // Every undirected edge must have precisely two opposite incidences.
+        std::map<std::pair<int,int>,std::pair<int,int>> edges;
+        for(const auto& f:mesh.indices) {
+            for(int k=0;k<3;++k)if(f[k]<0 || size_t(f[k])>=mesh.vertices.size())return false;
+            if(f[0]==f[1] || f[1]==f[2] || f[2]==f[0])return false;
+            for(int k=0;k<3;++k) {
+                const int a=f[k],b=f[(k+1)%3];
+                auto& count=edges[{std::min(a,b),std::max(a,b)}];
+                if(++count.first>2)return false;
+                count.second+=a<b?1:-1;
+            }
+        }
+        for(const auto& edge:edges)if(edge.second.first!=2 || edge.second.second!=0)return false;
+        return true;
+    };
+    const auto mesh_bounds=[](const indexed_triangle_set& mesh) {
+        Vec3d lo=mesh.vertices.front().cast<double>(),hi=lo;
+        for(const auto& v:mesh.vertices) {const Vec3d p=v.cast<double>();lo=lo.cwiseMin(p);hi=hi.cwiseMax(p);}
+        return std::make_pair(lo,hi);
+    };
+    const double tolerance=2./interior.voxel_scale;
+    auto same_boundary=[&](const indexed_triangle_set& first,const indexed_triangle_set& second) {
+        if(first.empty() || second.empty())return false;
+        const double a=double(its_volume(first)),b=double(its_volume(second));
+        if(!std::isfinite(a) || !std::isfinite(b) || a*b<=0. ||
+           std::abs(a-b)>std::max(.05,std::abs(a)*.10))return false;
+        const auto x=mesh_bounds(first),y=mesh_bounds(second);
+        return (x.first-y.first).cwiseAbs().maxCoeff()<=tolerance &&
+               (x.second-y.second).cwiseAbs().maxCoeff()<=tolerance;
+    };
+    // If simplification created degenerate seams or disconnected fragments,
+    // the original native isosurface can prove that there is exactly one
+    // cavity and no physical change is needed. This fallback never chooses
+    // between multiple raw cavities and never changes the ordinary mesh/SDF.
+    auto verify_single_raw=[&]() {
+        if(ctl.stopcondition())return false;
+        auto raw=grid_to_mesh(*interior.gridptr,interior.closing_distance,0.);
+        if(raw.empty() || raw.indices.size()>2000000 || raw.vertices.size()>2000000) {
+            BOOST_LOG_TRIVIAL(warning)<<"Main cavity: original isosurface unavailable";return false;
+        }
+        its_merge_vertices(raw);its_remove_degenerate_faces(raw);its_compactify_vertices(raw);
+        if(its_number_of_patches(raw)==1 && closed_wound(raw) && same_boundary(verified,raw))
+            return true;
+        BOOST_LOG_TRIVIAL(warning)<<"Main cavity: simplified boundary could not be verified as a single original closed isosurface";
+        return false;
+    };
+    if(parts.size()==1) {
+        const double volume=double(its_volume(parts.front()));
+        if(closed_wound(parts.front()) && std::isfinite(volume) && std::abs(volume)>EPSILON)return true;
+        return verify_single_raw();
+    }
+    size_t largest=0;double max_volume=0.,total_volume=0.;
+    int sign=0;
+    for(size_t i=0;i<parts.size();++i) {
+        if(ctl.stopcondition())return false;
+        if(!closed_wound(parts[i])){BOOST_LOG_TRIVIAL(warning)<<"Main cavity: disconnected boundary not closed and consistently wound, part="<<i;return verify_single_raw();}
+        const double volume=its_volume(parts[i]);
+        if(!std::isfinite(volume) || std::abs(volume)<=EPSILON)return verify_single_raw();
+        const int current_sign=volume<0.?-1:1;
+        if(sign && sign!=current_sign){BOOST_LOG_TRIVIAL(warning)<<"Main cavity: nested or oppositely wound boundary";return false;}
+        sign=current_sign;total_volume+=std::abs(volume);
+        if(std::abs(volume)>max_volume){largest=i;max_volume=std::abs(volume);}
+    }
+    if(ctl.stopcondition())return false;
+    // Rebuild the SDF of the exact chosen native cavity at zero isovalue.
+    // Its original mesh remains the authoritative boundary for both the
+    // native 3D preview and the layer subtraction. The SDF is also replaced
+    // so internal-triangle trimming cannot act on a filled-away cavity.
+    auto outward=parts[largest];
+    if(sign<0)swap_normals(outward);
+    auto replacement=mesh_to_grid(outward,{},float(interior.voxel_scale),
+        float(interior.nb_out),float(interior.nb_in));
+    if(ctl.stopcondition() || !replacement)return false;
+    auto check=grid_to_mesh(*replacement,0.,0.);
+    if(ctl.stopcondition() || check.empty() || check.indices.size()>2000000 ||
+       its_number_of_patches(check)!=1 || !closed_wound(check))return false;
+    const double rebuilt_volume=std::abs(double(its_volume(check)));
+    if(!std::isfinite(rebuilt_volume) || std::abs(rebuilt_volume-max_volume)>std::max(.05,max_volume*.10))
+        return false;
+    const auto expected=mesh_bounds(parts[largest]);
+    // The grid must agree with the chosen cavity's location and scale to
+    // within two native voxels, not merely have a similar volume.
+    const auto actual=mesh_bounds(check);
+    if((actual.first-expected.first).cwiseAbs().maxCoeff()>tolerance ||
+       (actual.second-expected.second).cwiseAbs().maxCoeff()>tolerance)return false;
+    interior.accessor.reset();
+    interior.gridptr=std::move(replacement);
+    interior.mesh=std::move(parts[largest]);
+    interior.closing_distance=0.;
+    BOOST_LOG_TRIVIAL(info)<<"Native SLA main cavity: retained one of "<<parts.size()
+        <<", kept volume mm3="<<max_volume<<", filled cavity volume mm3="<<total_volume-max_volume;
+    return true;
+}
+
+// A connected open 3D rectilinear lattice, not solid XY partitions.
+// Long square struts in X, Y and Z are unioned in the native VDB pipeline;
+// subtract that solid from the hollow cavity, never from the model exterior.
+static bool add_internal_lattice(Interior &interior,const HollowingConfig& cfg,const JobController &ctl)
+{
+    const double pitch=cfg.lattice_pitch,width=cfg.lattice_width,scale=interior.voxel_scale;
+    if(!std::isfinite(pitch) || !std::isfinite(width) || !std::isfinite(scale) ||
+       pitch<6. || pitch>30. || width<1. || width>4. || width>pitch/3. ||
+       scale<=0. || interior.mesh.empty() || !interior.gridptr ||
+       interior.mesh.indices.size()>2000000 || interior.mesh.vertices.size()>2000000)return false;
+    Vec3d low=interior.mesh.vertices.front().cast<double>(),high=low;
+    for(const auto& v:interior.mesh.vertices) {
+        if(!v.allFinite())return false;
+        const Vec3d p=v.cast<double>();low=low.cwiseMin(p);high=high.cwiseMax(p);
+    }
+    const Vec3d extent=high-low;
+    if(!extent.allFinite() || extent.minCoeff()<3.*width || extent.maxCoeff()>500. ||
+       (extent.array()*scale).prod()>128000000.)return false;
+    const double margin=width*.5+1./scale;
+    std::array<std::vector<double>,3> lines;
+    for(int axis=0;axis<3;++axis) {
+        const double center=(low[axis]+high[axis])*.5;
+        for(int k=-32;k<=32;++k) {
+            const double at=center+double(k)*pitch;
+            if(at>=low[axis]+margin && at<=high[axis]-margin)lines[axis].push_back(at);
+        }
+        if(lines[axis].empty() || lines[axis].size()>32)return false;
+    }
+    const size_t rods=lines[0].size()*lines[1].size()+lines[0].size()*lines[2].size()+lines[1].size()*lines[2].size();
+    if(!rods || rods>128)return false;
+    indexed_triangle_set skeleton;
+    for(int axis=0;axis<3;++axis) {
+        const int u=(axis+1)%3,v=(axis+2)%3;
+        for(double a:lines[u])for(double b:lines[v]) {
+            if(ctl.stopcondition())return false;
+            Vec3d start=low,dim=Vec3d::Constant(width);
+            start[axis]-=margin;dim[axis]=extent[axis]+2.*margin;
+            start[u]=a-width*.5;start[v]=b-width*.5;
+            auto box=its_make_cube(dim.x(),dim.y(),dim.z());
+            for(auto& vertex:box.vertices)vertex+=start.cast<float>();
+            its_merge(skeleton,box);
+        }
+    }
+    // Native union of the actual rod meshes. Use the same physical voxel
+    // scale and narrow bands as the hollowing SDF.
+    const auto grid_lattice=mesh_to_grid(skeleton,{},float(scale),float(interior.nb_out),float(interior.nb_in));
+    if(!grid_lattice || ctl.stopcondition())return false;
+    auto cavity=redistance_grid(*interior.gridptr,interior.closing_distance,interior.nb_out,interior.nb_in);
+    if(!cavity || ctl.stopcondition())return false;
+    subtract_level_set_grid(*cavity,*grid_lattice);
+    if(ctl.stopcondition())return false;
+    cavity=redistance_grid(*cavity,0.,interior.nb_out,interior.nb_in);
+    if(!cavity || ctl.stopcondition())return false;
+    auto result=grid_to_mesh(*cavity,0.,0.);
+    if(result.empty() || result.indices.size()>2000000 || result.vertices.size()>2000000)return false;
+    its_merge_vertices(result);its_compactify_vertices(result);
+    if(its_num_open_edges(result)!=0)return false;
+    const double old_volume=double(its_volume(interior.mesh)),new_volume=double(its_volume(result));
+    if(!std::isfinite(old_volume) || !std::isfinite(new_volume) || old_volume*new_volume<=0. ||
+       std::abs(new_volume)<=EPSILON || std::abs(old_volume)-std::abs(new_volume)<=std::max(.01,std::abs(old_volume)*.0005))
+        return false;
+    // No external bars are added. Do not accept a rebuilt cavity extending
+    // outside the original cavity's physical bounds beyond voxel tolerance.
+    const double tolerance=2./scale;
+    for(const auto& v:result.vertices) {
+        if(!v.allFinite())return false;
+        const Vec3d p=v.cast<double>();
+        if((p.array()<(low.array()-tolerance)).any() || (p.array()>(high.array()+tolerance)).any())return false;
+    }
+    if(ctl.stopcondition())return false;
+    interior.accessor.reset();interior.gridptr=std::move(cavity);
+    interior.mesh=std::move(result);interior.closing_distance=0.;
+    BOOST_LOG_TRIVIAL(info)<<"Native SLA internal lattice: rods="<<rods<<", pitch="<<pitch<<", width="<<width
+        <<", added internal material mm3="<<std::abs(old_volume)-std::abs(new_volume);
+    return true;
+}
+
 InteriorPtr generate_interior(const TriangleMesh &   mesh,
                               const HollowingConfig &hc,
                               const JobController &  ctl)
@@ -162,15 +354,333 @@ InteriorPtr generate_interior(const TriangleMesh &   mesh,
         // flip normals back...
         swap_normals(interior->mesh);
     }
+    if(hc.keep_largest_cavity) {
+        if(ctl.stopcondition())return {};
+        if(!interior || !keep_largest_closed_cavity(*interior,ctl)) {
+            if(ctl.stopcondition())return {};
+            throw Slic3r::SlicingError(L("Cannot isolate a verified main hollow cavity. Use all cavities or repair the model."));
+        }
+    }
+    if(hc.lattice_enabled) {
+        if(ctl.stopcondition())return {};
+        if(!interior || !add_internal_lattice(*interior,hc,ctl)) {
+            if(ctl.stopcondition())return {};
+            throw Slic3r::SlicingError(L("Cannot build a verified internal lattice. Reduce the model or adjust the pitch and width."));
+        }
+    }
 
     return interior;
 }
 
+std::optional<double> tapered_drain_cap_extension(double entry_radius,double inner_radius,double depth,
+    double inward_cosine,double anchor_outward_offset)
+{
+    if(!std::isfinite(entry_radius) || !std::isfinite(inner_radius) || !std::isfinite(depth) ||
+       !std::isfinite(inward_cosine) || !std::isfinite(anchor_outward_offset) ||
+       entry_radius<=0. || inner_radius<=0. || inner_radius>entry_radius || depth<=0. ||
+       inward_cosine<.5-1.e-5 || inward_cosine>1.+1.e-5 || std::abs(anchor_outward_offset)>.21)
+        return std::nullopt;
+    const double cosine=std::clamp(inward_cosine,.5,1.);
+    const double sine=std::sqrt(std::max(0.,1.-cosine*cosine));
+    const double slope=(entry_radius-inner_radius)/depth;
+    if(!std::isfinite(slope) || slope>1.+1.e-5)return std::nullopt;
+    // The cap grows by slope*extension as it is moved outward.
+    // min signed cap distance = offset + extension*cos - (radius+slope*extension)*sin.
+    // Require the historical one axial millimeter clearance projected onto
+    // the actual original tangent plane. If slope*tan(theta)>=1, a wider
+    // cap would always intersect that plane: reject instead of guessing.
+    const double denominator=cosine-slope*sine;
+    if(denominator<=1.e-5)return std::nullopt;
+    const double extension=std::max(double(HoleStickOutLength),
+        (double(HoleStickOutLength)*cosine+entry_radius*sine-anchor_outward_offset)/denominator);
+    const double outer_radius=entry_radius+slope*extension;
+    if(!std::isfinite(extension) || extension>50. || !std::isfinite(outer_radius) || outer_radius>45.)
+        return std::nullopt;
+    return extension;
+}
+
+std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_scene,
+                                                const Vec3d &scene_position,
+                                                const Vec3d &scene_outward_normal,
+                                                double diameter, double depth,
+                                                double tilt_degrees, double azimuth_degrees,double end_diameter)
+{
+    if (!object_to_scene.matrix().allFinite() || !scene_position.allFinite() ||
+        !scene_outward_normal.allFinite() || scene_outward_normal.squaredNorm() < 1e-12 ||
+        std::abs(object_to_scene.linear().determinant()) < 1e-12 ||
+        !std::isfinite(diameter) || diameter < 0.5 || diameter > 30. ||
+        !std::isfinite(depth) || depth < 0.5 || depth > 100. ||
+        !std::isfinite(tilt_degrees) || tilt_degrees < 0. || tilt_degrees > 60. ||
+        !std::isfinite(azimuth_degrees) || azimuth_degrees < 0. || azimuth_degrees > 360. ||
+        !std::isfinite(end_diameter) || end_diameter<0. ||
+        (end_diameter>0. && (end_diameter<.5 || end_diameter>diameter || (diameter-end_diameter)*.5>depth)))
+        return std::nullopt;
+
+    const Vec3d pos = object_to_scene.inverse() * scene_position;
+    // A surface normal is a covector: map world to local with A^T,
+    // not A^-1, even when the instance is nonuniformly scaled.
+    // The tilt is in the actual selected instance's physical scene, not
+    // in the possibly nonuniformly scaled object coordinates. Azimuth 0
+    // is projected scene X (scene Y if X is nearly parallel to the normal).
+    const Vec3d inward=-scene_outward_normal.normalized();
+    Vec3d tangent=Vec3d::UnitX()-inward*inward.x();
+    if (tangent.squaredNorm()<1e-8) tangent=Vec3d::UnitY()-inward*inward.y();
+    tangent.normalize();
+    const Vec3d bitangent=inward.cross(tangent);
+    const double tilt=tilt_degrees*PI/180., bearing=azimuth_degrees*PI/180.;
+    const Vec3d axis=std::cos(tilt)*inward+std::sin(tilt)*(std::cos(bearing)*tangent+std::sin(bearing)*bitangent);
+    // Stored hole axes use the same covector convention as surface normals.
+    const Vec3d normal = object_to_scene.linear().transpose() * axis;
+    if (!pos.allFinite() || !normal.allFinite() || normal.squaredNorm() < 1e-12)
+        return std::nullopt;
+    const Vec3f local_pos = pos.cast<float>();
+    const Vec3f local_axis = normal.normalized().cast<float>();
+    if (!local_pos.allFinite() || !local_axis.allFinite())
+        return std::nullopt;
+    DrainHole hole(local_pos, local_axis, float(diameter * 0.5), float(depth));
+    if(end_diameter>0. && end_diameter<diameter) {
+        hole.end_radius=float(end_diameter*.5);
+        if(!tapered_drain_cap_extension(hole.radius,hole.end_radius,hole.height,std::cos(tilt)))return std::nullopt;
+    }
+    return hole;
+}
+
+std::optional<DrainHole> through_drain_hole_from_surface(const TriangleMesh& local_mesh,
+    const Transform3d& object_to_scene, const Vec3d& scene_position,
+    const Vec3d& scene_outward_normal, double diameter,
+    double tilt_degrees, double azimuth_degrees,double end_diameter)
+{
+    // Determine depth using the conservative entry-radius cylinder. The
+    // inward taper only narrows, so no part of it escapes this envelope.
+    if(!std::isfinite(end_diameter) || end_diameter<0. ||
+       (end_diameter>0. && (end_diameter<.5 || end_diameter>diameter)))return std::nullopt;
+    auto hole=drain_hole_from_surface(object_to_scene,scene_position,scene_outward_normal,
+                                     diameter,1.,tilt_degrees,azimuth_degrees);
+    if (!hole || local_mesh.its.indices.empty() || local_mesh.its.indices.size()>3000000)
+        return std::nullopt;
+    TriangleMesh mesh=local_mesh;
+    mesh.transform(object_to_scene,true);
+    for (const auto& v:mesh.its.vertices)
+        if (!v.allFinite()) return std::nullopt;
+    for (const auto& f:mesh.its.indices)
+        for (int k=0;k<3;++k)
+            if (f[k]<0 || size_t(f[k])>=mesh.its.vertices.size()) return std::nullopt;
+    const IndexedMesh surface(mesh);
+    int face=-1;
+    Vec3d closest=Vec3d::Zero();
+    const double sqdist=surface.squared_distance(scene_position,face,closest);
+    if (face<0 || !std::isfinite(sqdist) || sqdist>0.2*0.2)
+        return std::nullopt;
+    const Vec3d outward=surface.normal_by_face_id(face);
+    if (!outward.allFinite() || outward.dot(scene_outward_normal.normalized())<.9)
+        return std::nullopt;
+    // Snap a near-surface picking error back to the verified original surface.
+    hole=drain_hole_from_surface(object_to_scene,closest,outward,diameter,1.,tilt_degrees,azimuth_degrees);
+    if (!hole) return std::nullopt;
+    const Vec3d axis=(object_to_scene.linear().inverse().transpose()*hole->normal.cast<double>()).normalized();
+    if (!axis.allFinite()) return std::nullopt;
+    constexpr double start_offset=.25;
+    const auto hits=surface.query_ray_hits(closest-start_offset*axis,axis);
+    if (hits.empty() || hits.size()>10000) return std::nullopt;
+    bool inside=false;
+    int previous_sign=0;
+    double previous=-1.,last_exit=0.;
+    for (const auto& hit:hits) {
+        if (!hit.is_hit() || !std::isfinite(hit.distance()) || hit.distance()<0.) return std::nullopt;
+        const double dot=hit.normal().dot(axis);
+        if (!std::isfinite(dot) || std::abs(dot)<1e-5) return std::nullopt;
+        const int sign=dot>0.?1:-1;
+        if (previous>=0. && std::abs(hit.distance()-previous)<1e-4) {
+            if (sign!=previous_sign) return std::nullopt;
+            continue; // shared triangle edges can return coincident hits
+        }
+        if (previous<0. && (sign!=-1 || std::abs(hit.distance()-start_offset)>.025))
+            return std::nullopt;
+        if ((sign>0)!=inside) return std::nullopt;
+        inside=!inside;
+        previous=hit.distance();
+        previous_sign=sign;
+        if (!inside) last_exit=previous-start_offset;
+    }
+    if (inside || !std::isfinite(last_exit) || last_exit<1e-4) return std::nullopt;
+
+    // A center ray alone misses the far edge of an oblique bore. Each
+    // triangle capable of reaching the cylinder's bounding square must
+    // lie below the cap; its largest axial vertex coordinate is a
+    // conservative bound on all points of that triangle. This also covers
+    // disjoint shells along the chosen direction, without cutting other objects.
+    const Vec3d tangent=axis.unitOrthogonal();
+    const Vec3d bitangent=axis.cross(tangent);
+    const double r=double(hole->radius)+.001;
+    double farthest_projection=last_exit;
+    for (const auto& f:mesh.its.indices) {
+        double xmin=std::numeric_limits<double>::infinity(), ymin=xmin, xmax=-xmin, ymax=-xmin, depth=-xmin;
+        for (int k=0;k<3;++k) {
+            const Vec3d d=mesh.its.vertices[f[k]].cast<double>()-closest;
+            const double x=d.dot(tangent),y=d.dot(bitangent);
+            xmin=std::min(xmin,x); xmax=std::max(xmax,x);
+            ymin=std::min(ymin,y); ymax=std::max(ymax,y);
+            depth=std::max(depth,d.dot(axis));
+        }
+        if (xmin<=r && xmax>=-r && ymin<=r && ymax>=-r)
+            farthest_projection=std::max(farthest_projection,depth);
+    }
+    const double depth=std::max(.5,farthest_projection+1.);
+    // Never silently truncate a through-hole into a blind hole.
+    if (!std::isfinite(depth) || depth>100.) return std::nullopt;
+    hole->height=float(depth);
+    if(end_diameter>0. && end_diameter<diameter) {
+        // The inner radius is specified at the final verified cap, not a
+        // guessed manual depth. Validate actual physical slope and widened
+        // outer cap against the snapped original surface before saving.
+        hole->end_radius=float(end_diameter*.5);
+        if(!hole->valid_taper())return std::nullopt;
+        DrainHole physical=*hole;
+        physical.pos=(object_to_scene*hole->pos.cast<double>()).cast<float>();
+        physical.normal=axis.cast<float>();
+        if(!verified_tapered_drain_entry_extension(surface,physical))return std::nullopt;
+    }
+    return hole;
+}
+
+std::optional<DrainHoles> reorient_drain_holes(const TriangleMesh& local_mesh,
+    const Transform3d& object_to_scene, const DrainHoles& original,
+    const std::vector<bool>& selected, double tilt_degrees, double azimuth_degrees)
+{
+    if (original.size()!=selected.size() || std::none_of(selected.begin(),selected.end(),[](bool v){return v;}) ||
+        !object_to_scene.matrix().allFinite() || std::abs(object_to_scene.linear().determinant())<1e-12 ||
+        local_mesh.its.indices.empty() || local_mesh.its.indices.size()>3000000 ||
+        !std::isfinite(tilt_degrees) || tilt_degrees<0. || tilt_degrees>60. ||
+        !std::isfinite(azimuth_degrees) || azimuth_degrees<0. || azimuth_degrees>360.)
+        return std::nullopt;
+    // Keep the physical metric under nonuniform scale and correct the
+    // winding of mirrored instances. Work from the pre-hole surface.
+    TriangleMesh mesh=local_mesh;
+    mesh.transform(object_to_scene,true);
+    for (const auto& v:mesh.its.vertices)
+        if (!v.allFinite()) return std::nullopt;
+    for (const auto& f:mesh.its.indices)
+        for (int k=0;k<3;++k)
+            if (f[k]<0 || size_t(f[k])>=mesh.its.vertices.size()) return std::nullopt;
+    const IndexedMesh surface(mesh);
+    DrainHoles result=original;
+    for (size_t i=0;i<original.size();++i) {
+        if (!selected[i]) continue;
+        const auto& hole=original[i];
+        if(!hole.valid_taper())return std::nullopt;
+        const Vec3d anchor=object_to_scene*hole.pos.cast<double>();
+        if (!anchor.allFinite()) return std::nullopt;
+        int face=-1;
+        Vec3d closest=Vec3d::Zero();
+        const double distance=surface.squared_distance(anchor,face,closest);
+        if (face<0 || !std::isfinite(distance) || distance>0.2*0.2)
+            return std::nullopt;
+        const Vec3d outward=surface.normal_by_face_id(face);
+        auto edited=drain_hole_from_surface(object_to_scene,anchor,outward,
+            double(hole.radius)*2.,double(hole.height),tilt_degrees,azimuth_degrees,double(hole.end_radius)*2.);
+        if (!edited) return std::nullopt;
+        if(hole.tapered() && !tapered_drain_cap_extension(hole.radius,hole.end_radius,hole.height,
+            std::cos(tilt_degrees*PI/180.),(anchor-closest).dot(outward)))return std::nullopt;
+        // Do not silently move the original or change the hole dimensions,
+        // including float rounding introduced by a round-trip transform.
+        edited->pos=hole.pos;
+        edited->radius=hole.radius;
+        edited->height=hole.height;
+        edited->end_radius=hole.end_radius;
+        result[i]=*edited;
+    }
+    return result;
+}
+
+std::optional<DrainHoles> edit_drain_hole_profiles(const TriangleMesh& local_mesh,
+    const Transform3d& object_to_scene,const DrainHoles& original,
+    const std::vector<bool>& selected,double entry_diameter,double inner_diameter,double depth)
+{
+    if(original.size()!=selected.size() || std::none_of(selected.begin(),selected.end(),[](bool v){return v;}) ||
+        !object_to_scene.matrix().allFinite() || std::abs(object_to_scene.linear().determinant())<1e-12 ||
+        !std::isfinite(entry_diameter) || entry_diameter<.5 || entry_diameter>30. ||
+        !std::isfinite(inner_diameter) || inner_diameter<0. || inner_diameter>entry_diameter ||
+        (inner_diameter>0. && inner_diameter<.5) ||
+        !std::isfinite(depth) || depth<.5 || depth>100. ||
+        (inner_diameter>0. && (entry_diameter-inner_diameter)*.5>depth))
+        return std::nullopt;
+    const bool tapered=inner_diameter>0. && inner_diameter<entry_diameter;
+    // Validate original anchors and calculate actual normals with the same
+    // physical transform/winding correction as the existing reorientation.
+    const auto normal_holes=reorient_drain_holes(local_mesh,object_to_scene,original,selected,0.,0.);
+    if(!normal_holes)return std::nullopt;
+    DrainHoles result=original;
+    for(size_t i=0;i<original.size();++i) {
+        if(!selected[i])continue;
+        auto& h=result[i];
+        const auto normal_matrix=object_to_scene.linear().inverse().transpose().eval();
+        const Vec3d old_axis=normal_matrix*h.normal.cast<double>();
+        const Vec3d expected_axis=normal_matrix*(*normal_holes)[i].normal.cast<double>();
+        if(!old_axis.allFinite() || !expected_axis.allFinite() ||
+            old_axis.squaredNorm()<1e-12 || expected_axis.squaredNorm()<1e-12)
+            return std::nullopt;
+        // Original anchor verification already allows <=0.2 mm picking
+        // offset. Use its worst inward offset here; native slicing will
+        // verify the exact physical tangent plane again.
+        if(tapered && !tapered_drain_cap_extension(entry_diameter*.5,inner_diameter*.5,depth,
+            old_axis.normalized().dot(expected_axis.normalized()),-.2))return std::nullopt;
+        h.radius=float(entry_diameter*.5);
+        h.end_radius=tapered?float(inner_diameter*.5):0.f;
+        h.height=float(depth);
+        h.failed=false;
+        if(!h.valid_taper())return std::nullopt;
+    }
+    return result;
+}
+
+std::optional<double> verified_tapered_drain_entry_extension(const IndexedMesh& surface,const DrainHole& hole)
+{
+    if(!hole.tapered() || !hole.valid_taper() || !hole.pos.allFinite() ||
+       !hole.normal.allFinite() || hole.normal.squaredNorm()<1e-12f)return std::nullopt;
+    const Vec3d center=hole.pos.cast<double>();
+    int face=-1;Vec3d closest=Vec3d::Zero();
+    const double dist=surface.squared_distance(center,face,closest);
+    if(face<0 || !std::isfinite(dist) || dist>.2*.2)return std::nullopt;
+    const Vec3d outward=surface.normal_by_face_id(face);
+    if(!outward.allFinite() || outward.squaredNorm()<1.e-12)return std::nullopt;
+    const Vec3d n=outward.normalized();
+    return tapered_drain_cap_extension(hole.radius,hole.end_radius,hole.height,
+        -hole.normal.cast<double>().normalized().dot(n),(center-closest).dot(n));
+}
+
+double drain_hole_entry_extension(const IndexedMesh& surface,const DrainHole& hole)
+{
+    if (!hole.pos.allFinite() || !hole.normal.allFinite() || hole.normal.squaredNorm()<1e-12f ||
+        !std::isfinite(hole.radius) || hole.radius<=0.f) return HoleStickOutLength;
+    const Vec3d center=hole.pos.cast<double>();
+    int face=-1;
+    Vec3d closest=Vec3d::Zero();
+    const double dist=surface.squared_distance(center,face,closest);
+    if (face<0 || !std::isfinite(dist) || dist>0.2*0.2) return HoleStickOutLength;
+    const Vec3d outward=surface.normal_by_face_id(face);
+    const Vec3d axis=hole.normal.cast<double>().normalized();
+    if (!outward.allFinite()) return HoleStickOutLength;
+    const double cosine=-axis.dot(outward);
+    // New tilt settings are limited to 60 degrees. Do not extrapolate
+    // to an unbounded cylinder for an unrelated legacy/tangent direction.
+    if (!std::isfinite(cosine) || cosine<0.5-1e-5 || cosine>0.99999)
+        return HoleStickOutLength;
+    const double sine=std::sqrt(std::max(0.,1.-cosine*cosine));
+    return HoleStickOutLength+double(hole.radius)*sine/cosine;
+}
+
 indexed_triangle_set DrainHole::to_mesh() const
 {
+    if(!valid_taper())return {};
     auto r = double(radius);
     auto h = double(height);
     indexed_triangle_set hole = sla::cylinder(r, h, steps);
+    if (tapered() && valid_taper()) {
+        for(auto& p:hole.vertices) {
+            const float scale=1.f+(end_radius/radius-1.f)*(p.z()/height);
+            p.x()*=scale;p.y()*=scale;
+        }
+    }
     Eigen::Quaternionf q;
     q.setFromTwoVectors(Vec3f{0.f, 0.f, 1.f}, normal);
     for(auto& p : hole.vertices) p = q * p + pos;
@@ -178,22 +688,88 @@ indexed_triangle_set DrainHole::to_mesh() const
     return hole;
 }
 
+std::optional<DrainPlugLayout> make_drain_plug_layout(const DrainHoles& holes,const std::vector<bool>& selected,
+    double clearance,double max_length,double available_width,double available_depth,bool match_taper)
+{
+    if (selected.size()!=holes.size() || !std::isfinite(clearance) || clearance<0. || clearance>1. ||
+        !std::isfinite(max_length) || max_length<.2 || max_length>20. ||
+        !std::isfinite(available_width) || !std::isfinite(available_depth) ||
+        available_width<=0. || available_depth<=0. ||
+        available_width>2000. || available_depth>2000.) return std::nullopt;
+    DrainPlugLayout layout;
+    for (size_t i=0;i<holes.size();++i) if (selected[i]) {
+        const auto& h=holes[i];
+        if (!h.pos.allFinite() || !h.normal.allFinite() || h.normal.squaredNorm()<1e-12f ||
+            !std::isfinite(h.radius) || !std::isfinite(h.height) || h.radius<=0.f || h.radius>50.f ||
+            h.height<.2f || h.height>100.f || h.failed || layout.entries.size()>=500) return std::nullopt;
+        // Fit the maximum plug radius within the inscribed radius of the
+        // actual 32-sided native bore, independent of relative facet rotation.
+        if (!h.valid_taper()) return std::nullopt;
+        const double length=std::min(max_length,double(h.height));
+        const double facet=std::cos(PI/double(DrainHole::steps));
+        const bool match=match_taper && h.tapered();
+        // Wide base corresponds to the actual entry; the narrow tip is
+        // evaluated at the requested insertion length, not the distant cap
+        // when the user requests a shorter pin. Linear radial clearance is
+        // conservative for every cross-section despite mating facet rotation.
+        const double radius=(match?double(h.radius):double(h.inner_radius()))*facet-clearance;
+        const double tip=(match?double(h.radius)+(double(h.inner_radius())-h.radius)*length/h.height:
+            double(h.inner_radius()))*facet-clearance;
+        if (radius<.1 || tip<.1 || tip>radius+1e-8) return std::nullopt;
+        layout.entries.push_back({i,radius,length,0.,0.,tip});
+    }
+    if (layout.entries.empty()) return std::nullopt;
+    std::stable_sort(layout.entries.begin(),layout.entries.end(),[](const auto& a,const auto& b){return a.radius_mm>b.radius_mm;});
+    constexpr double gap=2.;
+    double x=0.,y=0.,row=0.;
+    for (auto& plug:layout.entries) {
+        const double diameter=2.*plug.radius_mm;
+        if (diameter>available_width || diameter>available_depth) return std::nullopt;
+        if (x+diameter>available_width) {x=0.; y+=row+gap; row=0.;}
+        if (y+diameter>available_depth) return std::nullopt;
+        plug.x_mm=x+plug.radius_mm; plug.y_mm=y+plug.radius_mm;
+        layout.width_mm=std::max(layout.width_mm,x+diameter);
+        layout.depth_mm=std::max(layout.depth_mm,y+diameter);
+        layout.height_mm=std::max(layout.height_mm,plug.length_mm);
+        row=std::max(row,diameter);
+        x+=diameter+gap;
+        auto pin=sla::cylinder(plug.radius_mm,plug.length_mm,DrainHole::steps);
+        if (pin.vertices.empty() || pin.indices.empty()) return std::nullopt;
+        for (auto& v:pin.vertices) {
+            const float scale=float(1.+(plug.tip_radius_mm/plug.radius_mm-1.)*double(v.z())/plug.length_mm);
+            v.x()*=scale;v.y()*=scale;
+            v+=Vec3f(float(plug.x_mm),float(plug.y_mm),0.f);
+        }
+        its_merge(layout.mesh,pin);
+    }
+    return layout;
+}
+
+bool DrainHole::valid_taper() const
+{
+    return std::isfinite(radius) && radius>0.f && std::isfinite(height) && height>0.f &&
+        std::isfinite(end_radius) && (end_radius==0.f ||
+            (end_radius>=.25f && end_radius<=radius && radius-end_radius<=height+1e-5f));
+}
+
 bool DrainHole::operator==(const DrainHole &sp) const
 {
     return (pos == sp.pos) && (normal == sp.normal) &&
             is_approx(radius, sp.radius) &&
-            is_approx(height, sp.height);
+            is_approx(height, sp.height) && is_approx(end_radius, sp.end_radius);
 }
 
 bool DrainHole::is_inside(const Vec3f& pt) const
 {
+    if(!valid_taper())return false;
     Eigen::Hyperplane<float, 3> plane(normal, pos);
     float dist = plane.signedDistance(pt);
     if (dist < float(EPSILON) || dist > height)
         return false;
 
     Eigen::ParametrizedLine<float, 3> axis(pos, normal);
-    if ( axis.squaredDistance(pt) < pow(radius, 2.f))
+    const float local_radius=tapered()?radius+(inner_radius()-radius)*dist/height:radius;
+    if ( axis.squaredDistance(pt) < pow(local_radius, 2.f))
         return true;
 
     return false;
@@ -208,10 +784,56 @@ bool DrainHole::get_intersections(const Vec3f& s, const Vec3f& dir,
                                   const
 {
     assert(is_approx(normal.norm(), 1.f));
+    if(!valid_taper())return false;
     const Eigen::ParametrizedLine<float, 3> ray(s, dir.normalized());
 
     for (size_t i=0; i<2; ++i)
         out[i] = std::make_pair(sla::IndexedMesh::hit_result::infty(), Vec3d::Zero());
+
+    if (tapered()) {
+        if (!valid_taper() || !s.allFinite() || !dir.allFinite() || dir.squaredNorm()<1e-12f) return false;
+        const Vec3d axis=normal.cast<double>().normalized();
+        const Vec3d d=dir.cast<double>().normalized();
+        const Vec3d p=(s-pos).cast<double>();
+        const double z=p.dot(axis),dz=d.dot(axis),k=(double(end_radius)-radius)/height;
+        const Vec3d radial=p-z*axis,dradial=d-dz*axis;
+        const double r=radius+k*z;
+        std::vector<std::pair<double,Vec3d>> hits;
+        auto add=[&](double t,const Vec3d& n) {
+            if (std::isfinite(t) && n.allFinite()) hits.emplace_back(t,n);
+        };
+        if (std::abs(dz)>1e-12) {
+            for(int i=0;i<2;++i) {
+                const double t=(double(i)*height-z)/dz;
+                const double cap_r=i?end_radius:radius;
+                if ((radial+t*dradial).squaredNorm()<=cap_r*cap_r+1e-8)
+                    add(t,((i?-1.:1.)*axis).eval());
+            }
+        }
+        const double A=dradial.squaredNorm()-k*k*dz*dz;
+        const double B=2.*(radial.dot(dradial)-r*k*dz);
+        const double C=radial.squaredNorm()-r*r;
+        auto side=[&](double t) {
+            const double h=z+t*dz;
+            const Vec3d q=radial+t*dradial;
+            if(h>1e-7 && h<height-1e-7 && q.squaredNorm()>1e-12)
+                add(t,(-q.normalized()+k*axis).normalized());
+        };
+        if(std::abs(A)<1e-14) {
+            if(std::abs(B)>1e-14)side(-C/B);
+        } else {
+            const double discriminant=B*B-4.*A*C;
+            if(discriminant>1e-14) {
+                const double root=std::sqrt(discriminant);
+                side((-B-root)/(2.*A));side((-B+root)/(2.*A));
+            }
+        }
+        std::sort(hits.begin(),hits.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+        hits.erase(std::unique(hits.begin(),hits.end(),[](const auto& a,const auto& b){return std::abs(a.first-b.first)<1e-6;}),hits.end());
+        if(hits.size()!=2)return false;
+        for(size_t i=0;i<2;++i)out[i]={float(hits[i].first),hits[i].second};
+        return true;
+    }
 
     const float sqr_radius = pow(radius, 2.f);
 

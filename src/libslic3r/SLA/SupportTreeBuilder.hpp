@@ -173,11 +173,12 @@ struct Anchor: public Head { using Head::Head; };
 // A Bridge between two pillars (with junction endpoints)
 struct Bridge: public SupportTreeNode {
     double r = 0.8;
+    bool manual_crossbrace=false;
     Vec3d startp = Vec3d::Zero(), endp = Vec3d::Zero();
     
     Bridge(const Vec3d &j1,
            const Vec3d &j2,
-           double       r_mm  = 0.8): r{r_mm}, startp{j1}, endp{j2}
+           double       r_mm  = 0.8,bool manual=false): r{r_mm}, manual_crossbrace{manual}, startp{j1}, endp{j2}
     {}
 
     double get_length() const { return (endp - startp).norm(); }
@@ -236,12 +237,22 @@ class SupportTreeBuilder: public SupportTree {
     std::vector<Anchor>     m_anchors;
 
     Pad m_pad;
+    std::vector<SupportMember> m_completed_members;
+    std::vector<Head> m_completed_heads;
+    std::vector<Junction> m_completed_junctions;
+    std::vector<Pedestal> m_completed_pedestals;
+    std::vector<Anchor> m_completed_anchors;
+    bool m_member_metadata_ready = false;
+    size_t m_manual_links_requested=0,m_manual_links_applied=0;
+    size_t m_suppressions_requested=0,m_suppressions_applied=0;
+    size_t m_pillar_width_requested=0,m_pillar_width_applied=0;
     
     using Mutex = ccr::SpinningMutex;
     
     mutable indexed_triangle_set m_meshcache;
     mutable Mutex m_mutex;
     mutable bool m_meshcache_valid = false;
+    mutable size_t m_meshcache_steps = 45; // exact facet resolution used for the cached tree
     mutable double m_model_height = 0; // the full height of the model
     
     template<class BridgeT, class...Args>
@@ -403,6 +414,12 @@ public:
     inline const std::vector<Head>   &heads() const { return m_heads; }
     inline const std::vector<Bridge> &bridges() const { return m_bridges; }
     inline const std::vector<Bridge> &crossbridges() const { return m_crossbridges; }
+    inline const std::vector<DiffBridge>& diffbridges() const { return m_diffbridges; }
+    void suppress_redundant_crossbraces(const std::vector<CrossbraceAxisKey>& requests);
+    void apply_pillar_width_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm);
+    void set_manual_link_counts(size_t requested,size_t applied) {
+        m_manual_links_requested=requested;m_manual_links_applied=applied;
+    }
     
     template<class T> inline IntegerOnly<T, const Pillar&> pillar(T id) const
     {
@@ -441,6 +458,8 @@ public:
     const indexed_triangle_set & merge_and_cleanup();
     
     // Implement SupportTree interface:
+    SupportMemberClearanceReport member_clearance_report() const override;
+    SupportMemberExactOverlap exact_component_overlap(size_t first,size_t second) const override;
 
     const indexed_triangle_set &add_pad(const ExPolygons &modelbase,
                                         const PadConfig & pcfg) override;

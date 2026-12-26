@@ -188,9 +188,11 @@ bool BackgroundSlicingProcess::select_technology(PrinterTechnology tech)
     bool changed = false;
     if (m_printer_tech != tech) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": change the printer technology from %1% to %2%") % m_printer_tech % tech;
-        m_printer_tech = tech;
+        // Cancel/reset the outgoing print while both the technology and the
+        // print pointer still refer to the outgoing engine.
         if (m_print != nullptr)
             this->reset();
+        m_printer_tech = tech;
         changed = true;
     }
 
@@ -208,6 +210,22 @@ PrinterTechnology BackgroundSlicingProcess::current_printer_technology() const
     // BBS: as the m_printer is changed frequently when switch plates, use m_printer_tech directly
     return m_printer_tech;
     // return m_print->technology();
+}
+
+std::vector<double> BackgroundSlicingProcess::sla_exposure_layer_heights()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_state != STATE_IDLE || !m_sla_print || m_print != m_sla_print)
+        return {};
+    return m_sla_print->exposure_layer_heights();
+}
+
+sla::EncodedRaster BackgroundSlicingProcess::sla_exposure_layer(size_t index)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_state != STATE_IDLE || !m_sla_print || m_print != m_sla_print)
+        return {};
+    return m_sla_print->exposure_layer(index);
 }
 
 std::string BackgroundSlicingProcess::output_filepath_for_project(const boost::filesystem::path& project_path)
@@ -338,6 +356,10 @@ void BackgroundSlicingProcess::process_sla()
 {
     assert(m_print == m_sla_print);
     m_print->process();
+    // Support/hollowing tasks are intentionally partial, never finalize an
+    // archive or mark the full slice complete until rasterization is finished.
+    if (!m_sla_print->finished())
+        return;
     if (this->set_step_started(bspsGCodeFinalize)) {
         if (!m_export_path.empty()) {
             wxQueueEvent(GUI::wxGetApp().mainframe->m_plater, new wxCommandEvent(m_event_export_began_id));
@@ -345,10 +367,12 @@ void BackgroundSlicingProcess::process_sla()
             const std::string export_path = m_sla_print->print_statistics().finalize_output_path(m_export_path);
 
             // BBS: add plate id for thumbnail generation
-            ThumbnailsList thumbnails = this->render_thumbnails(
-                ThumbnailsParams{current_print()->full_print_config().option<ConfigOptionPoints>("thumbnails")->values, true, true, true,
-                                 true, 0});
+            const auto* sizes = current_print()->full_print_config().option<ConfigOptionPoints>("thumbnails");
+            ThumbnailsList thumbnails;
+            if (sizes && !sizes->values.empty())
+                thumbnails = this->render_thumbnails(ThumbnailsParams{sizes->values, true, true, true, true, 0});
 
+            m_sla_archive.validate_export(*m_sla_print);
             Zipper zipper(export_path);
             m_sla_archive.export_print(zipper, *m_sla_print); // true, false, true, true); // renders also supports and pad
             for (const ThumbnailData& data : thumbnails)
@@ -356,11 +380,9 @@ void BackgroundSlicingProcess::process_sla()
                     write_thumbnail(zipper, data);
             zipper.finalize();
 
-            // m_print->set_status(100, (boost::format(_utf8(L("Masked SLA file exported to %1%"))) % export_path).str());
-            m_print->set_status(100, (boost::format(_utf8("Masked SLA file exported to %1%")) % export_path).str());
+            m_print->set_status(100, (boost::format(_utf8(L("Masked SLA file exported to %1%"))) % export_path).str());
         } else {
-            // m_print->set_status(100, _utf8(L("Slicing complete")));
-            m_print->set_status(100, _utf8("Slicing complete"));
+            m_print->set_status(100, _utf8(L("Slicing complete")));
         }
         this->set_step_done(bspsGCodeFinalize);
     }
@@ -738,9 +760,8 @@ StringObjectException BackgroundSlicingProcess::validate(std::vector<StringObjec
                                                          std::vector<std::pair<Polygon, float>>* height_polygons)
 {
     assert(m_print != nullptr);
-    assert(m_print == m_fff_print);
-
-    m_fff_print->is_BBL_printer() = GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+    if (m_print->technology() == ptFFF)
+        m_fff_print->is_BBL_printer() = GUI::wxGetApp().preset_bundle->is_bbl_vendor();
     return m_print->validate(warnings, collison_polygons, height_polygons);
 }
 
@@ -752,8 +773,30 @@ Print::ApplyStatus BackgroundSlicingProcess::apply(const Model& model, const Dyn
     assert(config.opt_enum<PrinterTechnology>("printer_technology") == m_print->technology());
     // TODO: add partplate config
     DynamicPrintConfig new_config = config;
-    new_config.apply(*m_current_plate->config());
+    // Per-plate FFF overrides must not leak into resin configuration.
+    if (m_print->technology() == ptFFF && m_current_plate)
+        new_config.apply(*m_current_plate->config());
+    bool plate_changed=false;
+    if(m_print->technology()==ptSLA) {
+        Point origin(0,0);
+        std::optional<std::vector<ObjectID>> selected;
+        if(m_current_plate) {
+            const Vec3d world=m_current_plate->get_origin();
+            origin=Point::new_scale(world.x(),world.y());
+            selected.emplace();
+            for(size_t oi=0;oi<model.objects.size();++oi) {
+                const auto* object=model.objects[oi];
+                for(size_t ii=0;ii<object->instances.size();++ii)
+                    if(m_current_plate->contain_instance(int(oi),int(ii)))
+                        selected->push_back(object->instances[ii]->id());
+            }
+            BOOST_LOG_TRIVIAL(debug)<<"SLA selected plate "<<m_current_plate->get_index()<<" origin="
+                <<world.x()<<","<<world.y()<<" instances="<<selected->size();
+        }
+        plate_changed=m_sla_print->set_plate_context(origin,std::move(selected));
+    }
     Print::ApplyStatus invalidated = m_print->apply(model, new_config);
+    if(plate_changed)invalidated=PrintBase::APPLY_STATUS_INVALIDATED;
 
     // Orca: prevent resetting under gcode viewer mode
     if (invalidated != PrintBase::APPLY_STATUS_UNCHANGED) {
@@ -1024,11 +1067,13 @@ void BackgroundSlicingProcess::prepare_upload()
         m_upload_job.upload_data.upload_path = m_sla_print->print_statistics().finalize_output_path(
             m_upload_job.upload_data.upload_path.string());
 
-        ThumbnailsList thumbnails = this->render_thumbnails(
-            ThumbnailsParams{current_print()->full_print_config().option<ConfigOptionPoints>("thumbnails")->values, true, true, true, true});
-        // true, false, true, true); // renders also supports and pad
+        ThumbnailsList thumbnails;
+        const auto *sizes = current_print()->full_print_config().option<ConfigOptionPoints>("thumbnails");
+        if (sizes && !sizes->values.empty())
+            thumbnails = this->render_thumbnails(ThumbnailsParams{sizes->values, true, true, true, true, 0});
+        m_sla_archive.validate_export(*m_sla_print);
         Zipper zipper{source_path.string()};
-        m_sla_archive.export_print(zipper, *m_sla_print, m_upload_job.upload_data.upload_path.string());
+        m_sla_archive.export_print(zipper, *m_sla_print, m_upload_job.upload_data.upload_path.stem().string());
         for (const ThumbnailData& data : thumbnails)
             if (data.is_valid())
                 write_thumbnail(zipper, data);

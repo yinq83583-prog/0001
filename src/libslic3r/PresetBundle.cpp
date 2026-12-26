@@ -526,20 +526,29 @@ PresetBundle::PresetBundle()
     this->sla_prints.default_preset().compatible_printers_condition();
     this->sla_prints.default_preset().inherits();
 
-    //this->printers.add_default_preset(Preset::sla_printer_options(), static_cast<const SLAMaterialConfig &>(SLAFullPrintConfig::defaults()), "- default SLA -");
-    //this->printers.preset(1).printer_technology_ref() = ptSLA;
-    for (size_t i = 0; i < 1; ++i) {
-        // The following ugly switch is to avoid printers.preset(0) to return the edited instance, as the 0th default is the current one.
+    // The native resin engine needs a printer default independently of FFF.
+    this->printers.add_default_preset(Preset::sla_printer_options(),
+        static_cast<const SLAPrinterConfig &>(SLAFullPrintConfig::defaults()), "Generic SLA-LCD (preview)");
+    this->printers.default_preset(1).printer_technology_ref() = ptSLA;
+    // The FFF printable_area default is 200 x 200 mm, but the LCD
+    // default is 120 x 68 mm. The generic resin preset must not inherit
+    // a platform larger than its physical exposure window.
+    auto& resin_default=this->printers.default_preset(1).config;
+    const double lcd_width=resin_default.opt_float("display_width");
+    const double lcd_height=resin_default.opt_float("display_height");
+    resin_default.option<ConfigOptionPoints>("printable_area",true)->values=
+        {Vec2d(0.,0.),Vec2d(lcd_width,0.),Vec2d(lcd_width,lcd_height),Vec2d(0.,lcd_height)};
+    for (size_t i = 0; i < 2; ++i) {
         Preset &preset = this->printers.default_preset(i);
-        for (const char *key : {"printer_settings_id", "printer_model", "printer_variant", "thumbnails"}) preset.config.optptr(key, true);
-        //if (i == 0) {
+        for (const char *key : {"printer_settings_id", "printer_model", "printer_variant", "thumbnails"})
+            preset.config.optptr(key, true);
+        if (i == 0) {
             preset.config.optptr("default_print_profile", true);
             preset.config.option<ConfigOptionStrings>("default_filament_profile", true);
-        //} else {
-        //    preset.config.optptr("default_sla_print_profile", true);
-        //    preset.config.optptr("default_sla_material_profile", true);
-        //}
-        // default_sla_material_profile
+        } else {
+            preset.config.optptr("default_sla_print_profile", true);
+            preset.config.optptr("default_sla_material_profile", true);
+        }
         preset.inherits();
     }
 
@@ -4061,7 +4070,7 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
     std::string initial_filament_profile_name     = config.get_printer_setting(initial_printer_profile_name, PRESET_FILAMENT_NAME);
 
     //BBS: set default print/filament profiles to BBL's default setting
-    if (preferred_printer)
+    if (preferred_printer && preferred_printer->printer_technology() == ptFFF)
     {
         const std::string& prefered_print_profile = preferred_printer->config.opt_string("default_print_profile");
         if ((!initial_print_profile_name.compare("Default Setting")) && (prefered_print_profile.size() > 0))
@@ -4232,6 +4241,10 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
 void PresetBundle::export_selections(AppConfig &config)
 {
     if (m_selection_export_blockers > 0)
+        return;
+    // Preserve the last FFF startup selection while the resin workspace is active.
+    // The current exporter below serializes FFF-only filament settings.
+    if (this->printers.get_edited_preset().printer_technology() == ptSLA)
         return;
 	assert(this->printers.get_edited_preset().printer_technology() != ptFFF || filament_presets.size() >= 1);
 	//assert(this->printers.get_edited_preset().printer_technology() != ptFFF || filament_presets.size() > 1 || filaments.get_selected_preset_name() == filament_presets.front());
@@ -5394,12 +5407,17 @@ bool PresetBundle::is_the_only_edited_filament(unsigned int filament_index)
 void PresetBundle::reset_default_nozzle_volume_type()
 {
     Preset& current_printer = this->printers.get_edited_preset();
-    this->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
+    if (current_printer.printer_technology() != ptFFF) return;
+    auto* target = this->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    const auto* defaults = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type");
+    if (target && defaults)
+        target->values = defaults->values;
 }
 
 int PresetBundle::get_printer_extruder_count() const
 {
     const Preset& printer_preset = this->printers.get_edited_preset();
+    if (printer_preset.printer_technology() != ptFFF) return 1;
 
     const auto* nozzle_diameter = printer_preset.config.option<ConfigOptionFloats>("nozzle_diameter");
     if (nozzle_diameter == nullptr) {
@@ -5418,7 +5436,11 @@ int PresetBundle::get_printer_extruder_count() const
 
 size_t PresetBundle::min_filament_count() const
 {
-    if (printers.get_edited_preset().config.opt_bool("single_extruder_multi_material"))
+    const auto &printer = printers.get_edited_preset();
+    if (printer.printer_technology() != ptFFF)
+        return 1; // neutral UI slot count, not an FDM tool on a resin printer
+    const auto *semm = printer.config.option<ConfigOptionBool>("single_extruder_multi_material");
+    if (semm && semm->value)
         return 1;
     return static_cast<size_t>(get_printer_extruder_count());
 }
@@ -5469,7 +5491,7 @@ DynamicPrintConfig PresetBundle::full_config(bool apply_extruder, std::optional<
 
 DynamicPrintConfig PresetBundle::full_config_secure(std::optional<std::vector<int>>filament_maps) const
 {
-    DynamicPrintConfig config = this->full_fff_config(false, filament_maps);
+    DynamicPrintConfig config = this->full_config(false, filament_maps);
     //FIXME legacy, the keys should not be there after conversion to a Physical Printer profile.
     config.erase("print_host");
     config.erase("print_host_webui");
@@ -5541,8 +5563,14 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
 	out.apply(this->printers.get_edited_preset().config);
     out.apply(this->project_config);
 
-    // BBS
-    size_t  num_filaments = this->filament_presets.size();
+    // A freshly constructed bundle or a workspace transition may request the
+    // FFF config before the UI has initialized the per-filament selections.
+    // Compose one valid default slot locally; never mutate remembered project
+    // selections while building a read-only config (especially during SLA).
+    std::vector<std::string> configured_filaments = this->filament_presets;
+    if (configured_filaments.empty())
+        configured_filaments.push_back(this->filaments.get_selected_preset_name());
+    const size_t num_filaments = configured_filaments.size();
 
     std::vector<int> filament_maps = out.option<ConfigOptionInts>("filament_map")->values;
     std::vector<int> filament_volume_maps(num_filaments, (int)nvtStandard);
@@ -5629,7 +5657,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
         compatible_prints_condition  .emplace_back(this->filaments.get_edited_preset().compatible_prints_condition());
         //BBS: add logic for settings check between different system presets
         //std::string filament_inherits = this->filaments.get_edited_preset().inherits();
-        std::string current_preset_name = this->filament_presets[0];
+        const std::string &current_preset_name = configured_filaments.front();
         const Preset* preset = this->filaments.find_preset(current_preset_name, true);
         std::string filament_inherits = preset->inherits();
         inherits                     .emplace_back(filament_inherits);
@@ -5655,7 +5683,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
         // Here this->filaments.find_preset() and this->filaments.first_visible() return the edited copy of the preset if active.
         std::vector<const DynamicPrintConfig*> filament_configs;
         std::vector<const Preset*> filament_presets;
-        for (const std::string& filament_preset_name : this->filament_presets) {
+        for (const std::string& filament_preset_name : configured_filaments) {
             const Preset* preset = this->filaments.find_preset(filament_preset_name, true);
             filament_presets.emplace_back(preset);
             filament_configs.emplace_back(&(preset->config));
@@ -5816,7 +5844,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
             opt->value = 0;
     }
     out.option<ConfigOptionString >("print_settings_id",    true)->value  = this->prints.get_selected_preset_name();
-    out.option<ConfigOptionStrings>("filament_settings_id", true)->values = this->filament_presets;
+    out.option<ConfigOptionStrings>("filament_settings_id", true)->values = configured_filaments;
     out.option<ConfigOptionString >("printer_settings_id",  true)->value  = this->printers.get_selected_preset_name();
     out.option<ConfigOptionStrings>("filament_ids", true)->values = filament_ids;
     out.option<ConfigOptionInts>("filament_map", true)->values = filament_maps;
@@ -8623,24 +8651,34 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
     // Now verify if flush_volumes_matrix has proper size (it is used to deduce number of extruders in wipe tower generator):
     std::vector<double> old_matrix = this->project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
     size_t old_nozzle_nums = this->project_config.option<ConfigOptionFloats>("flush_multiplier")->values.size();
-    size_t old_number_of_filaments = size_t(sqrt(old_matrix.size() / old_nozzle_nums) + EPSILON);
+    // A fresh/resin project or a partially loaded FFF preset may have no
+    // purge multipliers. Only read the old matrix if it is a complete square
+    // for every old nozzle; otherwise rebuild from the safe purge defaults.
+    const size_t cells_per_nozzle = old_nozzle_nums > 0 && old_matrix.size() % old_nozzle_nums == 0
+        ? old_matrix.size() / old_nozzle_nums : 0;
+    const size_t candidate_filaments = size_t(sqrt(double(cells_per_nozzle)) + EPSILON);
+    const size_t old_number_of_filaments = candidate_filaments * candidate_filaments == cells_per_nozzle
+        ? candidate_filaments : 0;
     size_t nozzle_nums = get_printer_extruder_count();
     if (old_nozzle_nums != nozzle_nums) {
         std::vector<double>& f_multiplier = this->project_config.option<ConfigOptionFloats>("flush_multiplier")->values;
         f_multiplier.resize(nozzle_nums, 1.f);
     }
 
-    if (old_matrix.size() != num_filaments * num_filaments * nozzle_nums) {
-        // First verify if purging volumes presets for each extruder matches number of extruders
+    if (old_matrix.size() != num_filaments * num_filaments * nozzle_nums ||
+        old_number_of_filaments == 0 || old_nozzle_nums != nozzle_nums) {
+        // Normalize the pairwise volume vector even for an odd/empty input;
+        // popping or pushing in pairs previously left a malformed slot.
         std::vector<double>& filaments = this->project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values;
-        while (filaments.size() < 2* num_filaments) {
-            filaments.push_back(filaments.size()>1 ? filaments[0] : 140.);  // copy the values from the first extruder
-            filaments.push_back(filaments.size()>1 ? filaments[1] : 140.);
-        }
-        while (filaments.size() > 2* num_filaments) {
+        const double first_out = filaments.size() > 1 ? filaments[0] : 140.;
+        const double first_in  = filaments.size() > 1 ? filaments[1] : 140.;
+        if (filaments.size() % 2 != 0)
             filaments.pop_back();
-            filaments.pop_back();
+        while (filaments.size() < 2 * num_filaments) {
+            filaments.push_back(first_out);
+            filaments.push_back(first_in);
         }
+        filaments.resize(2 * num_filaments);
 
         size_t old_matrix_size = old_number_of_filaments * old_number_of_filaments;
         size_t new_matrix_size = num_filaments * num_filaments;
@@ -8654,8 +8692,10 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
                         // Orca: only copy from old_matrix when the old layout actually has data
                         // for this nozzle slot; otherwise initialize from the per-filament
                         // flush volumes the same way the (i,j) out-of-range branch does.
-                        if (nozzle_id < old_nozzle_nums) {
-                            new_matrix[i * num_filaments + j + new_matrix_size * nozzle_id] = old_matrix[old_i * old_number_of_filaments + old_j + old_matrix_size * nozzle_id];
+                        const size_t old_index = old_i * old_number_of_filaments + old_j + old_matrix_size * nozzle_id;
+                        if (nozzle_id < old_nozzle_nums && old_i < old_number_of_filaments &&
+                            old_j < old_number_of_filaments && old_index < old_matrix.size()) {
+                            new_matrix[i * num_filaments + j + new_matrix_size * nozzle_id] = old_matrix[old_index];
                         } else {
                             new_matrix[i * num_filaments + j + new_matrix_size * nozzle_id] = (i == j ? 0. : filaments[2 * i] + filaments[2 * j + 1]);
                         }

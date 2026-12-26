@@ -2997,16 +2997,15 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         smooth.keep_min_speed = print->config().layer_time_smooth_keep_min_speed.value;
         smooth.manual_profile = print->config().layer_time_smooth_manual_profile.values;
 
-        GCodeSmoothing::LayerTimeSmoothReport smooth_report;
-        if (GCodeSmoothing::LayerTimeSmooth::process(gcode, smooth, &smooth_report)) {
-            boost::nowide::ofstream output(path_tmp.c_str(), std::ios::binary | std::ios::trunc);
-            if (!output)
-                throw Slic3r::RuntimeError("Layer Time Smooth could not rewrite the temporary G-code file.");
-            output.write(gcode.data(), static_cast<std::streamsize>(gcode.size()));
-            output.close();
-            if (!output)
-                throw Slic3r::RuntimeError("Layer Time Smooth failed while writing the temporary G-code file.");
-
+        // Use the same acceleration-aware planner as the layer-time Preview,
+        // rather than relying solely on distance / commanded feedrate.
+        const std::string original_gcode = std::move(gcode);
+        const auto line_count = [](const std::string& data) {
+            return static_cast<size_t>(std::count(data.begin(), data.end(), '\n')) +
+                (!data.empty() && data.back() != '\n' ? size_t(1) : size_t(0));
+        };
+        const auto replay = [&](const std::string& data) {
+            print->throw_if_canceled();
             m_processor.reset();
             m_processor.initialize_from_context(print->get_layered_nozzle_group_result());
             m_processor.initialize_result_moves();
@@ -3015,12 +3014,96 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
             m_processor.set_print(print);
             set_mass_locator(m_processor, *print);
             m_processor.initialize(path_tmp);
-            m_processor.process_buffer(gcode, true);
-            BOOST_LOG_TRIVIAL(info) << "Layer Time Smooth: " << smooth_report.message
-                                    << " layers=" << smooth_report.layers
-                                    << " adjusted_moves=" << smooth_report.changed_moves;
+            // The original streaming writer uses the native generated-G-code
+            // tags, not the third-party imported-file dialect detector.
+            m_processor.process_buffer(data);
+            print->throw_if_canceled();
+        };
+
+        auto native_before = m_processor.layer_smoothing_line_times(line_count(original_gcode));
+        if (native_before.empty()) {
+            // A streaming write can split a line across chunks. Reparse the
+            // exact original file in one pass before giving up on alignment.
+            replay(original_gcode);
+            native_before = m_processor.layer_smoothing_line_times(line_count(original_gcode));
+        }
+
+        if (!native_before.empty()) {
+            std::string best_gcode;
+            GCodeSmoothing::LayerTimeSmoothReport best_report;
+            auto trial_config = smooth;
+            bool processor_has_best = false;
+            bool processor_has_original = true;
+
+            // One normal pass plus at most one adaptive retry. A verified
+            // candidate is retained unless the replay of a second candidate
+            // actually improves both the jump and curve roughness.
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                std::string candidate = original_gcode;
+                GCodeSmoothing::LayerTimeSmoothReport trial;
+                if (!GCodeSmoothing::LayerTimeSmooth::process(candidate, trial_config, &trial, &native_before)) {
+                    BOOST_LOG_TRIVIAL(info) << "Layer Time Smooth planning skipped: " << trial.message;
+                    break;
+                }
+                replay(candidate);
+                processor_has_original = false;
+                processor_has_best = false;
+                const auto native_after = m_processor.layer_smoothing_line_times(line_count(candidate));
+                if (GCodeSmoothing::LayerTimeSmooth::verify_native_result(candidate, native_after, smooth, trial)) {
+                    const bool better = best_gcode.empty() ||
+                        (trial.max_jump_after <= best_report.max_jump_after + 1e-6 &&
+                         trial.native_roughness_after <= best_report.native_roughness_after + 1e-6 &&
+                         (trial.max_jump_after < best_report.max_jump_after - 1e-6 ||
+                          trial.native_roughness_after < best_report.native_roughness_after - 1e-6));
+                    if (better) {
+                        best_gcode = std::move(candidate);
+                        best_report = std::move(trial);
+                        processor_has_best = true;
+                    }
+                    const double used_percent = 100.0 * (best_report.time_after / best_report.time_before - 1.0);
+                    const bool needs_more = best_report.max_jump_after * 100.0 > smooth.max_layer_variation_percent + 0.5;
+                    const bool budget_remaining = used_percent + 0.5 < smooth.max_total_time_increase_percent;
+                    if (!needs_more || !budget_remaining)
+                        break;
+                    // The actual planner still has a residual transition
+                    // and time headroom. Seek a tighter target without
+                    // overriding the user's speed or time protections.
+                    trial_config.max_layer_variation_percent *= 0.5;
+                } else {
+                    BOOST_LOG_TRIVIAL(info) << "Layer Time Smooth native replay rejected: " << trial.message;
+                    if (!best_gcode.empty())
+                        break;
+                    // If the real planner does not match the approximation,
+                    // try a smaller correction, from the untouched original.
+                    trial_config.max_total_time_increase_percent *= 0.5;
+                    trial_config.quality_speed *= 0.75;
+                }
+            }
+
+            if (!best_gcode.empty()) {
+                // Timing-only comments were updated without changing the
+                // line count. Rebuild native Preview only if the last trial
+                // was not the winning candidate.
+                if (!processor_has_best)
+                    replay(best_gcode);
+                boost::nowide::ofstream output(path_tmp.c_str(), std::ios::binary | std::ios::trunc);
+                if (!output)
+                    throw Slic3r::RuntimeError("Layer Time Smooth could not rewrite the temporary G-code file.");
+                output.write(best_gcode.data(), static_cast<std::streamsize>(best_gcode.size()));
+                output.close();
+                if (!output)
+                    throw Slic3r::RuntimeError("Layer Time Smooth failed while writing the temporary G-code file.");
+                BOOST_LOG_TRIVIAL(info) << "Layer Time Smooth: " << best_report.message
+                                        << " layers=" << best_report.layers
+                                        << " adjusted_moves=" << best_report.changed_moves;
+            } else {
+                // Never keep the Preview of a rejected candidate.
+                if (!processor_has_original)
+                    replay(original_gcode);
+                BOOST_LOG_TRIVIAL(info) << "Layer Time Smooth: no safe native-verified correction; original G-code retained.";
+            }
         } else {
-            BOOST_LOG_TRIVIAL(info) << "Layer Time Smooth skipped: " << smooth_report.message;
+            BOOST_LOG_TRIVIAL(info) << "Layer Time Smooth: native timing alignment failed; original G-code retained.";
         }
     }
 

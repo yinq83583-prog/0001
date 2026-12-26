@@ -25,6 +25,12 @@
 
 namespace Slic3r {
 
+static bool is_resin_config(const ConfigBase &config)
+{
+    const auto *technology = config.option("printer_technology");
+    return technology && technology->getInt() == int(ptSLA);
+}
+
 // Every caller today declares all these keys, but the signature accepts any ConfigBase: fall
 // back to the key's declared default, never to a hand-copied constant.
 static const ConfigOption *option_of(const ConfigBase &config, const char *key)
@@ -39,6 +45,8 @@ static const ConfigOption *option_of(const ConfigBase &config, const char *key)
 
 bool prime_tower_is_printed(const ConfigBase &config, int used_filaments, int num_objects, bool has_mixed_filament)
 {
+    if (is_resin_config(config))
+        return false;
     const auto *ept = config.option<ConfigOptionBool>("enable_prime_tower");
     if (ept == nullptr || !ept->value)
         return false;
@@ -74,6 +82,8 @@ WipeTowerType resolve_wipe_tower_type(const ConfigBase &config)
 
 Polygon estimate_wipe_tower_first_layer_outline(const ConfigBase &config, WipeTowerType tower_type, double width, double depth, double height)
 {
+    if (is_resin_config(config))
+        return {};
     // Type1 ignores the cone option. The wall type is read by value: a preset-shaped config
     // holds it as ConfigOptionEnumGeneric, which a cast to ConfigOptionEnum<T> cannot see.
     const ConfigOption *wall_type  = option_of(config, "wipe_tower_wall_type");
@@ -85,6 +95,8 @@ Polygon estimate_wipe_tower_first_layer_outline(const ConfigBase &config, WipeTo
 
 WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeTowerType tower_type, const std::vector<unsigned int> &filament_slots, double layer_height, double max_object_height)
 {
+    if (is_resin_config(config))
+        return {};
     WipeTowerFootprint footprint;
     footprint.height = max_object_height;
     // A mixed slot is virtual: the tool ordering resolves it to one of its physical components

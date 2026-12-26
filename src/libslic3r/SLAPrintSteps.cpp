@@ -8,10 +8,12 @@
 #include <cmath>
 #include <mutex>
 #include <numeric>
+#include <limits>
 #include <unordered_set>
 
 #include <libslic3r/Exception.hpp>
 #include <libslic3r/SLAPrintSteps.hpp>
+#include <libslic3r/MeshBoolean.hpp>
 #include <libslic3r/TriangleMeshSlicer.hpp>
 
 // Need the cylinder method for the drainholes in hollowing step
@@ -47,6 +49,7 @@
 #include "Polygon.hpp"
 #include "PrintConfig.hpp"
 #include "SLA/IndexedMesh.hpp"
+#include "PNGReadWrite.hpp"
 
 namespace Slic3r::sla { struct Interior; }
 
@@ -160,9 +163,14 @@ void SLAPrint::Steps::hollow_model(SLAPrintObject &po)
     double thickness = po.m_config.hollowing_min_thickness.getFloat();
     double quality  = po.m_config.hollowing_quality.getFloat();
     double closing_d = po.m_config.hollowing_closing_distance.getFloat();
-    sla::HollowingConfig hlwcfg{thickness, quality, closing_d};
+    sla::HollowingConfig hlwcfg{thickness,quality,closing_d,true,po.m_config.hollowing_keep_largest_cavity.value,
+        po.m_config.hollowing_lattice_enable.value,po.m_config.hollowing_lattice_pitch.value,po.m_config.hollowing_lattice_width.value};
 
-    sla::InteriorPtr interior = generate_interior(po.transformed_mesh(), hlwcfg);
+    sla::JobController ctl;
+    ctl.stopcondition = [this]() { return canceled(); };
+    ctl.cancelfn = [this]() { throw_if_canceled(); };
+    sla::InteriorPtr interior = generate_interior(po.transformed_mesh(), hlwcfg, ctl);
+    throw_if_canceled();
 
     if (!interior || sla::get_mesh(*interior).empty())
         BOOST_LOG_TRIVIAL(warning) << "Hollowed interior is empty!";
@@ -364,138 +372,44 @@ remove_unconnected_vertices(const indexed_triangle_set &its)
 // Drill holes into the hollowed/original mesh.
 void SLAPrint::Steps::drill_holes(SLAPrintObject &po)
 {
-    /*
-    bool needs_drilling = ! po.m_model_object->sla_drain_holes.empty();
-    bool is_hollowed =
-        (po.m_hollowing_data && po.m_hollowing_data->interior &&
-         !sla::get_mesh(*po.m_hollowing_data->interior).empty());
+    const auto holes = po.transformed_drainhole_points();
+    const bool hollowed = po.m_hollowing_data && po.m_hollowing_data->interior &&
+                          !sla::get_mesh(*po.m_hollowing_data->interior).empty();
 
-    if (! is_hollowed && ! needs_drilling) {
-        // In this case we can dump any data that might have been
-        // generated on previous runs.
+    if (!hollowed && holes.empty()) {
         po.m_hollowing_data.reset();
         return;
     }
 
-    if (! po.m_hollowing_data)
+    if (!po.m_hollowing_data)
         po.m_hollowing_data.reset(new SLAPrintObject::HollowingData());
 
-    // Hollowing and/or drilling is active, m_hollowing_data is valid.
+    auto &data = *po.m_hollowing_data;
+    // Never reuse a previously drilled mesh after changing or removing holes.
+    data.hollow_mesh_with_holes = TriangleMesh{};
+    data.hollow_mesh_with_holes_trimmed = TriangleMesh{};
+    TriangleMesh preview = po.transformed_mesh();
+    if (hollowed)
+        sla::hollow_mesh(preview, *data.interior);
 
-    // Regenerate hollowed mesh, even if it was there already. It may contain
-    // holes that are no longer on the frontend.
-    TriangleMesh &hollowed_mesh = po.m_hollowing_data->hollow_mesh_with_holes;
-    hollowed_mesh = po.transformed_mesh();
-    if (is_hollowed)
-        sla::hollow_mesh(hollowed_mesh, *po.m_hollowing_data->interior);
-
-    TriangleMesh &mesh_view = po.m_hollowing_data->hollow_mesh_with_holes_trimmed;
-
-    if (! needs_drilling) {
-        mesh_view = po.transformed_mesh();
-
-        if (is_hollowed)
-            sla::hollow_mesh(mesh_view, *po.m_hollowing_data->interior,
-                             sla::hfRemoveInsideTriangles);
-
-        BOOST_LOG_TRIVIAL(info) << "Drilling skipped (no holes).";
-        return;
-    }
-
-    BOOST_LOG_TRIVIAL(info) << "Drilling drainage holes.";
-    sla::DrainHoles drainholes = po.transformed_drainhole_points();
-
-    auto tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(
-        hollowed_mesh.its.vertices,
-        hollowed_mesh.its.indices
-    );
-
-    std::uniform_real_distribution<float> dist(0., float(EPSILON));
-    auto holes_mesh_cgal = MeshBoolean::cgal::triangle_mesh_to_cgal({}, {});
-    indexed_triangle_set part_to_drill = hollowed_mesh.its;
-
-    bool hole_fail = false;
-    for (size_t i = 0; i < drainholes.size(); ++i) {
-        sla::DrainHole holept = drainholes[i];
-
-        holept.normal += Vec3f{dist(m_rng), dist(m_rng), dist(m_rng)};
-        holept.normal.normalize();
-        holept.pos += Vec3f{dist(m_rng), dist(m_rng), dist(m_rng)};
-        indexed_triangle_set m = holept.to_mesh();
-
-        part_to_drill.indices.clear();
-        auto bb = bounding_box(m);
-        Eigen::AlignedBox<float, 3> ebb{bb.min.cast<float>(),
-                                        bb.max.cast<float>()};
-        //BBS
-        //AABBTreeIndirect::traverse(
-        //            tree,
-        //            AABBTreeIndirect::intersecting(ebb),
-        //            [&part_to_drill, &hollowed_mesh](size_t faceid)
-        //{
-        //    part_to_drill.indices.emplace_back(hollowed_mesh.its.indices[faceid]);
-        //});
-
-        auto cgal_meshpart = MeshBoolean::cgal::triangle_mesh_to_cgal(
-            remove_unconnected_vertices(part_to_drill));
-
-        if (MeshBoolean::cgal::does_self_intersect(*cgal_meshpart)) {
-            BOOST_LOG_TRIVIAL(error) << "Failed to drill hole";
-
-            hole_fail = drainholes[i].failed =
-                    po.model_object()->sla_drain_holes[i].failed = true;
-
-            continue;
-        }
-
-        auto cgal_hole = MeshBoolean::cgal::triangle_mesh_to_cgal(m);
-        MeshBoolean::cgal::plus(*holes_mesh_cgal, *cgal_hole);
-    }
-
-    if (MeshBoolean::cgal::does_self_intersect(*holes_mesh_cgal))
-        throw Slic3r::SlicingError(L("Too many overlapping holes."));
-
-    auto hollowed_mesh_cgal = MeshBoolean::cgal::triangle_mesh_to_cgal(hollowed_mesh);
-
-    if (!MeshBoolean::cgal::does_bound_a_volume(*hollowed_mesh_cgal)) {
-        po.active_step_add_warning(
-            PrintStateBase::WarningLevel::NON_CRITICAL,
-            L("Mesh to be hollowed is not suitable for hollowing (does not "
-              "bound a volume)."));
-    }
-
-    if (!MeshBoolean::cgal::empty(*holes_mesh_cgal)
-        && !MeshBoolean::cgal::does_bound_a_volume(*holes_mesh_cgal)) {
-        po.active_step_add_warning(
-            PrintStateBase::WarningLevel::NON_CRITICAL,
-            L("Unable to drill the current configuration of holes into the "
-              "model."));
-    }
-
+    // This mesh is for the viewport and support ray queries. Printable layers
+    // are calculated independently below, so a Boolean failure cannot silently
+    // omit drain holes from the exported image stack.
     try {
-        if (!MeshBoolean::cgal::empty(*holes_mesh_cgal))
-            MeshBoolean::cgal::minus(*hollowed_mesh_cgal, *holes_mesh_cgal);
-
-        hollowed_mesh = MeshBoolean::cgal::cgal_to_triangle_mesh(*hollowed_mesh_cgal);
-        mesh_view = hollowed_mesh;
-
-        if (is_hollowed) {
-            auto &interior = *po.m_hollowing_data->interior;
-            std::vector<bool> exclude_mask =
-                    create_exclude_mask(mesh_view.its, interior, drainholes);
-
-            sla::remove_inside_triangles(mesh_view, interior, exclude_mask);
+        for (const auto &hole : holes) {
+            throw_if_canceled();
+            MeshBoolean::cgal::minus(preview, TriangleMesh{hole.to_mesh()});
         }
+        throw_if_canceled();
+        if (preview.empty())
+            throw Slic3r::RuntimeError("Empty SLA preview mesh");
+        data.hollow_mesh_with_holes = preview;
+        data.hollow_mesh_with_holes_trimmed = std::move(preview);
     } catch (const Slic3r::RuntimeError &) {
-        throw Slic3r::SlicingError(L(
-            "Drilling holes into the mesh failed. "
-            "This is usually caused by broken model. Try to fix it first."));
+        po.active_step_add_warning(
+            PrintStateBase::WarningLevel::NON_CRITICAL,
+            L("Unable to build the drilled 3D preview. Drain holes will still be applied to the sliced layers."));
     }
-
-    if (hole_fail)
-        po.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                                   L("Failed to drill some holes into the model"));
-     */
 }
 
 // The slicing will be performed on an imaginary 1D grid which starts from
@@ -508,7 +422,9 @@ void SLAPrint::Steps::drill_holes(SLAPrintObject &po)
 // same imaginary grid (the height vector argument to TriangleMeshSlicer).
 void SLAPrint::Steps::slice_model(SLAPrintObject &po)
 {
-    const TriangleMesh &mesh = po.get_mesh_to_slice();
+    // Slice the original shell, then subtract the hollow interior and holes.
+    // The optional Boolean preview must not be sliced again (or be empty).
+    const TriangleMesh &mesh = po.transformed_mesh();
 
     // We need to prepare the slice index...
 
@@ -580,6 +496,9 @@ void SLAPrint::Steps::slice_model(SLAPrintObject &po)
                            });
     }
 
+    sla::cut_drainholes(po.m_model_slices, slice_grid, 0.f,
+                        po.transformed_drainhole_points(), thr);
+
     auto mit = slindex_it;
     for (size_t id = 0;
          id < po.m_model_slices.size() && mit != po.m_slice_index.end();
@@ -590,10 +509,10 @@ void SLAPrint::Steps::slice_model(SLAPrintObject &po)
     // We apply the printer correction offset here.
     apply_printer_corrections(po, soModel);
 
-    if(po.m_config.supports_enable.getBool() || po.m_config.pad_enable.getBool())
-    {
+    if (po.m_config.supports_enable.getBool() || po.m_config.pad_enable.getBool())
         po.m_supportdata.reset(new SLAPrintObject::SupportData(po.get_mesh_to_print()));
-    }
+    else
+        po.m_supportdata.reset();
 }
 
 // In this step we check the slices, identify island and cover them with
@@ -781,6 +700,11 @@ void SLAPrint::Steps::slice_supports(SLAPrintObject &po) {
 
         sd->support_slices = sd->support_tree_ptr->slice(
             heights, float(po.config().slice_closing_radius.value));
+        // Keep the configured hole volume clear where an embedded pad or a
+        // support intersects it; use the same coordinates as the model slices.
+        sla::cut_drainholes(sd->support_slices, heights, 0.f,
+                            po.transformed_drainhole_points(),
+                            [this]() { throw_if_canceled(); });
     }
 
     for (size_t i = 0; i < sd->support_slices.size() && i < po.m_slice_index.size(); ++i)
@@ -862,7 +786,7 @@ void SLAPrint::Steps::initialize_printer_input()
 
     size_t mx = 0;
     for(SLAPrintObject * o : m_print->m_objects) {
-        if(auto m = o->get_slice_index().size() > mx) mx = m;
+        mx = std::max(mx, o->get_slice_index().size());
     }
 
     printer_input.reserve(mx);
@@ -870,6 +794,8 @@ void SLAPrint::Steps::initialize_printer_input()
     auto eps = coord_t(SCALED_EPSILON);
 
     for(SLAPrintObject * o : m_print->m_objects) {
+        if (o->get_slice_index().empty())
+            throw Slic3r::SlicingError(L("SLA object has no printable layers."));
         coord_t gndlvl = o->get_slice_index().front().print_level() - ilhs;
 
         for(const SliceRecord& slicerecord : o->get_slice_index()) {
@@ -926,15 +852,13 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
     double supports_volume(0.0);
     double models_volume(0.0);
 
-    double estim_time(0.0);
-    std::vector<double> layers_times;
-    layers_times.reserve(printer_input.size());
+    // Each parallel geometry worker stores its tilt estimate by Z index.
+    std::vector<double> layers_times(printer_input.size(),std::numeric_limits<double>::quiet_NaN());
 
     size_t slow_layers = 0;
     size_t fast_layers = 0;
 
-    const double delta_fade_time = (init_exp_time - exp_time) / (fade_layers_cnt + 1);
-    double fade_layer_time = init_exp_time;
+    const double delta_fade_time = (init_exp_time - exp_time) / (std::max(0,fade_layers_cnt) + 1);
 
     sla::ccr::SpinningMutex mutex;
     using Lock = std::lock_guard<sla::ccr::SpinningMutex>;
@@ -942,11 +866,11 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
     // Going to parallel:
     auto printlayerfn = [this,
             // functions and read only vars
-            area_fill, display_area, exp_time, init_exp_time, fast_tilt, slow_tilt, delta_fade_time,
+            area_fill, display_area, fast_tilt, slow_tilt,
 
             // write vars
-            &mutex, &models_volume, &supports_volume, &estim_time, &slow_layers,
-            &fast_layers, &fade_layer_time, &layers_times](size_t sliced_layer_cnt)
+            &mutex, &models_volume, &supports_volume, &slow_layers,
+            &fast_layers, &layers_times](size_t sliced_layer_cnt)
     {
         PrintLayer &layer = m_print->m_printer_input[sliced_layer_cnt];
 
@@ -1033,27 +957,22 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
             else
                 slow_layers++;
 
-            // Calculation of the printing time
-
-            double layer_times = 0.0;
-            if (sliced_layer_cnt < 3)
-                layer_times += init_exp_time;
-            else if (fade_layer_time > exp_time) {
-                fade_layer_time -= delta_fade_time;
-                layer_times += fade_layer_time;
-            }
-            else
-                layer_times += exp_time;
-            layer_times += tilt_time;
-
-            layers_times.push_back(layer_times);
-            estim_time += layer_times;
+            layers_times[sliced_layer_cnt] = tilt_time;
         }
     };
 
     // sequential version for debugging:
     // for(size_t i = 0; i < m_printer_input.size(); ++i) printlayerfn(i);
     sla::ccr::for_each(size_t(0), printer_input.size(), printlayerfn);
+
+    // First three exposures and fading belong to actual Z order, never
+    // to nondeterministic worker completion order.
+    for (size_t i=0; i<layers_times.size(); ++i) {
+        const double exposure = i<3 ? init_exp_time : (init_exp_time>exp_time ?
+            std::max(exp_time,init_exp_time-double(i-2)*delta_fade_time) : exp_time);
+        layers_times[i] += exposure;
+    }
+    const double estim_time = std::accumulate(layers_times.begin(),layers_times.end(),0.);
 
     auto SCALING2 = SCALING_FACTOR * SCALING_FACTOR;
     print_statistics.support_used_material = supports_volume * SCALING2;
@@ -1077,7 +996,41 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
 // Rasterizing the model objects, and their supports
 void SLAPrint::Steps::rasterize()
 {
-    if(canceled() || !m_print->m_printer) return;
+    if (canceled()) return;
+    if (!m_print->m_printer || m_print->m_printer_input.empty() ||
+        std::none_of(m_print->m_printer_input.begin(), m_print->m_printer_input.end(), [](const auto &layer) {
+            return !layer.transformed_slices().empty();
+        }))
+        throw Slic3r::SlicingError(L("SLA rasterization requires a printer and printable layers."));
+
+    // The native rasterizer uses a zero-based physical LCD rectangle.
+    // Refuse to clip actual geometry or create apparently complete black
+    // archives from an oversized/stale FFF platform or off-screen placement.
+    const double display_w=m_print->m_printer_config.display_width.getFloat();
+    const double display_h=m_print->m_printer_config.display_height.getFloat();
+    if(!std::isfinite(display_w) || !std::isfinite(display_h) || display_w<=0. || display_h<=0. ||
+        display_w>1.e5 || display_h>1.e5)
+        throw Slic3r::SlicingError(L("Invalid physical LCD exposure dimensions."));
+    const coord_t max_x=scaled<coord_t>(display_w),max_y=scaled<coord_t>(display_h);
+    const coord_t tolerance=scaled<coord_t>(.01);
+    const Point plate_origin=m_print->m_plate_origin;
+    const Point to_lcd(-plate_origin.x(),-plate_origin.y());
+    for(const auto& layer:m_print->m_printer_input) {
+        for(const auto& poly:layer.transformed_slices()) {
+            if(poly.contour.points.empty())continue;
+            const auto bbox=poly.contour.bounding_box();
+            const Point low=bbox.min+to_lcd,high=bbox.max+to_lcd;
+            if(low.x()<-tolerance || low.y()<-tolerance ||
+                high.x()>max_x+tolerance || high.y()>max_y+tolerance) {
+                BOOST_LOG_TRIVIAL(error)<<"SLA exposure bounds: local geometry "<<unscaled<double>(low.x())<<","<<unscaled<double>(low.y())
+                    <<" to "<<unscaled<double>(high.x())<<","<<unscaled<double>(high.y())
+                    <<" mm; LCD "<<display_w<<" x "<<display_h<<" mm; plate origin "
+                    <<unscaled<double>(plate_origin.x())<<","<<unscaled<double>(plate_origin.y());
+                throw Slic3r::SlicingError(L("SLA model or supports extend outside the LCD exposure area. Reposition the model or check printer dimensions."));
+            }
+        }
+        throw_if_canceled();
+    }
 
     // coefficient to map the rasterization state (0-99) to the allocated
     // portion (slot) of the process state
@@ -1097,14 +1050,20 @@ void SLAPrint::Steps::rasterize()
 
     // procedure to process one height level. This will run in parallel
     auto lvlfn =
-        [this, &slck, increment, &dstatus, &pst]
+        [this, &slck, increment, &dstatus, &pst, to_lcd]
         (sla::RasterBase& raster, size_t idx)
     {
         PrintLayer& printlayer = m_print->m_printer_input[idx];
         if(canceled()) return;
 
-        for (const ExPolygon& poly : printlayer.transformed_slices())
-            raster.draw(poly);
+        for (const ExPolygon& poly : printlayer.transformed_slices()) {
+            if(to_lcd==Point(0,0))raster.draw(poly);
+            else {
+                ExPolygon local=poly;
+                local.translate(to_lcd);
+                raster.draw(local);
+            }
+        }
 
         // Status indication guarded with the spinlock
         {
@@ -1124,6 +1083,22 @@ void SLAPrint::Steps::rasterize()
     // Print all the layers in parallel
     m_print->m_printer->draw_layers(m_print->m_printer_input.size(), lvlfn,
                                     [this]() { return canceled(); }, ex_tbb);
+    throw_if_canceled();
+    if (!m_print->m_printer->has_complete_layers(m_print->m_printer_input.size()))
+        throw Slic3r::SlicingError(L("SLA layer images are incomplete. Slice the entire plate before exporting."));
+    // Having a nonempty PNG buffer does not mean that it exposes any pixels.
+    // Check the actual generated raster bytes, stopping at the first lit
+    // pixel; a fully black stack must never be marked as a completed job.
+    bool lit=false;
+    for(size_t i=0;i<m_print->m_printer_input.size() && !lit;++i) {
+        throw_if_canceled();
+        const auto* layer=m_print->m_printer->layer_view(i);
+        png::ImageGreyscale image{};
+        if(!layer || !png::decode_png(png::ReadBuf{layer->data(),layer->size()},image))
+            throw Slic3r::SlicingError(L("Cannot decode generated LCD exposure image."));
+        lit=std::any_of(image.buf.begin(),image.buf.end(),[](uint8_t px){return px!=0;});
+    }
+    if(!lit)throw Slic3r::SlicingError(L("All generated LCD exposure layers are black. Check the platform and model position."));
 }
 
 std::string SLAPrint::Steps::label(SLAPrintObjectStep step)

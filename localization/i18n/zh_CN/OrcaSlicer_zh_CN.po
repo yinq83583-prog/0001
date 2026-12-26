@@ -39886,3 +39886,2636 @@ msgstr ""
 #~ "%1%\n"
 #~ "\n"
 #~ "如果仍要保存，这些预设将不会保留这些设置的插件引用。在其他计算机上，Orca Slicer 将无法确定要提供哪些插件，这些设置也可能无法正常工作。"
+
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Layer Time Smooth"
+msgstr "层时间平滑"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Enable layer time smoothing"
+msgstr "启用层时间平滑"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjacent-layer time change (%)"
+msgstr "相邻层时间变化上限（%）"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Maximum slowdown (%)"
+msgstr "最大降速幅度（%）"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Minimum extrusion speed (mm/s)"
+msgstr "最低挤出速度（mm/s）"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Maximum total time increase (%)"
+msgstr "总打印时长最大增幅（%）"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Smoothing radius (layers)"
+msgstr "平滑半径（层）"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Smoothing strength"
+msgstr "平滑强度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Preserve outer walls"
+msgstr "保护外墙速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust inner walls"
+msgstr "调整内墙速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust infill"
+msgstr "调整填充速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust top surfaces"
+msgstr "调整顶面速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Advanced feature protection"
+msgstr "高级区域保护"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust supports"
+msgstr "调整支撑速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust bridges"
+msgstr "调整桥接速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust gap fill"
+msgstr "调整间隙填充速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Enforce minimum speed"
+msgstr "启用最低速度保护"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Write per-layer time report"
+msgstr "写入逐层时间报告"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Re-slice to refresh G-code and Preview."
+msgstr "点击应用后重新切片，以更新 G-code 和预览。"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Layer time smoothing"
+msgstr "层时间平滑"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Smooth layer time transitions"
+msgstr "启用层时间平滑"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Smooth large print-time differences between adjacent layers by adjusting eligible extrusion feedrates in exported G-code."
+msgstr "通过调整导出 G-code 中允许变化的挤出速度，减小相邻层打印时间差异。"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Maximum adjacent layer time change"
+msgstr "相邻层时间变化上限"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Target maximum print-time difference between adjacent layers before smoothing is applied."
+msgstr "目标相邻层打印时间变化百分比，实际结果受速度保护和耗时限制影响。"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Maximum slowdown"
+msgstr "最大降速幅度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Minimum extrusion speed"
+msgstr "最低挤出速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Maximum total time increase"
+msgstr "总打印时长最大增幅"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Smoothing radius"
+msgstr "平滑半径"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Adjust support"
+msgstr "调整支撑速度"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Write layer-time report to G-code"
+msgstr "将层时间报告写入 G-code"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Manual layer smoothing profile"
+msgstr "手动层平滑曲线"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "64 normalized values from the bottom to the top of the model. 1 keeps full smoothing strength; 0 disables smoothing at that height."
+msgstr "从模型底部至顶部的 64 个归一化数值。1 表示使用完整平滑强度，0 表示在该高度关闭平滑。"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "The process preset is unavailable."
+msgstr "当前工艺预设不可用。"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "The process settings tab is unavailable."
+msgstr "当前工艺设置页不可用。"
+
+#: src/libslic3r/PrintConfig.cpp src/slic3r/GUI/GLCanvas3D.cpp
+msgid "Failed to apply layer time smoothing settings:"
+msgstr "层时间平滑参数应用失败："
+
+msgid "SLA layer images are incomplete. Slice the entire plate before exporting."
+msgstr "SLA 曝光层图像不完整，请完成整盘切片后再导出。"
+
+msgid "SLA object has no printable layers."
+msgstr "SLA 模型没有可打印的层。"
+
+msgid "SLA rasterization requires a printer and printable layers."
+msgstr "SLA 曝光图像生成需要打印机配置及可打印层。"
+
+msgid "Masked SLA file exported to %1%"
+msgstr "SLA 曝光文件已导出到 %1%"
+
+msgid "LCD exposure image"
+msgstr "LCD 曝光图像"
+
+msgid "Show exposure image"
+msgstr "显示曝光图像"
+
+msgid "Complete slicing to view exposure images"
+msgstr "完成整盘切片后查看曝光图像"
+
+msgid "Exposure layer %d / %d | %d x %d px"
+msgstr "曝光层 %d / %d | %d x %d 像素"
+
+msgid "Exposure image unavailable; finish slicing first"
+msgstr "曝光图像暂不可用，请先完成切片"
+
+msgid "Drain holes"
+msgstr "排液孔"
+
+msgid "Set drain hole size, then Ctrl+Shift+click the model surface. Edit or delete existing holes here."
+msgstr "设置排液孔尺寸后，按住 Ctrl+Shift 点击模型表面。也可在此编辑或删除已有孔。"
+
+msgid "Select one model before editing drain holes."
+msgstr "请先选择一个模型再编辑排液孔。"
+
+msgid "Configure new drain holes"
+msgstr "设置新排液孔"
+
+msgid "Resize selected drain holes"
+msgstr "批量调整所选排液孔尺寸"
+
+msgid "Delete selected drain holes"
+msgstr "删除所选排液孔"
+
+msgid "Choose the drain hole operation"
+msgstr "选择排液孔操作"
+
+msgid "Select drain holes in model coordinates."
+msgstr "选择排液孔（模型坐标）。"
+
+msgid "Drain hole diameter in mm (0.5 - 30)"
+msgstr "排液孔直径（毫米，0.5–30）"
+
+msgid "Drain hole depth in mm (0.5 - 100)"
+msgstr "排液孔深度（毫米，0.5–100）"
+
+msgid "Drain hole dimensions or surface direction are invalid."
+msgstr "排液孔尺寸或表面方向无效。"
+
+msgid "Hold Ctrl+Shift and click a visible model surface to place each drain hole."
+msgstr "按住 Ctrl+Shift 并点击可见模型表面，逐个添加排液孔。"
+
+msgid "Wait for resin processing before editing drain holes."
+msgstr "请等待光固化模型处理完成后再编辑排液孔。"
+
+msgid "A drain hole already exists at this position."
+msgstr "此位置已存在排液孔。"
+
+msgid "Drain hole added. Rebuilding hollowing, supports and pad."
+msgstr "已添加排液孔，正在更新掏空、支撑和底筏。"
+
+msgid "Toggle resin pad"
+msgstr "切换底筏"
+
+msgid "Support quality check"
+msgstr "支撑质量检测"
+
+msgid "Check contact distance, tip overlap and suspected deep model penetration."
+msgstr "检测支撑接触距离、尖端重叠与疑似模型深层穿透。"
+
+msgid "Generate supports before running the quality check."
+msgstr "请先生成支撑再进行质量检测。"
+
+msgid "Support contacts"
+msgstr "支撑接触点"
+
+msgid "Invalid contacts"
+msgstr "无效接触点"
+
+msgid "Suspected detached contacts"
+msgstr "疑似悬空接触点"
+
+msgid "Suspected deep contacts"
+msgstr "疑似过深接触点"
+
+msgid "Overlapping contact pairs"
+msgstr "尖端重叠对数"
+
+msgid "Support mesh samples"
+msgstr "支撑网格抽样点数"
+
+msgid "Suspected deep support mesh samples"
+msgstr "疑似深层穿透抽样点"
+
+msgid "Maximum tip-to-surface distance"
+msgstr "尖端距模型表面最大距离"
+
+msgid "Review support contact numbers"
+msgstr "建议检查支撑点编号"
+
+msgid "Dense overlap scan reached its limit; reported pairs are a lower bound."
+msgstr "重叠检测达到上限，当前重叠对数为下限。"
+
+msgid "No completed support tree is available for mesh sampling."
+msgstr "尚未生成完整支撑树，无法进行支撑网格抽样。"
+
+msgid "No support contacts are present. Review unsupported regions."
+msgstr "没有支撑接触点，请检查未支撑区域。"
+
+msgid "Geometric screening only. Mesh sampling does not prove that every support is collision-free."
+msgstr "仅为几何筛查；网格抽样不能证明所有支撑均无碰撞。"
+
+msgid "Export exposure PNGs"
+msgstr "导出 LCD 曝光层 PNG"
+
+msgid "ZIP archive (*.zip)"
+msgstr "ZIP 压缩包 (*.zip)"
+
+msgid "Exposure ZIP exported. It contains the exact raster PNGs and layer height manifest, not a standalone printer file."
+msgstr "曝光层 ZIP 已导出，包含原始曝光 PNG 与层高明细，不是可直接打印的设备文件。"
+
+msgid "The completed exposure stack is not PNG encoded."
+msgstr "已完成的曝光层数据不是 PNG 编码。"
+
+
+msgid "Island detection"
+msgstr "孤岛检测"
+
+
+msgid "Minimum island area in square millimeters (0 - 1000)"
+msgstr "最小孤岛面积（平方毫米，0 - 1000）"
+
+
+msgid "Enter a valid island area from 0 to 1000."
+msgstr "请输入 0 至 1000 之间的有效孤岛面积。"
+
+
+msgid "Layers checked"
+msgstr "已检测层数"
+
+
+msgid "Layers with islands"
+msgstr "存在孤岛的层数"
+
+
+msgid "Disconnected regions"
+msgstr "未连接区域数"
+
+
+msgid "Total disconnected area"
+msgstr "未连接区域总面积"
+
+
+msgid "Checks model, supports and pad together. Weak but connected regions may still fail in printing."
+msgstr "同时检查模型、支撑和底筏。连接薄弱的区域仍可能打印失败。"
+
+
+msgid "Showing the first 100 regions; totals include all detected regions."
+msgstr "显示前 100 处区域，统计包含全部检出的孤岛。"
+
+
+msgid "Select a region to jump to its exposure layer (XY is the bounding box center)."
+msgstr "选择区域可跳转至对应曝光层（XY 为包围盒中心）。"
+
+
+msgid "Layer %llu | Z %.3f mm | X %.2f Y %.2f | Area %.4f mm²"
+msgstr "第 %llu 层 | Z %.3f mm | X %.2f Y %.2f | 面积 %.4f mm²"
+
+
+msgid "Show red islands"
+msgstr "显示红色孤岛"
+
+
+msgid "Previous island layer"
+msgstr "上一孤岛层"
+
+
+msgid "Next island layer"
+msgstr "下一孤岛层"
+
+
+msgid "Run island detection after slicing"
+msgstr "切片后执行孤岛检测"
+
+
+msgid "Island layer %llu / %llu"
+msgstr "孤岛层 %llu / %llu"
+
+
+msgid "No disconnected region on this layer"
+msgstr "当前层未发现孤岛"
+
+
+msgid "Export SLA geometry"
+msgstr "导出SLA几何"
+
+
+msgid "Model only (STL)"
+msgstr "仅模型（STL）"
+
+
+msgid "Supports and pad only (STL)"
+msgstr "仅支撑及底筏（STL）"
+
+
+msgid "Model, supports and pad combined (STL)"
+msgstr "模型、支撑和底筏合并（STL）"
+
+
+msgid "Separate aligned components (ZIP)"
+msgstr "按组件分开导出（ZIP）"
+
+
+msgid "Export geometry from the completed current plate. All components retain shared placement."
+msgstr "导出当前盘已完成切片的几何，所有组件保留原始共同位置。"
+
+
+msgid "No geometry for the selected export mode."
+msgstr "所选导出模式没有可用几何。"
+
+
+msgid "Failed to write SLA component STL."
+msgstr "SLA 组件 STL 写入失败。"
+
+
+msgid "SLA geometry exported. Components retain alignment; this is not a printer job."
+msgstr "SLA 几何已导出，各组件保持对齐；此文件不是打印机作业。"
+
+
+msgid "Complete SLA slicing before exporting geometry."
+msgstr "请先完成 SLA 切片再导出几何。"
+
+
+msgid "No printable SLA model geometry."
+msgstr "没有可打印的 SLA 模型几何。"
+
+
+msgid "Invalid SLA component STL size."
+msgstr "SLA 组件 STL 大小无效。"
+
+
+msgid "Failed to read SLA component STL."
+msgstr "读取 SLA 组件 STL 失败。"
+
+msgid "Add island supports"
+msgstr "补充孤岛支撑"
+
+msgid "New surface contacts"
+msgstr "新增表面接触点"
+
+msgid "Regions without a new contact"
+msgstr "未找到新接触点的区域"
+
+msgid "No new contact was found. Enable supports on affected models, or place supports manually."
+msgstr "未找到可新增的接触点。请启用受影响模型的支撑，或手动添加支撑。"
+
+msgid "Existing contacts will be retained. Affected automatic contacts become editable manual contacts; instances of the same model share contacts."
+msgstr "保留已有支撑点；受影响模型的自动支撑点将转为可编辑的手动支撑点，同一模型的各实例共用支撑点。"
+
+msgid "Add these contacts and reslice the current plate? Check the island report again after slicing; a proposed contact does not guarantee a stable support."
+msgstr "是否添加这些接触点并重新切片当前打印盘？切片后请重新检查孤岛；新接触点并不代表支撑已经稳定。"
+
+msgid "Support brush"
+msgstr "支撑画笔"
+
+msgid "Support brush: paint"
+msgstr "支撑画笔：添加"
+
+msgid "Support brush: erase"
+msgstr "支撑画笔：擦除"
+
+msgid "Configure the paint or erase brush, then hold Ctrl+Alt and drag on a selected resin model. Release to apply one undoable stroke; Esc cancels."
+msgstr "配置添加或擦除画笔，然后按住 Ctrl+Alt 在所选树脂模型上拖动。松开后一次性应用，可撤销；Esc 取消。"
+
+msgid "Disable support brush"
+msgstr "关闭支撑画笔"
+
+msgid "Paint support points"
+msgstr "绘制支撑点"
+
+msgid "Erase visible support points"
+msgstr "擦除可见支撑点"
+
+msgid "Choose a support brush mode. Hold Ctrl+Alt and drag on the selected instance."
+msgstr "选择支撑画笔模式。按住 Ctrl+Alt 在选中的实例上拖动。"
+
+msgid "Minimum point spacing (0.2 - 30 mm)"
+msgstr "最小布点间距（0.2 - 30 mm）"
+
+msgid "Erase brush radius (0.2 - 30 mm)"
+msgstr "擦除画笔半径（0.2 - 30 mm）"
+
+msgid "Enter a valid distance from 0.2 to 30 mm."
+msgstr "请输入 0.2 至 30 mm 的有效距离。"
+
+msgid "Support brush stroke applied. Rebuilding supports once."
+msgstr "画笔修改已应用，正在一次性重建支撑。"
+
+msgid "Select one model instance and generate supports before using the support brush."
+msgstr "请先选择单个模型实例并生成支撑，然后使用支撑画笔。"
+
+msgid "Support brush: outline"
+msgstr "支撑画笔：轮廓"
+
+msgid "Support brush: region"
+msgstr "支撑画笔：区域"
+
+msgid "Place supports along lasso outline"
+msgstr "沿自由轮廓批量布点"
+
+msgid "Fill lasso region with supports"
+msgstr "自由区域批量布点"
+
+msgid "Choose a support brush mode. Hold Ctrl+Alt and drag on the selected instance. For outline or region, draw a closed lasso."
+msgstr "选择支撑画笔模式。按住 Ctrl+Alt 在选定实例上拖动；轮廓或区域模式请绘制自由闭合选区。"
+
+msgid "Large region: screen sampling was coarsened. Zoom in for more precise support placement."
+msgstr "选区过大，已适当减少屏幕采样；放大视图可获得更精确的布点。"
+
+msgid "Support brush: plane"
+msgstr "支撑画笔：平面"
+
+msgid "Fill connected visible coplanar surface"
+msgstr "可见共面区域智能布点"
+
+msgid "Choose a support brush mode. Hold Ctrl+Alt and drag on the selected instance. For outline or region, draw a closed lasso. For plane, click a visible facet."
+msgstr "选择支撑画笔模式。按住 Ctrl+Alt 在选定实例上拖动；轮廓或区域模式绘制自由闭合选区；平面模式单击可见面。"
+
+msgid "Large plane: screen sampling was coarsened. Zoom in for more precise support placement."
+msgstr "平面过大，已适当减少屏幕采样；放大视图可获得更精确的支撑布点。"
+
+msgid "Check support contacts and model/support triangle surface intersections."
+msgstr "检查支撑接触点及模型与支撑三角面相交情况。"
+
+msgid "Model/support surface intersection scan"
+msgstr "模型与支撑表面相交检查"
+
+msgid "Support triangles"
+msgstr "支撑三角面总数"
+
+msgid "Support triangles reviewed"
+msgstr "已检查支撑三角面"
+
+msgid "Triangle candidate pairs checked"
+msgstr "已检查候选三角面对"
+
+msgid "Intersecting triangle pairs"
+msgstr "相交三角面对"
+
+msgid "Pairs wholly within a tip contact envelope"
+msgstr "完全位于尖端接触范围内的相交对"
+
+msgid "Pairs outside the tip contact envelope"
+msgstr "超出尖端接触范围的相交对"
+
+msgid "Invalid triangle encounters"
+msgstr "无效三角面检查次数"
+
+msgid "Triangle scan reached its work limit; counts are incomplete."
+msgstr "三角面检查达到工作上限，当前统计不完整。"
+
+msgid "Surface-pair counts are not collision volumes; review pairs outside contact envelopes."
+msgstr "相交面对数量并非碰撞体积，请检查超出接触范围的相交对。"
+
+msgid "Surface intersection and sampled depth checks do not prove solid containment or printing strength."
+msgstr "表面相交和抽样深度检查不能证明实体无穿透或打印强度。"
+
+msgid "Review support geometry"
+msgstr "请检查支撑几何"
+
+msgid "No flagged support geometry in this scan"
+msgstr "本次检查未发现标记的支撑几何问题"
+
+msgid "Vertices in source mesh"
+msgstr "源网格顶点总数"
+
+msgid "Containment geometry queries"
+msgstr "实体包含检查次数"
+
+msgid "Inside vertices within local tip envelope"
+msgstr "尖端局部接触范围内的内部顶点"
+
+msgid "Suspected inside vertices outside local tip envelope"
+msgstr "尖端局部接触范围外的疑似内部顶点"
+
+msgid "Conflicting ray-sign results"
+msgstr "射线方向结果冲突"
+
+msgid "Invalid vertices or distance queries"
+msgstr "无效顶点或距离检查"
+
+msgid "Maximum suspected containment depth"
+msgstr "最大疑似包含深度"
+
+msgid "Containment query limit reached; scan incomplete."
+msgstr "包含检查达到工作上限，当前扫描不完整。"
+
+msgid "Support vertices inside model"
+msgstr "支撑顶点进入模型的检查"
+
+msgid "Support vertices reviewed"
+msgstr "已检查支撑顶点"
+
+msgid "Model vertices inside support mesh"
+msgstr "模型顶点进入支撑网格的检查"
+
+msgid "Model vertices reviewed"
+msgstr "已检查模型顶点"
+
+msgid "Reverse containment index unavailable or too large; model-in-support check incomplete."
+msgstr "反向包含索引不可用或过大，模型进入支撑的检查尚不完整。"
+
+msgid "Ray-sign checks require consistently oriented closed meshes; ambiguous results and print strength need review."
+msgstr "射线方向检查要求法向一致的封闭网格；不确定结果和打印强度仍需核验。"
+
+msgid "Support member clearance screening"
+msgstr "支撑构件净距风险筛查"
+
+msgid "Generated straight support members"
+msgstr "实际生成直线构件数"
+
+msgid "Valid straight support members"
+msgstr "有效直线构件数"
+
+msgid "Invalid straight support members"
+msgstr "无效直线构件数"
+
+msgid "Pillars"
+msgstr "支撑柱"
+
+msgid "Bridges"
+msgstr "连接杆"
+
+msgid "Crossbridges"
+msgstr "交叉加强杆"
+
+msgid "Tapered bridges"
+msgstr "变径连接杆"
+
+msgid "Member sweep pairs checked"
+msgstr "已检查构件候选对"
+
+msgid "Suspected body proximity pairs"
+msgstr "疑似构件杆身过近对"
+
+msgid "End-region or tapered envelope pairs"
+msgstr "端部或变径包络邻近对"
+
+msgid "Member clearance work limit reached; scan incomplete."
+msgstr "构件净距检查达到工作上限，统计不完整。"
+
+msgid "Axis/radius screening excludes tips, junction spheres and bases; end contacts may be intentional. Not a solid collision or strength test."
+msgstr "轴线与半径筛查不包括尖端、连接球和底座；端部接触可能属于正常连接。本检查不是实体碰撞或强度验证。"
+
+msgid "Generated support member metadata unavailable."
+msgstr "生成支撑的构件数据不可用。"
+
+msgid "SLA print report"
+msgstr "SLA 打印报告"
+
+msgid "Printable objects"
+msgstr "可打印对象数"
+
+msgid "Printable instances"
+msgstr "可打印实例数"
+
+msgid "Report exposure layers"
+msgstr "报告曝光层数"
+
+msgid "Fast layers"
+msgstr "快速层"
+
+msgid "Slow layers"
+msgstr "慢速层"
+
+msgid "Model resin volume"
+msgstr "模型树脂用量"
+
+msgid "Support and pad resin volume"
+msgstr "支撑与底筏树脂用量"
+
+msgid "Total estimated resin volume"
+msgstr "预计树脂总用量"
+
+msgid "Peak merged layer area"
+msgstr "最大合并层截面积"
+
+msgid "Island area threshold"
+msgstr "孤岛面积阈值"
+
+msgid "Estimates use completed slice geometry. Resin waste and actual printer timings are not included. This report is not a printer file."
+msgstr "估算依据已完成切片的几何数据，不含树脂损耗和打印机实测时间。本报告并非打印机作业文件。"
+
+msgid "Export print report ZIP"
+msgstr "导出打印报告 ZIP"
+
+msgid "Print report ZIP exported."
+msgstr "打印报告 ZIP 已导出。"
+
+msgid "Invalid SLA print statistics. Reslice the plate."
+msgstr "SLA 打印统计无效，请重新切片整盘。"
+
+msgid "SLA wall thickness"
+msgstr "SLA 壁厚分析"
+
+msgid "Thin wall threshold (mm)"
+msgstr "薄壁阈值（mm）"
+
+msgid "Check wall thickness"
+msgstr "检查壁厚"
+
+msgid "Enter a wall thickness threshold from 0.05 to 20 mm."
+msgstr "请输入 0.05 至 20 mm 的壁厚阈值。"
+
+msgid "Wait for native SLA processing to finish and check again."
+msgstr "请等待 SLA 原生处理完成后重新检查。"
+
+msgid "Process the selected SLA model before checking walls."
+msgstr "检查壁厚前请处理选中的 SLA 模型。"
+
+msgid "Model triangle faces"
+msgstr "模型三角面数"
+
+msgid "Wall faces sampled"
+msgstr "壁厚已采样面数"
+
+msgid "Wall samples attempted"
+msgstr "壁厚尝试采样数"
+
+msgid "Wall samples measured"
+msgstr "有效壁厚测量数"
+
+msgid "Uncertain wall samples"
+msgstr "不确定壁厚样本"
+
+msgid "Thin wall risk samples"
+msgstr "薄壁风险样本数"
+
+msgid "Smallest measured normal chord"
+msgstr "最小已测法线厚度"
+
+msgid "Invalid mesh indices"
+msgstr "无效网格索引数"
+
+msgid "Invalid mesh vertices"
+msgstr "无效网格顶点数"
+
+msgid "Wall mesh unavailable. Complete hollowing and drilling or repair the mesh; no solid fallback is assumed."
+msgstr "壁厚网格不可用，请完成掏空、打孔或修复网格；不会将实体外壳当成空心结果。"
+
+msgid "Wall scan reached its size or sample limit; unsampled regions are not verified."
+msgstr "壁厚分析达到网格或采样上限，未采样区域尚未验证。"
+
+msgid "Smallest risk samples (SLA object mesh coordinates, not plate positions)"
+msgstr "最薄风险样本（SLA 对象网格坐标，非平台坐标）"
+
+msgid "Normal-direction reciprocal ray samples are a screening tool, not a global minimum thickness or strength proof. Open and inconsistent geometry may be uncertain."
+msgstr "法线双向射线采样用于风险筛查，并非全局最小壁厚或强度证明。开放或法线不一致的网格可能无法判定。"
+
+msgid "Face | X Y Z (mm) | t (mm)"
+msgstr "面 | X Y Z（mm） | 厚度（mm）"
+
+msgid "SLA wall / cavity"
+msgstr "SLA 壁厚 / 空腔"
+
+msgid "SLA wall and cavity analysis"
+msgstr "SLA 壁厚与空腔分析"
+
+msgid "Cavity risk check"
+msgstr "空腔风险检查"
+
+msgid "Slice the selected SLA model before cavity analysis."
+msgstr "请先对选中的 SLA 模型切片，再检查空腔。"
+
+msgid "Model-only slice cavity connectivity"
+msgstr "仅模型切片空腔连通性"
+
+msgid "Model layers"
+msgstr "模型层数"
+
+msgid "Cavity layers checked"
+msgstr "空腔已检查层数"
+
+msgid "Interior void sections"
+msgstr "内部空腔截面数"
+
+msgid "Adjacent section pair checks"
+msgstr "相邻截面候选检查数"
+
+msgid "Interior sections connected to exterior"
+msgstr "与外界连通的内部截面"
+
+msgid "Enclosed cavity components"
+msgstr "封闭空腔数量"
+
+msgid "Estimated enclosed void volume"
+msgstr "估计封闭空腔体积"
+
+msgid "Largest enclosed components (SLA object coordinates)"
+msgstr "最大封闭空腔（SLA 对象坐标）"
+
+msgid "Volume (mL) | Z bottom - top (mm) | peak area (mm²) | peak XY box center (mm)"
+msgstr "体积（mL） | Z 底-顶（mm） | 最大截面积（mm²） | 该层包围盒中心 XY（mm）"
+
+msgid "Cavity classification incomplete; no enclosed count is asserted."
+msgstr "空腔分析尚未完成，不报告封闭空腔数量。"
+
+msgid "Cavity analysis reached its geometry or pair limit."
+msgstr "空腔检查达到几何或候选对限制。"
+
+msgid "Model slices are unavailable, invalid or separated by a height gap."
+msgstr "模型切片不可用、无效或层高存在间隙。"
+
+msgid "Positive-area connections in sampled model slices do not prove drainage, suction safety or actual print success. Supports and pad are excluded."
+msgstr "采样模型切片间的正面积连通不证明排液顺畅、吸附力安全或打印成功；分析不含支撑和底筏。"
+
+msgid "Tilt from inward normal (0 - 60 degrees)"
+msgstr "相对内法线倾角（0–60°）"
+
+msgid "Azimuth (0 - 360 degrees)"
+msgstr "方位角（0–360°）"
+
+msgid "Azimuth zero follows projected scene X (scene Y when parallel to the surface normal). Hold Ctrl+Shift and click to place the configured hole."
+msgstr "方位角零度沿场景 X 轴投影（与表面法线平行时改用场景 Y 轴）。按住 Ctrl+Shift 单击模型，放置已配置的排液孔。"
+
+msgid "Reorient selected drain holes"
+msgstr "重新定向选中的排液孔"
+
+msgid "Select a single model instance to define physical hole directions."
+msgstr "请选择单个模型实例，以确定实际孔轴方向。"
+
+msgid "Each selected hole uses its original surface normal; azimuth follows projected scene X. Positions and dimensions stay unchanged. Object-level changes affect all copies."
+msgstr "各选中排液孔分别以原始表面内法线为基准，方位角沿场景 X 投影。孔位置及尺寸不变；对象级修改将影响该模型的所有副本。"
+
+msgid "Selected hole anchors or source mesh could not be verified. No holes were changed."
+msgstr "无法确认所选孔的表面锚点或原始网格（可能超出分析限额）。未修改任何排液孔。"
+
+msgid "Automatically drill through selected model (up to 100 mm)"
+msgstr "自动贯穿所选模型（最大深度100 mm）"
+
+msgid "Automatic depth is calculated at the clicked original surface for this instance. It can pass through multiple shells of this object. All copies share the saved depth; check the resulting slice."
+msgstr "根据点击实例的原始表面计算贯穿深度，可能穿过该对象的多个外壳。所有副本共享保存的深度，请检查切片结果。"
+
+msgid "Through hole could not be verified within 100 mm. No hole was added."
+msgstr "无法在100 mm深度内确认贯穿，未添加排液孔。"
+
+msgid "Through hole added using the calculated depth. Rebuilding hollowing, supports and pad."
+msgstr "已按计算深度添加贯穿孔，正在重建掏空、支撑和底筏。"
+
+msgid "Show thin wall risk points in 3D (X-ray)"
+msgstr "三维显示薄壁风险点（透视）"
+
+msgid "Red: below half threshold. Amber: below threshold. Up to 2000 sampled points, not a continuous heat map. Select one instance to display; geometry changes clear old marks."
+msgstr "红色：低于阈值一半；橙色：低于阈值。最多2000个真实采样点，不是连续热图。选中单个实例显示；几何变化后自动清除旧标记。"
+
+msgid "Available 3D risk markers"
+msgstr "可显示的三维风险标记数"
+
+msgid "Show enclosed cavity outlines in 3D (X-ray)"
+msgstr "三维显示封闭空腔轮廓（透视）"
+
+msgid "Magenta: actual largest cross-section outline of each enclosed cavity. Up to 100 components; not a filled volume or drainage proof. Geometry changes clear old outlines."
+msgstr "紫红色：各封闭空腔真实最大截面轮廓；最多100个空腔，不代表填充体积或排液证明。几何变化自动清除旧轮廓。"
+
+msgid "Available cavity peak outlines"
+msgstr "可显示的空腔最大截面轮廓数"
+
+msgid "Some cavity outlines were omitted by the display limit; the cavity count is unchanged."
+msgstr "受显示限额影响，部分空腔轮廓已省略，空腔统计总数不变。"
+
+msgid "Drain plug plate"
+msgstr "排液孔销另盘"
+
+msgid "Generate drain plugs on a new plate"
+msgstr "在新平台生成排液孔销"
+
+msgid "SLA drain plugs"
+msgstr "SLA 排液孔销"
+
+msgid "Select saved holes. Independent cylindrical trial plugs are generated at physical size on a new plate. Radial clearance also accounts for the native polygonal bore; verify fit, cure shrinkage and actual insertion depth before use."
+msgstr "勾选已保存的排液孔，在新平台按实际物理尺寸生成独立圆柱试配孔销。径向间隙同时考虑原生孔的多边形截面；使用前请验证配合、固化收缩及真实插入深度。"
+
+msgid "Radial plug clearance (0 - 1 mm)"
+msgstr "孔销径向间隙（0–1 mm）"
+
+msgid "Maximum plug length (0.2 - 20 mm)"
+msgstr "孔销最大长度（0.2–20 mm）"
+
+msgid "No plug plate created. Check selected hole sizes, clearance, length, printable area and plate limit."
+msgstr "未生成孔销平台。请检查选中孔的尺寸、间隙、长度、可打印区域及平台数量限制。"
+
+msgid "Show complete enclosed cavity volumes (X-ray)"
+msgstr "三维显示完整封闭空腔体积（透视）"
+
+msgid "Translucent violet: actual complete enclosed slice-stack boundary, within the display budget. Missing components are not marked safe. Not a fluid simulation."
+msgstr "半透明紫色：实际封闭空腔逐层截面形成的完整边界（受显示限额限制）。未显示区域不代表安全；非流体仿真。"
+
+msgid "Available complete cavity volume meshes"
+msgstr "可显示的完整空腔体积网格数"
+
+msgid "Cavity volume display triangles"
+msgstr "空腔体积显示三角面数"
+
+msgid "Some entire cavity volumes were omitted by the geometry budget; the cavity count is unchanged."
+msgstr "受几何计算限额影响，部分完整空腔体积已省略，空腔统计总数不变。"
+
+msgid "Inner diameter (0 = cylindrical)"
+msgstr "内端直径（0 = 圆柱孔）"
+
+msgid "Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Use normal placement and manual depth. Older versions cannot preserve tapered hole metadata."
+msgstr "锥形孔向内收窄（内端直径至少0.5 mm，锥度最大45°）。仅支持法向放置和手动深度。旧版本不能保留锥形孔数据。"
+
+msgid "Invalid tapered hole: use normal placement, manual depth and inner diameter between 0.5 and entry diameter, with slope at most 45 degrees."
+msgstr "锥形孔尺寸无效：请选择法向、手动深度，内端直径为0.5 mm至入口直径之间，锥度不超过45°。"
+
+msgid "Resizing would make a tapered hole invalid. No holes were changed."
+msgstr "调整尺寸会导致锥形孔无效，未修改任何排液孔。"
+
+msgid "Select saved holes. Independent cylindrical trial plugs are generated at physical size on a new plate. Tapered holes use the smallest bore radius. Radial clearance also accounts for native polygonal facets; verify fit and cure shrinkage before use."
+msgstr "勾选已保存的孔，在新平台按物理尺寸生成独立圆柱试配销。锥形孔采用最小内孔半径，径向间隙考虑多边形截面；使用前验证配合和固化收缩。"
+
+msgid "Select saved holes. Trial plugs are generated at physical size on a new plate. Use matching tapers or conservative cylinders. Radial clearance also accounts for polygonal facets; verify fit and cure shrinkage before use."
+msgstr "勾选已保存的孔，在新平台按实际尺寸生成试配销。可选匹配锥形或保守圆柱销；径向间隙考虑多边形截面。使用前验证实体配合和固化收缩。"
+
+msgid "Match tapered hole profile (wide base, narrow tip)"
+msgstr "匹配锥孔形状（宽底、窄尖）"
+
+msgid "The tip uses the radius at the selected insertion length. Unchecked: smallest-bore cylindrical trial plugs. Ordinary holes remain cylindrical."
+msgstr "尖端按所选插入长度处的实际孔径计算。未勾选时锥孔采用最小孔径圆柱试配销；普通孔保持圆柱形。"
+
+
+msgid "Replace selected hole profiles"
+msgstr "替换所选孔型"
+
+
+msgid "Profile replacement sets the same manual entry, inner diameter and depth for all checked holes, preserving anchors and axes. Tapers require a normal hole. Zero inner diameter restores a cylinder. Recheck through holes after changing their depth."
+msgstr "为所有勾选孔统一设置手动入口直径、内端直径与深度，保留原锚点和轴线。锥孔必须沿表面法向，内端直径为 0 时恢复圆柱。修改贯穿孔深度后请重新检查切片。"
+
+
+msgid "Invalid hole profile, anchor or axis. No holes were changed. Tapered profiles require normal holes, inner diameter 0.5 mm or greater, and slope at most 45 degrees."
+msgstr "孔型、锚点或轴线无效，未修改任何孔。锥孔必须沿表面法向，内端直径至少 0.5 mm，锥度不超过 45°。"
+
+
+msgid "3D support quality markers"
+msgstr "三维支撑质量标记"
+
+
+msgid "Unflagged contact markers (cyan)"
+msgstr "未标记异常的接触点（青色）"
+
+
+msgid "Flagged contact markers (orange)"
+msgstr "疑似异常接触点（橙色）"
+
+
+msgid "Intersecting support face centers (magenta)"
+msgstr "相交支撑三角面中心（紫色）"
+
+
+msgid "Suspected inside source vertices (red)"
+msgstr "疑似位于实体内部的顶点（红色）"
+
+
+msgid "Markers are limited to the first 1000 per category and per containment direction. Face markers indicate actual triangle centers, not exact intersection points. Cyan does not mean print-safe."
+msgstr "每类及每个包含检测方向最多显示前 1000 个标记。面标记为实际三角面中心，不代表精确交点。青色不代表打印安全。"
+
+
+msgid "Show support quality sample markers in 3D"
+msgstr "在三维视图显示支撑质量采样标记"
+
+
+msgid "Support brush: mesh plane"
+msgstr "支撑画笔：网格平面"
+
+
+msgid "Fill entire connected mesh plane (including hidden parts)"
+msgstr "填充整个连通网格平面（含遮挡部分）"
+
+
+msgid "Hold Ctrl+Alt and drag or draw a closed lasso. For plane modes, click a visible facet. Mesh plane mode fills its original edge-connected planar triangles, including parts hidden from the camera; review the added contacts."
+msgstr "按住 Ctrl+Alt 拖动或绘制闭合套索。平面模式单击可见面；网格平面模式填充原始网格共享边连通的共面三角面，包括相机遮挡部分，请检查新增接触点。"
+
+
+msgid "Mesh plane fill exceeded its work limit or could not verify the original surface. No points were added."
+msgstr "网格平面填充超出处理限额或无法验证原始表面，未新增支撑点。"
+
+msgid "Inspect a generated support member (read-only)"
+msgstr "检查单根已生成支撑构件（只读）"
+
+msgid "No member highlighted"
+msgstr "不高亮构件"
+
+msgid "Support pillar"
+msgstr "支撑柱"
+
+msgid "Support bridge"
+msgstr "连接杆"
+
+msgid "Support crossbridge"
+msgstr "交叉加强杆"
+
+msgid "Tapered support bridge"
+msgstr "变径连接杆"
+
+msgid "First 500 valid straight members; IDs change when the tree is rebuilt. Yellow wireframe is a physical-axis inspection, not a collision or strength proof."
+msgstr "显示前500根有效直杆；支撑树重建后编号会变化。黄色线框用于物理轴线检查，不代表碰撞或强度已验证。"
+
+msgid "Member axis length (mm)"
+msgstr "构件轴线长度（mm）"
+
+msgid "Endpoint diameters (mm)"
+msgstr "两端直径（mm）"
+
+msgid "Print-frame start / end (mm)"
+msgstr "打印坐标起点 / 终点（mm）"
+
+msgid "Crossbrace diameter (%)"
+msgstr "交叉加强杆直径（%）"
+
+msgid "Enlarge generated crossbraces only where the model clearance allows it; blocked braces keep the nominal diameter."
+msgstr "仅在模型净空允许处加粗生成的交叉加强杆；受阻的加强杆保留原直径。"
+
+msgid "Apply crossbrace width and regenerate selected object's supports"
+msgstr "应用交叉加强杆直径并重新生成所选对象的支撑"
+
+msgid "Enlarge generated crossbraces only where the model clearance allows it; blocked braces keep the nominal diameter. Inspect actual sizes after regeneration. Copies of the same object share this setting."
+msgstr "仅在模型净空允许处加粗交叉加强杆；受阻的保留原直径。重新生成后检查实际尺寸。同一对象的副本共享该设置。"
+
+msgid "Enter a crossbrace diameter from 100 to 150 percent."
+msgstr "请输入100%至150%的交叉加强杆直径。"
+
+msgid "Individual crossbrace overrides"
+msgstr "单根交叉加强杆覆盖设置"
+
+msgid "Apply diameter override to the selected crossbrace"
+msgstr "应用所选单根交叉加强杆的直径"
+
+msgid "Select a crossbrace above. Zero removes its override; 100–150% sets its requested diameter. The saved physical axis must match on regeneration; unmatched entries do not affect another brace. Up to 64 overrides per object. Clearance limits still apply."
+msgstr "在上方选择交叉加强杆。0清除该杆覆盖；100–150%设置请求直径。重建时须匹配保存的物理轴线，未匹配项不会影响其他杆。每对象最多64项，仍受净空限制。"
+
+msgid "Choose one valid crossbrace override (0 or 100–150%) without applying the whole-tree setting at the same time."
+msgstr "请选择有效单根加强杆覆盖（0或100–150%），不要同时应用整树设置。"
+
+msgid "Manual pillar connections"
+msgstr "手动支撑柱连杆"
+
+msgid "Manual crossbridges"
+msgstr "手动加强杆"
+
+msgid "Manual links requested"
+msgstr "手动连杆请求数"
+
+msgid "Manual links generated"
+msgstr "实际生成手动连杆数"
+
+msgid "Manual pillar connection"
+msgstr "手动支撑柱连杆"
+
+msgid "Manual pillar connections..."
+msgstr "手动支撑柱连杆…"
+
+msgid "Apply one support edit at a time."
+msgstr "每次只应用一项支撑编辑。"
+
+msgid "Add connection between two pillars"
+msgstr "在两根支撑柱之间添加连杆"
+
+msgid "Remove stored link"
+msgstr "移除已保存连杆"
+
+msgid "First generated pillar"
+msgstr "第一根真实支撑柱"
+
+msgid "First height from bottom (%)"
+msgstr "第一根距底部高度（%）"
+
+msgid "Second generated pillar"
+msgstr "第二根真实支撑柱"
+
+msgid "Second height from bottom (%)"
+msgstr "第二根距底部高度（%）"
+
+msgid "Diameter relative to smaller pillar (%)"
+msgstr "直径相对较细支撑柱（%）"
+
+msgid "Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."
+msgstr "高度10–90%，直径50–100%。原生支撑树匹配真实柱轴线，并检查斜率、长度、底座净空及模型包络。未匹配或受阻时不生成。重建后请查看实际生成数量；这不是强度保证。"
+
+msgid "Choose distinct pillars and valid heights and diameter to add or edit a link, or select a stored link to remove."
+msgstr "请选择两根不同的柱、有效高度和直径以添加或编辑连杆，或选择已保存连杆移除。"
+
+msgid "Edit stored link"
+msgstr "编辑已保存连杆"
+
+msgid "Support brush: curved patch"
+msgstr "支撑画笔：曲面区域"
+
+msgid "Fill connected smooth curved patch"
+msgstr "填充连通平滑曲面区域"
+
+msgid "Hold Ctrl+Alt and drag or draw a closed lasso. For plane modes, click a visible facet. Mesh plane mode fills its original edge-connected planar triangles, including parts hidden from the camera. Curved patch mode follows manifold edges with up to 30 degrees between adjacent faces and 60 degrees from the clicked normal, including hidden parts. Review the added contacts."
+msgstr "按住 Ctrl+Alt 拖动或绘制闭合轮廓。平面及曲面模式单击可见三角面。网格平面模式填充原始共享边连通平面，含相机遮挡部分。曲面模式沿流形共享边扩展，相邻面夹角不超过 30°，相对点击面法线不超过 60°，含相机遮挡部分。请检查新增接触点。"
+
+msgid "Curved patch fill exceeded its work limit or could not verify the original surface. No points were added."
+msgstr "曲面区域填充超过工作量限制或无法验证原始表面，未添加支撑点。"
+
+msgid "Check SL1 archive"
+msgstr "检查 SL1 打印档案"
+
+msgid "Select native SL1 archive"
+msgstr "选择原生 SL1 打印档案"
+
+msgid "Validating numbered exposure layers..."
+msgstr "正在验证编号曝光层…"
+
+msgid "SL1 archive integrity"
+msgstr "SL1 档案完整性"
+
+msgid "All declared exposure layers passed validation."
+msgstr "档案声明的所有曝光层均通过验证。"
+
+msgid "Verified exposure layers"
+msgstr "已验证曝光层数"
+
+msgid "Exposure image dimensions"
+msgstr "曝光图像尺寸"
+
+msgid "Layer height / normal / initial exposure"
+msgstr "层高 / 正常曝光 / 底层曝光"
+
+msgid "Display orientation"
+msgstr "显示方向"
+
+msgid "Mirror X / Y"
+msgstr "X / Y 轴镜像"
+
+msgid "Black / gray / white pixels"
+msgstr "黑色 / 灰度 / 白色像素"
+
+msgid "Read-only inspection of strict numbered native SL1 files. No model is imported, no pixels are changed, and printer compatibility is not verified."
+msgstr "只读检查严格编号的原生 SL1 文件。不导入模型、不改变像素，不代表已验证打印机兼容性。"
+
+msgid "SL1 archive validation failed"
+msgstr "SL1 档案验证失败"
+
+msgid "SL1 entry size is invalid or exceeds the inspection limit."
+msgstr "SL1 条目大小无效或超出检查限额。"
+
+msgid "SL1 ZIP entry is corrupt or cannot be read."
+msgstr "SL1 ZIP 条目损坏或无法读取。"
+
+msgid "SL1 INI metadata is invalid."
+msgstr "SL1 INI 元数据无效。"
+
+msgid "SL1 metadata is missing or invalid: "
+msgstr "SL1 元数据缺失或无效："
+
+msgid "Cannot open SL1 ZIP archive."
+msgstr "无法打开 SL1 ZIP 档案。"
+
+msgid "SL1 archive entry count is invalid or exceeds the inspection limit."
+msgstr "SL1 档案条目数无效或超出检查限额。"
+
+msgid "SL1 archive contains duplicate entry names."
+msgstr "SL1 档案包含重复条目名称。"
+
+msgid "SL1 strict inspection requires config.ini and prusaslicer.ini."
+msgstr "SL1 严格检查需要 config.ini 和 prusaslicer.ini。"
+
+msgid "SL1 metadata has an invalid job name."
+msgstr "SL1 元数据中的作业名称无效。"
+
+msgid "SL1 metadata layer count is invalid."
+msgstr "SL1 元数据中的层数无效。"
+
+msgid "SL1 exposure metadata is invalid or inconsistent."
+msgstr "SL1 曝光元数据无效或不一致。"
+
+msgid "SL1 display metadata is invalid or exceeds the inspection limit."
+msgstr "SL1 显示元数据无效或超出检查限额。"
+
+msgid "SL1 decoded pixel count exceeds the inspection limit."
+msgstr "SL1 解码像素总数超出检查限额。"
+
+msgid "SL1 layer filename does not match the numbered job sequence."
+msgstr "SL1 层文件名与作业编号序列不匹配。"
+
+msgid "SL1 layer index is duplicate or outside the declared count."
+msgstr "SL1 层编号重复或超出声明层数。"
+
+msgid "SL1 archive has missing exposure layers."
+msgstr "SL1 档案缺少曝光层。"
+
+msgid "SL1 encoded size exceeds the inspection limit."
+msgstr "SL1 编码大小超出检查限额。"
+
+msgid "SL1 exposure PNG is corrupt, not 8-bit grayscale, or has incorrect dimensions. Layer: "
+msgstr "SL1 曝光 PNG 损坏、不是 8 位灰度图或尺寸不正确。层："
+
+msgid "Cannot decode SLA exposure layer: "
+msgstr "无法解码 SLA 曝光层："
+
+msgid "Previous layer"
+msgstr "上一层"
+
+msgid "Next layer"
+msgstr "下一层"
+
+msgid "Save original exposure PNG"
+msgstr "另存原始曝光 PNG"
+
+msgid "Display is scaled only. Saved PNG uses the original encoded bytes."
+msgstr "显示图像仅缩放预览。保存 PNG 使用原始编码字节。"
+
+msgid "Original exposure layer"
+msgstr "原始曝光层"
+
+msgid "Original encoded PNG bytes"
+msgstr "原始 PNG 编码字节数"
+
+msgid "Cannot read the original exposure layer."
+msgstr "无法读取原始曝光层。"
+
+msgid "Original exposure PNG saved without changes."
+msgstr "原始曝光 PNG 已无损保存。"
+
+msgid "Cannot read SL1 archive file information."
+msgstr "无法读取 SL1 档案文件信息。"
+
+msgid "SL1 archive changed after inspection. Check it again."
+msgstr "SL1 档案在检查后发生变化，请重新检查。"
+
+msgid "Choose a new PNG filename. Existing files are not overwritten."
+msgstr "请选择新的 PNG 文件名，不覆盖现有文件。"
+
+msgid "Cannot write original SL1 exposure PNG."
+msgstr "无法写入原始 SL1 曝光 PNG。"
+
+msgid "Cannot safely create the new PNG. Choose a new local filename on a supported filesystem."
+msgstr "无法安全创建新 PNG，请在支持的本地文件系统选择新文件名。"
+
+msgid "Invalid physical LCD exposure dimensions."
+msgstr "实际 LCD 曝光尺寸无效。"
+
+msgid "SLA model or supports extend outside the LCD exposure area. Reposition the model or check printer dimensions."
+msgstr "SLA 模型或支撑超出 LCD 曝光范围。请重新摆放模型或检查打印机尺寸。"
+
+msgid "Cannot decode generated LCD exposure image."
+msgstr "无法解码生成的 LCD 曝光图像。"
+
+msgid "All generated LCD exposure layers are black. Check the platform and model position."
+msgstr "生成的 LCD 曝光层全部为黑色，请检查平台尺寸和模型位置。"
+
+msgid "Cannot create temporary original SL1 output."
+msgstr "无法创建原始 SL1 临时输出。"
+
+msgid "Cannot safely create the original SL1 output. Existing files are not overwritten."
+msgstr "无法安全创建原始 SL1 输出，不覆盖现有文件。"
+
+msgid "Original SL1 archive exceeds the copy size limit."
+msgstr "原始 SL1 档案超出复制大小限制。"
+
+msgid "Choose a new SL1 filename. Existing files are not overwritten."
+msgstr "请选择新的 SL1 文件名，不覆盖现有文件。"
+
+msgid "Cannot copy original SL1 archive."
+msgstr "无法复制原始 SL1 档案。"
+
+msgid "Copied SL1 archive no longer matches the inspected original."
+msgstr "复制的 SL1 档案与已检查的原档案不一致。"
+
+msgid "Cannot verify original SL1 archive copy."
+msgstr "无法验证原始 SL1 档案的副本。"
+
+msgid "Save original SL1 archive without changes"
+msgstr "无损另存原始 SL1 档案"
+
+msgid "Copying and verifying original archive bytes..."
+msgstr "正在复制并逐字节验证原始档案…"
+
+msgid "Original SL1 archive saved byte-for-byte, without slicing."
+msgstr "原始 SL1 档案已逐字节无损保存，未重新切片。"
+
+msgid "Original SL1 copy canceled. No output was created."
+msgstr "已取消原始 SL1 复制，未生成输出文件。"
+
+msgid "Native straight-member mesh overlap review"
+msgstr "原生直杆实际网格重叠复核"
+
+msgid "Actual polygonal members reviewed"
+msgstr "实际多边形杆件数"
+
+msgid "Invalid member mesh descriptors"
+msgstr "无效杆件网格描述"
+
+msgid "Actual member mesh pairs checked"
+msgstr "实际杆件网格对检查数"
+
+msgid "Actual member surface contact pairs"
+msgstr "实际杆件表面接触对"
+
+msgid "Member containment pairs"
+msgstr "杆件实体包含疑似对"
+
+msgid "Uncertain member mesh pairs"
+msgstr "不确定杆件网格对"
+
+msgid "Member triangle candidates"
+msgstr "杆件三角候选对"
+
+msgid "Member mesh work limit reached; review incomplete."
+msgstr "达到杆件网格检查上限，检查尚不完整。"
+
+msgid "Member pairs include intended joints and touching surfaces. No overlap volume, tip, junction or base collision guarantee."
+msgstr "杆件配对包含正常连接和表面接触。不计算重叠体积，也不保证尖端、连接球或底座无碰撞。"
+
+msgid "Review generated member numbers (first 100 pairs)"
+msgstr "复核生成杆件编号（前100对）"
+
+msgid "Containment"
+msgstr "包含"
+
+msgid "Surface contact"
+msgstr "表面接触"
+
+msgid "Hollow cavity options"
+msgstr "掏空腔选项"
+
+msgid "Keep only largest hollow cavity"
+msgstr "仅保留最大掏空腔"
+
+msgid "When enabled, retain the largest verified closed cavity by volume and leave the other cavities solid. Unclear or nested cavity boundaries are refused. This applies to every instance of the selected object. Review existing drain holes after rebuilding."
+msgstr "启用时，按实际体积保留最大且已验证的封闭空腔，其余腔体保持实体。无法确认或嵌套的空腔边界会被拒绝。此设置作用于所选对象的所有实例。重建后请复核已有排液孔。"
+
+msgid "Current generated cavity mesh"
+msgstr "当前生成的空腔网格"
+
+msgid "Cannot isolate a verified main hollow cavity. Use all cavities or repair the model."
+msgstr "无法分离出经过验证的主掏空腔。请选择保留所有空腔或修复模型。"
+
+msgid "Open internal lattice"
+msgstr "开放式内部格栅"
+
+msgid "Lattice pitch (mm)"
+msgstr "格栅间距（mm）"
+
+msgid "Lattice strut width (mm)"
+msgstr "格栅杆宽度（mm）"
+
+msgid "Native X/Y/Z ribs are clipped to the hollow interior. Strut width must not exceed one third of the pitch. Check remaining drainage paths and supports after slicing; an open grid is not a flow or strength guarantee."
+msgstr "原生X/Y/Z加强杆裁切在掏空腔内部。杆宽不得超过间距的三分之一。切片后请复核排液路径和支撑；开放格栅并非排液或强度保证。"
+
+msgid "Lattice strut width must not exceed one third of pitch."
+msgstr "格栅杆宽不得超过间距的三分之一。"
+
+msgid "Cannot build a verified internal lattice. Reduce the model or adjust the pitch and width."
+msgstr "无法生成经过验证的内部格栅。请缩小模型或调整格栅间距、宽度。"
+
+msgid "Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Manual depth and tilt are supported when the widening outer cap can clear the surface. Older versions cannot preserve tapered hole metadata."
+msgstr "锥孔向内收窄（内径至少0.5mm，锥度不超过45°）。外端扩宽后仍能越过表面时支持手动深度及斜向放置。旧版本无法保留锥孔元数据。"
+
+msgid "Invalid tapered hole or outer cap clearance. Reduce the tilt or taper, use manual depth and a valid inner diameter."
+msgstr "锥孔或外端净空无效。请减小倾角或锥度，使用手动深度及有效内径。"
+
+msgid "Profile replacement sets the same manual entry, inner diameter and depth for all checked holes, preserving anchors and axes. Tapers require verified outer cap clearance. Zero inner diameter restores a cylinder. Recheck through holes after changing their depth."
+msgstr "轮廓替换统一设置勾选孔的手动入口、内径和深度，保留锚点和轴线。锥孔须经外端净空验证。内径为0时恢复圆孔。修改深度后请复核贯穿孔。"
+
+msgid "Invalid hole profile, anchor, axis or outer cap clearance. No holes were changed. Inner diameter must be at least 0.5 mm and slope at most 45 degrees."
+msgstr "孔型、锚点、轴线或外端净空无效，未修改任何孔。内径至少0.5mm，锥度不超过45°。"
+
+msgid "Selected hole anchors, source mesh or tapered outer cap clearance could not be verified. No holes were changed."
+msgstr "无法验证所选孔的锚点、原始网格或锥孔外端净空，未修改任何孔。"
+
+msgid "Tapered drain hole cannot clear the original surface. Reduce its tilt or taper and reslice."
+msgstr "锥孔外端无法完全越过原始表面。请减小其倾角或锥度后重新切片。"
+
+msgid "Through hole depth or tapered cap could not be verified within the limits. No hole was added."
+msgstr "无法在限制范围内验证贯穿深度或锥孔外端净空，未添加孔。"
+
+msgid "Automatic depth is calculated at the clicked original surface using the conservative entry-diameter envelope. A taper may pass through multiple shells; its inner diameter is at the calculated far cap. All copies share the saved depth; check the resulting slice."
+msgstr "自动深度基于点击的真实原始表面及保守入口直径包络计算。锥孔可贯穿多个壳体，内径位于实际计算的远端盖面。所有副本共用保存的深度，请复核切片。"
+
+msgid "Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Manual and automatic depth support safe tilt. Automatic mode verifies the tapered outer cap using calculated depth. Older versions cannot preserve tapered hole metadata."
+msgstr "锥孔向内收窄（内径至少0.5mm，锥度不超过45°）。手动与自动深度均支持安全斜向钻孔；自动模式按计算深度验证锥孔外端净空。旧版本无法保留锥孔元数据。"
+
+msgid "Invalid tapered hole or outer cap clearance. Reduce the tilt or taper and use a valid inner diameter."
+msgstr "锥孔或外端净空无效。请减小倾角或锥度并使用有效内径。"
+
+msgid "Layer-order suction pocket screening"
+msgstr "按打印层顺序筛查吸杯风险"
+
+msgid "Temporarily unvented interior sections"
+msgstr "暂时无排气通路的内部截面数"
+
+msgid "Layers with temporarily unvented pockets"
+msgstr "暂时困气的层数"
+
+msgid "Peak unvented cross-sectional area"
+msgstr "最大暂时困气截面积"
+
+msgid "Peak model layer and Z"
+msgstr "峰值模型层及 Z 高度"
+
+msgid "These sections eventually connect to exterior but had no positive-area vent in the model layers already built. The lower model boundary is treated as open; platform, pad and support obstruction is not modeled. Fully enclosed cavities are counted separately. This is a geometric screen, not a suction force or flow calculation."
+msgstr "这些截面最终与外部连通，但在已经打印的模型层中暂时没有正面积连通的排气路径。下边界按开放处理，不计算平台、底筏和支撑的阻挡。完全封闭空腔单独统计。此项仅为几何风险筛查，不是吸附力或流体仿真。"
+
+msgid "Show peak temporary suction pockets in 3D (amber X-ray)"
+msgstr "三维显示峰值暂时吸杯区域（橙色透视轮廓）"
+
+msgid "Available peak suction pocket outlines"
+msgstr "可显示的峰值吸杯轮廓数"
+
+msgid "The entire peak outline was omitted by the display budget; the risk counts and area are unchanged."
+msgstr "超过显示预算，已省略整个峰值轮廓；风险数量与面积不受影响。"
+
+msgid "Show temporary suction pockets in 3D (amber X-ray)"
+msgstr "三维显示暂时吸杯区域（橙色透视轮廓）"
+
+msgid "Model layer (0 = peak)"
+msgstr "模型层（0=峰值）"
+
+msgid "View layer"
+msgstr "查看层"
+
+msgid "Previous risk layer"
+msgstr "上一风险层"
+
+msgid "Next risk layer"
+msgstr "下一风险层"
+
+msgid "Requested model layer is out of range; no outline shown."
+msgstr "请求的模型层超出范围，不显示轮廓。"
+
+msgid "Selected model layer and Z"
+msgstr "所选模型层及 Z"
+
+msgid "Selected unvented cross-sectional area"
+msgstr "所选层暂时困气截面积"
+
+msgid "Selected suction pocket outlines"
+msgstr "所选吸杯轮廓数"
+
+msgid "The selected outline was omitted by the display budget; the risk counts and area are unchanged."
+msgstr "超过显示预算，已省略所选层轮廓；风险数量与面积不受影响。"
+
+msgid "Redundant crossbrace removal requests"
+msgstr "冗余加强杆移除请求"
+
+msgid "Redundant crossbraces removed"
+msgstr "实际移除的冗余加强杆数"
+
+msgid "Unmatched, ambiguous or last-connection removal requests were not applied."
+msgstr "未匹配、存在歧义或最后一条连接的移除请求未执行。"
+
+msgid "At least one original automatic connection remains per edited pillar pair. Recheck physical stability after removing a crossbrace."
+msgstr "每对已编辑支撑柱至少保留一条原生自动连接。移除加强杆后请复核实物稳定性。"
+
+msgid "Remove selected redundant crossbrace"
+msgstr "移除所选冗余加强杆"
+
+msgid "Only uniquely matched automatic crossbraces with another original connection between the same pillars can be removed. Verify strength after rebuilding."
+msgstr "仅可移除唯一匹配且同一对支撑柱仍有另一条原生自动连接的加强杆。重建后请复核强度。"
+
+msgid "Restore all removed crossbraces"
+msgstr "恢复全部被移除的加强杆"
+
+msgid "Choose one redundant crossbrace to remove or restore all, without another support edit."
+msgstr "请选择一根冗余加强杆移除或恢复全部，不要同时进行其他支撑编辑。"
+
+msgid "Native auxiliary support component overlap review"
+msgstr "原生辅助支撑构件网格相交复核"
+
+msgid "Generated support tip heads"
+msgstr "实际生成的支撑尖端"
+
+msgid "Generated junction spheres"
+msgstr "实际生成的连接球"
+
+msgid "Generated individual bases"
+msgstr "实际生成的独立柱底座"
+
+msgid "Generated model anchors"
+msgstr "实际生成的模型锚点"
+
+msgid "Actual auxiliary mesh pairs checked"
+msgstr "实际辅助构件网格复核对数"
+
+msgid "Auxiliary surface contact pairs"
+msgstr "辅助构件表面接触对数"
+
+msgid "Auxiliary containment pairs"
+msgstr "辅助构件包含对数"
+
+msgid "Uncertain auxiliary pairs"
+msgstr "辅助构件不确定对数"
+
+msgid "Invalid auxiliary review components"
+msgstr "无效复核构件"
+
+msgid "Auxiliary review mesh triangles"
+msgstr "辅助复核网格三角面数"
+
+msgid "Auxiliary component work limit reached; review incomplete."
+msgstr "辅助构件计算达到上限；复核未完成。"
+
+msgid "No auxiliary components were generated."
+msgstr "没有生成辅助构件。"
+
+msgid "Includes real tips, junctions, individual bases and anchors against each other and straight members. Normal tree joints are included, not classified as structural defects. The common pad and Boolean collision volume are not tested here."
+msgstr "包含真实尖端、连接球、独立底座、锚点彼此与直杆之间的复核。正常树状接头也计入，不判定为结构缺陷。此项不检验公共底筏或布尔碰撞体积。"
+
+msgid "Straight member"
+msgstr "直杆"
+
+msgid "Tip head"
+msgstr "支撑尖端"
+
+msgid "Junction sphere"
+msgstr "连接球"
+
+msgid "Individual base"
+msgstr "独立底座"
+
+msgid "Model anchor"
+msgstr "模型锚点"
+
+msgid "Review actual component pairs (first 100)"
+msgstr "查看实际构件对（前100对）"
+
+msgid "SLA: Alt-click a visible real model surface to orient it downward (including recesses). Auto-drop places the lowest point on the bed."
+msgstr "SLA：按住 Alt 单击真实可见模型表面（包括凹槽内侧），使所选表面朝下。自动落地将模型最低点贴合平台。"
+
+msgid "SLA: Alt-click two visible model points for direct distance and XYZ dimensions. A third Alt-click starts a new measurement."
+msgstr "SLA：按住 Alt 依次单击两个真实可见模型点，直接测量距离和 XYZ 尺寸。第三次单击开始新的测量。"
+
+msgid "Precise SLA cut"
+msgstr "SLA 精确切割"
+
+msgid "Split one closed model into two parts at an exact height above its lowest point."
+msgstr "按距模型最低点的精确高度，将一个闭合模型切成两个独立零件。"
+
+msgid "Cut the original closed model, not the support tree, pad or hollowing preview. Both cut pieces are retained. Manual support contacts, drain holes and individual support-member edits are cleared on the new geometry; normal process settings remain. Arrange the pieces before slicing."
+msgstr "切割原始闭合模型，而不是支撑、底筏或掏空预览。保留两个切件。新几何清除手动支撑点、排液孔和单根支撑杆编辑，保留常规工艺设置。切片前请排列零件。"
+
+msgid "Height above model lowest point (mm)"
+msgstr "距模型最低点的高度（mm）"
+
+msgid "Enter a height strictly inside the selected model."
+msgstr "请输入位于模型内部的有效高度。"
+
+msgid "The native cut did not produce two closed, finite-volume pieces with matching total volume. The original model was not changed."
+msgstr "原生切割未产生两个闭合、有限且总体积匹配的切件。原模型未更改。"
+
+msgid "Native SLA cut failed"
+msgstr "原生 SLA 切割失败"
+
+msgid "SLA solid Boolean"
+msgstr "SLA 实体布尔"
+
+msgid "SLA Boolean result"
+msgstr "SLA 布尔结果"
+
+msgid "Union, difference or intersection of two original model parts; keep inputs and create a new result plate."
+msgstr "两个原始模型实体的并集、差集或交集；保留原件并创建独立结果盘。"
+
+msgid "Place at least two original model parts on the current plate; one instance per object is required."
+msgstr "请在当前打印盘放置至少两个原始模型部件，每个对象只允许一个实例。"
+
+msgid "Use the two original solid model parts at their actual relative position. Union, first minus second, or intersection. The verified result is placed on a new plate; both inputs and their support and hole data are preserved."
+msgstr "按照两个原始实体的实际相对位置计算并集、第一个减去第二个或交集。经过验证的结果放在新盘，两个原件及原支撑和孔数据保持不变。"
+
+msgid "First model part"
+msgstr "第一个模型部件"
+
+msgid "Second model part"
+msgstr "第二个模型部件"
+
+msgid "Boolean operation"
+msgstr "布尔运算"
+
+msgid "The Boolean operation could not verify a closed, non-self-intersecting result within the geometry limits. Inputs were not changed."
+msgstr "布尔运算未能在几何限制内验证闭合且无自相交的结果，原始模型未改变。"
+
+msgid "The Boolean result has no solid volume. Inputs were kept."
+msgstr "布尔结果没有实体体积，已保留原件。"
+
+msgid "No result plate created. Check printable area and plate limit."
+msgstr "未创建结果盘，请检查可打印范围与打印盘数量限制。"
+
+msgid "Auxiliary broad-phase valid descriptors"
+msgstr "辅助复核有效几何描述数"
+
+msgid "Auxiliary components actually meshed"
+msgstr "实际生成复核网格的构件数"
+
+msgid "Invalid generated component meshes"
+msgstr "无效的实际构件网格"
+
+msgid "Auxiliary review swept pairs"
+msgstr "辅助复核扫掠对数"
+
+msgid "Distant components are rejected by conservative physical bounds without constructing their meshes. Triangle work counts generated candidate meshes, including repeated generation after cache eviction."
+msgstr "远离的构件通过保守物理包络排除，不创建其网格。三角面工作统计实际生成的候选网格，包括缓存淘汰后的重复生成。"
+
+msgid "Check GOO archive"
+msgstr "检查 GOO 文件"
+
+msgid "Read-only GOO V3.0 8-bit exposure integrity and original layer preview. Not a machine compatibility guarantee."
+msgstr "只读检查 GOO V3.0 八位灰度曝光完整性和原始层图像；不保证机器兼容。"
+
+msgid "Select GOO exposure archive"
+msgstr "选择 GOO 曝光文件"
+
+msgid "Validating GOO layer framing, checksums and pixel runs..."
+msgstr "正在检查 GOO 层边界、校验和与像素游程……"
+
+msgid "GOO archive integrity"
+msgstr "GOO 文件完整性"
+
+msgid "Supported GOO format"
+msgstr "支持的 GOO 格式"
+
+msgid "GOO platform dimensions"
+msgstr "GOO 平台尺寸"
+
+msgid "File framing, RLE bounds, layer checksum and footer verified. This is read-only format inspection, not printer or safety validation."
+msgstr "已验证文件边界、RLE 范围、逐层校验和及尾标。仅为只读格式检查，不是打印机兼容或安全验收。"
+
+msgid "View exposure layer"
+msgstr "查看曝光层"
+
+msgid "GOO archive validation failed"
+msgstr "GOO 文件验证失败"
+
+msgid "Convert SL1 using this GOO template"
+msgstr "使用此 GOO 模板转换 SL1"
+
+msgid "Use a real GOO file from the intended printer. Requires matching landscape raster dimensions, physical size, mirrors, layer height, count, exposure and Z sequence. Machine and layer settings are preserved; exposure projection previews rebuilt."
+msgstr "请选择目标打印机的真实 GOO 文件。要求横向像素、物理尺寸、镜像、层高、层数、曝光及 Z 序列匹配。保留机器和逐层设置，重新生成曝光投影预览。"
+
+msgid "Choose native SL1 exposure archive"
+msgstr "选择原生 SL1 曝光文件"
+
+msgid "Save GOO with template settings"
+msgstr "按模板设置保存 GOO"
+
+msgid "Validating template and verifying all converted exposure pixels..."
+msgstr "正在检查模板并验证转换后的所有曝光像素……"
+
+msgid "GOO saved and verified with template settings. Verify on the intended printer before use."
+msgstr "已按模板设置保存并验证 GOO 文件；使用前仍需在目标打印机上确认。"
+
+msgid "GOO conversion canceled. No output created."
+msgstr "GOO 转换已取消，未创建输出。"
+
+msgid "Check CTB v2"
+msgstr "检查 CTB v2"
+
+msgid "Read-only unencrypted CTB v2 exposure preview. Encrypted files and other versions are not supported."
+msgstr "只读预览未加密 CTB v2 曝光图。暂不支持加密文件及其他版本。"
+
+msgid "Select unencrypted CTB v2 archive"
+msgstr "选择未加密 CTB v2 文件"
+
+msgid "Validating CTB section offsets and exposure runs..."
+msgstr "正在验证 CTB 区段偏移与曝光数据…"
+
+msgid "CTB v2 archive integrity"
+msgstr "CTB v2 文件完整性"
+
+msgid "Unencrypted CTB v2"
+msgstr "未加密 CTB v2"
+
+msgid "Platform dimensions"
+msgstr "成型平台尺寸"
+
+msgid "Section bounds and full 7-bit exposure runs verified. CTB v2 has no stored layer checksum; this is not printer compatibility or safety validation."
+msgstr "已验证区段边界与完整 7 位曝光数据。CTB v2 无层校验和；本检查不是目标打印机兼容性或安全性验证。"
+
+msgid "CTB archive validation failed"
+msgstr "CTB 文件验证失败"
+
+msgid "Convert SL1 using this CTB v2 template"
+msgstr "使用此 CTB v2 模板转换 SL1"
+
+msgid "Only exact 7-bit exposure values and matching template settings are supported; no gray rounding."
+msgstr "仅支持可精确表示的 7 位曝光灰度及完全匹配的模板设置，不进行灰度舍入。"
+
+msgid "Save CTB with template settings"
+msgstr "按模板设置保存 CTB"
+
+msgid "CTB saved and verified with template settings. Verify on the intended printer before use."
+msgstr "已按 CTB 模板设置保存并验证。使用前请在目标打印机验证。"
+
+msgid "CTB conversion canceled. No output created."
+msgstr "CTB 转换已取消，未生成文件。"
+
+msgid "Unencrypted CTB v2 exposure preview and exact template export. Encrypted files and other versions are not supported."
+msgstr "未加密 CTB v2 曝光预览和精确模板导出。暂不支持加密文件及其他版本。"
+
+msgid "The SL1 contains gray values not exactly representable in CTB v2 (7-bit). No lossy conversion was performed."
+msgstr "SL1 含 CTB v2（7 位）无法精确表达的灰度值，未进行有损转换。"
+
+msgid "Split one closed model with an exact horizontal or inclined physical plane."
+msgstr "使用精确水平或倾斜实体平面切割一个封闭模型。"
+
+msgid "Plane tilt from horizontal (0–90°)"
+msgstr "切割平面相对水平面倾角（0–90°）"
+
+msgid "Plane azimuth from +X (0–360°)"
+msgstr "平面法向方位角（从 +X 起，0–360°）"
+
+msgid "Distance from the lowest projection along the plane normal (mm)"
+msgstr "沿切割平面法线距模型最小投影距离（mm）"
+
+msgid "Enter valid plane angles."
+msgstr "请输入有效的平面角度。"
+
+msgid "SLA: Alt+Shift-click three visible model points for an angle. The second point is the vertex."
+msgstr "SLA：按住 Alt+Shift 依次点击三个可见模型表面点测量夹角，第二点为角顶点。"
+
+msgid "Three-point angle (second point is vertex)"
+msgstr "三点夹角（第二点为顶点）"
+
+msgid "Angle: Alt+Shift-click A, vertex B, C."
+msgstr "夹角：Alt+Shift 依次点选 A、顶点 B、C。"
+
+msgid "Three-point fitted circle (not a circular-edge identification)"
+msgstr "三点拟合圆（不代表已识别真实圆边）"
+
+msgid "Show fitted circle"
+msgstr "显示三点拟合圆"
+
+msgid "Fitted circle unavailable: points are nearly collinear or invalid."
+msgstr "无法拟合圆：三点近似共线或无效。"
+
+msgid "Individual pillar diameter requests"
+msgstr "单柱直径请求数"
+
+msgid "Individual pillar diameter applied"
+msgstr "已应用单柱直径数"
+
+msgid "Unmatched or clearance-blocked pillar requests retained nominal diameter."
+msgstr "未匹配或净距不足的支撑柱保持原标称直径。"
+
+msgid "Apply diameter override to the selected pillar or automatic crossbrace"
+msgstr "设置选中支撑柱或自动交叉杆的直径"
+
+msgid "Select a vertical pillar or automatic crossbrace above. Zero removes its override; 100–150% requests its diameter. Unmatched or blocked axes retain their original diameter. Up to 64 per object; inspect the actual regenerated geometry."
+msgstr "在上方选择竖直支撑柱或自动交叉杆。0 恢复默认；100–150% 请求直径比例。未匹配或受阻的轴保持原直径。每对象最多64项，请检查实际重建几何。"
+
+msgid "Individual support-member diameter overrides"
+msgstr "单个支撑构件直径设置"
+
+msgid "Number of repeated links (1–5)"
+msgstr "重复连杆数量（1–5）"
+
+msgid "Height step per link (%)"
+msgstr "每根连杆高度步进（%）"
+
+msgid "New links can repeat up or down along both pillars. All planned links must fit, clear the model and stay separated before saving. Actual generation still verifies each link."
+msgstr "新连杆可沿两柱向上或向下连续排列。保存前检查实际模型净距、有效高度和新连杆间距；原生重建仍逐根验证。"
+
+msgid "Choose distinct pillars and valid heights, diameter and repeat settings. Obstructed, overlapping or out-of-range series are not saved."
+msgstr "请选择不同支撑柱和有效高度、直径、阵列参数。受阻、重叠或越界的阵列不会保存。"
+
+msgid "Laser SLA vector analysis"
+msgstr "激光 SLA 矢量分析"
+
+msgid "Preview contour and clipped hatch geometry. This is not a laser printer job."
+msgstr "预览轮廓和裁切后的填充矢量几何，不是激光打印任务文件。"
+
+msgid "Native merged model/support/pad geometry in scene coordinates. Yellow contours and cyan hatch lines respect holes and separate regions. Geometric analysis only: no laser power, speed, beam compensation or device commands."
+msgstr "原生合并模型、支撑和底筏层几何，采用场景坐标。黄色轮廓及青色填充线保留孔洞和独立区域。仅几何分析，不含激光功率、速度、光斑补偿或设备指令。"
+
+msgid "Hatch spacing (mm)"
+msgstr "扫描填充间距（mm）"
+
+msgid "Hatch angle (degrees)"
+msgstr "扫描填充角度（°）"
+
+msgid "Calculate vector geometry"
+msgstr "计算矢量几何"
+
+msgid "Export vector analysis CSV"
+msgstr "导出矢量分析 CSV"
+
+msgid "Analyzed layer"
+msgstr "分析层"
+
+msgid "Merged section area"
+msgstr "合并截面面积"
+
+msgid "Contour segments"
+msgstr "轮廓线段"
+
+msgid "Hatch segments"
+msgstr "填充扫描线段"
+
+msgid "Recalculate vector geometry after changing settings."
+msgstr "参数改变后请重新计算矢量几何。"
+
+msgid "Vector analysis CSV saved. Not a printer job."
+msgstr "矢量分析 CSV 已保存，不是打印机任务文件。"
+
+msgid "Alternate hatch orientation by 90° each layer"
+msgstr "逐层交替扫描方向 90°"
+
+msgid "Export all layers vector ZIP"
+msgstr "导出全部层矢量 ZIP"
+
+msgid "Effective hatch angle"
+msgstr "实际扫描填充角度"
+
+msgid "Invalid vector analysis settings."
+msgstr "矢量分析参数无效。"
+
+msgid "Clipping real layer polygons and writing vector analysis..."
+msgstr "正在裁切真实层多边形并写入矢量分析…"
+
+msgid "Vector stack export canceled. No output created."
+msgstr "多层矢量导出已取消，未创建输出文件。"
+
+msgid "Complete vector analysis ZIP saved. Not a printer job."
+msgstr "完整矢量分析 ZIP 已保存，不是打印机任务文件。"
+
+msgid "Check PHZ v2"
+msgstr "检查 PHZ v2"
+
+msgid "Read-only unencrypted PHZ v2 exposure preview. Encrypted files and other versions are not supported."
+msgstr "只读预览未加密 PHZ v2 曝光图。暂不支持加密文件及其他版本。"
+
+msgid "Select unencrypted PHZ v2 archive"
+msgstr "选择未加密 PHZ v2 文件"
+
+msgid "Validating PHZ section offsets and exposure runs..."
+msgstr "正在验证 PHZ 区段偏移和曝光数据…"
+
+msgid "PHZ v2 archive integrity"
+msgstr "PHZ v2 文件完整性"
+
+msgid "Unencrypted PHZ v2"
+msgstr "未加密 PHZ v2"
+
+msgid "Section bounds and full PHZ exposure runs verified. This is read-only format inspection, not printer compatibility or safety validation."
+msgstr "已验证区段边界与完整 PHZ 曝光数据。仅格式检查，不代表打印机兼容性或安全性验证。"
+
+msgid "PHZ archive validation failed"
+msgstr "PHZ 文件验证失败"
+
+msgid "Unencrypted PHZ v2 exposure preview and exact template export. Encrypted files and other versions are not supported."
+msgstr "未加密 PHZ v2 曝光预览与精确模板导出。暂不支持加密文件及其他版本。"
+
+msgid "Convert SL1 using this PHZ v2 template"
+msgstr "使用此 PHZ v2 模板转换 SL1"
+
+msgid "Save PHZ with template settings"
+msgstr "按模板设置保存 PHZ"
+
+msgid "PHZ saved and verified with template settings. Verify on the intended printer before use."
+msgstr "已按 PHZ 模板设置保存并验证，使用前请在目标打印机验证。"
+
+msgid "PHZ conversion canceled. No output created."
+msgstr "PHZ 转换已取消，未创建输出。"
+
+msgid "The SL1 contains gray values not exactly representable in PHZ v2. No lossy conversion was performed."
+msgstr "SL1 含 PHZ v2 无法精确表示的灰度值，未进行有损转换。"
+
+msgid "Precisely translate selected support tips"
+msgstr "精确平移选中支撑尖端"
+
+msgid "Precise support tip translation"
+msgstr "支撑尖端精确平移"
+
+msgid "Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."
+msgstr "输入打印物理坐标系的偏移量（mm）。全部选中接触点须距同向真实模型表面不超过 0.25 mm，且尖端不得重叠，否则拒绝整次修改。"
+
+msgid "X offset (mm)"
+msgstr "X 偏移（mm）"
+
+msgid "Y offset (mm)"
+msgstr "Y 偏移（mm）"
+
+msgid "Z offset (mm)"
+msgstr "Z 偏移（mm）"
+
+msgid "Enter finite offsets between -100 and 100 mm."
+msgstr "请输入 -100 至 100 mm 的有限偏移量。"
+
+msgid "Support translation rejected: no valid non-overlapping surface contacts at these offsets."
+msgstr "平移已拒绝：指定偏移无法得到有效且不重叠的模型表面接触点。"
+
+msgid "Facet plane angle"
+msgstr "三角面平面夹角"
+
+msgid "Oriented normal angle"
+msgstr "法向夹角（含方向）"
+
+msgid "Parallel plane gap"
+msgstr "平行平面间距"
+
+msgid "Non-parallel planes have no constant gap."
+msgstr "非平行平面不存在恒定间距。"
+
+msgid "Two picked facet planes"
+msgstr "双三角面平面测量"
+
+msgid "SLA: Ctrl+Alt-click two visible facets for plane angle and parallel gap."
+msgstr "SLA：Ctrl+Alt 单击两个可见模型三角面，测量平面夹角与平行间距。"
+
+msgid "Planes: Ctrl+Alt-click two visible model facets."
+msgstr "双平面：Ctrl+Alt 单击两个可见模型三角面。"
+
+msgid "SLA: Ctrl+Alt+Shift-click near a circular model edge to verify its actual boundary."
+msgstr "SLA：Ctrl+Alt+Shift 单击圆边附近的模型面，验证真实网格圆形边界。"
+
+msgid "Verified circular mesh boundary"
+msgstr "真实网格圆形边界验证"
+
+msgid "Boundary vertices"
+msgstr "边界顶点数"
+
+msgid "Maximum radial residual"
+msgstr "最大径向拟合残差"
+
+msgid "No verified circular boundary near the picked facet."
+msgstr "所选三角面附近没有可验证的圆形边界。"
+
+msgid "Circle edge: Ctrl+Alt+Shift-click nearby facet."
+msgstr "圆边：Ctrl+Alt+Shift 单击边缘附近的模型面。"
+
+msgid "Complete SLA slicing before checking plate geometry."
+msgstr "请先完成 SLA 切片，再检查整盘几何。"
+
+msgid "Check plate component collisions"
+msgstr "检查整盘组件碰撞"
+
+msgid "Plate geometry changed. Reopen the print report."
+msgstr "整盘几何已变化，请重新打开打印报告。"
+
+msgid "Cross-instance model, support and pad geometry screening"
+msgstr "不同实例的模型、支撑及底筏几何碰撞筛查"
+
+msgid "Reviewed printable instances"
+msgstr "已检查可打印实例"
+
+msgid "Model components"
+msgstr "模型组件数"
+
+msgid "Support components"
+msgstr "支撑组件数"
+
+msgid "Pad components"
+msgstr "底筏组件数"
+
+msgid "Component pairs considered"
+msgstr "候选组件对数"
+
+msgid "Separated by bounding boxes"
+msgstr "包围盒已分离组件对"
+
+msgid "Geometry pairs checked"
+msgstr "实际几何检查组件对"
+
+msgid "Triangle surface contact or intersection pairs"
+msgstr "三角面接触或相交对数"
+
+msgid "Suspected enclosed vertices"
+msgstr "疑似实体内部顶点"
+
+msgid "Ambiguous containment samples"
+msgstr "不确定包含样本"
+
+msgid "Flagged component pairs"
+msgstr "风险组件对数"
+
+msgid "Invalid mesh components or comparisons"
+msgstr "无效网格组件或比较"
+
+msgid "Unavailable instance geometry"
+msgstr "无法获取几何的实例"
+
+msgid "Incomplete or uncertain geometry screening. Do not treat unreviewed areas as clear."
+msgstr "几何筛查不完整或存在不确定项，未检查区域不能视为无风险。"
+
+msgid "No cross-instance contacts or suspected enclosed vertices were detected by this screening."
+msgstr "本次筛查未发现不同实例之间的表面接触或疑似内部顶点。"
+
+msgid "Same-instance support and pad contacts are excluded. Surface contacts do not prove solid overlap volume; this screening is not a print safety certification."
+msgstr "排除同一实例的支撑与底筏接触。表面接触并不代表实际实体重叠体积；本筛查不构成打印安全认证。"
+
+msgid "Check layer overlap"
+msgstr "检查逐层重叠"
+
+msgid "Go to peak overlap layer"
+msgstr "跳转最大重叠层"
+
+msgid "Native layer overlap between distinct instances"
+msgstr "不同实例原生逐层重叠检查"
+
+msgid "Checked overlap layers"
+msgstr "已检查曝光层"
+
+msgid "Layers with positive overlap"
+msgstr "有正面积重叠的层"
+
+msgid "Peak overlap area"
+msgstr "最大重叠面积"
+
+msgid "Layer-integrated overlap volume"
+msgstr "逐层积分重叠体积"
+
+msgid "Peak overlap layer"
+msgstr "最大重叠层"
+
+msgid "Overlap analysis incomplete. Unchecked layers are not classified."
+msgstr "重叠分析未完成，未检查层不作判定。"
+
+msgid "Showing the first 200 affected layers."
+msgstr "显示前 200 个有风险的层。"
+
+msgid "Zero-area touch is excluded, and multiply overlapping regions are counted once per layer. Volume is integrated from native slice sections, not an exact CAD Boolean volume."
+msgstr "不计零面积接触，每层多个实例重复重叠区域只计一次。体积源自原生切片截面积分，并非精确 CAD 布尔体积。"
+
+msgid "Inspect legacy laser SLA job"
+msgstr "检查旧版激光 SLA 作业"
+
+msgid "Read layer markers, explicit XY extents and first-layer path repeats without executing or generating device commands."
+msgstr "只读检查层标记、明确的 XY 范围及首层路径重复，不执行或生成设备控制指令。"
+
+msgid "Select legacy laser SLA job"
+msgstr "选择旧版激光 SLA 作业"
+
+msgid "Reviewing original layer framing and XY records..."
+msgstr "正在检查原始层结构与 XY 记录…"
+
+msgid "Declared / observed legacy layers"
+msgstr "声明层数 / 实际层数"
+
+msgid "Explicit XY records"
+msgstr "完整 XY 记录"
+
+msgid "Partial XY records (not reconstructed)"
+msgstr "仅单轴 XY 记录（不重建）"
+
+msgid "XY coordinate extent"
+msgstr "XY 坐标范围"
+
+msgid "First-layer type groups"
+msgstr "首层路径类型组"
+
+msgid "Same ordered XY and record type"
+msgstr "XY 数值顺序与记录类型一致"
+
+msgid "Different ordered XY or record type"
+msgstr "XY 数值顺序或记录类型不同"
+
+msgid "Observed path labels"
+msgstr "实际路径类型标签"
+
+msgid "Observed command tags (no execution semantics)"
+msgstr "实际命令标签计数（不推断执行语义）"
+
+msgid "Read-only structural comparison. XY coordinates are recorded values, not verified machine motion or laser state. Source job and current project are unchanged."
+msgstr "只读结构对照。XY 是文件记录值，并非已验证的设备运动或激光状态。源作业与当前工程不变。"
+
+msgid "Legacy laser SLA job inspection"
+msgstr "旧版激光 SLA 作业只读检查"
+
+msgid "Inspect ARC configuration sources"
+msgstr "检查 ARC 配置来源"
+
+msgid "Review the factory slicer CFG and separate controller configuration as read-only sources."
+msgstr "将原厂切片 CFG 与独立主板配置作为只读来源检查。"
+
+msgid "Select factory slicer CFG"
+msgstr "选择原厂切片 CFG"
+
+msgid "Select recorded controller configuration"
+msgstr "选择设备主板配置记录"
+
+msgid "Factory slicer source"
+msgstr "原厂切片配置来源"
+
+msgid "Factory CFG settings"
+msgstr "原厂 CFG 参数条数"
+
+msgid "Duplicate exact CFG keys"
+msgstr "完全同名的重复 CFG 键"
+
+msgid "Recorded controller source"
+msgstr "设备主板配置来源"
+
+msgid "Controller records"
+msgstr "主板记录条数"
+
+msgid "Duplicate command tags / fields"
+msgstr "重复命令标签 / 字段"
+
+msgid "Non-ASCII controller comments were retained in the source and not decoded."
+msgstr "非 ASCII 主板注释保留在原文件中，未进行解码。"
+
+msgid "Numerical cross-check: slicer build area vs recorded controller travel fields"
+msgstr "数值对照：切片成型幅面与主板记录行程字段"
+
+msgid "Same numeric value"
+msgstr "数值相同"
+
+msgid "Different numeric values"
+msgstr "数值不同"
+
+msgid "Not a numeric comparison"
+msgstr "不是数值可比项"
+
+msgid "Missing or ambiguous source field"
+msgstr "缺少或存在歧义的来源字段"
+
+msgid "Raw values, including unknown enumerations, remain unchanged. Equality does not confirm the same physical meaning or valid calibration. No settings are applied, transmitted, exported or executed."
+msgstr "原始值（含未知枚举）保持不变。数值相等并不证明具有相同实际含义或有效校准。不应用、发送、导出或执行任何设定。"
+
+msgid "ARC configuration source inspection"
+msgstr "ARC 配置来源只读检查"
+
+msgid "Load original layer"
+msgstr "读取原始层"
+
+msgid "Orange: G0 XY records; cyan: G1 XY records. Missing coordinates and intervening commands break the trace. Colors do not indicate laser state."
+msgstr "橙色：G0 XY 记录；青色：G1 XY 记录。缺失坐标或非 XY 命令会中断轨迹。颜色不代表激光状态。"
+
+msgid "Original layer"
+msgstr "原始层"
+
+msgid "Visible explicit XY records"
+msgstr "可见完整 XY 记录"
+
+msgid "Connected XY trace segments"
+msgstr "连续 XY 记录线段"
+
+msgid "All path groups"
+msgstr "所有路径类型组"
+
+msgid "Load the selected original layer to refresh the preview."
+msgstr "请读取所选原始层以刷新预览。"
+
+msgid "Invalid island contact count or spacing."
+msgstr "孤岛接触点数量或间距无效。"
+
+msgid "Requested geometric contacts"
+msgstr "目标几何接触点数"
+
+msgid "Regions reaching requested contact count"
+msgstr "达到目标接触点数的区域"
+
+msgid "Island repair exceeded its work limit. No partial edits will be applied."
+msgstr "孤岛修复超过工作量限制，不应用任何部分修改。"
+
+msgid "Contact spacing is geometric only, not a support strength guarantee. Review islands after reslicing."
+msgstr "接触点间距仅为几何间距，不保证支撑强度。请在重新切片后检查孤岛。"
+
+msgid "Maximum contacts per island (1–8)"
+msgstr "每处孤岛最大接触点数（1–8）"
+
+msgid "Minimum XY contact spacing (mm)"
+msgstr "最小 XY 接触点间距（mm）"
+
+msgid "Recalculate verified contacts"
+msgstr "重新计算已验证的接触点"
+
+msgid "Enter XY spacing between 0.5 and 20 mm."
+msgstr "请输入 0.5 至 20 mm 的 XY 间距。"
+
+msgid "Recalculate verified contacts before applying changed settings."
+msgstr "应用修改后的设置前，请重新计算已验证的接触点。"
+
+msgid "Rotate or scale selected support contacts"
+msgstr "旋转或缩放选中的支撑接触点"
+
+msgid "Print-space rotation axis"
+msgstr "打印坐标旋转轴"
+
+msgid "Rotation angle (degrees)"
+msgstr "旋转角度（度）"
+
+msgid "Contact layout scale (%)"
+msgstr "接触点布局缩放（%）"
+
+msgid "Rotate or uniformly scale at least two selected contacts around their physical centroid. Tip diameters remain unchanged. All contacts must stay within 0.25 mm of a similarly oriented real surface and not overlap."
+msgstr "围绕真实打印坐标的中心旋转或等比缩放至少两个选中接触点。尖端直径保持不变。每个接触点须位于相近朝向真实表面的 0.25 mm 范围内且不得重叠。"
+
+msgid "Select at least two contacts, an axis, an angle from -180 to 180 degrees and scale from 25 to 400 percent."
+msgstr "请至少选择两个接触点，并选择旋转轴、-180 至 180 度角度及 25% 至 400% 缩放比例。"
+
+msgid "Support layout transformation rejected: no valid non-overlapping surface contacts."
+msgstr "支撑布局变换被拒绝：无法获得有效且不重叠的真实表面接触点。"
+
+msgid "Transform SLA support contacts"
+msgstr "变换 SLA 支撑接触点"
+
+msgid "Invalid layer contact analysis parameters."
+msgstr "层间接触分析参数无效。"
+
+msgid "Layer contact analysis exceeds its work limit."
+msgstr "层间接触分析超过工作量限制。"
+
+msgid "Invalid layer contact analysis geometry."
+msgstr "层间接触分析几何数据无效。"
+
+msgid "Minimum layer contact (%)"
+msgstr "最小层间接触比例（%）"
+
+msgid "Check weak layer contacts"
+msgstr "检查弱层间连接"
+
+msgid "Go to weakest contact layer"
+msgstr "跳转到最弱连接层"
+
+msgid "Enter a layer contact percentage above 0 and up to 100."
+msgstr "请输入大于 0 且不超过 100 的层间接触百分比。"
+
+msgid "Native layer contact area analysis"
+msgstr "原生层间接触面积分析"
+
+msgid "Contact analysis layers"
+msgstr "接触分析层数"
+
+msgid "Contact analysis regions"
+msgstr "接触分析区域数"
+
+msgid "Fully disconnected regions"
+msgstr "完全断开区域"
+
+msgid "Weakly connected regions"
+msgstr "弱连接区域"
+
+msgid "Weak contact layers"
+msgstr "弱连接层数"
+
+msgid "Weak region uncovered area"
+msgstr "弱连接区域未覆盖面积"
+
+msgid "Lowest positive contact ratio"
+msgstr "最低正面积接触比例"
+
+msgid "Showing the first 200 weak regions; totals include all reviewed regions."
+msgstr "显示前 200 个弱连接区域；统计包含所有已检查区域。"
+
+msgid "Contact coverage is the positive polygon intersection with the immediately preceding layer. Weak connections are not disconnected islands. Geometry alone does not guarantee support strength or print success."
+msgstr "接触覆盖率是与紧邻前一层的真实多边形正面积交集。弱连接与完全断开的孤岛不同。几何分析不保证支撑强度或打印成功。"
+
+msgid "Weak contact overlay exceeds its display limit."
+msgstr "弱连接显示超过几何显示限制。"
+
+msgid "Show orange weak contacts"
+msgstr "显示橙色弱连接"
+
+msgid "Previous weak contact layer"
+msgstr "上一弱连接层"
+
+msgid "Next weak contact layer"
+msgstr "下一弱连接层"
+
+msgid "Weak contact layer %llu / %llu"
+msgstr "弱连接层 %llu / %llu"
+
+msgid "No weak contact region on this layer"
+msgstr "本层无弱连接区域"
+
+msgid "Select a valid completed weak contact layer."
+msgstr "请选择有效的已完成切片的弱连接层。"
+
+msgid "Weakest contact layer"
+msgstr "最弱连接层"
+
+msgid "Uncovered weak regions"
+msgstr "弱连接未覆盖区域"
+
+msgid "Plan contacts for a weak contact layer instead of disconnected islands"
+msgstr "为指定弱连接层规划支撑（非完全断开孤岛）"
+
+msgid "Weak contact layer number"
+msgstr "弱连接层编号"
+
+msgid "Select a valid completed weak contact layer and percentage."
+msgstr "请选择已完成切片的有效弱连接层和百分比。"
+
+msgid "Manual pillar and branch connections..."
+msgstr "手动支撑柱与分支连接…"
+
+msgid "Add connection between pillars or a pillar and an automatic crossbrace"
+msgstr "添加两柱之间或支撑柱与自动加强杆之间的连接"
+
+msgid "First generated support member"
+msgstr "第一个已生成支撑构件"
+
+msgid "Second generated support member"
+msgstr "第二个已生成支撑构件"
+
+msgid "First position along axis A–B (%)"
+msgstr "第一构件沿轴 A–B 位置（%）"
+
+msgid "Second position along axis A–B (%)"
+msgstr "第二构件沿轴 A–B 位置（%）"
+
+msgid "Choose two distinct pillars or one pillar and an automatic crossbrace, with valid axis positions and diameter. Branches require a clear path and a single link; obstructed or out-of-range requests are not saved."
+msgstr "请选择两根不同的支撑柱，或一根支撑柱和一根自动加强杆，并设置有效轴线位置及直径。分支须有净空路径且仅添加单根连接；阻挡或越界请求不会保存。"
+
+msgid "Review model/support overlap"
+msgstr "查看模型与支撑重叠"
+
+msgid "Go to peak model/support overlap"
+msgstr "跳转模型与支撑峰值重叠层"
+
+msgid "Model and support/pad overlap within each instance"
+msgstr "单个实例内部模型与支撑/底筏重叠"
+
+msgid "Same-instance overlap layers checked"
+msgstr "同实例重叠已检查层数"
+
+msgid "Instance-layer comparisons"
+msgstr "实例层对比次数"
+
+msgid "Positive model/support pairs"
+msgstr "模型与支撑正面积重叠对"
+
+msgid "Model/support overlap layers"
+msgstr "模型与支撑有重叠层数"
+
+msgid "Model/support layer-integrated overlap"
+msgstr "模型与支撑逐层积分重叠体积"
+
+msgid "Peak model/support overlap area"
+msgstr "模型与支撑峰值重叠面积"
+
+msgid "Peak model/support overlap layer"
+msgstr "模型与支撑峰值重叠层"
+
+msgid "This sums actual positive intersection area per physical instance, integrated over layer thickness. Intentional support-tip penetration and pad contact may be included. It is not a collision verdict or exact CAD Boolean volume."
+msgstr "分别计算每个实际实例的真实正面积交集，并按实际层厚积分。包含可能的正常支撑尖端嵌入和底筏接触，不是碰撞结论或精确 CAD 布尔体积。"
+
+msgid "Exact solid overlap exceeds the printable instance limit."
+msgstr "精确实体重叠检查超过可打印实例数量限制。"
+
+msgid "Exact solid overlap"
+msgstr "精确实体重叠"
+
+msgid "Choose two different actual components."
+msgstr "请选择两个不同的实际构件。"
+
+msgid "Exact Boolean intersection of selected closed meshes"
+msgstr "选中闭合网格的精确布尔交集"
+
+msgid "Selected meshes exceed the exact overlap work limit."
+msgstr "选中网格超过精确重叠分析工作量限制。"
+
+msgid "Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified."
+msgstr "精确重叠未能验证。一个或两个网格无效、开放、自相交，或布尔结果未通过验证。"
+
+msgid "First closed solid volume"
+msgstr "第一个闭合实体体积"
+
+msgid "Second closed solid volume"
+msgstr "第二个闭合实体体积"
+
+msgid "Validated solid intersection volume"
+msgstr "已验证实体交集体积"
+
+msgid "Uses actual native printed meshes in their shared plate coordinates, without changing the project. Intended support penetration may overlap, and an unverified result is not zero."
+msgstr "使用实际原生打印网格的共同打印盘坐标，不修改工程。正常支撑嵌入可能产生重叠，未验证结果不能视为零。"
+
+msgid "If needed, union separate verified closed shells for analysis only"
+msgstr "必要时合并独立已验证闭合壳体（仅分析）"
+
+msgid "Separate shell normalization attempted"
+msgstr "已尝试独立壳体验证合并"
+
+msgid "Verified shell union used for the intersection"
+msgstr "已使用验证通过的闭合壳体并集计算交集"
+
+msgid "Shell union did not produce a verified intersection"
+msgstr "闭合壳体合并未获得已验证交集"
+
+msgid "Check CTB / CBDDLP v2"
+msgstr "检查 CTB / CBDDLP v2"
+
+msgid "Unencrypted CTB v2 and single-level CBDDLP v2 exposure preview. CTB exact template export only; other versions and encrypted or multi-level CBDDLP are not supported."
+msgstr "未加密 CTB v2 和单层级 CBDDLP v2 曝光预览。仅 CTB 支持精确模板导出；不支持其他版本、加密或多层级 CBDDLP。"
+
+msgid "Select unencrypted CTB or CBDDLP v2 archive"
+msgstr "选择未加密 CTB 或 CBDDLP v2 文件"
+
+msgid "Validating CTB/CBDDLP section offsets and exposure runs..."
+msgstr "正在验证 CTB/CBDDLP 区段偏移和曝光数据…"
+
+msgid "CTB / CBDDLP v2 archive integrity"
+msgstr "CTB / CBDDLP v2 文件完整性"
+
+msgid "Unencrypted single-level CBDDLP v2"
+msgstr "未加密单层级 CBDDLP v2"
+
+msgid "Section bounds and full bilevel runs verified. CBDDLP is read-only; this is not printer compatibility or safety validation."
+msgstr "已验证区段边界及完整二值曝光数据。CBDDLP 仅只读，不是设备兼容性或安全认证。"
+
+msgid "CBDDLP exposure inspection only; CTB template conversion is disabled."
+msgstr "CBDDLP 仅用于曝光检查；CTB 模板转换已禁用。"
+
+msgid "Unencrypted CTB v2 and single-level CBDDLP v2 exposure preview and exact template export. Encrypted or other variants are not supported."
+msgstr "未加密 CTB v2 和单层级 CBDDLP v2 曝光预览及精确模板导出。不支持加密或其他版本。"
+
+msgid "Section bounds and full bilevel runs verified. This is not printer compatibility or safety validation."
+msgstr "已验证区段边界和完整二值曝光数据。此验证不代表打印机兼容或安全认证。"
+
+msgid "Convert SL1 using this CBDDLP v2 template"
+msgstr "使用此 CBDDLP v2 模板转换 SL1"
+
+msgid "Only exact binary exposure (0 or 255) and matching CBDDLP template settings are supported; no thresholding or gray rounding."
+msgstr "仅支持精确二值曝光（0 或 255）以及匹配的 CBDDLP 模板设置；不进行阈值化或灰度舍入。"
+
+msgid "Save CBDDLP with template settings"
+msgstr "使用模板设置保存 CBDDLP"
+
+msgid "CBDDLP saved and verified with template settings. Verify on the intended printer before use."
+msgstr "CBDDLP 已按模板设置保存并验证。使用前请在目标打印机上验证。"
+
+msgid "CBDDLP conversion canceled. No output created."
+msgstr "CBDDLP 转换已取消，未创建输出。"
+
+msgid "The SL1 contains non-binary exposure values. CBDDLP single-level conversion would be lossy."
+msgstr "SL1 含非二值曝光值，单层级 CBDDLP 转换会损失原始数据。"
+
+msgid "Unencrypted CTB v2 and CBDDLP v2 original exposure preview. Multi-plane CBDDLP is inspection-only; single-level exact template export is supported."
+msgstr "未加密 CTB v2 和 CBDDLP v2 原始曝光预览。多层级 CBDDLP 仅供检查，单层级支持精确模板导出。"
+
+msgid "Unencrypted multi-plane CBDDLP v2"
+msgstr "未加密多层级 CBDDLP v2"
+
+msgid "Original exposure planes"
+msgstr "原始曝光层级 / 图像数"
+
+msgid "Each original bilevel plane is verified separately; no estimated combined grayscale or exposure is generated. This is not printer compatibility or safety validation."
+msgstr "分别验证每个原始二值曝光层级，不生成估算合并灰度或曝光值。这不是设备兼容性或安全认证。"
+
+msgid "Exposure plane"
+msgstr "曝光层级"
+
+msgid "Multi-plane CBDDLP is inspection-only. Original individual planes are displayed without combining them."
+msgstr "多层级 CBDDLP 仅供检查，分别显示原始层级，不合成。"
+
+msgid "Export original exposure planes ZIP"
+msgstr "导出原始曝光层级 ZIP"
+
+msgid "Original exposure PNG saved and pixel-verified."
+msgstr "原始曝光 PNG 已保存并逐像素验证。"
+
+msgid "Saving and verifying original exposure pixels..."
+msgstr "正在保存并验证原始曝光像素…"
+
+msgid "Original exposure ZIP saved and all planes verified. Not a printer job."
+msgstr "原始曝光 ZIP 已保存，全部层级已验证。并非打印机作业。"
+
+msgid "Original exposure export canceled. No output created."
+msgstr "原始曝光导出已取消，未创建输出。"
+
+msgid "Support brush: smooth wrap"
+msgstr "支撑画笔：全向曲面"
+
+msgid "Fill full connected smooth surface (360-degree wrap)"
+msgstr "填充完整连通平滑曲面（360°环绕）"
+
+msgid "Smooth wrap can reach every connected face through smooth manifold edges without a seed normal limit. It may add contacts on hidden sides, including upper-facing surfaces. Review the generated supports before printing."
+msgstr "全向模式通过平滑流形边扩展，不受起始面法线角度限制，可到达整片连通曲面，包括相机不可见及朝上的表面。打印前请检查生成的支撑。"
+
+msgid "Add connection between generated pillars or automatic crossbraces"
+msgstr "在已生成的支撑柱或自动斜加强杆之间添加连杆"
+
+msgid "Choose two distinct generated pillars or automatic crossbraces, with valid axis positions and diameter. Branches require a clear path and a single link; obstructed or out-of-range requests are not saved."
+msgstr "请选择两根不同的已生成支撑柱或自动斜加强杆，并输入有效的轴线位置与直径。分支只支持单根连杆，要求路径净空；受阻或越界请求不会保存。"
+
+msgid "Review all cross-instance exact overlaps"
+msgstr "复核整盘跨实例精确实体重叠"
+
+msgid "Cross-instance exact solid overlap review"
+msgstr "整盘跨实例精确实体重叠复核"
+
+msgid "Cross-instance component pairs"
+msgstr "跨实例组件对"
+
+msgid "Spatially separated pairs"
+msgstr "空间包围盒明确分离对"
+
+msgid "Exact Boolean attempts"
+msgstr "精确布尔尝试次数"
+
+msgid "Verified positive-volume pairs"
+msgstr "验证存在实体重叠对"
+
+msgid "Verified zero-volume pairs"
+msgstr "验证零重叠体积对"
+
+msgid "Unverified component pairs"
+msgstr "未验证组件对"
+
+msgid "Unchecked component pairs (work limit)"
+msgstr "工作量限制未检查组件对"
+
+msgid "Unavailable printable instances"
+msgstr "不可用打印实例"
+
+msgid "Invalid geometry components"
+msgstr "无效几何组件"
+
+msgid "Exact review incomplete. Unverified and unchecked pairs are not classified as clear."
+msgstr "精确复核未完成。未验证及未检查组件对不视为无碰撞。"
+
+msgid "Same-instance connections are excluded. Spatial separation is not closed-solid validation. Pairwise intersection volumes are not summed because triple overlaps may be counted more than once."
+msgstr "排除同实例的正常连接；空间分离不代表实体闭合验证。多个组件同时重叠可能重复计数，因此不对各对交集体积求和。"
+
+msgid "Choose second support member"
+msgstr "选择第二根支撑构件"
+
+msgid "Exact support member overlap"
+msgstr "精确支撑构件重叠"
+
+msgid "Support tree changed. Reopen the support quality report."
+msgstr "支撑树已变化，请重新打开支撑质量报告。"
+
+msgid "Exact intersection of selected native straight members"
+msgstr "所选原生直杆实体精确交集"
+
+msgid "Actual mesh facet resolution"
+msgstr "实际网格圆周分段数"
+
+msgid "Native mesh resolution is preserved. Intended support joints may overlap; this does not verify structural strength."
+msgstr "保留实际原生网格分段；正常支撑接头可能存在实体重叠，不代表结构强度验证。"
+
+msgid "Exact native component IDs (one-based)"
+msgstr "实际原生构件编号（从1开始，按以下类别顺序）"
+
+msgid "Straight members"
+msgstr "直杆构件"
+
+msgid "Connection spheres"
+msgstr "连接球"
+
+msgid "Model anchors"
+msgstr "模型锚点"
+
+msgid "Exact native component overlap"
+msgstr "精确原生构件重叠"
+
+msgid "Exact intersection of selected native support components"
+msgstr "所选真实支撑构件实体精确交集"
+
+msgid "Split joint position (0 = straight, 20–80%)"
+msgstr "分段连接节点位置（0＝直连，20–80%）"
+
+msgid "Joint X / Y / Z offset (mm, ±3)"
+msgstr "节点 X / Y / Z 偏移（毫米，±3）"
+
+msgid "A split uses two actual pillars, one intermediate native junction and two downward rods. Joint offsets are in print coordinates. Set position and offsets to zero to merge back to a straight connection. Every section must pass clearance; review the generated count."
+msgstr "分段连接仅适用两根实际支撑柱，由原生中间连接球及两根下倾杆组成。偏移采用打印坐标，节点位置与偏移归零合并回直连。每段均须通过净空检查，请查看实际生成数量。"
+
+msgid "Find redundant crossbraces intersecting the model"
+msgstr "查找穿入模型的冗余自动加强杆"
+
+msgid "Apply recommended redundant brace removals"
+msgstr "应用建议的冗余加强杆移除"
+
+msgid "Redundant crossbrace model collision repair plan"
+msgstr "冗余加强杆模型碰撞修复方案"
+
+msgid "Redundant candidates checked"
+msgstr "检查的冗余候选"
+
+msgid "Stored manual branch anchors protected"
+msgstr "受保护的手动分支锚点"
+
+msgid "Recommended redundant brace removals"
+msgstr "建议移除的冗余自动加强杆"
+
+msgid "Only automatic braces with verified positive model overlap and a separate model-clear automatic connection on the same pillars are suggested. This is not a structural strength guarantee."
+msgstr "只建议移除已验证穿入模型、且同两柱之间另有已检查净空的自动加强杆。此复核不是结构强度保证。"
+
+msgid "Minimum inter-layer vent opening (mm², 0 = off)"
+msgstr "最小层间通气开口面积（mm²，0＝关闭）"
+
+msgid "Enter a vent opening area from 0 to 1000 mm²."
+msgstr "请输入 0–1000 mm² 的开口面积。"
+
+msgid "Restricted inter-layer vent opening analysis"
+msgstr "狭窄层间通气路径分析"
+
+msgid "Minimum connected opening area"
+msgstr "最小连续开口面积"
+
+msgid "Restricted but geometrically open sections"
+msgstr "几何连通但通气受限的层截面"
+
+msgid "Restricted passage groups"
+msgstr "通气受限区域组"
+
+msgid "Restricted interior volume"
+msgstr "通气受限内部体积"
+
+msgid "Counts geometrically open interior sections without a path through individual inter-layer openings meeting the threshold. Planar side-opening width, resin flow, pad and support obstruction are not assessed."
+msgstr "统计几何上已连通外部、但无法沿每个满足面积阈值的独立层间开口到达外部的截面；不验证同层侧向开口宽度、树脂流动、底筏或支撑阻塞。"
+
+msgid "Total raw coordinate trace length"
+msgstr "原始坐标轨迹累计长度"
+
+msgid "Longest raw trace layer"
+msgstr "原始轨迹最长层"
+
+msgid "Original layer trace length (raw XY units)"
+msgstr "原始层轨迹长度（原始 XY 坐标单位）"
+
+msgid "View longest raw trace layer"
+msgstr "查看原始轨迹最长层"
+
+msgid "Export original layer statistics CSV"
+msgstr "导出原始逐层统计 CSV"
+
+msgid "Whole layer raw trace length / longest step"
+msgstr "整层原始轨迹长度 / 最长单段"
+
+msgid "Original layer statistics CSV saved. Raw XY units, not a printer job."
+msgstr "原始逐层统计 CSV 已保存。原始 XY 坐标单位，不是打印机作业。"
+
+msgid "Laser SLA analysis workspace"
+msgstr "激光 SLA 分析工作区"
+
+msgid "Separate workflows for new slice geometry, legacy job evidence and factory configuration. No device commands are generated or executed."
+msgstr "独立处理新切片几何、旧作业原始数据及原厂配置；不生成或执行设备指令。"
+
+msgid "Native slice geometry ready"
+msgstr "原生切片几何已就绪"
+
+msgid "Slice the active resin plate first to enable native geometry analysis."
+msgstr "请先完成当前树脂打印盘切片，方可分析原生几何。"
+
+msgid "Open analysis"
+msgstr "打开分析"
+
+msgid "Native slice vector geometry"
+msgstr "原生切片矢量几何"
+
+msgid "Analyze current plate contours and hatch lines in scene millimeters; export neutral geometry only."
+msgstr "按场景毫米单位分析当前打印盘轮廓与填充线，仅导出中性几何数据。"
+
+msgid "Original ARC job evidence"
+msgstr "原始 ARC 作业数据"
+
+msgid "Inspect original raw XY records, layer paths and statistics. Raw coordinates are not calibrated scene millimeters."
+msgstr "查看真实原始 XY 记录、逐层轨迹与统计；原始坐标不是已校准的场景毫米。"
+
+msgid "Factory and controller source evidence"
+msgstr "原厂和控制器配置来源"
+
+msgid "Compare the original configuration files without applying, rewriting or transmitting settings."
+msgstr "只读对照原厂配置文件，不应用、改写或传输设置。"
+
+msgid "Restricted section area by model layer (mm²)"
+msgstr "逐层通气受限截面积（mm²）"
+
+msgid "Affected restricted vent layers"
+msgstr "通气受限影响层数"
+
+msgid "Peak restricted vent layer, Z and area"
+msgstr "通气受限峰值层、Z 高度及面积"
+
+msgid "Show restricted vent sections in 3D (cyan X-ray)"
+msgstr "三维显示通气受限截面（青色透视轮廓）"
+
+msgid "Available restricted vent section outlines"
+msgstr "可显示的通气受限截面轮廓"
+
+msgid "Selected restricted vent layer, Z and area"
+msgstr "所选通气受限层、Z 高度及面积"
+
+msgid "The entire restricted vent outline was omitted by the display budget; counts and area are unchanged."
+msgstr "受显示预算限制，已省略该层完整通气受限轮廓；数量和面积统计不变。"

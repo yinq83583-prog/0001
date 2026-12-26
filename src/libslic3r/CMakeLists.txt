@@ -234,6 +234,16 @@ set(lisbslic3r_sources
     Format/objparser.hpp
     Format/SL1.cpp
     Format/SL1.hpp
+    Format/GOO.cpp
+    Format/GOO.hpp
+    Format/CTB.cpp
+    Format/CTB.hpp
+    Format/PHZ.cpp
+    Format/PHZ.hpp
+    Format/ArcSlaJob.cpp
+    Format/ArcSlaJob.hpp
+    Format/ArcSlaConfig.cpp
+    Format/ArcSlaConfig.hpp
     Format/STEP.cpp
     Format/STEP.hpp
     Format/STL.cpp

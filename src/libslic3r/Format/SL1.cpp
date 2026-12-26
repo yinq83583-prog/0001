@@ -29,8 +29,17 @@
 #include <memory>
 #include <exception>
 #include <sstream>
+#include <set>
+#include <locale>
+#include <optional>
+#include <limits>
+#include <iterator>
+#include <filesystem>
+#include <fstream>
+#include <cstdio>
 
 #include "libslic3r/Exception.hpp"
+#include "libslic3r/I18N.hpp"
 #include "libslic3r/SlicesToTriangleMesh.hpp"
 #include "libslic3r/MarchingSquares.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -268,6 +277,7 @@ std::vector<ExPolygons> extract_slices_from_sla_archive(
     auto jobdir = arch.config.get<std::string>("jobDir");
     for (auto &c : jobdir) c = std::tolower(c);
 
+    if(arch.images.empty())throw FileIOError(I18N::translate("SL1 archive has missing exposure layers."));
     std::vector<ExPolygons> slices(arch.images.size());
 
     struct Status
@@ -294,7 +304,8 @@ std::vector<ExPolygons> extract_slices_from_sla_archive(
 
         png::ImageGreyscale img;
         png::ReadBuf rb{arch.images[i].buf.data(), arch.images[i].buf.size()};
-        if (!png::decode_png(rb, img)) return;
+        if (!png::decode_png(rb, img))
+            throw FileIOError(I18N::translate("Cannot decode SLA exposure layer: ")+arch.images[i].fname);
 
         uint8_t isoval = 128;
         auto rings = marchsq::execute(img, isoval, rstp.win);
@@ -312,6 +323,408 @@ std::vector<ExPolygons> extract_slices_from_sla_archive(
 }
 
 } // namespace
+
+
+namespace {
+
+std::pair<uint64_t,int64_t> sl1_file_stamp(const std::string& filename)
+{
+    std::error_code ec;
+    const auto path=std::filesystem::u8path(filename);
+    const auto size=std::filesystem::file_size(path,ec);
+    if(ec)throw FileIOError(I18N::translate("Cannot read SL1 archive file information."));
+    const auto time=std::filesystem::last_write_time(path,ec);
+    if(ec)throw FileIOError(I18N::translate("Cannot read SL1 archive file information."));
+    return {uint64_t(size),int64_t(time.time_since_epoch().count())};
+}
+
+bool same_sl1_stamp(const std::string& file,const SL1Inspection& inspection)
+{
+    return sl1_file_stamp(file)==std::make_pair(inspection.archive_size,inspection.archive_write_stamp);
+}
+
+// Read by numeric ZIP index, never by a potentially ambiguous file name.
+std::vector<uint8_t> read_sl1_entry(mz_zip_archive& zip,mz_uint index,uint64_t limit)
+{
+    mz_zip_archive_file_stat info{};
+    if(!mz_zip_reader_file_stat(&zip,index,&info) || !info.m_uncomp_size || info.m_uncomp_size>limit)
+        throw FileIOError(I18N::translate("SL1 entry size is invalid or exceeds the inspection limit."));
+    std::vector<uint8_t> bytes(size_t(info.m_uncomp_size));
+    if(!mz_zip_reader_extract_to_mem(&zip,index,bytes.data(),bytes.size(),0))
+        throw FileIOError(I18N::translate("SL1 ZIP entry is corrupt or cannot be read."));
+    return bytes;
+}
+
+boost::property_tree::ptree read_sl1_metadata(mz_zip_archive& zip,mz_uint index)
+{
+    const auto bytes=read_sl1_entry(zip,index,4ull*1024*1024);
+    std::istringstream stream(std::string(bytes.begin(),bytes.end()));
+    boost::property_tree::ptree result;
+    try {boost::property_tree::read_ini(stream,result);}
+    catch(const std::exception&) {
+        throw FileIOError(I18N::translate("SL1 INI metadata is invalid."));
+    }
+    return result;
+}
+
+template<class T> T strict_sl1_value(const boost::property_tree::ptree& metadata,const char* key)
+{
+    const auto raw=metadata.get_optional<std::string>(key);
+    T value{};std::string extra;
+    if(raw) {
+        std::istringstream in(*raw);in.imbue(std::locale::classic());
+        if(in>>value && !(in>>extra))return value;
+    }
+    throw FileIOError(I18N::translate("SL1 metadata is missing or invalid: ")+std::string(key));
+}
+
+uint32_t sl1_be32(const uint8_t* p)
+{
+    return (uint32_t(p[0])<<24)|(uint32_t(p[1])<<16)|(uint32_t(p[2])<<8)|uint32_t(p[3]);
+}
+
+bool complete_sl1_grayscale_png(const std::vector<uint8_t>& bytes,size_t width,size_t height)
+{
+    constexpr uint8_t sig[]={137,80,78,71,13,10,26,10};
+    if(bytes.size()<45 || !std::equal(std::begin(sig),std::end(sig),bytes.begin()))return false;
+    size_t off=8;bool header=false,data=false;
+    while(off<=bytes.size() && bytes.size()-off>=12) {
+        const size_t length=sl1_be32(bytes.data()+off);
+        if(length>bytes.size()-off-12)return false;
+        const auto* type=bytes.data()+off+4;
+        const std::string_view kind(reinterpret_cast<const char*>(type),4);
+        const auto* body=type+4;
+        // Check every chunk CRC, including IEND. The ordinary grayscale
+        // decoder intentionally does not consume read_end.
+        if(uint32_t(mz_crc32(0,type,length+4))!=sl1_be32(body+length))return false;
+        if(!header) {
+            if(kind!="IHDR" || length!=13 || sl1_be32(body)!=width ||
+                sl1_be32(body+4)!=height || body[8]!=8 || body[9]!=0 ||
+                body[10]!=0 || body[11]!=0 || body[12]!=0)return false;
+            header=true;
+        } else if(kind=="IHDR")return false;
+        else if(kind=="IDAT")data=true;
+        else if(kind=="IEND")return length==0 && data && off+12==bytes.size();
+        off+=length+12;
+    }
+    return false;
+}
+
+} // namespace
+
+SL1Inspection inspect_sl1_archive(const std::string& filename,
+    std::function<bool(size_t,size_t)> progress,
+    std::function<void(size_t,const std::vector<uint8_t>&)> layer_visitor)
+{
+    SL1Inspection result;
+    const auto stamp=sl1_file_stamp(filename);
+    result.archive_size=stamp.first;result.archive_write_stamp=stamp.second;
+    struct Reader {
+        mz_zip_archive zip{};
+        ~Reader(){if(zip.m_pState)close_zip_reader(&zip);}
+    } reader;
+    if(!open_zip_reader(&reader.zip,filename))
+        throw FileIOError(I18N::translate("Cannot open SL1 ZIP archive."));
+    const auto count=mz_zip_reader_get_num_files(&reader.zip);
+    if(count<3 || count>100100)
+        throw FileIOError(I18N::translate("SL1 archive entry count is invalid or exceeds the inspection limit."));
+    std::set<std::string> unique_names;
+    std::optional<mz_uint> config_index,profile_index;
+    std::vector<std::pair<std::string,mz_uint>> names;
+    names.reserve(count);
+    for(mz_uint i=0;i<count;++i) {
+        mz_zip_archive_file_stat info{};
+        if(!mz_zip_reader_file_stat(&reader.zip,i,&info))
+            throw FileIOError(I18N::translate("SL1 ZIP entry is corrupt or cannot be read."));
+        std::string name(info.m_filename),folded=name;
+        boost::algorithm::to_lower(folded);
+        if(!unique_names.insert(folded).second)
+            throw FileIOError(I18N::translate("SL1 archive contains duplicate entry names."));
+        if(name==CONFIG_FNAME)config_index=i;
+        else if(name==PROFILE_FNAME)profile_index=i;
+        else if(boost::algorithm::ends_with(folded,".png") &&
+            !boost::algorithm::starts_with(folded,"thumbnail/"))names.emplace_back(name,i);
+    }
+    if(!config_index || !profile_index)
+        throw FileIOError(I18N::translate("SL1 strict inspection requires config.ini and prusaslicer.ini."));
+    const auto config=read_sl1_metadata(reader.zip,*config_index);
+    const auto profile=read_sl1_metadata(reader.zip,*profile_index);
+    result.job_name=config.get<std::string>("jobDir","");
+    if(result.job_name.empty() || result.job_name.size()>512 ||
+        result.job_name.find_first_of("/\\")!=std::string::npos ||
+        std::any_of(result.job_name.begin(),result.job_name.end(),[](unsigned char c){return c<32;}))
+        throw FileIOError(I18N::translate("SL1 metadata has an invalid job name."));
+    const auto fast=strict_sl1_value<int>(config,"numFast"),slow=strict_sl1_value<int>(config,"numSlow");
+    if(fast<0 || slow<0 || uint64_t(fast)+uint64_t(slow)>100000 || fast+slow==0)
+        throw FileIOError(I18N::translate("SL1 metadata layer count is invalid."));
+    result.expected_layers=size_t(fast)+size_t(slow);
+    result.layer_height=strict_sl1_value<double>(config,"layerHeight");
+    result.exposure_seconds=strict_sl1_value<double>(config,"expTime");
+    result.initial_exposure_seconds=strict_sl1_value<double>(config,"expTimeFirst");
+    const auto positive=[](double v,double limit){return std::isfinite(v) && v>0. && v<=limit;};
+    const auto agrees=[](double a,double b){return std::isfinite(a) && std::isfinite(b) && std::abs(a-b)<=1.e-6*std::max(1.,std::abs(a));};
+    if(!positive(result.layer_height,10.) || !positive(result.exposure_seconds,1.e6) ||
+        !positive(result.initial_exposure_seconds,1.e6) ||
+        !agrees(result.layer_height,strict_sl1_value<double>(profile,"layer_height")) ||
+        !agrees(result.exposure_seconds,strict_sl1_value<double>(profile,"exposure_time")) ||
+        !agrees(result.initial_exposure_seconds,strict_sl1_value<double>(profile,"initial_exposure_time")))
+        throw FileIOError(I18N::translate("SL1 exposure metadata is invalid or inconsistent."));
+    const int x=strict_sl1_value<int>(profile,"display_pixels_x"),y=strict_sl1_value<int>(profile,"display_pixels_y");
+    const int mirror_x=strict_sl1_value<int>(profile,"display_mirror_x"),mirror_y=strict_sl1_value<int>(profile,"display_mirror_y");
+    const std::string orientation=profile.get<std::string>("display_orientation","");
+    if(x<2 || y<2 || x>32768 || y>32768 || uint64_t(x)*uint64_t(y)>128ull*1024*1024 ||
+        !positive(strict_sl1_value<double>(profile,"display_width"),1.e5) ||
+        !positive(strict_sl1_value<double>(profile,"display_height"),1.e5) ||
+        (mirror_x!=0 && mirror_x!=1) || (mirror_y!=0 && mirror_y!=1) ||
+        (orientation!="portrait" && orientation!="landscape"))
+        throw FileIOError(I18N::translate("SL1 display metadata is invalid or exceeds the inspection limit."));
+    result.display_width_mm=strict_sl1_value<double>(profile,"display_width");
+    result.display_height_mm=strict_sl1_value<double>(profile,"display_height");
+    // This optional value is required by the template-based GOO writer, not
+    // by the existing read-only SL1 inspector. Old archives remain readable.
+    try { result.initial_layer_height_mm=profile.get<double>("initial_layer_height",0.); }
+    catch (...) {result.initial_layer_height_mm=0.;}
+    if(!std::isfinite(result.initial_layer_height_mm) || result.initial_layer_height_mm<=0.)result.initial_layer_height_mm=0.;
+    result.portrait=orientation=="portrait";result.mirror_x=mirror_x!=0;result.mirror_y=mirror_y!=0;
+    result.width=size_t(result.portrait?y:x);result.height=size_t(result.portrait?x:y);
+    // A limit on total decoded work and a per-layer allocation limit. The
+    // inspector never holds the entire raster stack in memory.
+    if(uint64_t(result.width)*result.height*result.expected_layers>256ull*1024*1024*1024)
+        throw FileIOError(I18N::translate("SL1 decoded pixel count exceeds the inspection limit."));
+    std::map<size_t,mz_uint> layers;
+    for(const auto& row:names) {
+        const auto& name=row.first;
+        const size_t prefix=result.job_name.size();
+        if(name.size()!=prefix+9 || name.compare(0,prefix,result.job_name)!=0 ||
+            name.compare(prefix+5,4,".png")!=0)
+            throw FileIOError(I18N::translate("SL1 layer filename does not match the numbered job sequence."));
+        size_t layer=0;
+        for(size_t i=prefix;i<prefix+5;++i) {
+            if(name[i]<'0' || name[i]>'9')
+                throw FileIOError(I18N::translate("SL1 layer filename does not match the numbered job sequence."));
+            layer=10*layer+size_t(name[i]-'0');
+        }
+        if(layer>=result.expected_layers || !layers.emplace(layer,row.second).second)
+            throw FileIOError(I18N::translate("SL1 layer index is duplicate or outside the declared count."));
+    }
+    if(layers.size()!=result.expected_layers)
+        throw FileIOError(I18N::translate("SL1 archive has missing exposure layers."));
+    result.layers.reserve(result.expected_layers);
+    for(size_t i=0;i<result.expected_layers;++i) {
+        if(progress && !progress(i,result.expected_layers)){result.canceled=true;return result;}
+        const auto it=layers.find(i);
+        if(it==layers.end())throw FileIOError(I18N::translate("SL1 archive has missing exposure layers."));
+        auto bytes=read_sl1_entry(reader.zip,it->second,128ull*1024*1024);
+        if(result.encoded_bytes+bytes.size()>32ull*1024*1024*1024)
+            throw FileIOError(I18N::translate("SL1 encoded size exceeds the inspection limit."));
+        png::ImageGreyscale image{};
+        // Header/CRC checks precede the decoder's allocation.
+        if(!complete_sl1_grayscale_png(bytes,result.width,result.height) ||
+            !png::decode_png(png::ReadBuf{bytes.data(),bytes.size()},image) ||
+            image.cols!=result.width || image.rows!=result.height ||
+            image.buf.size()!=result.width*result.height)
+            throw FileIOError(I18N::translate("SL1 exposure PNG is corrupt, not 8-bit grayscale, or has incorrect dimensions. Layer: ")+std::to_string(i+1));
+        SL1LayerInspection layer;
+        layer.encoded_bytes=bytes.size();layer.crc=uint32_t(mz_crc32(0,bytes.data(),bytes.size()));
+        for(const auto pixel:image.buf) {
+            if(pixel==0)++layer.black_pixels;
+            else if(pixel==255)++layer.white_pixels;
+            else ++layer.gray_pixels;
+        }
+        result.black_pixels+=layer.black_pixels;result.gray_pixels+=layer.gray_pixels;result.white_pixels+=layer.white_pixels;
+        if(layer_visitor)layer_visitor(i,bytes);
+        result.layers.push_back(layer);
+        result.encoded_bytes+=bytes.size();++result.checked_layers;
+    }
+    if(!same_sl1_stamp(filename,result))throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    if(progress && !progress(result.expected_layers,result.expected_layers))result.canceled=true;
+    return result;
+}
+
+
+SL1OriginalLayer read_sl1_original_layer(const std::string& filename,const SL1Inspection& inspection,size_t layer)
+{
+    if(inspection.canceled || !inspection.expected_layers || inspection.checked_layers!=inspection.expected_layers ||
+        inspection.layers.size()!=inspection.expected_layers || layer>=inspection.layers.size() ||
+        !inspection.width || !inspection.height || inspection.width>32768 || inspection.height>32768 ||
+        uint64_t(inspection.width)*inspection.height>128ull*1024*1024 || !same_sl1_stamp(filename,inspection))
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    struct Reader {
+        mz_zip_archive zip{};
+        ~Reader(){if(zip.m_pState)close_zip_reader(&zip);}
+    } reader;
+    if(!open_zip_reader(&reader.zip,filename))
+        throw FileIOError(I18N::translate("Cannot open SL1 ZIP archive."));
+    const auto name=inspection.job_name+string_printf("%.5d",int(layer))+".png";
+    const int index=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);
+    mz_zip_archive_file_stat info{};
+    if(index<0 || !mz_zip_reader_file_stat(&reader.zip,mz_uint(index),&info) ||
+        name!=info.m_filename || info.m_uncomp_size!=inspection.layers[layer].encoded_bytes)
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    auto bytes=read_sl1_entry(reader.zip,mz_uint(index),128ull*1024*1024);
+    png::ImageGreyscale image{};
+    if(uint32_t(mz_crc32(0,bytes.data(),bytes.size()))!=inspection.layers[layer].crc ||
+        !complete_sl1_grayscale_png(bytes,inspection.width,inspection.height) ||
+        !png::decode_png(png::ReadBuf{bytes.data(),bytes.size()},image) ||
+        image.cols!=inspection.width || image.rows!=inspection.height ||
+        image.buf.size()!=inspection.width*inspection.height || !same_sl1_stamp(filename,inspection))
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    return {image.cols,image.rows,std::move(bytes),std::move(image.buf)};
+}
+
+namespace {
+
+struct SL1TemporaryOutput {
+    std::filesystem::path path;
+    explicit SL1TemporaryOutput(const std::filesystem::path& destination)
+        : path(destination.parent_path()/std::filesystem::u8path(boost::filesystem::unique_path("sl1-copy-%%%%-%%%%-%%%%.tmp").string()))
+    {
+        std::error_code ec;
+        if(std::filesystem::exists(path,ec) || ec)
+            throw FileIOError(I18N::translate("Cannot create temporary original SL1 output."));
+    }
+    ~SL1TemporaryOutput(){std::error_code ec;std::filesystem::remove(path,ec);}
+};
+
+std::string sl1_utf8_path(const std::filesystem::path& path)
+{
+    const auto text=path.u8string();
+    return std::string(reinterpret_cast<const char*>(text.data()),text.size());
+}
+
+void commit_sl1_new_file(const std::filesystem::path& temp,const std::filesystem::path& destination)
+{
+    // Windows CRT _wrename is a same-directory rename that fails when
+    // the target already exists; unlike filesystem::rename it does not
+    // replace an existing destination. This also works on FAT/exFAT.
+#ifdef _WIN32
+    if(::_wrename(temp.c_str(),destination.c_str())!=0)
+        throw FileIOError(I18N::translate("Cannot safely create the original SL1 output. Existing files are not overwritten."));
+#else
+    // POSIX rename can replace a destination. Link atomically instead
+    // and let the temporary-file guard unlink our staging name.
+    std::error_code ec;
+    std::filesystem::create_hard_link(temp,destination,ec);
+    if(ec)
+        throw FileIOError(I18N::translate("Cannot safely create the original SL1 output. Existing files are not overwritten."));
+#endif
+}
+
+bool equal_sl1_inspection(const SL1Inspection& a,const SL1Inspection& b)
+{
+    if(a.canceled || b.canceled || a.expected_layers!=b.expected_layers || a.checked_layers!=b.checked_layers ||
+        a.width!=b.width || a.height!=b.height || a.job_name!=b.job_name ||
+        a.portrait!=b.portrait || a.mirror_x!=b.mirror_x || a.mirror_y!=b.mirror_y ||
+        a.layer_height!=b.layer_height || a.exposure_seconds!=b.exposure_seconds ||
+        a.initial_exposure_seconds!=b.initial_exposure_seconds ||
+        a.display_width_mm!=b.display_width_mm || a.display_height_mm!=b.display_height_mm ||
+        a.initial_layer_height_mm!=b.initial_layer_height_mm || a.archive_size!=b.archive_size ||
+        a.encoded_bytes!=b.encoded_bytes || a.black_pixels!=b.black_pixels ||
+        a.gray_pixels!=b.gray_pixels || a.white_pixels!=b.white_pixels || a.layers.size()!=b.layers.size())return false;
+    return std::equal(a.layers.begin(),a.layers.end(),b.layers.begin(),[](const auto& x,const auto& y) {
+        return x.encoded_bytes==y.encoded_bytes && x.crc==y.crc &&
+            x.black_pixels==y.black_pixels && x.gray_pixels==y.gray_pixels && x.white_pixels==y.white_pixels;
+    });
+}
+
+} // namespace
+
+void save_sl1_original_layer(const std::string& filename,const SL1Inspection& inspection,size_t layer,
+    const std::string& destination)
+{
+    const auto image=read_sl1_original_layer(filename,inspection,layer);
+    const auto path=std::filesystem::u8path(destination);
+    std::error_code ec;
+    if(path.extension()!=".png" || std::filesystem::exists(path,ec) || ec)
+        throw FileIOError(I18N::translate("Choose a new PNG filename. Existing files are not overwritten."));
+    SL1TemporaryOutput temp(path);
+    {
+        std::ofstream out(temp.path,std::ios::binary|std::ios::trunc);
+        if(!out)throw FileIOError(I18N::translate("Cannot write original SL1 exposure PNG."));
+        out.write(reinterpret_cast<const char*>(image.encoded.data()),std::streamsize(image.encoded.size()));
+        out.close();
+        if(!out)throw FileIOError(I18N::translate("Cannot write original SL1 exposure PNG."));
+    }
+    if(!same_sl1_stamp(filename,inspection))
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    commit_sl1_new_file(temp.path,path);
+}
+
+bool copy_original_sl1_archive(const std::string& filename,const SL1Inspection& inspection,
+    const std::string& destination,std::function<bool(int)> progress)
+{
+    if(inspection.canceled || !inspection.expected_layers ||
+        inspection.checked_layers!=inspection.expected_layers ||
+        inspection.layers.size()!=inspection.expected_layers ||
+        !same_sl1_stamp(filename,inspection))
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    if(!inspection.archive_size || inspection.archive_size>64ull*1024*1024*1024)
+        throw FileIOError(I18N::translate("Original SL1 archive exceeds the copy size limit."));
+    const auto source=std::filesystem::u8path(filename),target=std::filesystem::u8path(destination);
+    std::error_code ec;
+    std::string extension=sl1_utf8_path(target.extension());boost::algorithm::to_lower(extension);
+    if(extension!=".sl1" || std::filesystem::exists(target,ec) || ec)
+        throw FileIOError(I18N::translate("Choose a new SL1 filename. Existing files are not overwritten."));
+    if(progress && !progress(0))return false;
+    SL1TemporaryOutput temp(target);
+    constexpr size_t block=1024*1024;
+    std::vector<char> chunk(block),comparison(block);
+    {
+        std::ifstream in(source,std::ios::binary);
+        std::ofstream out(temp.path,std::ios::binary|std::ios::trunc);
+        if(!in || !out)throw FileIOError(I18N::translate("Cannot copy original SL1 archive."));
+        uint64_t done=0;
+        while(done<inspection.archive_size) {
+            const size_t amount=size_t(std::min<uint64_t>(block,inspection.archive_size-done));
+            in.read(chunk.data(),std::streamsize(amount));
+            if(in.gcount()!=std::streamsize(amount) || !in)
+                throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+            out.write(chunk.data(),std::streamsize(amount));
+            if(!out)throw FileIOError(I18N::translate("Cannot copy original SL1 archive."));
+            done+=amount;
+            if(progress && !progress(int(45*done/inspection.archive_size)))return false;
+        }
+        if(in.peek()!=std::char_traits<char>::eof() || in.bad())
+            throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+        out.close();if(!out)throw FileIOError(I18N::translate("Cannot copy original SL1 archive."));
+    }
+    if(!same_sl1_stamp(filename,inspection))
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    // Validate the actual temporary archive, not just the source. All
+    // declared images, CRCs, metadata and pixel statistics must still match.
+    const auto copied=inspect_sl1_archive(sl1_utf8_path(temp.path),[&](size_t i,size_t count) {
+        return !progress || progress(45+int(45*i/count));
+    });
+    if(copied.canceled)return false;
+    if(!equal_sl1_inspection(inspection,copied))
+        throw FileIOError(I18N::translate("Copied SL1 archive no longer matches the inspected original."));
+    // A structural check alone would ignore ZIP compression, thumbnails,
+    // metadata formatting and unknown entries. Compare the entire raw files
+    // in bounded blocks to prove byte-for-byte preservation.
+    {
+        std::ifstream in(source,std::ios::binary),out(temp.path,std::ios::binary);
+        if(!in || !out)throw FileIOError(I18N::translate("Cannot verify original SL1 archive copy."));
+        uint64_t done=0;
+        while(done<inspection.archive_size) {
+            const size_t amount=size_t(std::min<uint64_t>(block,inspection.archive_size-done));
+            in.read(chunk.data(),std::streamsize(amount));out.read(comparison.data(),std::streamsize(amount));
+            if(in.gcount()!=std::streamsize(amount) || out.gcount()!=std::streamsize(amount) ||
+                !in || !out || !std::equal(chunk.begin(),chunk.begin()+amount,comparison.begin()))
+                throw FileIOError(I18N::translate("Copied SL1 archive no longer matches the inspected original."));
+            done+=amount;
+            if(progress && !progress(90+int(9*done/inspection.archive_size)))return false;
+        }
+        if(in.peek()!=std::char_traits<char>::eof() || out.peek()!=std::char_traits<char>::eof() || in.bad() || out.bad())
+            throw FileIOError(I18N::translate("Copied SL1 archive no longer matches the inspected original."));
+    }
+    if(progress && !progress(100))return false;
+    // The progress dialog pumps UI events. Check source and staging stamps
+    // again after the final callback before committing the new filename.
+    if(!same_sl1_stamp(filename,inspection) || !same_sl1_stamp(sl1_utf8_path(temp.path),copied))
+        throw FileIOError(I18N::translate("SL1 archive changed after inspection. Check it again."));
+    commit_sl1_new_file(temp.path,target);
+    return true;
+}
 
 ConfigSubstitutions import_sla_archive(const std::string &zipfname, DynamicPrintConfig &out)
 {
@@ -503,10 +916,18 @@ sla::RasterEncoder SL1Archive::get_encoder() const
     return sla::PNGRasterEncoder{};
 }
 
+void SL1Archive::validate_export(const SLAPrint &print) const
+{
+    if (!print.finished() || !has_complete_layers(print.print_layers().size()))
+        throw Slic3r::SlicingError(Slic3r::I18N::translate(
+            "SLA layer images are incomplete. Slice the entire plate before exporting."));
+}
+
 void SL1Archive::export_print(Zipper& zipper,
                               const SLAPrint &print,
                               const std::string &prjname)
 {
+    validate_export(print);
     std::string project =
         prjname.empty() ?
             boost::filesystem::path(zipper.get_filename()).stem().string() :

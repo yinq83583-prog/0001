@@ -647,6 +647,7 @@ private:
 #endif
     unsigned int m_last_w, m_last_h;
     bool m_in_render;
+    bool m_workspace_frame_trace_pending {false};
     // How many canvases are inside _render_frame() right now - see is_frame_in_progress().
     static int s_frames_in_progress;
     wxTimer m_timer;
@@ -657,6 +658,55 @@ private:
     bool m_fps_overlay_tick{ false };
     LayersEditing m_layers_editing;
     Mouse m_mouse;
+    struct SLAPendingPointMove {
+        size_t object_id;
+        int instance_idx;
+        Vec3f position;
+        float radius;
+    };
+    double m_sla_drain_diameter{4.0};
+    double m_sla_drain_end_diameter{0.0};
+    double m_sla_drain_depth{8.0};
+    double m_sla_drain_tilt{0.0};
+    double m_sla_drain_azimuth{0.0};
+    bool m_sla_drain_through{false};
+    std::optional<SLAPendingPointMove> m_sla_pending_point_move;
+    std::optional<Vec2d> m_sla_point_drag_origin;
+    std::optional<Vec3d> m_sla_point_drag_preview;
+    bool m_sla_point_drag_moved{false};
+    void cancel_sla_point_drag();
+    struct SLAPointBox {
+        size_t object_id;
+        int instance_idx;
+        Vec2d origin;
+        Vec2d cursor;
+    };
+    std::optional<SLAPointBox> m_sla_point_box;
+    void edit_sla_points_in_box(const SLAPointBox& box);
+    // Stroke edits are temporary until mouse-up; no background work per sample.
+    struct SLASupportBrushStroke {
+        size_t object_id;
+        int instance_idx;
+        size_t support_stamp;
+        sla::PointsStatus original_status;
+        sla::SupportPoints original, working;
+        Vec2d last_screen;
+        Transform3d to_print;
+        int mode;
+        double distance, tip_radius;
+        std::vector<Vec2d> outline; // viewport lasso modes: recorded until release
+    };
+    int m_sla_brush_mode{0}; // 0 off, 1 paint, 2 erase, 3 outline, 4 region, 5 visible plane, 6 mesh topology, 7 curved patch, 8 smooth wrap
+    double m_sla_brush_distance{2.0};
+    double m_sla_brush_tip_radius{0.4};
+    std::optional<SLASupportBrushStroke> m_sla_brush_stroke;
+    bool start_sla_support_brush(const Vec2d& screen);
+    bool sample_sla_support_brush(const Vec2d& screen);
+    void move_sla_support_brush(const Vec2d& screen);
+    void finish_sla_support_brush(bool commit);
+    void fill_sla_support_plane();
+
+
     // Orca: Gesture pans have their own lifecycle and stable world-space anchor.
     std::optional<Vec3d> m_gesture_pan_anchor;
     GLGizmosManager m_gizmos;
@@ -747,6 +797,43 @@ private:
     // Its release would open the hidden window menu on Windows.
     bool m_alt_wheel_used{ false };
     std::array<SlaCap, 2> m_sla_caps;
+    Pointf3s m_sla_island_triangles;
+    GLModel m_sla_island_overlay;
+    bool m_sla_island_overlay_dirty{true};
+    bool m_sla_island_overlay_rendered{false};
+    bool m_sla_weak_contact_overlay{false};
+    // Native printed-mesh sample coordinates, tagged with the drill step
+    // revision and exact selected instance. Never reused on stale geometry.
+    std::array<Pointf3s,2> m_sla_wall_points;
+    std::array<GLModel,2> m_sla_wall_models;
+    size_t m_sla_wall_object_id{0},m_sla_wall_instance_id{0},m_sla_wall_stamp{0},m_sla_wall_rendered{0};
+    double m_sla_wall_threshold{1.};
+    bool m_sla_wall_dirty{false};
+    std::array<Pointf3s,4> m_sla_quality_points;
+    std::array<GLModel,4> m_sla_quality_models;
+    size_t m_sla_quality_object_id{0},m_sla_quality_instance_id{0},m_sla_quality_stamp{0},m_sla_quality_rendered{0};
+    bool m_sla_quality_dirty{false};
+    Pointf3s m_sla_member_lines;
+    GLModel m_sla_member_model;
+    size_t m_sla_member_object_id{0},m_sla_member_instance_id{0},m_sla_member_stamp{0};
+    size_t m_sla_member_rendered{0};
+    bool m_sla_member_dirty{false};
+    // Exact peak cross-section boundaries of enclosed cavity components.
+    Pointf3s m_sla_cavity_lines;
+    GLModel m_sla_cavity_model;
+    Pointf3s m_sla_cavity_volume_triangles;
+    GLModel m_sla_cavity_volume_model;
+    // Exact sections at the maximum temporary-pocket area, separately colored.
+    Pointf3s m_sla_pocket_lines;
+    GLModel m_sla_pocket_model;
+    size_t m_sla_pocket_sections{0},m_sla_pocket_rendered{0};
+    Pointf3s m_sla_vent_lines;
+    GLModel m_sla_vent_model;
+    size_t m_sla_vent_sections{0},m_sla_vent_rendered{0};
+    size_t m_sla_cavity_volume_components{0},m_sla_cavity_volume_rendered{0};
+    size_t m_sla_cavity_object_id{0},m_sla_cavity_instance_id{0},m_sla_cavity_stamp{0};
+    size_t m_sla_cavity_sections{0},m_sla_cavity_rendered{0};
+    bool m_sla_cavity_dirty{false};
     std::string m_sidebar_field;
     // when true renders an extra frame by not resetting m_dirty to false
     // see request_extra_frame()
@@ -1008,6 +1095,31 @@ public:
     void on_change_color_mode(bool is_dark, bool reinit = true);
     const bool get_dark_mode_status() { return m_is_dark; }
     void set_as_dirty() { m_dirty = true; }
+    void trace_next_workspace_frame() { m_workspace_frame_trace_pending = true; set_as_dirty(); }
+    // SLA direct surface orientation in the existing Lay on Face gizmo.
+    // Returns true if the SLA-specific Alt-click was consumed, even on a miss.
+    bool is_sla_face_alignment_mode() const { return current_printer_technology()==ptSLA; }
+    std::optional<SceneRaycaster::HitResult> pick_sla_visible_face(const Vec2d &screen) const;
+    bool align_sla_visible_face(const Vec2d &screen);
+    int sla_support_brush_mode() const { return m_sla_brush_mode; }
+    double sla_support_brush_distance() const { return m_sla_brush_distance; }
+    double sla_support_brush_tip_diameter() const { return 2. * m_sla_brush_tip_radius; }
+    void configure_sla_support_brush(int mode, double distance, double diameter);
+    double sla_drain_diameter() const { return m_sla_drain_diameter; }
+    double sla_drain_end_diameter() const { return m_sla_drain_end_diameter; }
+    void set_sla_drain_end_diameter(double diameter) {m_sla_drain_end_diameter=diameter;}
+    double sla_drain_depth() const { return m_sla_drain_depth; }
+    double sla_drain_tilt() const { return m_sla_drain_tilt; }
+    double sla_drain_azimuth() const { return m_sla_drain_azimuth; }
+    bool sla_drain_through() const { return m_sla_drain_through; }
+    void set_sla_drain_through(bool enabled) { m_sla_drain_through=enabled; }
+    void set_sla_drain_orientation(double tilt,double azimuth) {
+        m_sla_drain_tilt=tilt; m_sla_drain_azimuth=azimuth;
+    }
+    void set_sla_drain_dimensions(double diameter, double depth) {
+        m_sla_drain_diameter = diameter;
+        m_sla_drain_depth = depth;
+    }
     // True while any GLCanvas3D is inside _render_frame(). The other surfaces that share the app's one
     // GL context (the UV editor canvas) check this before making themselves current: a frame interrupted
     // by another surface finishes drawing into that surface and then presents a window the context no
@@ -1067,14 +1179,64 @@ public:
 
     void set_clipping_plane(unsigned int id, const ClippingPlane& plane)
     {
-        if (id < 2)
+        // The SLA layer slider updates both planes on every event. Preserve
+        // the cache when all plane coefficients are unchanged.
+        if (id < m_clipping_planes.size() &&
+            m_clipping_planes[id].get_data() != plane.get_data())
         {
             m_clipping_planes[id] = plane;
             m_sla_caps[id].reset();
         }
     }
-    void reset_clipping_planes_cache() { m_sla_caps[0].triangles.clear(); m_sla_caps[1].triangles.clear(); }
+    void reset_clipping_planes_cache() { for (auto& cap : m_sla_caps) cap.reset(); }
     void set_use_clipping_planes(bool use) { m_use_clipping_planes = use; }
+    void set_sla_island_triangles(Pointf3s triangles,bool weak_contact=false);
+    bool sla_island_overlay_rendered() const { return m_sla_island_overlay_rendered; }
+    bool sla_weak_contact_overlay_rendered() const { return m_sla_island_overlay_rendered&&m_sla_weak_contact_overlay; }
+    void set_sla_wall_risk_points(size_t object_id,size_t instance_id,size_t stamp,double threshold,
+        Pointf3s severe,Pointf3s warning);
+    void clear_sla_wall_risk_points();
+    bool has_sla_wall_risk_points(size_t object_id,size_t instance_id) const {
+        return m_sla_wall_object_id==object_id && m_sla_wall_instance_id==instance_id &&
+               (!m_sla_wall_points[0].empty() || !m_sla_wall_points[1].empty());
+    }
+    double sla_wall_risk_threshold() const { return m_sla_wall_threshold; }
+    size_t sla_wall_risk_rendered_count() const { return m_sla_wall_rendered; }
+    void set_sla_support_quality_markers(size_t object_id,size_t instance_id,size_t stamp,std::array<Pointf3s,4> points);
+    void clear_sla_support_quality_markers();
+    bool has_sla_support_quality_markers(size_t object_id,size_t instance_id) const {
+        return m_sla_quality_object_id==object_id && m_sla_quality_instance_id==instance_id &&
+            (!m_sla_quality_points[0].empty() || !m_sla_quality_points[1].empty() ||
+             !m_sla_quality_points[2].empty() || !m_sla_quality_points[3].empty());
+    }
+    size_t sla_support_quality_rendered_count() const { return m_sla_quality_rendered; }
+    void set_sla_member_inspection(size_t object_id,size_t instance_id,size_t stamp,Pointf3s lines);
+    void clear_sla_member_inspection();
+    bool has_sla_member_inspection() const { return !m_sla_member_lines.empty(); }
+    size_t sla_member_inspection_rendered_lines() const { return m_sla_member_rendered; }
+    void set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines,
+        size_t volume_components=0,Pointf3s volume_triangles={},
+        size_t pocket_sections=0,Pointf3s pocket_lines={},size_t vent_sections=0,Pointf3s vent_lines={});
+    void clear_sla_cavity_outlines();
+    void clear_sla_restricted_vent_outlines();
+    size_t sla_restricted_vent_rendered_count() const { return m_sla_vent_rendered; }
+    double sla_restricted_vent_outline_z() const { return m_sla_vent_lines.empty()?0.:m_sla_vent_lines.front().z(); }
+    bool has_sla_restricted_vent_outlines(size_t object_id,size_t instance_id) const {
+        return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_vent_lines.empty();
+    }
+    bool has_sla_cavity_outlines(size_t object_id,size_t instance_id) const {
+        return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_cavity_lines.empty();
+    }
+    size_t sla_cavity_rendered_count() const { return m_sla_cavity_rendered; }
+    size_t sla_cavity_volume_rendered_count() const { return m_sla_cavity_volume_rendered; }
+    size_t sla_pocket_rendered_count() const { return m_sla_pocket_rendered; }
+    double sla_pocket_outline_z() const { return m_sla_pocket_lines.empty()?0.:m_sla_pocket_lines.front().z(); }
+    bool has_sla_pocket_outlines(size_t object_id,size_t instance_id) const {
+        return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_pocket_lines.empty();
+    }
+    bool has_sla_cavity_volumes(size_t object_id,size_t instance_id) const {
+        return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_cavity_volume_triangles.empty();
+    }
 
     bool                                get_use_clipping_planes() const { return m_use_clipping_planes; }
     const std::array<ClippingPlane, 2> &get_clipping_planes() const { return m_clipping_planes; };
@@ -1627,6 +1789,11 @@ private:
     void _render_camera_target();
 #endif // ENABLE_SHOW_CAMERA_TARGET
     void _render_sla_slices();
+    void _render_sla_island_overlay();
+    void _render_sla_wall_risk_points();
+    void _render_sla_support_quality_markers();
+    void _render_sla_member_inspection();
+    void _render_sla_cavity_outlines();
     void _render_selection_sidebar_hints() { m_selection.render_sidebar_hints(m_sidebar_field, m_gizmos.get_uniform_scaling()); }
     //BBS: GUI refactor: adjust main toolbar position
     bool _render_orient_menu(float left, float right, float bottom, float top);

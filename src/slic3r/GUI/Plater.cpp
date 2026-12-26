@@ -876,6 +876,8 @@ struct Sidebar::priv
     Plater *plater;
 
     wxPanel *scrolled = nullptr;
+    bool resin_sidebar_active = false;
+    bool filament_wrapper_was_shown = true;
     PlaterPresetComboBox *combo_sla_print = nullptr;
     PlaterPresetComboBox *combo_sla_material = nullptr;
 
@@ -1178,19 +1180,20 @@ void Sidebar::priv::show_preset_comboboxes()
 {
     const bool showSLA = wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA;
 
-//BBS
-#if 0
-    for (size_t i = 0; i < 4; ++i)
-        sizer_presets->Show(i, !showSLA);
-
-    for (size_t i = 4; i < 8; ++i) {
-        if (sizer_presets->IsShown(i) != showSLA)
-            sizer_presets->Show(i, showSLA);
+    if (showSLA != resin_sidebar_active) {
+        if (showSLA) {
+            filament_wrapper_was_shown = m_filament_area_wrapper->IsShown();
+            m_panel_filament_title->Hide();
+            m_filament_area_wrapper->Hide();
+            panel_nozzle_dia->Hide();
+            panel_printer_bed->Hide();
+        } else {
+            m_panel_filament_title->Show();
+            m_filament_area_wrapper->Show(filament_wrapper_was_shown);
+            panel_nozzle_dia->Show();
+        }
+        resin_sidebar_active = showSLA;
     }
-
-    frequently_changed_parameters->Show(!showSLA);
-#endif
-
     scrolled->GetParent()->Layout();
     scrolled->Refresh();
 }
@@ -3805,6 +3808,14 @@ void Sidebar::update_all_preset_comboboxes()
 {
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
     const auto print_tech = preset_bundle.printers.get_edited_preset().printer_technology();
+    if (print_tech == ptSLA) {
+        p->show_preset_comboboxes();
+        if (p->combo_printer)
+            p->combo_printer->update();
+        Layout();
+        return;
+    }
+    p->show_preset_comboboxes();
 
     bool is_bbl_vendor = preset_bundle.is_bbl_vendor();
 
@@ -3932,6 +3943,14 @@ void Sidebar::update_presets(Preset::Type preset_type)
 {
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
     const auto print_tech = preset_bundle.printers.get_edited_preset().printer_technology();
+    if (print_tech == ptSLA) {
+        if (preset_type == Preset::TYPE_PRINTER) {
+            update_all_preset_comboboxes();
+            if (auto* printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER))
+                printer_tab->update();
+        }
+        return;
+    }
 
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": enter, preset_type %1%")%preset_type;
     switch (preset_type) {
@@ -5709,6 +5728,16 @@ void Sidebar::jump_to_option(size_t selected)
 // BBS. Move logic from Plater::on_extruders_change() to Sidebar::on_filament_count_change().
 void Sidebar::on_filament_count_change(size_t num_filaments)
 {
+    auto* bundle = wxGetApp().preset_bundle;
+    if (!bundle || bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
+    if (num_filaments == 0) {
+        // A temporary empty list during preset switching must not destroy the
+        // last physical control: creation previously assumed a nonempty vector.
+        bundle->update_filament_count();
+        num_filaments = bundle->filament_presets.size();
+        if (num_filaments == 0) return;
+    }
     // num_filaments counts every slot; mixed-color slots are virtual and get no combo of
     // their own (they are rendered by update_mixed_filament_list instead), so the physical
     // subset drives the combo list.
@@ -5735,7 +5764,7 @@ void Sidebar::on_filament_count_change(size_t num_filaments)
         return;
     }
 
-    if (choices.size() == 1 || num_physical == 1)
+    if (!choices.empty() && (choices.size() == 1 || num_physical == 1))
         choices[0]->GetDropDown().Invalidate();
 
     wxWindowUpdateLocker noUpdates_scrolled_panel(this);
@@ -5745,12 +5774,13 @@ void Sidebar::on_filament_count_change(size_t num_filaments)
     {
         PlaterPresetComboBox* choice/*{ nullptr }*/;
         init_filament_combo(&choice, physical_indices[i]);
-        int last_selection = choices.back()->GetSelection();
+        int last_selection = choices.empty() ? wxNOT_FOUND : choices.back()->GetSelection();
         choices.push_back(choice);
 
-        // initialize selection
+        // initialize selection; a fresh FDM panel has no preceding combo.
         choice->update();
-        choice->SetSelection(last_selection);
+        if (last_selection != wxNOT_FOUND && last_selection < int(choice->GetCount()))
+            choice->SetSelection(last_selection);
         ++i;
     }
 
@@ -7889,6 +7919,11 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
     this->q->SetFont(Slic3r::GUI::wxGetApp().normal_font());
 
+    // Register the native resin engine before any technology switch.
+    background_process.set_sla_print(&sla_print);
+    sla_print.set_status_callback([this](const Slic3r::PrintBase::SlicingStatus& status) {
+        wxQueueEvent(this->q, new Slic3r::SlicingStatusEvent(EVT_SLICING_UPDATE, 0, status));
+    });
     //BBS: use the first partplate's print for background process
     partplate_list.update_slice_context_to_current_plate(background_process);
     /*
@@ -8594,13 +8629,15 @@ void Plater::priv::select_view_3D(const std::string& name, bool no_slice)
     else if (name == "Preview") {
         BOOST_LOG_TRIVIAL(info) << "select preview";
         //BBS update extruder params and speed table before slicing
-        const Slic3r::DynamicPrintConfig& config = wxGetApp().preset_bundle->full_config();
-        auto& print = q->get_partplate_list().get_current_fff_print();
-        auto print_config = print.config();
-        int numExtruders = wxGetApp().preset_bundle->filament_presets.size();
+        if (q->printer_technology() == ptFFF) {
+            const Slic3r::DynamicPrintConfig& config = wxGetApp().preset_bundle->full_config();
+            auto& print = q->get_partplate_list().get_current_fff_print();
+            auto print_config = print.config();
+            int numExtruders = wxGetApp().preset_bundle->filament_presets.size();
 
-        Model::setExtruderParams(config, numExtruders);
-        Model::setPrintSpeedTable(config, print_config);
+            Model::setExtruderParams(config, numExtruders);
+            Model::setPrintSpeedTable(config, print_config);
+        }
         set_current_panel(preview, no_slice);
     }
     else if (name == "Assemble") {
@@ -10684,7 +10721,7 @@ void Plater::priv::object_list_changed()
     //sidebar->enable_buttons(!model.objects.empty() && !export_in_progress && model_fits && part_plate->has_printable_instances());
     // A mixed filament with deleted or type-mismatched components cannot be resolved at slicing
     // time, so block the slice buttons the same way MainFrame::get_enable_slice_status() does.
-    bool mixed_broken = sidebar->has_broken_mixed_filament();
+    bool mixed_broken = printer_technology == ptFFF && sidebar->has_broken_mixed_filament();
     bool can_slice = !model.objects.empty() && !export_in_progress && model_fits && part_plate->has_printable_instances()
                      && !mixed_broken;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": can_slice %1%, model_fits= %2%, export_in_progress %3%, has_printable_instances %4% ")%can_slice %model_fits %export_in_progress %part_plate->has_printable_instances();
@@ -11421,14 +11458,16 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
     {
         //BBS: update the current print to the current plate
         this->partplate_list.update_slice_context_to_current_plate(background_process);
-        this->preview->update_gcode_result(partplate_list.get_current_slice_result());
+        if (printer_technology == ptFFF)
+            this->preview->update_gcode_result(partplate_list.get_current_slice_result());
     }
 
-    background_process.fff_print()->set_check_multi_filaments_compatibility(wxGetApp().app_config->get("enable_high_low_temp_mixed_printing") == "false");
+    if (printer_technology == ptFFF)
+        background_process.fff_print()->set_check_multi_filaments_compatibility(wxGetApp().app_config->get("enable_high_low_temp_mixed_printing") == "false");
 
     Print::ApplyStatus invalidated;
     const auto& preset_bundle = wxGetApp().preset_bundle;
-    if (preset_bundle->get_printer_extruder_count() > 1) {
+    if (printer_technology == ptFFF && preset_bundle->get_printer_extruder_count() > 1) {
         PartPlate* cur_plate = background_process.get_current_plate();
         std::vector<int> f_maps = cur_plate->get_real_filament_maps(preset_bundle->project_config);
         std::vector<int> f_volume_maps = cur_plate->get_filament_volume_maps();
@@ -11493,7 +11532,7 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         q->post_process_string_object_exception(err);
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": validate err=%1%, warnings=%2%")%err.string%warnings.size();
 
-        if (err.string.empty())
+        if (err.string.empty() && printer_technology == ptFFF)
             err.string = imex_placement_error(partplate_list.get_curr_plate());
 
         if (err.string.empty()) {
@@ -11781,10 +11820,12 @@ void Plater::priv::update_fff_scene_only_shells(bool only_shells)
 
 void Plater::priv::update_sla_scene()
 {
-    // Update the SLAPrint from the current Model, so that the reload_scene()
-    // pulls the correct data.
+    // Status events must only refresh the scene, not reapply the model or
+    // restart an in-flight support/hollowing task.
     delayed_scene_refresh = false;
-    this->update_restart_background_process(true, true);
+    view3D->reload_scene(false);
+    if (preview)
+        preview->reload_print();
 }
 
 bool Plater::priv::replace_volume_with_stl(int object_idx, int volume_idx, const fs::path& new_path, const std::string& snapshot)
@@ -12573,6 +12614,15 @@ void Plater::priv::set_current_panel(wxPanel* panel, bool no_slice)
 
     //BBS: add slice logic when switch to preview page
     auto do_reslice = [this, no_slice]() {
+            if (printer_technology == ptSLA) {
+                // Resin preview has no extruder/filament/G-code prerequisites.
+                if (!no_slice && !model.objects.empty() && !background_process.is_export_scheduled() &&
+                    !background_process.running() && !background_process.finished())
+                    q->reslice();
+                preview->reload_print();
+                preview->set_as_dirty();
+                return;
+            }
             // see: Plater::priv::object_list_changed()
             // FIXME: it may be better to have a single function making this check and let it be called wherever needed
             bool export_in_progress = this->background_process.is_export_scheduled();
@@ -13183,7 +13233,7 @@ void Plater::priv::on_slicing_update(SlicingStatusEvent &evt)
             break;
         default: break;
         }
-    } else if (evt.status.flags & PrintBase::SlicingStatus::RELOAD_SLA_PREVIEW) {
+    } else if (printer_technology == ptSLA && (evt.status.flags & PrintBase::SlicingStatus::RELOAD_SLA_PREVIEW)) {
         // Update the SLA preview. Only called if not RELOAD_SLA_SUPPORT_POINTS, as the block above will refresh the preview anyways.
         this->preview->reload_print();
     }
@@ -13397,7 +13447,9 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
             std::vector<const ModelObject *> ptrs;
             for (auto oid : message.second)
             {
-                const PrintObject *print_object = this->background_process.m_fff_print->get_object(ObjectID(oid));
+                const PrintObjectBase* print_object = printer_technology == ptSLA ?
+                    static_cast<const PrintObjectBase*>(this->background_process.m_sla_print->get_object(ObjectID(oid))) :
+                    static_cast<const PrintObjectBase*>(this->background_process.m_fff_print->get_object(ObjectID(oid)));
                 if (print_object) { ptrs.push_back(print_object->model_object()); }
             }
             notification_manager->push_slicing_error_notification(message.first, ptrs);
@@ -13442,9 +13494,11 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
     //BBS: set the current plater's slice result to valid
     // A failed export or upload keeps a complete FFF slice valid, so Print and Export can be run again.
     if (!this->background_process.empty()) {
-        const bool slice_valid = evt.success() ||
+        const bool slice_valid = (evt.success() &&
+                                  (printer_technology == ptFFF || this->background_process.finished())) ||
                                  (evt.export_failed() && printer_technology == ptFFF && this->background_process.finished());
-        this->background_process.get_current_plate()->update_slice_result_valid_state(slice_valid);
+        if (auto *plate = this->background_process.get_current_plate())
+            plate->update_slice_result_valid_state(slice_valid);
     }
 
     //BBS: update the action button according to the current plate's status
@@ -13503,7 +13557,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
             notification_manager->push_exporting_finished_notification(last_output_path, last_output_dir_path, false);
 
         // BBS, Generate calibration thumbnail for current plate
-        if (!has_error && preview) {
+        if (!has_error && preview && printer_technology == ptFFF) {
             // generate calibration data
             /* BBS generate calibration data by printer
             preview->reload_print();
@@ -15016,8 +15070,9 @@ void Plater::priv::set_bed_shape(const Pointfs       &shape,
 
     float prev_height_lid, prev_height_rod;
     partplate_list.get_height_limits(prev_height_lid, prev_height_rod);
-    double height_to_lid = config->opt_float("extruder_clearance_height_to_lid");
-    double height_to_rod = config->opt_float("extruder_clearance_height_to_rod");
+    const bool resin = printer_technology == ptSLA;
+    double height_to_lid = resin ? 0.0 : config->opt_float("extruder_clearance_height_to_lid");
+    double height_to_rod = resin ? 0.0 : config->opt_float("extruder_clearance_height_to_rod");
 
     Pointfs prev_exclude_areas = partplate_list.get_exclude_area();
     Pointfs prev_wrapping_exclude_areas = partplate_list.get_wrapping_exclude_area();
@@ -15034,10 +15089,16 @@ void Plater::priv::set_bed_shape(const Pointfs       &shape,
         // BBS: to be checked
         Vec3d max = bed.printable_bounding_box().max;
         Vec3d min = bed.printable_bounding_box().min;
-        double z = config->opt_float("printable_height");
+        double z = printable_height;
 
-        partplate_list.reset_size(max.x() - min.x() - Bed3D::Axes::DefaultTipRadius, max.y() - min.y() - Bed3D::Axes::DefaultTipRadius, z);
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: begin plate size reset, resin=" << resin;
+        // Install dimensions and target outline together. Rebuilding the old
+        // FDM outline at the new resin dimensions exposes stale extrusion zones
+        // and raycasters, and reloads the model against the wrong plate shape.
+        partplate_list.reset_size(max.x() - min.x() - Bed3D::Axes::DefaultTipRadius, max.y() - min.y() - Bed3D::Axes::DefaultTipRadius, z, false, false);
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: apply plate outline";
         partplate_list.set_shapes(shape, exclude_areas, wrapping_exclude_areas, extruder_areas, extruder_heights, custom_texture, height_to_lid, height_to_rod);
+        partplate_list.reload_all_objects();
 
         Vec2d new_shape_position = partplate_list.get_current_shape_position();
         if (shape_position != new_shape_position)
@@ -19135,6 +19196,54 @@ void Plater::reload_paint_after_background_process_apply() {
 }
 
 bool Plater::is_preview_shown() const { return p->is_preview_shown(); }
+bool Plater::focus_sla_preview_layer(size_t layer)
+{
+    if (printer_technology() != ptSLA || background_process().running() ||
+        is_background_process_update_scheduled() || !sla_print().exposure_stack_ready() ||
+        layer >= sla_print().print_layers().size()) return false;
+    if (!is_preview_shown()) {
+        wxGetApp().mainframe->select_tab(TAB_ID_PREVIEW);
+        // A Prepare-only native reslice can leave the selected tab name and
+        // the shared Plater's current panel out of sync. Activate the real
+        // preview panel without initiating a second slice in that case.
+        if (!is_preview_shown())
+            select_view_3D("Preview", true);
+    }
+    // Tab activation can schedule slicing. Never focus a stale raster.
+    if (!is_preview_shown() || background_process().running() ||
+        is_background_process_update_scheduled() || !sla_print().exposure_stack_ready()) return false;
+    if (p->preview->focus_sla_layer(layer)) return true;
+    // The completed raster may have been produced while Prepare was visible.
+    // Synchronize the actual preview's layer slider and exposure source.
+    p->preview->reload_print();
+    return p->preview->focus_sla_layer(layer);
+}
+bool Plater::show_sla_island_layers(const std::vector<size_t>& layers, double min_area, size_t focus_layer,double weak_ratio)
+{
+    if (printer_technology() != ptSLA || background_process().running() ||
+        is_background_process_update_scheduled() || !sla_print().exposure_stack_ready()) return false;
+    if (!is_preview_shown())
+        wxGetApp().mainframe->select_tab(TAB_ID_PREVIEW);
+    return is_preview_shown() && p->preview->show_sla_island_layers(layers, min_area, focus_layer,weak_ratio);
+}
+bool Plater::render_sla_island_preview()
+{
+    if (printer_technology() != ptSLA || !is_preview_shown()) return false;
+    auto* canvas = p->preview->get_canvas3d();
+    if (!canvas) return false;
+    canvas->enable_render(true);
+    // render(true) initializes the GL context only, returning before the
+    // actual scene pass. This regression hook must exercise the draw path.
+    canvas->render(false);
+    return canvas->sla_island_overlay_rendered();
+}
+bool Plater::render_sla_weak_contact_preview()
+{
+    if(printer_technology()!=ptSLA||!is_preview_shown())return false;
+    auto* canvas=p->preview->get_canvas3d();if(!canvas)return false;
+    canvas->enable_render(true);canvas->render(false);
+    return canvas->sla_weak_contact_overlay_rendered();
+}
 bool Plater::is_preview_loaded() const { return p->is_preview_loaded(); }
 bool Plater::is_view3D_shown() const { return p->is_view3D_shown(); }
 
@@ -19511,7 +19620,7 @@ void Plater::export_gcode(bool prefer_removable)
     //if (get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(true))
     //    return;
 
-    if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
+    if (printer_technology() == ptFFF && p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
         return;
 
     // If possible, remove accents from accented latin characters.
@@ -19547,7 +19656,22 @@ void Plater::export_gcode(bool prefer_removable)
     }
 
     fs::path output_path;
-    {
+    bool smoke_path_selected=false;
+    // Only the explicit Windows GUI regression can replace the OS-native
+    // save dialog. The actual button, validation, export scheduling and
+    // background writer below remain identical to normal operation.
+    wxString smoke_flag,smoke_output,smoke_model;
+    if(printer_technology()==ptSLA && wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke_flag) &&
+        smoke_flag=="1" && wxGetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_OUTPUT",&smoke_output) &&
+        wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&smoke_model)) {
+        wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_SL1_OUTPUT");
+        const auto requested=into_path(smoke_output);
+        if(requested.parent_path()==into_path(smoke_model).parent_path() &&
+            requested.filename()=="workspace-native-smoke.sl1" && !fs::exists(requested)) {
+            output_path=requested;smoke_path_selected=true;
+        }
+    }
+    if(!smoke_path_selected) {
         std::string ext = default_output_file.extension().string();
         wxFileDialog dlg(this, (printer_technology() == ptFFF) ? _L("Save G-code file as:") : _L("Save SLA file as:"),
             start_dir,
@@ -20190,7 +20314,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, Fil
 
         const SLAPrintObject *object = this->p->sla_print.get_print_object_by_model_object_id(mo.id());
 
-        if (auto m = object->get_mesh_to_print(); m.empty())
+        if (!object || object->get_mesh_to_print().empty())
             mesh = combine_mesh_fff(mo, instance_id, [this](const std::string& msg) {return get_notification_manager()->push_general_error_notification(msg); });
         else {
             const Transform3d mesh_trafo_inv = object->trafo().inverse();
@@ -20815,7 +20939,7 @@ void Plater::reslice()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: enter, process_completed_with_error=%2%")%__LINE__ %p->process_completed_with_error;
     // There is "invalid data" button instead "slice now"
-    if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
+    if (printer_technology() == ptFFF && p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
     {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": process_completed_with_error, return directly");
         reset_gcode_toolpaths();
@@ -20826,7 +20950,7 @@ void Plater::reslice()
     // time. MainFrame::get_enable_slice_status() already disables the Slice button for it, but the
     // Preview-tab switch, auto-slice and queued slice events reach reslice() directly, so refuse
     // here too instead of letting the engine slice the broken slot as a plain filament.
-    if (sidebar().has_broken_mixed_filament()) {
+    if (printer_technology() == ptFFF && sidebar().has_broken_mixed_filament()) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": broken mixed filament detected, refuse to slice";
         return;
     }
@@ -20841,7 +20965,7 @@ void Plater::reslice()
     // rebuilds the missing sets and notifications from the active presets without running
     // Print::validate; all other validation keeps upstream behavior and is surfaced by
     // update_background_process() below.
-    if (refresh_missing_plugin_block()) {
+    if (printer_technology() == ptFFF && refresh_missing_plugin_block()) {
         p->partplate_list.get_curr_plate()->update_slice_ready_status(false);
         p->main_frame->update_slice_print_status(MainFrame::eEventPlateUpdate, false);
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": required plugins missing; slicing blocked.";
@@ -20986,11 +21110,19 @@ void Plater::reslice_SLA_supports(const ModelObject &object, bool postpone_error
 
 void Plater::reslice_SLA_hollowing(const ModelObject &object, bool postpone_error_messages)
 {
-    reslice_SLA_until_step(slaposDrillHoles, object, postpone_error_messages);
+    // Drain/hollow changes invalidate support contacts, tree and pad. Rebuild
+    // through Pad even with auto-background processing disabled.
+    reslice_SLA_until_step(slaposPad, object, postpone_error_messages);
 }
 
 void Plater::reslice_SLA_until_step(SLAPrintObjectStep step, const ModelObject &object, bool postpone_error_messages)
 {
+    // Keep pending exports intact and never dispatch a resin task to the FDM engine.
+    if (p->printer_technology != ptSLA || p->background_process.is_export_scheduled())
+        return;
+    const auto& objects = p->model.objects;
+    if (std::find(objects.begin(), objects.end(), &object) == objects.end())
+        return;
     //FIXME Don't reslice if export of G-code or sending to OctoPrint is running.
     // bitmask of UpdateBackgroundProcessReturnState
     unsigned int state = this->p->update_background_process(true, postpone_error_messages);
@@ -20998,8 +21130,11 @@ void Plater::reslice_SLA_until_step(SLAPrintObjectStep step, const ModelObject &
         this->p->view3D->reload_scene(false);
 
     if (this->p->background_process.empty() || (state & priv::UPDATE_BACKGROUND_PROCESS_INVALID))
-        // Nothing to do on empty input or invalid configuration.
         return;
+    if (!p->sla_print.get_print_object_by_model_object_id(object.id())) {
+        show_error(this, _L("The selected model is outside the printable volume or is not printable."));
+        return;
+    }
 
     // Limit calculation to the single object only.
     PrintBase::TaskParams task;
@@ -21544,13 +21679,19 @@ void Plater::on_bed_type_change(BedType bed_type)
 
 bool Plater::update_filament_colors_in_full_config()
 {
+    if (wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return false;
     DynamicPrintConfig& project_config = wxGetApp().preset_bundle->project_config;
     const auto& full_config = wxGetApp().preset_bundle->full_config();
     ConfigOptionStrings* color_opt = project_config.option<ConfigOptionStrings>("filament_colour");
     const ConfigOptionStrings* type_opt = full_config.option<ConfigOptionStrings>("filament_type");
 
-    p->config->option<ConfigOptionStrings>("filament_colour")->values = color_opt->values;
-    p->config->option<ConfigOptionStrings>("filament_type")->values = type_opt->values;
+    auto *dst_color = p->config->option<ConfigOptionStrings>("filament_colour");
+    auto *dst_type = p->config->option<ConfigOptionStrings>("filament_type");
+    if (!color_opt || !type_opt || !dst_color || !dst_type)
+        return false;
+    dst_color->values = color_opt->values;
+    dst_type->values = type_opt->values;
     return true;
 }
 
@@ -21589,7 +21730,42 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
         new_nozzle_size = opt_new->values.size();
     }
 
+    const bool resin_preset = wxGetApp().preset_bundle &&
+        wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA;
+    const auto* incoming_technology = config.option<ConfigOptionEnum<PrinterTechnology>>("printer_technology");
+    const auto* stored_technology = p->config->option<ConfigOptionEnum<PrinterTechnology>>("printer_technology");
+    const bool changing_technology = incoming_technology &&
+        (incoming_technology->value != p->printer_technology || !stored_technology ||
+         stored_technology->value != incoming_technology->value);
+
+    const auto retain_fff_setting = [resin_preset](const std::string& key) {
+        return resin_preset && (key == "filament_colour" || key == "filament_type" ||
+                                key == "filament_is_support" || key == "extruder_colour");
+    };
+    if (changing_technology) {
+        // Apply all matching target fields before any callback can inspect the
+        // bed, nozzle geometry, or selected technology. The diff's key order is
+        // not a safe order for changing engines and rebuilding a viewport.
+        for (const auto& key : diff_keys) {
+            const auto* value = config.option(key);
+            if (value && !retain_fff_setting(key))
+                p->config->set_key_value(key, value->clone());
+        }
+        p->config->set_key_value("printer_technology", incoming_technology->clone());
+        this->set_printer_technology(incoming_technology->value);
+        bed_shape_changed = update_scheduled = exclusion_preview_changed = true;
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: complete target fields committed";
+        p->reset_gcode_toolpaths();
+        p->view3D->get_canvas3d()->reset_sequential_print_clearance();
+        p->preview->get_canvas3d()->reset_volumes();
+    }
     for (auto opt_key : diff_keys) {
+        // Deferred FDM filament events can arrive during a resin switch.
+        // Leave the FDM project values intact and do not refresh nozzle UI.
+        if (retain_fff_setting(opt_key) || !config.option(opt_key))
+            continue;
+        if (changing_technology && opt_key == "printer_technology")
+            continue;
         if (opt_key == "filament_colour") {
             update_scheduled = true; // update should be scheduled (for update 3DScene) #2738
 
@@ -21672,7 +21848,7 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
         }
         else if (opt_key == "printer_model") {
             p->reset_gcode_toolpaths();
-            if (old_nozzle_size != new_nozzle_size) {
+            if (!changing_technology && !resin_preset && old_nozzle_size != new_nozzle_size) {
                 update_flush_volume_matrix(old_nozzle_size, new_nozzle_size);
             }
 
@@ -21707,6 +21883,11 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
         set_bed_shape();
         get_current_canvas3D()->requires_check_outside_state();
     }
+    if (changing_technology) {
+        p->sidebar->update_searcher();
+        p->partplate_list.invalid_all_slice_result();
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: platform and search index ready";
+    }
 
     if (exclusion_preview_changed)
         p->partplate_list.invalidate_exclusion_volume_previews();
@@ -21729,7 +21910,7 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
     // A preset switch can reference plugins this machine lacks, e.g. a process or filament preset synced
     // from another computer. Offer them now instead of at the next plate validation. When the slicing block
     // toggles, update() re-evaluates the Slice button.
-    if (p->main_frame->is_loaded()) {
+    if (p->main_frame->is_loaded() && !resin_preset) {
         bool plugins_block_changed = false;
         refresh_missing_plugin_block(&plugins_block_changed);
         update_scheduled |= plugins_block_changed;
@@ -21801,6 +21982,39 @@ void Plater::set_bed_shape() const
                 texture_filename = bundle->get_texture_for_printer_model(printer_model->value);
             }
         }
+    }
+    if (bundle && bundle->printers.get_edited_preset().printer_technology() == ptSLA) {
+        // Apply the resin printer's actual platform, not the previous FDM
+        // nozzle zones, wrapping areas or clearance settings.
+        const auto &resin = bundle->printers.get_edited_preset().config;
+        const auto *area = resin.option<ConfigOptionPoints>("printable_area");
+        const auto *height = resin.option<ConfigOptionFloat>("printable_height");
+        const auto *texture = resin.option<ConfigOptionString>("bed_custom_texture");
+        const auto *model = resin.option<ConfigOptionString>("bed_custom_model");
+        Pointfs shape = area ? area->values : Pointfs{};
+        const auto *width = resin.option<ConfigOptionFloat>("display_width");
+        const auto *depth = resin.option<ConfigOptionFloat>("display_height");
+        const bool display_valid=width && depth && std::isfinite(width->value) && std::isfinite(depth->value) &&
+            width->value>0. && depth->value>0.;
+        if(display_valid) {
+            // Preserve custom in-bounds printable polygons. Older generic
+            // resin profiles sometimes inherited the FFF bed, whose center
+            // is outside the LCD. Never show that fictitious exposure area.
+            if(shape.size()<3 || std::any_of(shape.begin(),shape.end(),[&](const auto& point) {
+                return !point.allFinite() || point.x()<0. || point.y()<0. ||
+                    point.x()>width->value || point.y()>depth->value;
+            })) {
+                BOOST_LOG_TRIVIAL(warning)<<"SLA platform differs from LCD dimensions, using actual exposure window "<<width->value<<" x "<<depth->value;
+                shape={Vec2d(0.,0.),Vec2d(width->value,0.),Vec2d(width->value,depth->value),Vec2d(0.,depth->value)};
+            }
+        } else shape.clear();
+        if (shape.size() >= 3 && height && height->value > 0.) {
+            set_bed_shape(shape, {}, {}, height->value, {}, {},
+                          texture && !texture->value.empty() ? texture->value : texture_filename,
+                          model ? model->value : std::string());
+        } else
+            BOOST_LOG_TRIVIAL(error) << "Workspace switch: invalid resin platform dimensions";
+        return;
     }
     const ConfigOptionPoints *bed_exclude_area = p->config->option<ConfigOptionPoints>("bed_exclude_area");
     set_bed_shape(p->config->option<ConfigOptionPoints>("printable_area")->values,
@@ -22153,12 +22367,12 @@ const GLCanvas3D* Plater::canvas3D() const
 
 GLCanvas3D* Plater::get_view3D_canvas3D()
 {
-    return p ? p->view3D->get_canvas3d() : nullptr;
+    return p && p->view3D ? p->view3D->get_canvas3d() : nullptr;
 }
 
 GLCanvas3D* Plater::get_preview_canvas3D()
 {
-    return p->preview->get_canvas3d();
+    return p && p->preview ? p->preview->get_canvas3d() : nullptr;
 }
 
 GLCanvas3D* Plater::get_assmeble_canvas3D()
@@ -22236,7 +22450,12 @@ bool Plater::set_printer_technology(PrinterTechnology printer_technology)
     p->printer_technology = printer_technology;
     bool ret = p->background_process.select_technology(printer_technology);
     if (ret) {
-        // Update the active presets.
+        if (auto* canvas = get_view3D_canvas3D())
+            canvas->trace_next_workspace_frame();
+        // Never reuse a G-code result as an SLA result (or vice versa).
+        p->partplate_list.invalid_all_slice_result();
+        p->process_completed_with_error = -1;
+        p->m_slice_all = false;
     }
     //FIXME for SLA synchronize
     //p->background_process.apply(Model)!
@@ -22996,6 +23215,10 @@ void Plater::validate_current_plate(bool& model_fits, bool& validate_error)
 
 bool Plater::refresh_missing_plugin_block(bool* block_toggled)
 {
+    if (printer_technology() != ptFFF || wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) {
+        if (block_toggled) *block_toggled = false;
+        return false;
+    }
     // PluginResolver owns the per-preset-type missing sets; rebuild them from each preset's own
     // "plugins" manifest so the state is always fresh. A plugin is resolved when it is
     // installed/loaded, or when no active setting references it any more (refresh drops it then).
@@ -23619,6 +23842,118 @@ int Plater::add_plate()
     //get_camera().select_view("topfront");
     p->camera.requires_zoom_to_plate = REQUIRES_ZOOM_TO_ALL_PLATE;
     return new_plate;
+}
+
+int Plater::create_sla_boolean_result_plate(indexed_triangle_set mesh)
+{
+    if(printer_technology()!=ptSLA || !can_add_plate() || background_process().running() ||
+       is_background_process_update_scheduled() || is_export_gcode_scheduled() || !get_ui_job_worker().is_idle() ||
+       mesh.indices.empty() || mesh.vertices.empty())return -1;
+    const int source_index=p->partplate_list.get_curr_plate_index();
+    auto* source=p->partplate_list.get_curr_plate();
+    if(!source)return -1;
+    const auto bounds=bounding_box(mesh);
+    if(!bounds.defined || !bounds.min.allFinite() || !bounds.max.allFinite() || bounds.size().minCoeff()<=0.)return -1;
+    const Vec3d size=bounds.size().cast<double>();
+    const Polygon bed=source->get_shared_printable_polygon();
+    if(bed.points.size()<3 || size.z()>source->get_build_volume().size().z()-1.)return -1;
+    const auto center=bed.bounding_box().center();
+    const double cx=unscaled<double>(center.x()),cy=unscaled<double>(center.y());
+    const double x0=cx-.5*size.x()-1.,x1=cx+.5*size.x()+1.;
+    const double y0=cy-.5*size.y()-1.,y1=cy+.5*size.y()+1.;
+    Polygon footprint;
+    footprint.points={Point(scaled(x0),scaled(y0)),Point(scaled(x1),scaled(y0)),
+        Point(scaled(x1),scaled(y1)),Point(scaled(x0),scaled(y1))};
+    ExPolygon usable;usable.contour=bed;usable.contour.make_counter_clockwise();
+    const auto outside=diff_ex(footprint,ExPolygons{usable});
+    if(std::any_of(outside.begin(),outside.end(),[](const ExPolygon& q){return q.area()>0.;}))return -1;
+    for(const auto& excluded:source->get_exclude_areas())
+        if(x0<excluded.max.x() && x1>excluded.min.x() && y0<excluded.max.y() && y1>excluded.min.y())return -1;
+    for(auto& v:mesh.vertices)v-=bounds.min.cast<float>();
+    Model generated;
+    auto* object=generated.add_object();
+    object->name=_u8L("SLA Boolean result");
+    object->add_volume(TriangleMesh(std::move(mesh)),ModelVolumeType::MODEL_PART,false);
+    object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+    auto* instance=object->add_instance();
+    TakeSnapshot snapshot(this,"Create SLA Boolean result plate");
+    const int index=p->partplate_list.create_plate();
+    if(index<0)return -1;
+    auto* plate=p->partplate_list.get_plate(index);
+    p->partplate_list.select_plate(index);
+    plate->set_plate_name(_u8L("SLA Boolean result"));
+    const auto target=plate->get_shared_printable_polygon().bounding_box().center();
+    instance->set_offset(Vec3d(unscaled<double>(target.x())-.5*size.x(),
+        unscaled<double>(target.y())-.5*size.y(),0.));
+    auto rollback=[&] {
+        p->partplate_list.delete_plate(index);
+        p->partplate_list.select_plate(source_index);
+        p->sidebar->obj_list()->reload_all_plates();
+        update();
+    };
+    try {
+        const auto indices=p->load_model_objects(generated.objects);
+        if(indices.size()!=1){rollback();return -1;}
+        p->partplate_list.notify_instance_update(int(indices.front()),0,true);
+    } catch (...) {rollback();return -1;}
+    p->sidebar->obj_list()->reload_all_plates();
+    update();
+    return index;
+}
+
+int Plater::create_sla_drain_plug_plate(const sla::DrainHoles& holes,const std::vector<bool>& selected,
+    double clearance,double max_length,bool match_taper)
+{
+    if (printer_technology()!=ptSLA || !can_add_plate() || background_process().running() ||
+        is_background_process_update_scheduled() || is_export_gcode_scheduled() || !get_ui_job_worker().is_idle()) return -1;
+    auto* source=p->partplate_list.get_curr_plate();
+    if (!source) return -1;
+    const Polygon bed=source->get_shared_printable_polygon();
+    if (bed.points.size()<3) return -1;
+    const auto bb=bed.bounding_box();
+    const double w=unscaled<double>(bb.max.x()-bb.min.x()),d=unscaled<double>(bb.max.y()-bb.min.y());
+    auto layout=sla::make_drain_plug_layout(holes,selected,clearance,max_length,w-4.,d-4.,match_taper);
+    if (!layout || layout->height_mm>source->get_build_volume().size().z()-1.) return -1;
+    // Verify the complete centred padded layout against the real printable
+    // polygon and forbidden areas before modifying any project or plate.
+    const auto center=bb.center();
+    const double cx=unscaled<double>(center.x()),cy=unscaled<double>(center.y());
+    const double hw=.5*layout->width_mm+1.,hd=.5*layout->depth_mm+1.;
+    const double x0=cx-hw,x1=cx+hw,y0=cy-hd,y1=cy+hd;
+    Polygon footprint;
+    footprint.points={Point(scaled(x0),scaled(y0)),Point(scaled(x1),scaled(y0)),
+        Point(scaled(x1),scaled(y1)),Point(scaled(x0),scaled(y1))};
+    ExPolygon usable; usable.contour=bed; usable.contour.make_counter_clockwise();
+    const auto outside=diff_ex(footprint,ExPolygons{usable});
+    if (std::any_of(outside.begin(),outside.end(),[](const ExPolygon& q){return q.area()>0.;})) return -1;
+    for (const auto& excluded:source->get_exclude_areas())
+        if (x0<excluded.max.x() && x1>excluded.min.x() && y0<excluded.max.y() && y1>excluded.min.y()) return -1;
+    Model generated;
+    auto* object=generated.add_object();
+    object->name=_u8L("SLA drain plugs");
+    object->add_volume(TriangleMesh(std::move(layout->mesh)),ModelVolumeType::MODEL_PART,false);
+    object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+    auto* instance=object->add_instance();
+    // One snapshot covers both the new plate and its independent native model.
+    TakeSnapshot snapshot(this,"Create SLA drain plug plate");
+    const int plate_index=p->partplate_list.create_plate();
+    if (plate_index<0) return -1;
+    auto* plate=p->partplate_list.get_plate(plate_index);
+    p->partplate_list.select_plate(plate_index);
+    plate->set_plate_name(_u8L("SLA drain plugs"));
+    const auto target_center=plate->get_shared_printable_polygon().bounding_box().center();
+    instance->set_offset(Vec3d(unscaled<double>(target_center.x())-.5*layout->width_mm,
+        unscaled<double>(target_center.y())-.5*layout->depth_mm,0.));
+    const auto indices=p->load_model_objects(generated.objects);
+    if (indices.size()!=1) return -1;
+    p->partplate_list.notify_instance_update(int(indices.front()),0,true);
+    p->sidebar->obj_list()->reload_all_plates();
+    update();
+    return plate_index;
 }
 
 int Plater::duplicate_plate(int plate_index)

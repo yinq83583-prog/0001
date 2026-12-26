@@ -50,6 +50,13 @@ struct SupportTreeConfig
 
     // How to connect pillars
     PillarConnectionMode pillar_connection_mode = PillarConnectionMode::dynamic;
+    // Opt-in crossbrace diameter. Original routing and pillar dimensions
+    // are unchanged by the global setting; individual vertical keys can widen
+    // a uniquely matched pillar after all original connections are built.
+    int crossbrace_diameter_percent = 100;
+    std::vector<CrossbraceWidthOverride> crossbrace_width_overrides;
+    std::vector<ManualCrossbraceLink> manual_crossbrace_links;
+    std::vector<CrossbraceAxisKey> crossbrace_suppressions;
 
     // Only generate pillars that can be routed to ground
     bool ground_facing_only = false;
@@ -147,6 +154,9 @@ public:
                        const JobController &ctl = {});
 
     virtual ~SupportTree() = default;
+
+    virtual SupportMemberClearanceReport member_clearance_report() const { return {}; }
+    virtual SupportMemberExactOverlap exact_component_overlap(size_t,size_t) const { return {}; }
 
     virtual const indexed_triangle_set &retrieve_mesh(MeshType meshtype) const = 0;
 

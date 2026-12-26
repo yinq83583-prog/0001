@@ -20,6 +20,34 @@ namespace Slic3r {
 class TriangleMesh;
 
 namespace Measure {
+// Physical three-point angle ABC, B is the vertex. No screen projection.
+std::optional<double> sla_three_point_angle_degrees(const Vec3d& a,const Vec3d& b,const Vec3d& c);
+struct SLAThreePointCircle {
+    Vec3d center=Vec3d::Zero(),normal=Vec3d::UnitZ();
+    double radius=0.;
+};
+// Circumcircle through three non-collinear physical points. This is a
+// fitted circle, not a claim that the selected model surface is circular.
+std::optional<SLAThreePointCircle> sla_three_point_circle(const Vec3d& a,const Vec3d& b,const Vec3d& c);
+// Relationship of the two actual picked triangle planes in world space.
+// Plane angle is orientation-independent; the normal angle retains direction.
+// A constant separation is reported only for genuinely parallel planes.
+struct SLAPlanePair {
+    double plane_angle_degrees=0., normal_angle_degrees=0.;
+    std::optional<double> parallel_gap_mm;
+};
+std::optional<SLAPlanePair> sla_plane_pair(const Vec3d& p0,const Vec3d& n0,const Vec3d& p1,const Vec3d& n1);
+
+// A closed circular boundary of the actual connected coplanar mesh patch.
+// The tessellated loop and its measured fit are both retained in world mm.
+struct SLACircularEdge {
+    Vec3d center=Vec3d::Zero(),normal=Vec3d::UnitZ();
+    double radius=0.,max_radial_error=0.;
+    std::vector<Vec3d> boundary;
+};
+std::optional<SLACircularEdge> sla_circular_boundary(const indexed_triangle_set& mesh,
+    const Transform3d& world,const Vec3d& picked_point,const Vec3d& picked_normal);
+
 enum class SurfaceFeatureType : int {
     Undef  = 0,
     Point  = 1 << 0,

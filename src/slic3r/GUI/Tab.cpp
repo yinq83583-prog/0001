@@ -682,8 +682,14 @@ void Tab::create_preset_tab()
 
 void Tab::parse_extruder_selection(int selection, int &extruder_id, NozzleVolumeType &nozzle_type)
 {
+    extruder_id = 0;
+    nozzle_type = NozzleVolumeType::nvtStandard;
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     int  extruder_nums  = m_preset_bundle->get_printer_extruder_count();
+    if (!nozzle_volumes || extruder_nums <= 0 || static_cast<size_t>(extruder_nums) > nozzle_volumes->values.size())
+        return;
 
     int current_index = 0;
 
@@ -741,6 +747,8 @@ int Tab::calculate_selection_index_for_extruder(int extruder_id, NozzleVolumeTyp
 
 int Tab::get_current_active_extruder()
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return 0;
     if (m_extruder_switch && m_extruder_switch->IsThisEnabled()) {
         int selection = m_extruder_switch->GetSelection();
         int extruder_id;
@@ -1204,14 +1212,16 @@ static void drop_unchanged_added_entries(std::vector<std::string> &options, cons
 
 void Tab::update_all_extruder_options_status()
 {
-    if (!m_extruder_switch && !m_variant_combo) {
-        return;
-    }
     m_all_extruder_options_status.clear();
+    if ((!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) || (!m_extruder_switch && !m_variant_combo))
+        return;
 
     int extruder_count = m_preset_bundle->get_printer_extruder_count();
     auto extruders = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnumsGeneric>("extruder_type");
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    if (!extruders || !nozzle_volumes || extruder_count <= 0 ||
+        static_cast<size_t>(extruder_count) > extruders->values.size())
+        return;
 
     std::set<int> all_config_indices;
     for (int extruder_id = 0; extruder_id < extruder_count; ++extruder_id) {
@@ -1265,7 +1275,7 @@ void Tab::update_all_extruder_options_status()
 
 void Tab::update_extruder_switch_colors()
 {
-    if (!m_extruder_switch && !m_variant_combo) {
+    if ((!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) || (!m_extruder_switch && !m_variant_combo)) {
         return;
     }
 
@@ -1299,6 +1309,8 @@ void Tab::update_extruder_switch_colors()
 
 void Tab::check_extruder_options_status(int index, bool &sys_extruder, bool &modified_extruder, const std::vector<PageShp>& pages_to_check)
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
     int config_index = index;
     int extruder_id  = index;
     if (m_type == Preset::TYPE_PRINT || m_type == Preset::TYPE_PRINTER || m_type == Preset::TYPE_MODEL) {
@@ -1306,6 +1318,8 @@ void Tab::check_extruder_options_status(int index, bool &sys_extruder, bool &mod
         parse_extruder_selection(index, extruder_id, nozzle_type);
 
         auto extruders = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnumsGeneric>("extruder_type");
+        if (!extruders || extruder_id < 0 || static_cast<size_t>(extruder_id) >= extruders->values.size())
+            return;
         auto variant_keys = extruder_variant_keys[m_type >= Preset::TYPE_COUNT ? Preset::TYPE_PRINT : m_type];
         config_index = m_config->get_index_for_extruder(
             extruder_id + 1,
@@ -1782,6 +1796,11 @@ void Tab::reload_config()
 void Tab::update_mode()
 {
     m_mode = wxGetApp().get_mode();
+    // All tabs (including hidden object/plate FDM tabs) receive mode updates.
+    // Do not rebuild pages or read parameters for the inactive technology.
+    if (m_preset_bundle == nullptr || m_config == nullptr ||
+        !supports_printer_technology(m_preset_bundle->printers.get_edited_preset().printer_technology()))
+        return;
 
     // toggle_options reads m_mode to gate Lines whose contents are mode-mixed
     // (e.g., a multi-option row where some options are Advanced and some Expert):
@@ -2813,7 +2832,7 @@ void Tab::on_presets_changed()
 
         // Trigger per-vendor preset update check
         const Preset& printer_preset = m_preset_bundle->printers.get_edited_preset();
-        if (printer_preset.vendor) {
+        if (printer_preset.vendor && wxGetApp().get_preset_updater()) {
             wxGetApp().get_preset_updater()->check_vendor_update(printer_preset.vendor->id);
         }
     }
@@ -2832,9 +2851,12 @@ void Tab::on_presets_changed()
     }
 
     // Printer selected at the Printer tab, update "compatible" marks at the print and filament selectors.
-    for (auto t: m_dependent_tabs)
+    auto dependent_tabs = std::move(m_dependent_tabs);
+    m_dependent_tabs.clear();
+    for (auto t: dependent_tabs)
     {
         Tab* tab = wxGetApp().get_tab(t);
+        if (!tab) continue;
         // If the printer tells us that the print or filament/sla_material preset has been switched or invalidated,
         // refresh the print or filament/sla_material tab page.
         // But if there are options, moved from the previously selected preset, update them to edited preset
@@ -2932,7 +2954,8 @@ void Tab::update_preset_description_line()
                             // TRN Short for "version"
                             ", " + _L("ver") + ": " + parent->vendor->config_version.to_string();
         if (m_type == Slic3r::Preset::TYPE_PRINTER) {
-            const std::string &printer_model = preset.config.opt_string("printer_model");
+            const auto *model_option = preset.config.option<ConfigOptionString>("printer_model");
+            const std::string printer_model = model_option ? model_option->value : std::string();
             if (! printer_model.empty())
                 description_line += "\n\n\t" + _(L("printer model")) + ": \n\t\t" + printer_model;
             switch (preset.printer_technology()) {
@@ -3592,7 +3615,9 @@ void TabPrint::update_description_lines()
 
 void TabPrint::toggle_options()
 {
-    if (!m_active_page) return;
+    if (!m_active_page || !m_config || !m_preset_bundle || !m_extruder_switch ||
+        m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
     // BBS: whether the preset is Bambu Lab printer
     if (m_preset_bundle) {
         bool is_BBL_printer = wxGetApp().preset_bundle->is_bbl_vendor();
@@ -5186,9 +5211,10 @@ unsigned int TabFilament::selected_variant_index() const
 
 void TabFilament::toggle_options()
 {
-    const unsigned int variant_index = selected_variant_index();
-    if (!m_active_page)
+    if (!m_active_page || !m_config || !m_preset_bundle ||
+        m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
         return;
+    const unsigned int variant_index = selected_variant_index();
     bool is_BBL_printer = false;
     if (m_preset_bundle) {
         is_BBL_printer = wxGetApp().preset_bundle->is_bbl_vendor();
@@ -5481,9 +5507,7 @@ void TabPrinter::build()
     // For DiffPresetDialog we use options list which is saved in Searcher class.
     // Options for the Searcher is added in the moment of pages creation.
     // So, build first of all printer pages for non-selected printer technology...
-    //std::string def_preset_name = "- default " + std::string(m_printer_technology == ptSLA ? "FFF" : "SLA") + " -";
-    std::string def_preset_name = "Default Printer";
-    m_config = &m_presets->find_preset(def_preset_name)->config;
+    m_config = &m_presets->default_preset(m_printer_technology == ptSLA ? 0 : 1).config;
     m_printer_technology == ptSLA ? build_fff() : build_sla();
     if (m_printer_technology == ptSLA)
         m_extruders_count_old = 0;// revert this value
@@ -5827,61 +5851,25 @@ void TabPrinter::build_fff()
 
 void TabPrinter::build_sla()
 {
-    //if (!m_pages.empty())
-    //    m_pages.resize(0);
-    //auto page = add_options_page(L("General"), "printer");
-    //auto optgroup = page->new_optgroup(L("Size and coordinates"));
+    m_pages.clear();
+    auto page = add_options_page(L("General"), "custom-gcode_object-info");
+    auto optgroup = page->new_optgroup(L("Size and coordinates"));
+    optgroup->append_single_option_line("printable_height");
 
-    //create_line_with_widget(optgroup.get(), "printable_area", "custom-svg-and-png-bed-textures_124612", [this](wxWindow* parent) {
-    //    return 	create_bed_shape_widget(parent);
-    //});
-    //optgroup->append_single_option_line("printable_height");
+    optgroup = page->new_optgroup(L("Display"));
+    for (const char* key : {"display_width", "display_height", "display_pixels_x", "display_pixels_y",
+                            "display_orientation", "display_mirror_x", "display_mirror_y"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
 
-    //optgroup = page->new_optgroup(L("Display"));
-    //optgroup->append_single_option_line("display_width");
-    //optgroup->append_single_option_line("display_height");
+    optgroup = page->new_optgroup(L("Corrections"));
+    for (const char* key : {"relative_correction_x", "relative_correction_y", "relative_correction_z",
+                            "absolute_correction", "elefant_foot_compensation", "elefant_foot_min_width", "gamma_correction"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
 
-    //auto option = optgroup->get_option("display_pixels_x");
-    //Line line = { option.opt.full_label, "" };
-    //line.append_option(option);
-    //line.append_option(optgroup->get_option("display_pixels_y"));
-    //optgroup->append_line(line);
-    //optgroup->append_single_option_line("display_orientation");
-
-    //// FIXME: This should be on one line in the UI
-    //optgroup->append_single_option_line("display_mirror_x");
-    //optgroup->append_single_option_line("display_mirror_y");
-
-    //optgroup = page->new_optgroup(L("Tilt"));
-    //line = { L("Tilt time"), "" };
-    //line.append_option(optgroup->get_option("fast_tilt_time"));
-    //line.append_option(optgroup->get_option("slow_tilt_time"));
-    //optgroup->append_line(line);
-    //optgroup->append_single_option_line("area_fill");
-
-    //optgroup = page->new_optgroup(L("Corrections"));
-    //line = Line{ m_config->def()->get("relative_correction")->full_label, "" };
-    //for (auto& axis : { "X", "Y", "Z" }) {
-    //    auto opt = optgroup->get_option(std::string("relative_correction_") + char(std::tolower(axis[0])));
-    //    opt.opt.label = axis;
-    //    line.append_option(opt);
-    //}
-    //optgroup->append_line(line);
-    //optgroup->append_single_option_line("absolute_correction");
-    //optgroup->append_single_option_line("elefant_foot_compensation");
-    //optgroup->append_single_option_line("elefant_foot_min_width");
-    //optgroup->append_single_option_line("gamma_correction");
-    //
-    //optgroup = page->new_optgroup(L("Exposure"));
-    //optgroup->append_single_option_line("min_exposure_time");
-    //optgroup->append_single_option_line("max_exposure_time");
-    //optgroup->append_single_option_line("min_initial_exposure_time");
-    //optgroup->append_single_option_line("max_initial_exposure_time");
-
-    //page = add_options_page(L("Dependencies"), "wrench.png");
-    //optgroup = page->new_optgroup(L("Profile dependencies"));
-
-    //build_preset_description_line(optgroup.get());
+    optgroup = page->new_optgroup(L("Exposure"));
+    for (const char* key : {"min_exposure_time", "max_exposure_time",
+                            "min_initial_exposure_time", "max_initial_exposure_time"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
 }
 
 void TabPrinter::extruders_count_changed(size_t extruders_count)
@@ -6454,6 +6442,8 @@ if (is_marlin_flavor)
 // this gets executed after preset is loaded and before GUI fields are updated
 void TabPrinter::on_preset_loaded()
 {
+    if (m_presets->get_edited_preset().printer_technology() != ptFFF)
+        return;
     // R8: reset the belt-tilt transition tracking to reflect the freshly loaded preset WITHOUT
     // running update_fff()'s reset logic. on_preset_loaded() is called from Tab::load_current_preset()
     // on every printer preset load, right before update()->update_fff(). Seeding m_was_belt_printer
@@ -6551,7 +6541,9 @@ void TabPrinter::update_pages()
     if (new_printer_technology == m_printer_technology)
         return;
 
-    //clear all active pages before switching
+    // Drop the old active page pointer before clearing its controls and swapping page sets.
+    m_active_page = nullptr;
+    m_last_select_item = -1;
     clear_pages();
 
     // set m_pages to m_pages_(technology before changing)
@@ -6591,7 +6583,7 @@ void TabPrinter::reload_config()
     if (m_active_page && m_active_page->title() == "Multimaterial")
         m_active_page->set_value("extruders_count", int(m_extruders_count));
 
-    if (m_config) {
+    if (m_config && m_presets->get_edited_preset().printer_technology() == ptFFF) {
         // imex_tool_layout / imex_viz_theme are now real enum options handled by
         // standard Choice fields; only the modes grid still needs explicit re-sync
         // because it spans three options at once and isn't a Field.
@@ -7302,57 +7294,23 @@ void Tab::load_current_preset()
         // checking out if this Tab exists till this moment
         if (!wxGetApp().checked_tab(this))
             return;
-        update_tab_ui();
+        // on_presets_changed() is called once below, after the technology/page switch.
+        update_tab_ui(false);
 
         // update show/hide tabs
         if (m_type == Slic3r::Preset::TYPE_PRINTER) {
             const PrinterTechnology printer_technology = m_presets->get_edited_preset().printer_technology();
             if (printer_technology != static_cast<TabPrinter*>(this)->m_printer_technology)
             {
-                // The change of the technology requires to remove some of unrelated Tabs
-                // During this action, wxNoteBook::RemovePage invoke wxEVT_NOTEBOOK_PAGE_CHANGED
-                // and as a result a function select_active_page() is called fron Tab::OnActive()
-                // But we don't need it. So, to avoid activation of the page, set m_active_page to NULL
-                // till unusable Tabs will be deleted
-                Page* tmp_page = m_active_page;
-                m_active_page = nullptr;
-                for (auto tab : wxGetApp().tabs_list) {
-                    if (tab->type() == Preset::TYPE_PRINTER) { // Printer tab is shown every time
-                        int cur_selection = wxGetApp().tab_panel()->GetSelection();
-                        if (cur_selection != 0)
-                            wxGetApp().tab_panel()->SetSelection(wxGetApp().tab_panel()->GetPageCount() - 1);
-                        continue;
-                    }
-                    if (tab->supports_printer_technology(printer_technology))
-                    {
-#ifdef _MSW_DARK_MODE
-                        if (!wxGetApp().tabs_as_menu()) {
-                            std::string bmp_name = tab->type() == Slic3r::Preset::TYPE_FILAMENT      ? "spool" :
-                                                   tab->type() == Slic3r::Preset::TYPE_SLA_MATERIAL  ? "" : "cog";
-                            tab->Hide(); // #ys_WORKAROUND : Hide tab before inserting to avoid unwanted rendering of the tab
-                            dynamic_cast<Notebook*>(wxGetApp().tab_panel())->InsertPage(wxGetApp().tab_panel()->FindPage(this), wxString(), tab, tab->title(), bmp_name);
-                        }
-                        else
-#endif
-                            wxGetApp().tab_panel()->InsertPage(wxGetApp().tab_panel()->FindPage(this), tab, tab->title(), "");
-                        #ifdef __linux__ // the tabs apparently need to be explicitly shown on Linux (pull request #1563)
-                            int page_id = wxGetApp().tab_panel()->FindPage(tab);
-                            wxGetApp().tab_panel()->GetPage(page_id)->Show(true);
-                        #endif // __linux__
-                    }
-                    else {
-                        int page_id = wxGetApp().tab_panel()->FindPage(tab);
-                        wxGetApp().tab_panel()->GetPage(page_id)->Show(false);
-                        wxGetApp().tab_panel()->RemovePage(page_id);
-                    }
-                }
+                // Parameter tabs are owned by ParamsPanel, not the main notebook.
+                // The old notebook reparenting code selected unrelated Prepare/Device
+                // pages in the middle of preset loading. Rebuild panels once when
+                // MainFrame::technology_changed() is called after preset selection.
                 static_cast<TabPrinter*>(this)->m_printer_technology = printer_technology;
-                m_active_page = tmp_page;
-#ifdef _MSW_DARK_MODE
-                if (!wxGetApp().tabs_as_menu())
-                    dynamic_cast<Notebook*>(wxGetApp().tab_panel())->SetPageImage(wxGetApp().tab_panel()->FindPage(this), printer_technology == ptFFF ? "printer" : "sla_printer");
-#endif
+
             }
+            // FDM-only extruder migration must not run on resin configurations.
+            if (printer_technology == ptFFF && m_presets->get_edited_preset().config.option("printer_extruder_variant")) {
             //update the object config due to extruder count change
             DynamicPrintConfig& new_print_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
             std::vector<std::string> new_variant_list = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionStrings>("printer_extruder_variant")->values;
@@ -7390,6 +7348,7 @@ void Tab::load_current_preset()
                 }
             }
 
+            }
             on_presets_changed();
             if (printer_technology == ptFFF) {
                 static_cast<TabPrinter*>(this)->m_initial_extruders_count = static_cast<const ConfigOptionFloats*>(m_presets->get_selected_preset().config.option("nozzle_diameter"))->values.size(); //static_cast<TabPrinter*>(this)->m_extruders_count;
@@ -7427,7 +7386,8 @@ void Tab::rebuild_page_tree()
     // BBS: fix new layout, record last select
     if (sel_item < 0)
         sel_item = m_last_select_item;
-    const auto selected = sel_item >= 0 ? m_tabctrl->GetItemText(sel_item) : "";
+    const auto selected = sel_item >= 0 && sel_item < static_cast<int>(m_tabctrl->GetCount()) ?
+        m_tabctrl->GetItemText(sel_item) : wxString();
 
     int item = -1;
 
@@ -7626,14 +7586,17 @@ bool Tab::select_preset(
             };
             std::vector<PresetUpdate> updates = {
                 { Preset::Type::TYPE_PRINT,         &m_preset_bundle->prints,       ptFFF },
-                //{ Preset::Type::TYPE_SLA_PRINT,     &m_preset_bundle->sla_prints,   ptSLA },
+                { Preset::Type::TYPE_SLA_PRINT,     &m_preset_bundle->sla_prints,   ptSLA },
                 { Preset::Type::TYPE_FILAMENT,      &m_preset_bundle->filaments,    ptFFF },
-                //{ Preset::Type::TYPE_SLA_MATERIAL,  &m_preset_bundle->sla_materials,ptSLA }
+                { Preset::Type::TYPE_SLA_MATERIAL,  &m_preset_bundle->sla_materials,ptSLA }
             };
             Preset *to_be_selected = m_presets->find_preset(preset_name, false, true);
             ConfigOptionStrings* cur_opt2 = dynamic_cast <ConfigOptionStrings *>(m_presets->get_edited_preset().config.option("printer_extruder_variant"));
-            ConfigOptionStrings* to_select_opt2 = dynamic_cast <ConfigOptionStrings *>(to_be_selected->config.option("printer_extruder_variant"));
-            bool no_transfer_variant = cur_opt2->values != to_select_opt2->values;
+            const auto* to_select_opt2 = to_be_selected ? to_be_selected->config.option<ConfigOptionStrings>("printer_extruder_variant") : nullptr;
+            // Resin presets need not define an FDM extruder variant. Never dereference
+            // missing options, or transfer extruder-specific settings across technologies.
+            const bool no_transfer_variant = old_printer_technology != new_printer_technology ||
+                !cur_opt2 || !to_select_opt2 || cur_opt2->values != to_select_opt2->values;
             for (PresetUpdate &pu : updates) {
                 pu.old_preset_dirty = (old_printer_technology == pu.technology) && pu.presets->current_is_dirty();
                 pu.new_preset_compatible = (new_printer_technology == pu.technology) && is_compatible_with_printer(pu.presets->get_edited_preset_with_vendor_profile(), new_printer_preset_with_vendor_profile);
@@ -7734,8 +7697,10 @@ bool Tab::select_preset(
             	update_compatible_type(technology_changed, print_tab,   (print_tab ? this : wxGetApp().get_tab(Preset::TYPE_PRINT))->m_show_incompatible_presets),
             	update_compatible_type(technology_changed, false, 		wxGetApp().get_tab(Preset::TYPE_FILAMENT)->m_show_incompatible_presets));
         // Initialize the UI from the current preset.
-        if (printer_tab)
+        if (printer_tab) {
+            BOOST_LOG_TRIVIAL(info) << "Workspace switch: update printer parameter pages";
             static_cast<TabPrinter*>(this)->update_pages();
+        }
 
         if (! is_selected && printer_tab)
         {
@@ -7748,9 +7713,9 @@ bool Tab::select_preset(
              * to the corresponding printer_technology
              */
             const PrinterTechnology printer_technology = m_presets->get_edited_preset().printer_technology();
-            if (printer_technology == ptFFF && m_dependent_tabs.front() != Preset::Type::TYPE_PRINT)
+            if (printer_technology == ptFFF && (m_dependent_tabs.empty() || m_dependent_tabs.front() != Preset::Type::TYPE_PRINT))
                 m_dependent_tabs = { Preset::Type::TYPE_PRINT, Preset::Type::TYPE_FILAMENT };
-            else if (printer_technology == ptSLA && m_dependent_tabs.front() != Preset::Type::TYPE_SLA_PRINT)
+            else if (printer_technology == ptSLA && (m_dependent_tabs.empty() || m_dependent_tabs.front() != Preset::Type::TYPE_SLA_PRINT))
                 m_dependent_tabs = { Preset::Type::TYPE_SLA_PRINT, Preset::Type::TYPE_SLA_MATERIAL };
         }
 
@@ -7758,11 +7723,13 @@ bool Tab::select_preset(
         apply_config_from_cache();
 
         // Orca: update presets for the selected printer
-        if (m_type == Preset::TYPE_PRINTER && wxGetApp().app_config->get_bool("remember_printer_config")) {
+        if (m_type == Preset::TYPE_PRINTER && m_presets->get_edited_preset().printer_technology() == ptFFF && wxGetApp().app_config->get_bool("remember_printer_config")) {
             m_preset_bundle->update_selections(*wxGetApp().app_config);
             wxGetApp().plater()->sidebar().on_filament_count_change(m_preset_bundle->filament_presets.size());
         }
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: reload current preset controls";
         load_current_preset();
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: preset controls loaded";
 
         // Wait for the settings dialog to close; its edits are still provisional.
         if (printer_tab && is_selected) {
@@ -8803,8 +8770,10 @@ void TabPrinter::refresh_printer_agent_dropdown() const
         return;
 
     // why: rows live on PrinterAgentChoice now; rebuild them from the live registry and re-select the stored id.
-    const std::string selected_agent = wxGetApp().preset_bundle->printers.get_edited_preset()
-                                                 .config.opt_string("printer_agent");
+    const auto &printer = wxGetApp().preset_bundle->printers.get_edited_preset();
+    if (printer.printer_technology() != ptFFF) return;
+    const auto *agent_option = printer.config.option<ConfigOptionString>("printer_agent");
+    const std::string selected_agent = agent_option ? agent_option->value : std::string();
     choice->reload_rows();
     choice->set_value(selected_agent, false);
     this->GetParent()->Layout();
@@ -8957,6 +8926,21 @@ void Tab::set_just_edit(bool just_edit)
 
 void Tab::update_extruder_variants(int extruder_id, bool reload)
 {
+    // The common preset-load path also runs for resin tabs. A resin preset
+    // deliberately contains no nozzle/extruder variant config. Do not resize
+    // the FDM project arrays or rebind the FDM controls while switching.
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) {
+        m_extruder_switch_variants = false;
+        if (m_extruder_switch) m_extruder_switch->Enable(false);
+        if (m_variant_combo) m_variant_combo->Enable(false);
+        if (m_extruder_sync) {
+            m_extruder_sync->Enable(false);
+            m_extruder_sync->Hide();
+        }
+        if (m_variant_sizer && m_main_sizer)
+            m_main_sizer->Show(m_variant_sizer, false);
+        return;
+    }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << extruder_id;
     if (m_extruder_switch) {
         auto    nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
@@ -9053,6 +9037,8 @@ static wxString short_nozzle_volume_name(const std::string &volume_name)
 std::vector<wxString> Tab::generate_extruder_options()
 {
     std::vector<wxString> options;
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return options;
     if (m_type == Preset::TYPE_FILAMENT) {
         auto variants = m_config->option<ConfigOptionStrings>("filament_extruder_variant");
         if (!variants)
@@ -9099,7 +9085,7 @@ std::vector<wxString> Tab::generate_extruder_options()
     auto nozzle_volumes_def = m_preset_bundle->project_config.def()->get("nozzle_volume_type");
     int  extruder_nums      = m_preset_bundle->get_printer_extruder_count();
 
-    if (!nozzle_volumes || extruder_nums <= 0) {
+    if (!nozzle_volumes || extruder_nums <= 0 || static_cast<size_t>(extruder_nums) > nozzle_volumes->values.size()) {
         return options;
     }
 
@@ -9154,7 +9140,7 @@ int TabPrinter::extruder_page_data_index(const std::string &field_id) const
 int TabPrinter::extruder_variant_index(int extruder)
 {
     const auto *extruders = m_config->option<ConfigOptionEnumsGeneric>("extruder_type");
-    const int   index     = extruder < int(extruders->size()) ?
+    const int   index     = (extruders && extruder >= 0 && extruder < int(extruders->size())) ?
                                 m_config->get_index_for_extruder(extruder + 1, "printer_extruder_id", ExtruderType(extruders->values[extruder]),
                                                                  get_actual_nozzle_volume_type(extruder), "printer_extruder_variant") :
                                 -1;
@@ -9201,10 +9187,12 @@ void TabPrinter::activate_option(const std::string &opt_key, const wxString &cat
 
 NozzleVolumeType Tab::get_actual_nozzle_volume_type(int extruder_id)
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return NozzleVolumeType::nvtStandard;
     int extruder_count = m_preset_bundle->get_printer_extruder_count();
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     if (extruder_count == 1) {
-        if (extruder_id < 0)
+        if (!nozzle_volumes || extruder_id < 0 || static_cast<size_t>(extruder_id) >= nozzle_volumes->values.size())
             return NozzleVolumeType::nvtStandard;
 
         return NozzleVolumeType(nozzle_volumes->values[extruder_id]);
@@ -9221,13 +9209,15 @@ NozzleVolumeType Tab::get_actual_nozzle_volume_type(int extruder_id)
 
 bool Tab::get_extruder_sync_enable_state(int extruder_id)
 {
+    if ((!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) || extruder_id < 0 || extruder_id > 1)
+        return false;
     Preset& printer_preset = m_preset_bundle->printers.get_edited_preset();
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     auto extruders = printer_preset.config.option<ConfigOptionEnumsGeneric>("extruder_type");
     // Orca: every rule below describes the two toolheads of a dual-nozzle printer as left/right.
     // A printer with any other extruder count has no single counterpart to copy to, so it gets no
     // sync button (a toolchanger would need a target to be chosen).
-    if (nozzle_volumes->values.size() != 2 || extruders->values.size() != 2) {
+    if (!nozzle_volumes || !extruders || nozzle_volumes->values.size() != 2 || extruders->values.size() != 2) {
         return false;
     }
 
@@ -9277,6 +9267,8 @@ bool Tab::get_extruder_sync_enable_state(int extruder_id)
 
 bool Tab::variant_switch_active() const
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return false;
     if (m_extruder_switch)
         return m_extruder_switch->IsThisEnabled();
     return m_variant_combo && m_variant_combo->IsThisEnabled();
@@ -9299,9 +9291,13 @@ void Tab::update_variant_sizer_visibility()
 
 void Tab::switch_excluder(int extruder_id, bool reload)
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
     Preset & printer_preset = m_preset_bundle->printers.get_edited_preset();
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     auto extruders      = printer_preset.config.option<ConfigOptionEnumsGeneric>("extruder_type");
+    if (!nozzle_volumes || nozzle_volumes->values.empty() || !extruders || extruders->values.empty())
+        return;
 
     // Orca: the printer tab re-targets its pages to the extruder selected on the switch. Resolved before
     // the range check below, which keeps the extruder_type read in get_index_for_extruder in range.
@@ -9331,6 +9327,8 @@ void Tab::switch_excluder(int extruder_id, bool reload)
     }
     auto get_index_for_extruder =
             [this, &extruders, variant_keys = extruder_variant_keys[m_type >= Preset::TYPE_COUNT ? Preset::TYPE_PRINT : m_type]](int extruder_id, int stride = 1) {
+        if (extruder_id < 0 || static_cast<size_t>(extruder_id) >= extruders->values.size())
+            return -1;
         return m_config->get_index_for_extruder(extruder_id + 1, variant_keys.first,
             ExtruderType(extruders->values[extruder_id]), get_actual_nozzle_volume_type(extruder_id), variant_keys.second, stride);
     };
@@ -9385,6 +9383,8 @@ void Tab::switch_excluder(int extruder_id, bool reload)
 
 void Tab::sync_excluder()
 {
+    if ((!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) || !m_active_page)
+        return;
     Preset & printer_preset = m_preset_bundle->printers.get_edited_preset();
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     auto extruders      = printer_preset.config.option<ConfigOptionEnumsGeneric>("extruder_type");
@@ -9781,89 +9781,25 @@ void TabSLAMaterial::build()
     m_presets = &m_preset_bundle->sla_materials;
     load_initial_data();
 
-    //auto page = add_options_page(L("Material"), "");
-
-    //auto optgroup = page->new_optgroup(L("Material"));
-    //optgroup->append_single_option_line("material_colour");
-    //optgroup->append_single_option_line("bottle_cost");
-    //optgroup->append_single_option_line("bottle_volume");
-    //optgroup->append_single_option_line("bottle_weight");
-    //optgroup->append_single_option_line("material_density");
-
-    //optgroup->m_on_change = [this, optgroup](t_config_option_key opt_key, boost::any value)
-    //{
-    //    if (opt_key == "material_colour") {
-    //        update_dirty();
-    //        on_value_change(opt_key, value);
-    //        return;
-    //    }
-
-    //    DynamicPrintConfig new_conf = *m_config;
-
-    //    if (opt_key == "bottle_volume") {
-    //        double new_bottle_weight =  boost::any_cast<double>(value)*(new_conf.option("material_density")->getFloat() / 1000);
-    //        new_conf.set_key_value("bottle_weight", new ConfigOptionFloat(new_bottle_weight));
-    //    }
-    //    if (opt_key == "bottle_weight") {
-    //        double new_bottle_volume =  boost::any_cast<double>(value)/new_conf.option("material_density")->getFloat() * 1000;
-    //        new_conf.set_key_value("bottle_volume", new ConfigOptionFloat(new_bottle_volume));
-    //    }
-    //    if (opt_key == "material_density") {
-    //        double new_bottle_volume = new_conf.option("bottle_weight")->getFloat() / boost::any_cast<double>(value) * 1000;
-    //        new_conf.set_key_value("bottle_volume", new ConfigOptionFloat(new_bottle_volume));
-    //    }
-
-    //    load_config(new_conf);
-
-    //    update_dirty();
-
-    //    // BBS
-    //    // Change of any from those options influences for an update of "Sliced Info"
-    //    //wxGetApp().sidebar().Layout();
-    //};
-
-    //optgroup = page->new_optgroup(L("Layers"));
-    //optgroup->append_single_option_line("initial_layer_height");
-
-    //optgroup = page->new_optgroup(L("Exposure"));
-    //optgroup->append_single_option_line("exposure_time");
-    //optgroup->append_single_option_line("initial_exposure_time");
-
-    //optgroup = page->new_optgroup(L("Corrections"));
-    //auto line = Line{ m_config->def()->get("material_correction")->full_label, "" };
-    //for (auto& axis : { "X", "Y", "Z" }) {
-    //    auto opt = optgroup->get_option(std::string("material_correction_") + char(std::tolower(axis[0])));
-    //    opt.opt.label = axis;
-    //    line.append_option(opt);
-    //}
-
-    //optgroup->append_line(line);
-
-    //page = add_options_page(L("Dependencies"), "wrench.png");
-    //optgroup = page->new_optgroup(L("Profile dependencies"));
-
-    //create_line_with_widget(optgroup.get(), "compatible_printers", "", [this](wxWindow* parent) {
-    //    return compatible_widget_create(parent, m_compatible_printers);
-    //});
-    //
-    //Option option = optgroup->get_option("compatible_printers_condition");
-    //option.opt.full_width = true;
-    //optgroup->append_single_option_line(option);
-
-    //create_line_with_widget(optgroup.get(), "compatible_prints", "", [this](wxWindow* parent) {
-    //    return compatible_widget_create(parent, m_compatible_prints);
-    //});
-
-    //option = optgroup->get_option("compatible_prints_condition");
-    //option.opt.full_width = true;
-    //optgroup->append_single_option_line(option);
-
-    //build_preset_description_line(optgroup.get());
-
-    //page = add_options_page(L("Material printing profile"), "printer.png");
-    //optgroup = page->new_optgroup(L("Material printing profile"));
-    //option = optgroup->get_option("material_print_speed");
-    //optgroup->append_single_option_line(option);
+    auto page = add_options_page(L("Material"), "");
+    {
+        auto optgroup = page->new_optgroup(L("Material"));
+        if (m_config->option("material_colour")) optgroup->append_single_option_line("material_colour");
+        if (m_config->option("bottle_cost")) optgroup->append_single_option_line("bottle_cost");
+        if (m_config->option("bottle_volume")) optgroup->append_single_option_line("bottle_volume");
+        if (m_config->option("bottle_weight")) optgroup->append_single_option_line("bottle_weight");
+        if (m_config->option("material_density")) optgroup->append_single_option_line("material_density");
+    }
+    page = add_options_page(L("Exposure"), "");
+    {
+        auto optgroup = page->new_optgroup(L("Layers"));
+        if (m_config->option("initial_layer_height")) optgroup->append_single_option_line("initial_layer_height");
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Exposure"));
+        if (m_config->option("exposure_time")) optgroup->append_single_option_line("exposure_time");
+        if (m_config->option("initial_exposure_time")) optgroup->append_single_option_line("initial_exposure_time");
+    }
 }
 
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
@@ -9877,7 +9813,8 @@ void TabSLAMaterial::reload_config()
 void TabSLAMaterial::toggle_options()
 {
     const Preset &current_printer = m_preset_bundle->printers.get_edited_preset();
-    std::string model = current_printer.config.opt_string("printer_model");
+    const auto *model_option = current_printer.config.option<ConfigOptionString>("printer_model");
+    const std::string model = model_option ? model_option->value : std::string();
     m_config_manipulation.toggle_field("material_print_speed", model != "SL1", -1, _L("Material print speed cannot be edited for the SL1 printer."));
 }
 
@@ -9903,101 +9840,51 @@ void TabSLAPrint::build()
     m_presets = &m_preset_bundle->sla_prints;
     load_initial_data();
 
-//    auto page = add_options_page(L("Layers and perimeters"), "layers");
-//
-//    auto optgroup = page->new_optgroup(L("Layers"));
-//    optgroup->append_single_option_line("layer_height");
-//    optgroup->append_single_option_line("faded_layers");
-//
-//    page = add_options_page(L("Supports"), "support"/*"sla_supports"*/);
-//    optgroup = page->new_optgroup(L("Supports"));
-//    optgroup->append_single_option_line("supports_enable");
-//
-//    optgroup = page->new_optgroup(L("Support head"));
-//    optgroup->append_single_option_line("support_head_front_diameter");
-//    optgroup->append_single_option_line("support_head_penetration");
-//    optgroup->append_single_option_line("support_head_width");
-//
-//    optgroup = page->new_optgroup(L("Support pillar"));
-//    optgroup->append_single_option_line("support_pillar_diameter");
-//    optgroup->append_single_option_line("support_small_pillar_diameter_percent");
-//    optgroup->append_single_option_line("support_max_bridges_on_pillar");
-//
-//    optgroup->append_single_option_line("support_pillar_connection_mode");
-//    optgroup->append_single_option_line("support_buildplate_only");
-//    // TODO: This parameter is not used at the moment.
-//    // optgroup->append_single_option_line("support_pillar_widening_factor");
-//    optgroup->append_single_option_line("support_base_diameter");
-//    optgroup->append_single_option_line("support_base_height");
-//    optgroup->append_single_option_line("support_base_safety_distance");
-//
-//    // Mirrored parameter from Pad page for toggling elevation on the same page
-//    optgroup->append_single_option_line("support_object_elevation");
-//
-//    Line line{ "", "" };
-//    line.full_width = 1;
-//    line.widget = [this](wxWindow* parent) {
-//        return description_line_widget(parent, &m_support_object_elevation_description_line);
-//    };
-//    optgroup->append_line(line);
-//
-//    optgroup = page->new_optgroup(L("Connection of the support sticks and junctions"));
-//    optgroup->append_single_option_line("support_critical_angle");
-//    optgroup->append_single_option_line("support_max_bridge_length");
-//    optgroup->append_single_option_line("support_max_pillar_link_distance");
-//
-//    optgroup = page->new_optgroup(L("Automatic generation"));
-//    optgroup->append_single_option_line("support_points_density_relative");
-//    optgroup->append_single_option_line("support_points_minimal_distance");
-//
-//    page = add_options_page(L("Pad"), "");
-//    optgroup = page->new_optgroup(L("Pad"));
-//    optgroup->append_single_option_line("pad_enable");
-//    optgroup->append_single_option_line("pad_wall_thickness");
-//    optgroup->append_single_option_line("pad_wall_height");
-//    optgroup->append_single_option_line("pad_brim_size");
-//    optgroup->append_single_option_line("pad_max_merge_distance");
-//    // TODO: Disabling this parameter for the beta release
-////    optgroup->append_single_option_line("pad_edge_radius");
-//    optgroup->append_single_option_line("pad_wall_slope");
-//
-//    optgroup->append_single_option_line("pad_around_object");
-//    optgroup->append_single_option_line("pad_around_object_everywhere");
-//    optgroup->append_single_option_line("pad_object_gap");
-//    optgroup->append_single_option_line("pad_object_connector_stride");
-//    optgroup->append_single_option_line("pad_object_connector_width");
-//    optgroup->append_single_option_line("pad_object_connector_penetration");
-//
-//    page = add_options_page(L("Hollowing"), "hollowing");
-//    optgroup = page->new_optgroup(L("Hollowing"));
-//    optgroup->append_single_option_line("hollowing_enable");
-//    optgroup->append_single_option_line("hollowing_min_thickness");
-//    optgroup->append_single_option_line("hollowing_quality");
-//    optgroup->append_single_option_line("hollowing_closing_distance");
-//
-//    page = add_options_page(L("Advanced"), "advanced");
-//    optgroup = page->new_optgroup(L("Slicing"));
-//    optgroup->append_single_option_line("slice_closing_radius");
-//    optgroup->append_single_option_line("slicing_mode");
-//
-//    page = add_options_page(L("Output options"), "output+page_white");
-//    optgroup = page->new_optgroup(L("Output file"));
-//    Option option = optgroup->get_option("filename_format");
-//    option.opt.full_width = true;
-//    optgroup->append_single_option_line(option);
-//
-//    page = add_options_page(L("Dependencies"), "advanced");
-//    optgroup = page->new_optgroup(L("Profile dependencies"));
-//
-//    create_line_with_widget(optgroup.get(), "compatible_printers", "", [this](wxWindow* parent) {
-//        return compatible_widget_create(parent, m_compatible_printers);
-//    });
-//
-//    option = optgroup->get_option("compatible_printers_condition");
-//    option.opt.full_width = true;
-//    optgroup->append_single_option_line(option);
-//
-//    build_preset_description_line(optgroup.get());
+    auto page = add_options_page(L("Layers and perimeters"), "");
+    {
+        auto optgroup = page->new_optgroup(L("Layers"));
+        if (m_config->option("layer_height")) optgroup->append_single_option_line("layer_height");
+        if (m_config->option("faded_layers")) optgroup->append_single_option_line("faded_layers");
+    }
+    page = add_options_page(L("Supports"), "");
+    {
+        auto optgroup = page->new_optgroup(L("Support head"));
+        if (m_config->option("supports_enable")) optgroup->append_single_option_line("supports_enable");
+        if (m_config->option("support_head_front_diameter")) optgroup->append_single_option_line("support_head_front_diameter");
+        if (m_config->option("support_head_penetration")) optgroup->append_single_option_line("support_head_penetration");
+        if (m_config->option("support_head_width")) optgroup->append_single_option_line("support_head_width");
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Support pillar"));
+        if (m_config->option("support_pillar_diameter")) optgroup->append_single_option_line("support_pillar_diameter");
+        if (m_config->option("support_base_diameter")) optgroup->append_single_option_line("support_base_diameter");
+        if (m_config->option("support_base_height")) optgroup->append_single_option_line("support_base_height");
+        if (m_config->option("support_object_elevation")) optgroup->append_single_option_line("support_object_elevation");
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Automatic generation"));
+        if (m_config->option("support_critical_angle")) optgroup->append_single_option_line("support_critical_angle");
+        if (m_config->option("support_max_bridge_length")) optgroup->append_single_option_line("support_max_bridge_length");
+        if (m_config->option("support_points_density_relative")) optgroup->append_single_option_line("support_points_density_relative");
+        if (m_config->option("support_points_minimal_distance")) optgroup->append_single_option_line("support_points_minimal_distance");
+    }
+    page = add_options_page(L("Pad"), "");
+    {
+        auto optgroup = page->new_optgroup(L("Pad"));
+        if (m_config->option("pad_enable")) optgroup->append_single_option_line("pad_enable");
+        if (m_config->option("pad_wall_thickness")) optgroup->append_single_option_line("pad_wall_thickness");
+        if (m_config->option("pad_wall_height")) optgroup->append_single_option_line("pad_wall_height");
+        if (m_config->option("pad_brim_size")) optgroup->append_single_option_line("pad_brim_size");
+        if (m_config->option("pad_around_object")) optgroup->append_single_option_line("pad_around_object");
+    }
+    page = add_options_page(L("Hollowing"), "");
+    {
+        auto optgroup = page->new_optgroup(L("Hollowing"));
+        if (m_config->option("hollowing_enable")) optgroup->append_single_option_line("hollowing_enable");
+        if (m_config->option("hollowing_min_thickness")) optgroup->append_single_option_line("hollowing_min_thickness");
+        if (m_config->option("hollowing_quality")) optgroup->append_single_option_line("hollowing_quality");
+        if (m_config->option("hollowing_closing_distance")) optgroup->append_single_option_line("hollowing_closing_distance");
+    }
 }
 
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
@@ -10031,7 +9918,8 @@ void TabSLAPrint::update_description_lines()
 
 void TabSLAPrint::toggle_options()
 {
-    if (m_active_page)
+    if (m_active_page && m_config && m_preset_bundle &&
+        m_preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA)
         m_config_manipulation.toggle_print_sla_options(m_config);
 }
 
@@ -10054,11 +9942,8 @@ void TabSLAPrint::update()
     if (m_update_cnt == 0) {
         toggle_options();
 
-        // update() could be called during undo/redo execution
-        // Update of objectList can cause a crash in this case (because m_objects doesn't match ObjectList)
-        if (!wxGetApp().plater()->inside_snapshot_capture())
-            wxGetApp().obj_list()->update_and_show_object_settings_item();
-
+        // Resin has its own parameter panel. Do not open the FDM per-object
+        // settings controls as a side effect of loading a resin process.
         wxGetApp().mainframe->on_config_changed(m_config);
     }
 }

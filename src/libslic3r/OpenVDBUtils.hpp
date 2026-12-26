@@ -41,6 +41,9 @@ indexed_triangle_set grid_to_mesh(const openvdb::FloatGrid &grid,
                                   double                    adaptivity = 0.0,
                                   bool relaxDisorientedTriangles = true);
 
+// Destructively subtract a same-transform level set from the base level set.
+void subtract_level_set_grid(openvdb::FloatGrid& base,openvdb::FloatGrid& subtrahend);
+
 openvdb::FloatGrid::Ptr redistance_grid(const openvdb::FloatGrid &grid,
                                         double                    iso,
                                         double ext_range = 3.,

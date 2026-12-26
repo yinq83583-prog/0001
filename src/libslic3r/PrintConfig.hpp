@@ -2249,6 +2249,14 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     // How the pillars are bridged together
     ((ConfigOptionEnum<SLAPillarConnectionMode>, support_pillar_connection_mode))
+    // Opt-in diameter multiplier for generated straight crossbraces only.
+    ((ConfigOptionInt, support_crossbrace_diameter_percent))
+    // Versioned, object-local geometry-keyed crossbrace diameter overrides.
+    ((ConfigOptionString, support_crossbrace_width_overrides))
+    // Versioned explicit redundant automatic crossbrace removals.
+    ((ConfigOptionString, support_crossbrace_suppressions))
+    // Versioned manual brace requests connecting two generated pillars.
+    ((ConfigOptionString, support_manual_crossbrace_links))
 
     // Generate only ground facing supports
     ((ConfigOptionBool, support_buildplate_only))
@@ -2344,6 +2352,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     // /////////////////////////////////////////////////////////////////////////
 
     ((ConfigOptionBool, hollowing_enable))
+    ((ConfigOptionBool, hollowing_keep_largest_cavity))
+    ((ConfigOptionBool, hollowing_lattice_enable))
+    ((ConfigOptionFloat, hollowing_lattice_pitch))
+    ((ConfigOptionFloat, hollowing_lattice_width))
 
     // The minimum thickness of the model walls to maintain. Note that the
     // resulting walls may be thicker due to smoothing out fine cavities where

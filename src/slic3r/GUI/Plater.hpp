@@ -504,6 +504,10 @@ public:
 
     void reload_paint_after_background_process_apply();
     bool is_preview_shown() const;
+    bool focus_sla_preview_layer(size_t layer);
+    bool show_sla_island_layers(const std::vector<size_t>& layers, double min_area, size_t focus_layer,double weak_ratio=0.);
+    bool render_sla_island_preview();
+    bool render_sla_weak_contact_preview();
     bool is_preview_loaded() const;
     bool is_view3D_shown() const;
 
@@ -871,6 +875,9 @@ public:
     //BBS: add an empty plate and switch to it (the toolbar's Add Plate). Returns the new
     // plate index, or -1 when the plate cap is reached.
     int add_plate();
+    int create_sla_boolean_result_plate(indexed_triangle_set mesh);
+    int create_sla_drain_plug_plate(const sla::DrainHoles& holes,const std::vector<bool>& selected,
+        double radial_clearance_mm,double max_length_mm,bool match_taper=false);
     //BBS: delete the plate, index= -1 means the current plate
     int delete_plate(int plate_index = -1);
     int duplicate_plate(int plate_index = -1);

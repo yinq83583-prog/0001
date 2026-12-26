@@ -1,10 +1,14 @@
 #include <catch2/catch_all.hpp>
 #include <algorithm>
+#include <chrono>
+#include <iostream>
+#include <numeric>
 #include <utility>
 #include <vector>
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Point.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -14,11 +18,798 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/LayOnFace.hpp"
+#include "libslic3r/CutUtils.hpp"
+#include "libslic3r/MeshBoolean.hpp"
+#include "libslic3r/Measure.hpp"
+#include "libslic3r/SLAPrint.hpp"
+#include "libslic3r/SLA/Hollowing.hpp"
+#include "libslic3r/SLA/IndexedMesh.hpp"
+#include "libslic3r/SLA/SupportBrush.hpp"
+#include "libslic3r/SLA/SupportTreeBuilder.hpp"
+#include <Eigen/Geometry>
+#include <limits>
+#include <cstdio>
+#include "libslic3r/Format/SL1.hpp"
+#include "libslic3r/Format/GOO.hpp"
+#include "libslic3r/Format/CTB.hpp"
+#include "libslic3r/Format/PHZ.hpp"
+#include "libslic3r/Format/ArcSlaJob.hpp"
+#include "libslic3r/Format/ArcSlaConfig.hpp"
+#include <cstring>
+#include "libslic3r/GCode/WipeTowerEstimate.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCode/LayerTimeSmooth.hpp"
+#include "libslic3r/PNGReadWrite.hpp"
+#include "libslic3r/miniz_extension.hpp"
+#include "test_utils.hpp"
+#include <miniz.h>
+#include <string>
+#include <sstream>
+#include <locale>
+#include <filesystem>
+#include <fstream>
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/libslic3r.h"
 
 using namespace Slic3r;
+
+TEST_CASE("SLA visible surface alignment uses physical normals of the selected instance", "[Model][SLA]")
+{
+    Transform3d selected=Transform3d::Identity();
+    selected.linear()=Eigen::AngleAxisd(.71,Vec3d(1,2,3).normalized()).toRotationMatrix()*
+        Vec3d(-1.7,.63,2.4).asDiagonal();
+    selected.translation()=Vec3d(22,13,8);
+    const Vec3d original=Vec3d(.4,-.2,.9).normalized();
+    const Vec3d world=(selected.linear().inverse().transpose()*original).normalized();
+    const auto recovered=lay_on_face_world_normal(world,selected);
+    REQUIRE(recovered.has_value());
+    CHECK(recovered->isApprox(original,1.e-9));
+    const auto rotation=lay_on_face_rotation(*recovered,selected);
+    CHECK((rotation.linear()*world).isApprox(-Vec3d::UnitZ(),1.e-9));
+    Transform3d no_translation=selected;
+    no_translation.translation().setZero();
+    const auto same=lay_on_face_world_normal(world,no_translation);
+    REQUIRE(same.has_value());
+    CHECK(same->isApprox(*recovered,1.e-9));
+    Transform3d singular=selected;
+    singular.linear().col(2).setZero();
+    CHECK_FALSE(lay_on_face_world_normal(world,singular).has_value());
+    CHECK_FALSE(lay_on_face_world_normal(Vec3d::Zero(),selected).has_value());
+    Vec3d invalid=world;
+    invalid.x()=std::numeric_limits<double>::quiet_NaN();
+    CHECK_FALSE(lay_on_face_world_normal(invalid,selected).has_value());
+}
+
+TEST_CASE("SLA direct surface measurements use actual physical points", "[Model][SLA]")
+{
+    Transform3d world=Transform3d::Identity();
+    world.linear()=Eigen::AngleAxisd(.4,Vec3d::UnitZ()).toRotationMatrix()*Vec3d(-2.,.5,1.7).asDiagonal();
+    world.translation()=Vec3d(32.,19.,8.); // includes SLA elevation
+    const Vec3d a=world*Vec3d(3.,4.,2.),b=world*Vec3d(6.,8.,2.);
+    const auto result=Measure::get_measurement(Measure::SurfaceFeature(a),Measure::SurfaceFeature(b),true);
+    REQUIRE((result.distance_strict.has_value() || result.distance_infinite.has_value()));
+    const auto& distance=result.distance_strict?*result.distance_strict:*result.distance_infinite;
+    CHECK(distance.dist==Catch::Approx(std::sqrt(40.)).margin(1.e-6));
+    CHECK((distance.to-distance.from).norm()==Catch::Approx((b-a).norm()).margin(1.e-6));
+    REQUIRE(result.distance_xyz.has_value());
+    CHECK(result.distance_xyz->norm()==Catch::Approx((b-a).norm()).margin(1.e-6));
+}
+
+TEST_CASE("SLA three physical surface points measure true 3D angle", "[Model][SLA]")
+{
+    auto angle=Measure::sla_three_point_angle_degrees(Vec3d(2.,0.,5.),Vec3d(0.,0.,5.),Vec3d(0.,3.,5.));
+    REQUIRE(angle);CHECK(*angle==Catch::Approx(90.).margin(1.e-8));
+    angle=Measure::sla_three_point_angle_degrees(Vec3d(2.,0.,0.),Vec3d::Zero(),Vec3d(1.,1.,1.));
+    REQUIRE(angle);CHECK(*angle==Catch::Approx(std::acos(1./std::sqrt(3.))*180./std::acos(-1.)).margin(1.e-8));
+    angle=Measure::sla_three_point_angle_degrees(Vec3d(1.,0.,0.),Vec3d::Zero(),Vec3d(-1.,0.,0.));
+    REQUIRE(angle);CHECK(*angle==Catch::Approx(180.).margin(1.e-8));
+    angle=Measure::sla_three_point_angle_degrees(Vec3d(1.,0.,0.),Vec3d::Zero(),Vec3d(2.,0.,0.));
+    REQUIRE(angle);CHECK(*angle==Catch::Approx(0.).margin(1.e-8));
+    CHECK_FALSE(Measure::sla_three_point_angle_degrees(Vec3d::Zero(),Vec3d::Zero(),Vec3d::UnitY()));
+    CHECK_FALSE(Measure::sla_three_point_angle_degrees(Vec3d::UnitX(),Vec3d::Zero(),Vec3d(0,1.e-8,0)));
+    CHECK_FALSE(Measure::sla_three_point_angle_degrees(Vec3d::UnitX(),Vec3d::Zero(),Vec3d(0,std::numeric_limits<double>::infinity(),0)));
+}
+
+TEST_CASE("SLA three physical points fit a circle in an arbitrary 3D plane", "[Model][SLA]")
+{
+    const Vec3d center(15.,8.,13.),normal=Vec3d(1.,1.,1.).normalized();
+    const Vec3d u=normal.cross(Vec3d::UnitX()).normalized(),v=normal.cross(u).normalized();
+    const Vec3d a=center+4.2*u;
+    const Vec3d b=center+4.2*(-.5*u+std::sqrt(3.)*.5*v);
+    const Vec3d c=center+4.2*(-.5*u-std::sqrt(3.)*.5*v);
+    const auto circle=Measure::sla_three_point_circle(a,b,c);
+    REQUIRE(circle);
+    CHECK((circle->center-center).norm()<1.e-8);
+    CHECK(circle->radius==Catch::Approx(4.2).margin(1.e-8));
+    CHECK(std::abs(circle->normal.dot(normal))==Catch::Approx(1.).margin(1.e-8));
+    const auto reversed=Measure::sla_three_point_circle(c,b,a);REQUIRE(reversed);
+    CHECK((reversed->center-center).norm()<1.e-8);
+    CHECK(reversed->radius==Catch::Approx(4.2).margin(1.e-8));
+    CHECK_FALSE(Measure::sla_three_point_circle(Vec3d::Zero(),Vec3d::UnitX(),2.*Vec3d::UnitX()));
+    CHECK_FALSE(Measure::sla_three_point_circle(Vec3d::Zero(),Vec3d::UnitX(),Vec3d(2.,1.e-9,0.)));
+    CHECK_FALSE(Measure::sla_three_point_circle(Vec3d::Zero(),Vec3d::Zero(),Vec3d::UnitY()));
+    CHECK_FALSE(Measure::sla_three_point_circle(Vec3d::Zero(),Vec3d::UnitX(),Vec3d(0,std::numeric_limits<double>::infinity(),0)));
+}
+TEST_CASE("SLA precise native horizontal cut conserves transformed volume and invalidates stale geometry edits", "[Model][SLA]")
+{
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(make_cube(10,10,10));
+    auto* instance=object->add_instance();
+    Transform3d pose=Transform3d::Identity();
+    pose.linear()=Vec3d(2.,1.,1.5).asDiagonal();
+    pose.translation()=Vec3d(30,20,4);
+    instance->set_transformation(Geometry::Transformation(pose));
+    object->replace_sla_support_points({sla::SupportPoint(Vec3f(3,4,0),.4f,false)});
+    object->sla_drain_holes.emplace_back(Vec3f(5,5,0),Vec3f(0,0,1),.5f,2.f);
+    object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString("v1 1 0 0 0 1000 0 1000 125"));
+    object->config.set_key_value("support_crossbrace_suppressions",new ConfigOptionString("v1 1 0 0 0 1000 0 1000"));
+    object->config.set_key_value("support_manual_crossbrace_links",new ConfigOptionString("v1 1 0 0 0 0 0 2000 3000 0 0 3000 0 2000 30 70 80"));
+    object->config.set_key_value("hollowing_enable",new ConfigOptionBool(true));
+    const auto points=object->sla_support_points;
+    const auto holes=object->sla_drain_holes;
+    const auto cut=sla_precise_horizontal_cut(*object,6.);
+    REQUIRE(cut.valid);
+    REQUIRE(cut.pieces.size()==2);
+    CHECK(cut.original_volume==Catch::Approx(3000.).margin(.02));
+    CHECK(cut.pieces_volume==Catch::Approx(3000.).margin(.02));
+    std::vector<double> volumes;
+    for(const auto* part:cut.pieces) {
+        const auto mesh=part->mesh();
+        volumes.push_back(std::abs(its_volume(mesh.its)));
+        CHECK(its_num_open_edges(mesh.its)==0);
+        CHECK(part->sla_support_points.empty());
+        CHECK(part->sla_drain_holes.empty());
+        CHECK(part->sla_points_status==sla::PointsStatus::NoPoints);
+        for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links"}) {
+            const auto* opt=part->config.get().option<ConfigOptionString>(key);
+            REQUIRE(opt);
+            CHECK(opt->value.empty());
+        }
+        CHECK(part->config.get().option<ConfigOptionBool>("hollowing_enable")->value);
+    }
+    std::sort(volumes.begin(),volumes.end());
+    CHECK(volumes[0]==Catch::Approx(1200.).margin(.02));
+    CHECK(volumes[1]==Catch::Approx(1800.).margin(.02));
+    CHECK(object->sla_support_points==points);
+    CHECK(object->sla_drain_holes==holes);
+    CHECK(object->instances.front()->get_matrix().matrix().isApprox(pose.matrix()));
+    const Vec3d diagonal=Vec3d(1.,0.,1.).normalized();
+    const double middle=(20.+15.)/(2.*std::sqrt(2.));
+    const auto inclined=sla_precise_plane_cut(*object,diagonal,middle);
+    REQUIRE(inclined.valid);REQUIRE(inclined.pieces.size()==2);
+    double low=std::numeric_limits<double>::infinity();
+    const auto original_physical=object->mesh();
+    for(const auto& v:original_physical.its.vertices)low=std::min(low,diagonal.dot(v.cast<double>()));
+    int positive=0,negative=0;
+    for(const auto* part:inclined.pieces) {
+        const auto mesh=part->mesh();
+        CHECK(its_num_open_edges(mesh.its)==0);
+        CHECK(std::abs(its_volume(mesh.its))==Catch::Approx(1500.).margin(.05));
+        double lo=std::numeric_limits<double>::infinity(),hi=-lo;size_t cap=0;
+        for(const auto& v:mesh.its.vertices){
+            const double d=diagonal.dot(v.cast<double>())-(low+middle);
+            lo=std::min(lo,d);hi=std::max(hi,d);if(std::abs(d)<.005)++cap;
+        }
+        if(lo>=-.005 && hi>.005)++positive;
+        if(hi<=.005 && lo<-.005)++negative;
+        CHECK(cap>=3);
+        CHECK(part->sla_support_points.empty());CHECK(part->sla_drain_holes.empty());
+    }
+    CHECK(positive==1);CHECK(negative==1);
+    const auto vertical=sla_precise_plane_cut(*object,Vec3d::UnitX(),5.);
+    REQUIRE(vertical.valid);
+    std::vector<double> split;
+    for(const auto* part:vertical.pieces)split.push_back(std::abs(its_volume(part->mesh().its)));
+    std::sort(split.begin(),split.end());REQUIRE(split.size()==2);
+    CHECK(split[0]==Catch::Approx(750.).margin(.05));CHECK(split[1]==Catch::Approx(2250.).margin(.05));
+    CHECK_FALSE(sla_precise_plane_cut(*object,Vec3d::Zero(),5.).valid);
+    CHECK_FALSE(sla_precise_plane_cut(*object,diagonal,100.).valid);
+    CHECK(object->sla_support_points==points);CHECK(object->sla_drain_holes==holes);
+    CHECK_FALSE(sla_precise_horizontal_cut(*object,0.).valid);
+    CHECK_FALSE(sla_precise_horizontal_cut(*object,15.).valid);
+    object->add_instance();
+    CHECK_FALSE(sla_precise_horizontal_cut(*object,6.).valid);
+}
+
+TEST_CASE("SLA validated solid Boolean keeps all physical result components", "[Model][SLA]")
+{
+    using MeshBoolean::SLABooleanOperation;
+    const auto a=make_cube(10,10,10);
+    auto b=make_cube(10,10,10);b.translate(5,2,1);
+    const auto union_result=MeshBoolean::sla_validated_boolean(a,b,SLABooleanOperation::Union);
+    REQUIRE(union_result.valid);
+    CHECK_FALSE(union_result.empty);
+    CHECK(union_result.result_volume==Catch::Approx(1640.).margin(.05));
+    CHECK(its_num_open_edges(union_result.mesh)==0);
+    const auto difference=MeshBoolean::sla_validated_boolean(a,b,SLABooleanOperation::Difference);
+    REQUIRE(difference.valid);
+    CHECK(difference.result_volume==Catch::Approx(640.).margin(.05));
+    CHECK(its_num_open_edges(difference.mesh)==0);
+    const auto intersection=MeshBoolean::sla_validated_boolean(a,b,SLABooleanOperation::Intersection);
+    REQUIRE(intersection.valid);
+    CHECK(intersection.result_volume==Catch::Approx(360.).margin(.05));
+    CHECK(its_num_open_edges(intersection.mesh)==0);
+    CHECK(std::abs(its_volume(a.its))==Catch::Approx(1000.));
+    CHECK(std::abs(its_volume(b.its))==Catch::Approx(1000.));
+    auto far=make_cube(10,10,10);far.translate(25,0,0);
+    const auto separate=MeshBoolean::sla_validated_boolean(a,far,SLABooleanOperation::Union);
+    REQUIRE(separate.valid);
+    CHECK(separate.result_volume==Catch::Approx(2000.).margin(.05));
+    CHECK(its_split(separate.mesh).size()==2);
+    const auto no_overlap=MeshBoolean::sla_validated_boolean(a,far,SLABooleanOperation::Intersection);
+    CHECK(no_overlap.valid);
+    CHECK(no_overlap.empty);
+    auto open=a.its;open.indices.pop_back();
+    CHECK_FALSE(MeshBoolean::sla_validated_boolean(TriangleMesh(open),b,SLABooleanOperation::Union).valid);
+}
+
+TEST_CASE("GOO V3.0 inspection checks real binary runs and retains original grayscale values", "[Model][SLA]")
+{
+    auto fixture=[] {
+        std::vector<uint8_t> bytes(195477,0);
+        const std::array<uint8_t,8> magic={7,0,0,0,0x44,0x4c,0x50,0};
+        auto put16=[](std::vector<uint8_t>& buf,size_t off,unsigned v){buf[off]=uint8_t(v>>8);buf[off+1]=uint8_t(v);};
+        auto put32=[](std::vector<uint8_t>& buf,size_t off,uint32_t v){for(size_t i=0;i<4;++i)buf[off+i]=uint8_t(v>>(24-8*i));};
+        auto putfloat=[&](std::vector<uint8_t>& buf,size_t off,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(buf,off,v);};
+        std::memcpy(bytes.data(),"V3.0",4);std::copy(magic.begin(),magic.end(),bytes.begin()+4);
+        std::memcpy(bytes.data()+92,"GOO test fixture",16);
+        bytes[27106]=13;bytes[27107]=10;bytes[195308]=13;bytes[195309]=10;
+        put32(bytes,195310,2);put16(bytes,195314,4);put16(bytes,195316,2);bytes[195318]=1;
+        putfloat(bytes,195320,4.f);putfloat(bytes,195324,2.f);putfloat(bytes,195328,20.f);
+        putfloat(bytes,195332,.05f);putfloat(bytes,195336,3.f);putfloat(bytes,195369,20.f);
+        put32(bytes,195373,1);put16(bytes,195441,255);put16(bytes,195443,255);
+        put32(bytes,195470,195477);bytes[195474]=1;
+        auto layer=[&](float z,float exposure,const std::vector<uint8_t>& rle) {
+            std::vector<uint8_t> def(70,0);putfloat(def,6,z);putfloat(def,10,exposure);put16(def,62,255);
+            def[64]=13;def[65]=10;put32(def,66,uint32_t(rle.size()));
+            bytes.insert(bytes.end(),def.begin(),def.end());bytes.insert(bytes.end(),rle.begin(),rle.end());
+            bytes.push_back(13);bytes.push_back(10);
+        };
+        // Independent literal bytes: black 2, gray128 x2, +1, -1, white 2.
+        layer(.05f,20.f,{0x55,0x02,0x42,0x80,0x81,0xa1,0xc2,0x57});
+        layer(.10f,3.f,{0x55,0x08,0xf7});
+        bytes.insert(bytes.end(),3,0);bytes.insert(bytes.end(),magic.begin(),magic.end());
+        return bytes;
+    };
+    auto bytes=fixture();
+    auto write=[](const std::string& filename,const std::vector<uint8_t>& data) {
+        std::ofstream out(std::filesystem::u8path(filename),std::ios::binary);
+        out.write(reinterpret_cast<const char*>(data.data()),std::streamsize(data.size()));
+        REQUIRE(bool(out));
+    };
+    ScopedTemporaryFile good(".goo");write(good.string(),bytes);
+    const auto report=inspect_goo_file(good.string());
+    CHECK(report.version=="V3.0");
+    REQUIRE(report.layers.size()==2);
+    CHECK(report.declared_layers==2);
+    CHECK(report.width==4);
+    CHECK(report.height==2);
+    CHECK(report.mirror_x);
+    CHECK_FALSE(report.mirror_y);
+    CHECK(report.black==10);
+    CHECK(report.gray==4);
+    CHECK(report.white==2);
+    CHECK(report.layers[0].z==Catch::Approx(.05));
+    CHECK(report.layers[0].exposure==Catch::Approx(20.));
+    CHECK(report.layers[1].exposure==Catch::Approx(3.));
+    const auto first=read_goo_layer(good.string(),report,0);
+    CHECK((first.pixels==std::vector<uint8_t>{0,0,128,128,129,128,255,255}));
+    const auto second=read_goo_layer(good.string(),report,1);
+    CHECK((second.pixels==std::vector<uint8_t>(8,0)));
+    const auto canceled=inspect_goo_file(good.string(),[](size_t n,size_t){return n<1;});
+    CHECK(canceled.canceled);
+    CHECK_THROWS(read_goo_layer(good.string(),canceled,0));
+    CHECK_THROWS(read_goo_layer(good.string(),report,2));
+    {
+        ScopedTemporaryFile png_file(".png"),archive_file(".zip"),cancel_file(".zip");
+        REQUIRE_NOTHROW(save_goo_layer_png(good.string(),report,0,png_file.string()));
+        std::ifstream input(std::filesystem::u8path(png_file.string()),std::ios::binary);
+        const std::vector<uint8_t> png_bytes((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
+        png::ImageGreyscale decoded{};
+        REQUIRE(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},decoded));
+        CHECK(decoded.cols==4);CHECK(decoded.rows==2);
+        CHECK((decoded.buf==std::vector<uint8_t>{0,0,128,128,129,128,255,255}));
+        CHECK_THROWS(save_goo_layer_png(good.string(),report,0,png_file.string()));
+        REQUIRE(export_goo_exposure_zip(good.string(),report,archive_file.string()));
+        struct ArchiveReader{mz_zip_archive zip{};~ArchiveReader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+        REQUIRE(open_zip_reader(&reader.zip,archive_file.string()));
+        CHECK(mz_zip_reader_get_num_files(&reader.zip)==4);
+        size_t csv_size=0;auto* csv_data=mz_zip_reader_extract_file_to_heap(&reader.zip,"layers.csv",&csv_size,0);
+        REQUIRE(csv_data);const std::string csv(static_cast<const char*>(csv_data),csv_size);mz_free(csv_data);
+        CHECK(csv.find("physical_layer,original_plane")==0);
+        CHECK(csv.find("layers/000002-plane-01.png")!=std::string::npos);
+        for(size_t l=0;l<2;++l){
+            char name[64];std::snprintf(name,sizeof(name),"layers/%06u-plane-01.png",unsigned(l+1));
+            size_t size=0;auto* data=mz_zip_reader_extract_file_to_heap(&reader.zip,name,&size,0);
+            REQUIRE(data);png::ImageGreyscale image{};
+            const bool ok=png::decode_png(png::ReadBuf{static_cast<const uint8_t*>(data),size},image);mz_free(data);
+            REQUIRE(ok);CHECK(image.buf==read_goo_layer(good.string(),report,l).pixels);
+        }
+        CHECK_FALSE(export_goo_exposure_zip(good.string(),report,cancel_file.string(),[](int n){return n<50;}));
+        CHECK_FALSE(boost::filesystem::exists(cancel_file.path()));
+        CHECK_THROWS(export_goo_exposure_zip(good.string(),report,archive_file.string()));
+    }
+    // Same length, timestamp, manufacturer checksum and gray counts, but a
+    // different order of actual differential grayscale values.
+    {
+        auto changed=bytes;std::swap(changed[195477+70+4],changed[195477+70+5]);
+        const auto stamp=std::filesystem::last_write_time(std::filesystem::u8path(good.string()));
+        write(good.string(),changed);std::filesystem::last_write_time(std::filesystem::u8path(good.string()),stamp);
+        const auto different=inspect_goo_file(good.string());
+        CHECK(different.layers[0].checksum==report.layers[0].checksum);
+        CHECK(different.layers[0].gray==report.layers[0].gray);
+        CHECK(different.layers[0].fingerprint!=report.layers[0].fingerprint);
+        CHECK_THROWS(read_goo_layer(good.string(),report,0));
+        ScopedTemporaryFile rejected(".png");CHECK_THROWS(save_goo_layer_png(good.string(),report,0,rejected.string()));
+        CHECK_FALSE(boost::filesystem::exists(rejected.path()));
+        write(good.string(),bytes);std::filesystem::last_write_time(std::filesystem::u8path(good.string()),stamp);
+    }
+
+
+    auto corrupt=bytes;corrupt[195477+70+2]^=1;
+    ScopedTemporaryFile bad(".goo");write(bad.string(),corrupt);
+    CHECK_THROWS(inspect_goo_file(bad.string())); // checksum
+    corrupt=bytes;corrupt[195477+70+1]=0x03;corrupt[195477+70+7]=0x56;
+    write(bad.string(),corrupt);CHECK_THROWS(inspect_goo_file(bad.string())); // checksum valid, pixel overrun
+    corrupt=bytes;corrupt[195477+70+1]=0x01;corrupt[195477+70+7]=0x58;
+    write(bad.string(),corrupt);CHECK_THROWS(inspect_goo_file(bad.string())); // incomplete image
+    corrupt=bytes;corrupt.back()^=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_goo_file(bad.string()));
+    corrupt=bytes;corrupt.pop_back();write(bad.string(),corrupt);CHECK_THROWS(inspect_goo_file(bad.string()));
+    corrupt=bytes;corrupt[195474]=0;write(bad.string(),corrupt);CHECK_THROWS(inspect_goo_file(bad.string()));
+    // Long runs use the low nibble plus big-endian length bytes.
+    auto long_run=bytes;
+    long_run.resize(195477+70);
+    auto put16=[](std::vector<uint8_t>& b,size_t off,unsigned v){b[off]=uint8_t(v>>8);b[off+1]=uint8_t(v);};
+    auto put32=[](std::vector<uint8_t>& b,size_t off,uint32_t v){for(size_t i=0;i<4;++i)b[off+i]=uint8_t(v>>(24-8*i));};
+    put32(long_run,195310,1);put16(long_run,195314,2048);put16(long_run,195316,513);
+    // 1,050,624 pixels = 0x100800. Three high-byte length, low nibble zero.
+    const std::vector<uint8_t> payload={0x55,0x30,0x01,0x00,0x80,0x4e};
+    put32(long_run,195477+66,uint32_t(payload.size()));
+    long_run.insert(long_run.end(),payload.begin(),payload.end());
+    long_run.push_back(13);long_run.push_back(10);
+    long_run.insert(long_run.end(),bytes.end()-11,bytes.end());
+    ScopedTemporaryFile large(".goo");write(large.string(),long_run);
+    const auto big=inspect_goo_file(large.string());
+    CHECK(big.black==1050624);
+    CHECK(big.gray==0);
+    CHECK(big.white==0);
+    REQUIRE(big.layers.size()==1);
+    const auto original=read_goo_layer(large.string(),big,0);
+    CHECK(original.pixels.size()==1050624);
+    CHECK(std::all_of(original.pixels.begin(),original.pixels.end(),[](uint8_t v){return v==0;}));
+    // Create an independent native SL1 exposure archive with a physically
+    // matching layout and genuinely different grayscale pixels.
+    ScopedTemporaryFile sl1(".sl1");
+    const std::array<std::array<uint8_t,8>,2> masks={{{255,255,32,32,32,0,0,0},{9,10,200,201,255,0,128,127}}};
+    {
+        Zipper zip(sl1.string(),Zipper::NO_COMPRESSION);
+        zip.add_entry("config.ini");zip<<"jobDir = goo_source\nnumFast = 1\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 3\nexpTimeFirst = 20\n";
+        zip.add_entry("prusaslicer.ini");zip<<"display_pixels_x = 4\ndisplay_pixels_y = 2\ndisplay_width = 4\ndisplay_height = 2\ndisplay_orientation = landscape\ndisplay_mirror_x = 1\ndisplay_mirror_y = 0\nlayer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 3\ninitial_exposure_time = 20\n";
+        for(size_t i=0;i<masks.size();++i) {
+            const auto png=sla::PNGRasterEncoder{}(masks[i].data(),4,2,1);
+            REQUIRE(png.size()>0);
+            zip.add_entry("goo_source0000"+std::to_string(i)+".png",png.data(),png.size());
+        }
+        zip.finalize();
+    }
+    ScopedTemporaryFile output(".goo");
+    REQUIRE(export_goo_with_template(sl1.string(),good.string(),output.string()));
+    const auto exported=inspect_goo_file(output.string());
+    CHECK(exported.machine==report.machine);
+    CHECK(exported.width==4);
+    CHECK(exported.height==2);
+    CHECK(exported.mirror_x);
+    for(size_t i=0;i<masks.size();++i) {
+        const auto img=read_goo_layer(output.string(),exported,i);
+        CHECK(std::equal(masks[i].begin(),masks[i].end(),img.pixels.begin(),img.pixels.end()));
+        CHECK(exported.layers[i].z==report.layers[i].z);
+        CHECK(exported.layers[i].exposure==report.layers[i].exposure);
+    }
+    CHECK_THROWS(export_goo_with_template(sl1.string(),good.string(),output.string()));
+    {
+        std::ifstream in(std::filesystem::u8path(good.string()),std::ios::binary);
+        const std::vector<uint8_t> unchanged((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+        CHECK(unchanged==bytes);
+    }
+    ScopedTemporaryFile canceled_output(".goo");
+    CHECK_FALSE(export_goo_with_template(sl1.string(),good.string(),canceled_output.string(),[](int percent){return percent<50;}));
+    CHECK_FALSE(boost::filesystem::exists(canceled_output.path()));
+    corrupt=bytes;corrupt[195318]=0;write(bad.string(),corrupt);
+    ScopedTemporaryFile mismatch(".goo");
+    CHECK_THROWS(export_goo_with_template(sl1.string(),bad.string(),mismatch.string()));
+    CHECK_FALSE(boost::filesystem::exists(mismatch.path()));
+
+
+}
+
+TEST_CASE("Unencrypted PHZ v2 native exposure inspection verifies literal colors and repeat runs", "[Model][SLA]")
+{
+    auto phz_fixture=[] {
+        std::vector<uint8_t> bytes(341,0);
+        auto put16=[](std::vector<uint8_t>& b,size_t o,unsigned v){b[o]=uint8_t(v);b[o+1]=uint8_t(v>>8);};
+        auto put32=[](std::vector<uint8_t>& b,size_t o,uint32_t v){for(size_t i=0;i<4;++i)b[o+i]=uint8_t(v>>(8*i));};
+        auto putfloat=[&](std::vector<uint8_t>& b,size_t o,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(b,o,v);};
+        put32(bytes,0,0x9fda83ae);put32(bytes,4,2);putfloat(bytes,8,.05f);putfloat(bytes,12,3.f);putfloat(bytes,16,20.f);
+        put32(bytes,20,1);put32(bytes,24,4);put32(bytes,28,2);put32(bytes,36,216);put32(bytes,40,2);put32(bytes,44,296);
+        put32(bytes,52,1);put32(bytes,56,1);put16(bytes,60,255);put16(bytes,62,255);putfloat(bytes,72,.1f);
+        putfloat(bytes,76,4.f);putfloat(bytes,80,2.f);putfloat(bytes,84,20.f);
+        putfloat(bytes,92,1.f);putfloat(bytes,96,1.f);put32(bytes,100,1);
+        put32(bytes,144,288);put32(bytes,148,8);put32(bytes,176,28);
+        auto layer=[&](size_t off,float z,float exposure,uint32_t address,uint32_t size){
+            putfloat(bytes,off,z);putfloat(bytes,off+4,exposure);putfloat(bytes,off+8,1.f);
+            put32(bytes,off+12,address);put32(bytes,off+16,size);
+        };
+        layer(216,.05f,20.f,332,7);layer(252,.1f,3.f,339,2);
+        const std::string machine="PHZ test";std::copy(machine.begin(),machine.end(),bytes.begin()+288);
+        put32(bytes,296,2);put32(bytes,300,2);put32(bytes,304,328);put32(bytes,308,4);
+        put16(bytes,328,0xffff);put16(bytes,330,0x3003);
+        // PHZ literal color then low-bit repeat count; unlike CTB RLE7.
+        const std::array<uint8_t,9> rle={0x80,1,0x82,0x83,0xfe,2,0xfc,0x80,7};
+        std::copy(rle.begin(),rle.end(),bytes.begin()+332);
+        return bytes;
+    };
+    const auto bytes=phz_fixture();
+    auto write=[](const std::string& path,const std::vector<uint8_t>& data){
+        std::ofstream out(std::filesystem::u8path(path),std::ios::binary);
+        out.write(reinterpret_cast<const char*>(data.data()),std::streamsize(data.size()));REQUIRE(bool(out));
+    };
+    ScopedTemporaryFile good(".phz"),bad(".phz");write(good.string(),bytes);
+    const auto report=inspect_phz_v2(good.string());
+    REQUIRE(report.layers.size()==2);CHECK(report.width==4);CHECK(report.height==2);
+    CHECK(report.machine=="PHZ test");CHECK(report.previews==1);CHECK(report.mirrored);
+    CHECK(report.black==10);CHECK(report.gray==3);CHECK(report.white==3);
+    CHECK((read_phz_v2_layer(good.string(),report,0).pixels==std::vector<uint8_t>{0,0,4,7,255,255,255,248}));
+    CHECK((read_phz_v2_layer(good.string(),report,1).pixels==std::vector<uint8_t>(8,0)));
+    const auto canceled=inspect_phz_v2(good.string(),[](size_t i,size_t){return i<1;});
+    CHECK(canceled.canceled);CHECK_THROWS(read_phz_v2_layer(good.string(),canceled,0));
+    CHECK_THROWS(read_phz_v2_layer(good.string(),report,2));
+    {
+        ScopedTemporaryFile png_file(".png"),archive_file(".zip"),cancel_file(".zip");
+        REQUIRE_NOTHROW(save_phz_v2_layer_png(good.string(),report,0,png_file.string()));
+        std::ifstream input(std::filesystem::u8path(png_file.string()),std::ios::binary);
+        const std::vector<uint8_t> png_bytes((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
+        png::ImageGreyscale decoded{};
+        REQUIRE(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},decoded));
+        CHECK(decoded.cols==4);CHECK(decoded.rows==2);
+        CHECK((decoded.buf==std::vector<uint8_t>{0,0,4,7,255,255,255,248}));
+        CHECK_THROWS(save_phz_v2_layer_png(good.string(),report,0,png_file.string()));
+        REQUIRE(export_phz_v2_exposure_zip(good.string(),report,archive_file.string()));
+        struct ArchiveReader{mz_zip_archive zip{};~ArchiveReader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+        REQUIRE(open_zip_reader(&reader.zip,archive_file.string()));
+        CHECK(mz_zip_reader_get_num_files(&reader.zip)==4);
+        size_t csv_size=0;auto* csv_data=mz_zip_reader_extract_file_to_heap(&reader.zip,"layers.csv",&csv_size,0);
+        REQUIRE(csv_data);const std::string csv(static_cast<const char*>(csv_data),csv_size);mz_free(csv_data);
+        CHECK(csv.find("physical_layer,original_plane")==0);
+        CHECK(csv.find("layers/000002-plane-01.png")!=std::string::npos);
+        for(size_t l=0;l<2;++l){
+            char name[64];std::snprintf(name,sizeof(name),"layers/%06u-plane-01.png",unsigned(l+1));
+            size_t size=0;auto* data=mz_zip_reader_extract_file_to_heap(&reader.zip,name,&size,0);
+            REQUIRE(data);png::ImageGreyscale image{};
+            const bool ok=png::decode_png(png::ReadBuf{static_cast<const uint8_t*>(data),size},image);mz_free(data);
+            REQUIRE(ok);CHECK(image.buf==read_phz_v2_layer(good.string(),report,l).pixels);
+        }
+        CHECK_FALSE(export_phz_v2_exposure_zip(good.string(),report,cancel_file.string(),[](int n){return n<50;}));
+        CHECK_FALSE(boost::filesystem::exists(cancel_file.path()));
+        CHECK_THROWS(export_phz_v2_exposure_zip(good.string(),report,archive_file.string()));
+    }
+
+    auto corrupt=bytes;corrupt[88]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[4]=3;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[236]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[332]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[333]=0;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[333]=2;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[337]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[228]=216;corrupt[229]=0;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[330]=4;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt.pop_back();write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    auto large=bytes;large.resize(252);
+    auto put32=[](std::vector<uint8_t>& b,size_t o,uint32_t v){for(size_t i=0;i<4;++i)b[o+i]=uint8_t(v>>(8*i));};
+    put32(large,24,260);put32(large,28,1);put32(large,40,1);put32(large,44,0);
+    put32(large,144,0);put32(large,148,0);put32(large,228,252);put32(large,232,4);
+    const std::array<uint8_t,4> repeated={0xfe,127,127,5};large.insert(large.end(),repeated.begin(),repeated.end());
+    ScopedTemporaryFile long_run(".phz");write(long_run.string(),large);
+    const auto lr=inspect_phz_v2(long_run.string());CHECK(lr.white==260);
+    CHECK((read_phz_v2_layer(long_run.string(),lr,0).pixels==std::vector<uint8_t>(260,255)));
+    auto complete=bytes;
+    auto putfloat=[&](std::vector<uint8_t>& b,size_t o,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(b,o,v);};
+    putfloat(complete,108,5.f);putfloat(complete,112,60.f);putfloat(complete,116,4.f);
+    putfloat(complete,120,80.f);putfloat(complete,124,100.f);putfloat(complete,128,10.f);
+    putfloat(complete,132,11.f);putfloat(complete,136,12.f);
+    ScopedTemporaryFile templ(".phz");write(templ.string(),complete);
+    const auto tp=inspect_phz_v2(templ.string());CHECK(tp.machine=="PHZ test");
+    const std::array<std::array<uint8_t,8>,2> masks={{{255,255,32,32,32,0,0,0},{4,7,200,203,255,0,128,127}}};
+    auto write_source=[&](const std::string& file,bool lossy,bool mirror=true){
+        Zipper zip(file,Zipper::NO_COMPRESSION);
+        zip.add_entry("config.ini");zip<<"jobDir = phz_source\nnumFast = 1\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 3\nexpTimeFirst = 20\n";
+        zip.add_entry("prusaslicer.ini");zip<<"display_pixels_x = 4\ndisplay_pixels_y = 2\ndisplay_width = 4\ndisplay_height = 2\ndisplay_orientation = landscape\ndisplay_mirror_x = "<<(mirror?1:0)<<"\ndisplay_mirror_y = 0\nlayer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 3\ninitial_exposure_time = 20\n";
+        for(size_t i=0;i<masks.size();++i){
+            auto pixels=masks[i];if(lossy&&i==0)pixels[2]=33;
+            const auto png=sla::PNGRasterEncoder{}(pixels.data(),4,2,1);REQUIRE(png.size()>0);
+            zip.add_entry("phz_source0000"+std::to_string(i)+".png",png.data(),png.size());
+        }zip.finalize();
+    };
+    ScopedTemporaryFile sl1(".sl1"),output(".phz");write_source(sl1.string(),false);
+    REQUIRE(export_phz_v2_with_template(sl1.string(),templ.string(),output.string()));
+    const auto converted=inspect_phz_v2(output.string());REQUIRE(converted.layers.size()==2);
+    CHECK(converted.machine==tp.machine);CHECK(converted.previews==1);
+    for(size_t i=0;i<masks.size();++i){
+        const auto image=read_phz_v2_layer(output.string(),converted,i);
+        CHECK(std::equal(image.pixels.begin(),image.pixels.end(),masks[i].begin(),masks[i].end()));
+        CHECK(converted.layers[i].z==tp.layers[i].z);CHECK(converted.layers[i].exposure==tp.layers[i].exposure);
+        CHECK(converted.layers[i].light_off==tp.layers[i].light_off);
+    }
+    std::ifstream raw(std::filesystem::u8path(output.string()),std::ios::binary);
+    const std::vector<uint8_t> result_bytes((std::istreambuf_iterator<char>(raw)),std::istreambuf_iterator<char>());
+    REQUIRE(result_bytes.size()>=216);
+    CHECK(std::all_of(result_bytes.begin()+128,result_bytes.begin()+140,[](uint8_t x){return x==0;}));
+    CHECK(std::equal(complete.begin()+108,complete.begin()+128,result_bytes.begin()+108));
+    auto read32=[&](size_t p){REQUIRE(p+4<=result_bytes.size());return uint32_t(result_bytes[p])|(uint32_t(result_bytes[p+1])<<8)|(uint32_t(result_bytes[p+2])<<16)|(uint32_t(result_bytes[p+3])<<24);};
+    const uint32_t thumbnail=read32(44),thumbnail_data=read32(thumbnail+8),thumbnail_size=read32(thumbnail+12);
+    REQUIRE(uint64_t(thumbnail_data)+thumbnail_size<=result_bytes.size());
+    CHECK((std::vector<uint8_t>(result_bytes.begin()+thumbnail_data,result_bytes.begin()+thumbnail_data+thumbnail_size)==
+        std::vector<uint8_t>{0,0,0xcf,0x7b,0x20,0,1,0x30}));
+    std::ifstream original_template(std::filesystem::u8path(templ.string()),std::ios::binary);
+    CHECK((std::vector<uint8_t>((std::istreambuf_iterator<char>(original_template)),std::istreambuf_iterator<char>())==complete));
+    CHECK_THROWS(export_phz_v2_with_template(sl1.string(),templ.string(),output.string()));
+    ScopedTemporaryFile cancel_output(".phz");
+    CHECK_FALSE(export_phz_v2_with_template(sl1.string(),templ.string(),cancel_output.string(),[](int n){return n<65;}));
+    CHECK_FALSE(boost::filesystem::exists(cancel_output.path()));
+    ScopedTemporaryFile lossy(".sl1"),refused(".phz");write_source(lossy.string(),true);
+    CHECK_THROWS(export_phz_v2_with_template(lossy.string(),templ.string(),refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(refused.path()));
+    ScopedTemporaryFile mismatch(".sl1");write_source(mismatch.string(),false,false);
+    CHECK_THROWS(export_phz_v2_with_template(mismatch.string(),templ.string(),refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(refused.path()));
+    CHECK((encode_phz_v2_exposure(std::vector<uint8_t>{255,255,255,255},4,1)==std::vector<uint8_t>{0xff,1,0xff,1}));
+    CHECK_THROWS(encode_phz_v2_exposure(std::vector<uint8_t>{33,2},2,1));
+
+}
+TEST_CASE("Unencrypted CTB v2 verifies offsets and exact seven-bit exposure runs", "[Model][SLA]")
+{
+    auto fixture=[] {
+        std::vector<uint8_t> bytes(230,0);
+        auto put16=[](std::vector<uint8_t>& b,size_t o,unsigned v){b[o]=uint8_t(v);b[o+1]=uint8_t(v>>8);};
+        auto put32=[](std::vector<uint8_t>& b,size_t o,uint32_t v){for(size_t i=0;i<4;++i)b[o+i]=uint8_t(v>>(8*i));};
+        auto putfloat=[&](std::vector<uint8_t>& b,size_t o,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(b,o,v);};
+        put32(bytes,0,0x12fd0086);put32(bytes,4,2);
+        putfloat(bytes,8,4.f);putfloat(bytes,12,2.f);putfloat(bytes,16,20.f);
+        putfloat(bytes,28,.1f);putfloat(bytes,32,.05f);putfloat(bytes,36,3.f);putfloat(bytes,40,20.f);putfloat(bytes,44,1.f);
+        put32(bytes,48,1);put32(bytes,52,4);put32(bytes,56,2);put32(bytes,64,112);put32(bytes,68,2);put32(bytes,72,184);
+        put32(bytes,80,1);put32(bytes,92,1);put16(bytes,96,255);put16(bytes,98,255);
+        auto layer=[&](size_t off,float z,float exp,uint32_t addr,uint32_t len){
+            putfloat(bytes,off,z);putfloat(bytes,off+4,exp);putfloat(bytes,off+8,1.f);
+            put32(bytes,off+12,addr);put32(bytes,off+16,len);put32(bytes,off+24,36);
+        };
+        layer(112,.05f,20.f,220,8);layer(148,.1f,3.f,228,2);
+        // Small actual RGB565 RLE15 preview: four white pixels.
+        put32(bytes,184,2);put32(bytes,188,2);put32(bytes,192,216);put32(bytes,196,4);
+        put16(bytes,216,0xffff);put16(bytes,218,0x3003);
+        // CTB RLE7: code2 x2, white, black, code64 x2, code1, white.
+        const std::array<uint8_t,10> rle={0x82,2,0x7f,0,0xc0,2,1,0x7f,0x80,8};
+        std::copy(rle.begin(),rle.end(),bytes.begin()+220);
+        return bytes;
+    };
+    const auto original=fixture();
+    auto write=[](const std::string& filename,const std::vector<uint8_t>& data) {
+        std::ofstream out(std::filesystem::u8path(filename),std::ios::binary);
+        out.write(reinterpret_cast<const char*>(data.data()),std::streamsize(data.size()));
+        REQUIRE(bool(out));
+    };
+    ScopedTemporaryFile good(".ctb");write(good.string(),original);
+    const auto report=inspect_ctb_v2(good.string());
+    REQUIRE(report.layers.size()==2);
+    CHECK(report.width==4);CHECK(report.height==2);
+    CHECK(report.mirrored);CHECK(report.previews==1);
+    CHECK(report.black==9);CHECK(report.gray==5);CHECK(report.white==2);
+    CHECK(report.layers[0].z==Catch::Approx(.05));
+    CHECK(report.layers[0].exposure==Catch::Approx(20.));
+    CHECK((read_ctb_v2_layer(good.string(),report,0).pixels==std::vector<uint8_t>{5,5,255,0,129,129,3,255}));
+    CHECK((read_ctb_v2_layer(good.string(),report,1).pixels==std::vector<uint8_t>(8,0)));
+    auto canceled=inspect_ctb_v2(good.string(),[](size_t i,size_t){return i<1;});
+    CHECK(canceled.canceled);CHECK_THROWS(read_ctb_v2_layer(good.string(),canceled,0));
+    CHECK_THROWS(read_ctb_v2_layer(good.string(),report,2));
+    // Explicit independent bilevel fixture matching Catibo's documented
+    // CBDDLP v2 RLE1, not an actual printer profile.
+    auto cbd=original;cbd[0]=0x19;cbd[1]=0x00;cbd[128]=4;
+    cbd[220]=0x82;cbd[221]=0x02;cbd[222]=0x81;cbd[223]=0x03;
+    cbd[228]=0x04;cbd[229]=0x84;
+    ScopedTemporaryFile cbd_file(".cbddlp");write(cbd_file.string(),cbd);
+    const auto bilevel=inspect_ctb_family_v2(cbd_file.string());
+    REQUIRE(bilevel.cbddlp);REQUIRE(bilevel.layers.size()==2);
+    CHECK(bilevel.black==9);CHECK(bilevel.white==7);CHECK(bilevel.gray==0);
+    CHECK((read_ctb_family_v2_layer(cbd_file.string(),bilevel,0).pixels==std::vector<uint8_t>{255,255,0,0,255,0,0,0}));
+    CHECK((read_ctb_family_v2_layer(cbd_file.string(),bilevel,1).pixels==std::vector<uint8_t>{0,0,0,0,255,255,255,255}));
+    CHECK_THROWS(inspect_ctb_v2(cbd_file.string()));CHECK_THROWS(read_ctb_v2_layer(cbd_file.string(),bilevel,0));
+    CHECK_FALSE(inspect_ctb_family_v2(good.string()).cbddlp);
+    auto many=original;many.resize(256,0);
+    auto multi_u32=[](std::vector<uint8_t>& data,size_t off,uint32_t v){for(size_t i=0;i<4;++i)data[off+i]=uint8_t(v>>(8*i));};
+    auto multi_float=[&](size_t off,float f){uint32_t v=0;std::memcpy(&v,&f,4);multi_u32(many,off,v);};
+    multi_u32(many,0,0x12fd0019);multi_u32(many,72,0);multi_u32(many,92,2);
+    std::fill(many.begin()+112,many.end(),0);
+    const std::array<std::array<uint8_t,2>,4> runs={{{0x82,6},{4,0x84},{0x84,4},{2,0x86}}};
+    for(size_t i=0;i<runs.size();++i){
+        const size_t at=112+i*36;multi_float(at,float(i%2+1)*.05f);multi_float(at+4,1.f);multi_float(at+8,1.f);
+        multi_u32(many,at+12,uint32_t(many.size()));multi_u32(many,at+16,2);multi_u32(many,at+24,36);
+        many.insert(many.end(),runs[i].begin(),runs[i].end());
+    }
+    ScopedTemporaryFile multi(".cbddlp");write(multi.string(),many);
+    const auto planes=inspect_ctb_family_v2(multi.string());REQUIRE(planes.cbddlp);CHECK(planes.layer_count==2);CHECK(planes.plane_count==2);
+    REQUIRE(planes.layers.size()==4);CHECK(planes.white==16);CHECK(planes.black==16);CHECK(planes.gray==0);
+    CHECK((read_ctb_family_v2_layer(multi.string(),planes,0,0).pixels==std::vector<uint8_t>{255,255,0,0,0,0,0,0}));
+    CHECK((read_ctb_family_v2_layer(multi.string(),planes,0,1).pixels==std::vector<uint8_t>{255,255,255,255,0,0,0,0}));
+    CHECK((read_ctb_family_v2_layer(multi.string(),planes,1,1).pixels==std::vector<uint8_t>{0,0,255,255,255,255,255,255}));
+    CHECK_THROWS(read_ctb_family_v2_layer(multi.string(),planes,2,0));CHECK_THROWS(read_ctb_family_v2_layer(multi.string(),planes,0,2));
+    auto broken=many;multi_u32(broken,92,5);write(multi.string(),broken);CHECK_THROWS(inspect_ctb_family_v2(multi.string()));
+    broken=many;broken[184]=0;broken[185]=0;broken[186]=0;broken[187]=0;write(multi.string(),broken);CHECK_THROWS(inspect_ctb_family_v2(multi.string()));
+    write(multi.string(),many);
+    const auto export_planes=inspect_ctb_family_v2(multi.string());
+    ScopedTemporaryFile png_file(".png"),plane_zip(".zip"),cancel_zip(".zip");
+    REQUIRE_NOTHROW(save_ctb_family_layer_png(multi.string(),export_planes,1,1,png_file.string()));
+    std::ifstream image_file(std::filesystem::u8path(png_file.string()),std::ios::binary);
+    const std::vector<uint8_t> image_bytes((std::istreambuf_iterator<char>(image_file)),std::istreambuf_iterator<char>());
+    png::ImageGreyscale original_image{};
+    REQUIRE(png::decode_png(png::ReadBuf{image_bytes.data(),image_bytes.size()},original_image));
+    CHECK((original_image.buf==std::vector<uint8_t>{0,0,255,255,255,255,255,255}));
+    CHECK_THROWS(save_ctb_family_layer_png(multi.string(),export_planes,1,1,png_file.string()));
+    REQUIRE(export_ctb_family_exposure_zip(multi.string(),export_planes,plane_zip.string()));
+    struct PlaneReader{mz_zip_archive zip{};~PlaneReader(){if(zip.m_pState)close_zip_reader(&zip);}} plane_reader;
+    REQUIRE(open_zip_reader(&plane_reader.zip,plane_zip.string()));
+    CHECK(mz_zip_reader_get_num_files(&plane_reader.zip)==6);
+    size_t csv_size=0;auto* csv_data=mz_zip_reader_extract_file_to_heap(&plane_reader.zip,"layers.csv",&csv_size,0);
+    REQUIRE(csv_data);const std::string csv(static_cast<const char*>(csv_data),csv_size);mz_free(csv_data);
+    CHECK(csv.find("physical_layer,original_plane") == 0);CHECK(csv.find("layers/000002-plane-02.png")!=std::string::npos);
+    for(size_t plane=0;plane<2;++plane)for(size_t l=0;l<2;++l){
+        char name[64];std::snprintf(name,sizeof(name),"layers/%06u-plane-%02u.png",unsigned(l+1),unsigned(plane+1));
+        size_t size=0;auto* data=mz_zip_reader_extract_file_to_heap(&plane_reader.zip,name,&size,0);
+        REQUIRE(data);png::ImageGreyscale image{};
+        const bool ok=png::decode_png(png::ReadBuf{static_cast<const uint8_t*>(data),size},image);mz_free(data);
+        REQUIRE(ok);CHECK(image.buf==read_ctb_family_v2_layer(multi.string(),export_planes,l,plane).pixels);
+    }
+    CHECK_FALSE(export_ctb_family_exposure_zip(multi.string(),export_planes,cancel_zip.string(),[](int n){return n<50;}));
+    CHECK_FALSE(boost::filesystem::exists(cancel_zip.path()));
+    CHECK_THROWS(export_ctb_family_exposure_zip(multi.string(),export_planes,plane_zip.string()));
+    auto cbd_bad=cbd;cbd_bad[92]=2;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
+    cbd_bad=cbd;cbd_bad[220]=0x80;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
+    cbd_bad=cbd;cbd_bad[220]=0x89;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
+    cbd_bad=cbd;cbd_bad[223]=0x02;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
+    cbd_bad=cbd;cbd_bad[4]=1;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
+    cbd_bad=cbd;cbd_bad[100]=1;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
+    ScopedTemporaryFile bad(".ctb");
+    auto corrupt=original;corrupt[100]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // encryption
+    corrupt=original;corrupt[4]=3;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // other version
+    corrupt=original;corrupt[92]=2;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // AA records
+    corrupt=original;corrupt[124]=112;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // layer overlaps table
+    corrupt=original;corrupt[221]=3;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // overrun
+    corrupt=original;corrupt[221]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // incomplete
+    corrupt=original;corrupt[221]=0xf0;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // invalid run prefix
+    corrupt=original;corrupt[218]=0x04;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // thumbnail overrun
+    corrupt=original;corrupt.pop_back();write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // truncation
+    // Real 4-byte (28-bit) run length: a 2048 x 513 all-black exposure.
+    auto large=original;large.resize(148);
+    auto put32=[](std::vector<uint8_t>& b,size_t o,uint32_t v){for(size_t i=0;i<4;++i)b[o+i]=uint8_t(v>>(8*i));};
+    put32(large,52,2048);put32(large,56,513);put32(large,68,1);put32(large,72,0);
+    put32(large,124,148);put32(large,128,5);
+    const std::array<uint8_t,5> rle={0x80,0xe0,0x10,0x08,0x00};large.insert(large.end(),rle.begin(),rle.end());
+    ScopedTemporaryFile big(".ctb");write(big.string(),large);
+    const auto checked=inspect_ctb_v2(big.string());
+    CHECK(checked.black==1050624);
+    CHECK(checked.gray==0);CHECK(checked.white==0);
+    const auto img=read_ctb_v2_layer(big.string(),checked,0);
+    CHECK(img.pixels.size()==1050624);
+
+    // A complete, documented, unencrypted v2 template including actual
+    // machine name and print settings. Synthetic test, not a printer profile.
+    auto complete=original;complete.resize(366);
+    auto putfloat=[&](std::vector<uint8_t>& b,size_t o,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(b,o,v);};
+    put32(complete,84,230);put32(complete,88,60);
+    put32(complete,104,290);put32(complete,108,76);
+    putfloat(complete,230,5.f);putfloat(complete,234,60.f);
+    putfloat(complete,238,4.f);putfloat(complete,242,80.f);putfloat(complete,246,100.f);
+    putfloat(complete,250,10.f);putfloat(complete,254,11.f);putfloat(complete,258,12.f);
+    putfloat(complete,262,1.f);putfloat(complete,266,1.f);put32(complete,270,1);
+    const std::string machine="CTB test fixture";
+    put32(complete,318,366);put32(complete,322,uint32_t(machine.size()));complete[326]=15;
+    complete.insert(complete.end(),machine.begin(),machine.end());
+
+    ScopedTemporaryFile templ(".ctb");write(templ.string(),complete);
+    const auto tp=inspect_ctb_v2(templ.string());CHECK(tp.machine==machine);
+    auto corrupt_name=complete;put32(corrupt_name,318,112);
+    write(bad.string(),corrupt_name);CHECK_THROWS(inspect_ctb_v2(bad.string()));
+    const std::array<std::array<uint8_t,8>,2> masks={{{255,255,33,33,33,0,0,0},{9,11,201,201,255,0,129,127}}};
+    ScopedTemporaryFile sl1(".sl1"),out(".ctb");
+    const std::array<std::array<uint8_t,8>,2> cbd_masks={{{255,0,255,0,0,255,255,0},{0,255,0,255,255,0,0,255}}};
+    auto write_source=[&](const std::string& file,bool lossy,bool mirror=true,bool binary=false) {
+        Zipper zip(file,Zipper::NO_COMPRESSION);
+        zip.add_entry("config.ini");zip<<"jobDir = ctb_source\nnumFast = 1\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 3\nexpTimeFirst = 20\n";
+        zip.add_entry("prusaslicer.ini");zip<<"display_pixels_x = 4\ndisplay_pixels_y = 2\ndisplay_width = 4\ndisplay_height = 2\ndisplay_orientation = landscape\ndisplay_mirror_x = "<<(mirror?1:0)<<"\ndisplay_mirror_y = 0\nlayer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 3\ninitial_exposure_time = 20\n";
+        for(size_t i=0;i<masks.size();++i) {
+            auto pixels=binary?cbd_masks[i]:masks[i];if(lossy && i==0)pixels[2]=32;
+            const auto png=sla::PNGRasterEncoder{}(pixels.data(),4,2,1);REQUIRE(png.size()>0);
+            zip.add_entry("ctb_source0000"+std::to_string(i)+".png",png.data(),png.size());
+        }
+        zip.finalize();
+    };
+    write_source(sl1.string(),false);
+    REQUIRE(export_ctb_v2_with_template(sl1.string(),templ.string(),out.string()));
+    const auto converted=inspect_ctb_v2(out.string());REQUIRE(converted.layers.size()==2);
+    CHECK(converted.machine==machine);CHECK(converted.mirrored);CHECK(converted.previews==1);
+    // Independent fixed-byte check of the new 2x2 projection thumbnail,
+    // not the unrelated template's white preview.
+    std::ifstream raw_output(std::filesystem::u8path(out.string()),std::ios::binary);
+    const std::vector<uint8_t> raw((std::istreambuf_iterator<char>(raw_output)),std::istreambuf_iterator<char>());
+    auto read32=[&](size_t p){REQUIRE(p+4<=raw.size());return uint32_t(raw[p])|(uint32_t(raw[p+1])<<8)|(uint32_t(raw[p+2])<<16)|(uint32_t(raw[p+3])<<24);};
+    const uint32_t thumbnail=read32(72),thumbnail_data=read32(thumbnail+8),thumbnail_size=read32(thumbnail+12);
+    REQUIRE(uint64_t(thumbnail_data)+thumbnail_size<=raw.size());
+    CHECK((std::vector<uint8_t>(raw.begin()+thumbnail_data,raw.begin()+thumbnail_data+thumbnail_size)==
+        std::vector<uint8_t>{0,0,0xcf,0x7b,0x20,0,1,0x30}));
+    const uint32_t actual_ext1=read32(84);REQUIRE(uint64_t(actual_ext1)+60<=raw.size());
+    CHECK(std::all_of(raw.begin()+actual_ext1+20,raw.begin()+actual_ext1+32,[](uint8_t x){return x==0;}));
+    for(size_t i=0;i<masks.size();++i) {
+        const auto pixels=read_ctb_v2_layer(out.string(),converted,i);
+        CHECK(std::equal(pixels.pixels.begin(),pixels.pixels.end(),masks[i].begin(),masks[i].end()));
+        CHECK(converted.layers[i].z==tp.layers[i].z);
+        CHECK(converted.layers[i].exposure==tp.layers[i].exposure);
+        CHECK(converted.layers[i].light_off==tp.layers[i].light_off);
+    }
+    std::ifstream src(std::filesystem::u8path(templ.string()),std::ios::binary);
+    const std::vector<uint8_t> unchanged((std::istreambuf_iterator<char>(src)),std::istreambuf_iterator<char>());
+    CHECK(unchanged==complete);
+    CHECK_THROWS(export_ctb_v2_with_template(sl1.string(),templ.string(),out.string()));
+    ScopedTemporaryFile canceled_export(".ctb");
+    CHECK_FALSE(export_ctb_v2_with_template(sl1.string(),templ.string(),canceled_export.string(),[](int n){return n<65;}));
+    CHECK_FALSE(boost::filesystem::exists(canceled_export.path()));
+    ScopedTemporaryFile lossy(".sl1"),refused(".ctb");write_source(lossy.string(),true);
+    CHECK_THROWS(export_ctb_v2_with_template(lossy.string(),templ.string(),refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(refused.path()));
+    ScopedTemporaryFile wrong_axis(".sl1");write_source(wrong_axis.string(),false,false);
+    CHECK_THROWS(export_ctb_v2_with_template(wrong_axis.string(),templ.string(),refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(refused.path()));
+    corrupt_name=complete;corrupt_name.push_back(1);write(bad.string(),corrupt_name);
+    CHECK_THROWS(export_ctb_v2_with_template(sl1.string(),bad.string(),refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(refused.path()));
+    CHECK((encode_ctb_v2_exposure(std::vector<uint8_t>{0,3,5,255})==std::vector<uint8_t>{0,1,2,127}));
+    CHECK((encode_ctb_v2_exposure(std::vector<uint8_t>(128,255))==std::vector<uint8_t>{0xff,0x80,0x80}));
+    CHECK_THROWS(encode_ctb_v2_exposure(std::vector<uint8_t>{1,32}));
+    // True CBDDLP v2 layout with fully populated, matching template metadata.
+    auto cbd_template=complete;put32(cbd_template,0,0x12fd0019);put32(cbd_template,128,4);
+    put32(cbd_template,326,0);put32(cbd_template,334,1);
+    cbd_template[220]=0x82;cbd_template[221]=2;cbd_template[222]=0x81;cbd_template[223]=3;
+    std::fill(cbd_template.begin()+224,cbd_template.begin()+228,0);
+    cbd_template[228]=4;cbd_template[229]=0x84;
+    write(cbd_file.string(),cbd_template);
+    const auto cp=inspect_ctb_family_v2(cbd_file.string());REQUIRE(cp.cbddlp);CHECK(cp.machine==machine);
+    ScopedTemporaryFile cbd_sl1(".sl1"),cbd_out(".cbddlp"),cbd_refused(".cbddlp");
+    write_source(cbd_sl1.string(),false,true,true);
+    REQUIRE(export_cbddlp_v2_with_template(cbd_sl1.string(),cbd_file.string(),cbd_out.string()));
+    const auto cbd_output=inspect_ctb_family_v2(cbd_out.string());REQUIRE(cbd_output.cbddlp);CHECK(cbd_output.gray==0);
+    CHECK(cbd_output.machine==machine);CHECK(cbd_output.previews==cp.previews);
+    for(size_t i=0;i<cbd_masks.size();++i){
+        const auto layer=read_ctb_family_v2_layer(cbd_out.string(),cbd_output,i);
+        CHECK(std::equal(layer.pixels.begin(),layer.pixels.end(),cbd_masks[i].begin(),cbd_masks[i].end()));
+        CHECK(cbd_output.layers[i].exposure==cp.layers[i].exposure);
+        CHECK(cbd_output.layers[i].light_off==cp.layers[i].light_off);
+    }
+    CHECK_THROWS(export_cbddlp_v2_with_template(sl1.string(),cbd_file.string(),cbd_refused.string())); // colored source not silently thresholded
+    CHECK_FALSE(boost::filesystem::exists(cbd_refused.path()));
+    CHECK_THROWS(export_cbddlp_v2_with_template(cbd_sl1.string(),templ.string(),cbd_refused.string())); // strict format
+    CHECK_THROWS(export_cbddlp_v2_with_template(cbd_sl1.string(),multi.string(),cbd_refused.string())); // raw multi-plane inspection only
+    CHECK_FALSE(boost::filesystem::exists(cbd_refused.path()));
+    CHECK_FALSE(export_cbddlp_v2_with_template(cbd_sl1.string(),cbd_file.string(),cbd_refused.string(),[](int n){return n<65;}));
+    CHECK_FALSE(boost::filesystem::exists(cbd_refused.path()));
+    CHECK_THROWS(export_cbddlp_v2_with_template(cbd_sl1.string(),cbd_file.string(),cbd_out.string()));
+    std::ifstream cbd_in(std::filesystem::u8path(cbd_file.string()),std::ios::binary);
+    const std::vector<uint8_t> cbd_unchanged((std::istreambuf_iterator<char>(cbd_in)),std::istreambuf_iterator<char>());
+    CHECK(cbd_unchanged==cbd_template);
+    CHECK((encode_cbddlp_v2_exposure(std::vector<uint8_t>{0,0,255,255,0})==std::vector<uint8_t>{2,0x82,1}));
+    CHECK((encode_cbddlp_v2_exposure(std::vector<uint8_t>(126,255))==std::vector<uint8_t>{0xfd,0x81}));
+    CHECK_THROWS(encode_cbddlp_v2_exposure(std::vector<uint8_t>{0,1,255}));
+}
 
 // convex_hull_2d does not clip geometry below the bed, so these cases avoid
 // sinking transforms.
@@ -199,4 +990,4762 @@ TEST_CASE("Repairing a part replaces its mesh only when the repair changes it", 
     REQUIRE(valid->repair(false, &stats));
     CHECK_FALSE(stats.modified);
     CHECK(valid->id() == valid_id);
+}
+
+TEST_CASE("ModelObject SLA support point edit helpers keep ownership state consistent", "[Model][SLA]")
+{
+    Model model;
+    ModelObject* object = model.add_object();
+
+    CHECK(object->sla_points_status == sla::PointsStatus::NoPoints);
+    CHECK(object->sla_support_points.empty());
+
+    const sla::SupportPoint first(Vec3f(1.f, 2.f, 3.f), 0.4f, false);
+    object->add_sla_support_point(first);
+    REQUIRE(object->sla_support_points.size() == 1);
+    CHECK(object->sla_support_points.front() == first);
+    CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
+
+    const sla::SupportPoint moved(Vec3f(4.f, 5.f, 6.f), 0.6f, true);
+    CHECK(object->update_sla_support_point(0, moved));
+    CHECK(object->sla_support_points.front() == moved);
+    CHECK_FALSE(object->update_sla_support_point(1, first));
+
+    const sla::SupportPoint second(Vec3f(7.f, 8.f, 9.f), 0.3f, false);
+    object->replace_sla_support_points({ moved, second });
+    REQUIRE(object->sla_support_points.size() == 2);
+    CHECK(object->sla_support_points[0] == moved);
+    CHECK(object->sla_support_points[1] == second);
+
+    CHECK(object->erase_sla_support_point(0));
+    REQUIRE(object->sla_support_points.size() == 1);
+    CHECK(object->sla_support_points.front() == second);
+    CHECK_FALSE(object->erase_sla_support_point(1));
+
+    object->clear_sla_support_points();
+    CHECK(object->sla_support_points.empty());
+    CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
+}
+
+TEST_CASE("ModelObject SLA support point snapshots preserve edits independently", "[Model][SLA]")
+{
+    Model model;
+    ModelObject* object = model.add_object();
+    const ObjectID original_id = object->id();
+    const sla::SupportPoint first(Vec3f(1.f, 2.f, 3.f), 0.4f, false);
+    const sla::SupportPoint moved(Vec3f(4.f, 5.f, 6.f), 0.6f, true);
+    const sla::SupportPoint second(Vec3f(7.f, 8.f, 9.f), 0.3f, false);
+    object->add_sla_support_point(first);
+    object->add_sla_support_point(second);
+    const Model before(model);
+
+    REQUIRE(object->update_sla_support_point(0, moved));
+    REQUIRE(object->erase_sla_support_point(1));
+    const Model after(model);
+
+    REQUIRE(before.objects.size() == 1);
+    REQUIRE(before.objects.front()->sla_support_points.size() == 2);
+    CHECK(before.objects.front()->sla_support_points[0] == first);
+    CHECK(before.objects.front()->sla_support_points[1] == second);
+
+    model = before;
+    object = model.objects.front();
+    CHECK(object->id() == original_id);
+    CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
+    REQUIRE(object->sla_support_points.size() == 2);
+    CHECK(object->sla_support_points[0] == first);
+    CHECK(object->sla_support_points[1] == second);
+
+    model = after;
+    object = model.objects.front();
+    CHECK(object->id() == original_id);
+    CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
+    REQUIRE(object->sla_support_points.size() == 1);
+    CHECK(object->sla_support_points.front() == moved);
+
+    object->clear_sla_support_points();
+    CHECK(object->sla_support_points.empty());
+    CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
+    REQUIRE(after.objects.front()->sla_support_points.size() == 1);
+    CHECK(after.objects.front()->sla_support_points.front() == moved);
+}
+
+
+TEST_CASE("SLA open internal lattice is clipped into the real hollow cavity and layer sections", "[Model][SLA]")
+{
+    const auto cube=make_cube(20,20,20);
+    sla::HollowingConfig cfg{1.5,.3,.5};
+    auto plain=sla::generate_interior(cube,cfg);
+    REQUIRE(plain);
+    const double plain_volume=std::abs(double(its_volume(sla::get_mesh(*plain))));
+    REQUIRE(plain_volume>0.);
+    CHECK(sla::get_distance(Vec3f(10,10,10),*plain)<0.);
+    cfg.lattice_enabled=true;cfg.lattice_pitch=8.;cfg.lattice_width=1.5;
+    auto reinforced=sla::generate_interior(cube,cfg);
+    REQUIRE(reinforced);
+    const auto& mesh=sla::get_mesh(*reinforced);
+    REQUIRE_FALSE(mesh.empty());
+    CHECK(its_num_open_edges(mesh)==0);
+    const double reinforced_volume=std::abs(double(its_volume(mesh)));
+    CHECK(reinforced_volume>0.);
+    CHECK(reinforced_volume<plain_volume);
+    // Center struts have become solid; a true cell away from all struts
+    // remains empty. The same SDF is used during native drilling.
+    CHECK(sla::get_distance(Vec3f(10,10,10),*reinforced)>0.);
+    CHECK(sla::get_distance(Vec3f(6,6,6),*reinforced)<0.);
+    const auto bb=bounding_box(mesh);
+    CHECK(bb.min.x()>0.f);CHECK(bb.max.x()<20.f);
+    cfg.lattice_pitch=6.;cfg.lattice_width=3.;
+    CHECK_THROWS(sla::generate_interior(cube,cfg));
+
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(TriangleMesh(cube),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(10.,10.,0.));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;options.supports_enable.value=false;options.pad_enable.value=false;
+    options.hollowing_enable.value=true;options.hollowing_min_thickness.value=1.5;
+    options.hollowing_quality.value=.3;options.hollowing_closing_distance.value=.5;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    REQUIRE_FALSE(options.hollowing_lattice_enable.value);
+    SLAPrint print;
+    auto slice=[&] {
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        PrintBase::TaskParams task;task.to_object_step=slaposSliceSupports;print.set_task(task);
+        print.process();print.finalize();
+        REQUIRE(print.objects().size()==1);
+        REQUIRE(print.is_step_done(slaposObjectSlice));
+        double area=0.;
+        for(const auto& record:print.objects().front()->get_slice_index())
+            for(const auto& p:record.get_slice(soModel))area+=p.area();
+        const double cavity=std::abs(double(its_volume(print.objects().front()->hollowed_interior_mesh())));
+        REQUIRE(cavity>0.);
+        return std::make_pair(area,cavity);
+    };
+    const auto baseline=slice();
+    object->config.set_key_value("hollowing_lattice_enable",new ConfigOptionBool(true));
+    object->config.set_key_value("hollowing_lattice_pitch",new ConfigOptionFloat(8.));
+    object->config.set_key_value("hollowing_lattice_width",new ConfigOptionFloat(1.5));
+    const auto with_grid=slice();
+    CHECK(with_grid.first>baseline.first);
+    CHECK(with_grid.second<baseline.second);
+    object->config.set_key_value("hollowing_lattice_enable",new ConfigOptionBool(false));
+    const auto restored=slice();
+    CHECK(restored.first==Catch::Approx(baseline.first));
+    CHECK(restored.second==Catch::Approx(baseline.second));
+}
+
+TEST_CASE("SLA main cavity option keeps the largest actual cavity and fills other regions", "[Model][SLA]")
+{
+    auto large=make_cube(20,20,20);
+    auto minor_cube=make_cube(12,12,12);
+    minor_cube.translate(25.f,0.f,0.f);
+    TriangleMesh combined=large;
+    combined.merge(minor_cube);
+    sla::HollowingConfig hollow{1.5,.3,.5};
+    auto all=sla::generate_interior(combined,hollow);
+    REQUIRE(all);
+    const auto parts=its_split(sla::get_mesh(*all));
+    REQUIRE(parts.size()==2);
+    const double largest=std::max(std::abs(double(its_volume(parts[0]))),std::abs(double(its_volume(parts[1]))));
+    REQUIRE(largest>0.);
+    CHECK(sla::get_distance(Vec3f(10,10,10),*all)<0.);
+    CHECK(sla::get_distance(Vec3f(31,6,6),*all)<0.);
+    hollow.keep_largest_cavity=true;
+    auto main=sla::generate_interior(combined,hollow);
+    REQUIRE(main);
+    const auto& retained=sla::get_mesh(*main);
+    REQUIRE(its_number_of_patches(retained)==1);
+    CHECK(std::abs(double(its_volume(retained)))==Catch::Approx(largest).epsilon(.001));
+    CHECK(bounding_box(retained).max.x()<20.);
+    CHECK(sla::get_distance(Vec3f(10,10,10),*main)<0.);
+    CHECK(sla::get_distance(Vec3f(31,6,6),*main)>0.);
+    // A single cavity must keep the same physical boundary without regridding.
+    hollow.keep_largest_cavity=false;
+    auto single=sla::generate_interior(large,hollow);
+    REQUIRE(single);
+    hollow.keep_largest_cavity=true;
+    auto single_main=sla::generate_interior(large,hollow);
+    REQUIRE(single_main);
+    CHECK(std::abs(double(its_volume(sla::get_mesh(*single_main))))==
+        Catch::Approx(std::abs(double(its_volume(sla::get_mesh(*single))))).epsilon(.001));
+
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(std::move(combined),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(10.,10.,0.));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;options.pad_enable.value=false;
+    options.hollowing_enable.value=true;
+    options.hollowing_min_thickness.value=1.5;options.hollowing_quality.value=.3;
+    options.hollowing_closing_distance.value=.5;options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    REQUIRE_FALSE(options.hollowing_keep_largest_cavity.value);
+    SLAPrint print;
+    auto slice=[&] {
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        PrintBase::TaskParams task;task.to_object_step=slaposSliceSupports;print.set_task(task);
+        print.process();print.finalize();
+        REQUIRE(print.objects().size()==1);
+        REQUIRE(print.is_step_done(slaposObjectSlice));
+        double area=0.;size_t max_holes=0;
+        for(const auto& layer:print.objects().front()->get_slice_index()) {
+            size_t holes=0;
+            for(const auto& polygon:layer.get_slice(soModel)){area+=polygon.area();holes+=polygon.holes.size();}
+            max_holes=std::max(max_holes,holes);
+        }
+        return std::make_pair(area,max_holes);
+    };
+    const auto all_slices=slice();
+    REQUIRE(all_slices.second==2);
+    object->config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(true));
+    const auto main_slices=slice();
+    CHECK(main_slices.second==1);
+    CHECK(main_slices.first>all_slices.first);
+    CHECK(its_number_of_patches(print.objects().front()->hollowed_interior_mesh())==1);
+    object->config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(false));
+    const auto restored=slice();
+    CHECK(restored.second==2);
+    CHECK(restored.first==Catch::Approx(all_slices.first));
+}
+
+TEST_CASE("Native SLA updates model slices when drain holes or hollowing change", "[Model][SLA]")
+{
+    Model model;
+    auto *object = model.add_object();
+    object->add_volume(make_cube(20, 20, 20), ModelVolumeType::MODEL_PART, false);
+    object->add_instance();
+
+    SLAFullPrintConfig options;
+    options.printer_technology.value = ptSLA;
+    options.supports_enable.value = false;
+    options.pad_enable.value = false;
+    options.hollowing_enable.value = false;
+    options.layer_height.value = 0.5;
+    options.initial_layer_height.value = 0.5;
+    options.absolute_correction.value = 0.;
+    options.elefant_foot_compensation.value = 0.;
+    SLAPrint print;
+    auto process = [&] {
+        // SLAFullPrintConfig has four StaticPrintConfig base subobjects.
+        // The virtual key/option accessors on this base still expose the full preset.
+        print.apply(model, DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        PrintBase::TaskParams task;
+        task.to_object_step = slaposSliceSupports;
+        print.set_task(task);
+        print.process();
+        print.finalize();
+        REQUIRE(print.objects().size() == 1);
+        REQUIRE(print.is_step_done(slaposObjectSlice));
+        REQUIRE_FALSE(print.objects().front()->get_slice_index().empty());
+    };
+    auto area_sum = [&] {
+        double area = 0.;
+        for (const auto &layer : print.objects().front()->get_slice_index())
+            for (const auto &polygon : layer.get_slice(soModel))
+                area += polygon.area();
+        return area;
+    };
+
+    process();
+    const double solid = area_sum();
+    REQUIRE(solid > 0.);
+    object->sla_drain_holes.emplace_back(Vec3f(10.f, 10.f, 0.f),
+                                         Vec3f(0.f, 0.f, 1.f), 2.f, 8.f);
+    process();
+    CHECK(area_sum() < solid);
+
+    object->sla_drain_holes.clear();
+    process();
+    CHECK(area_sum() == Catch::Approx(solid));
+
+    options.hollowing_enable.value = true;
+    options.hollowing_min_thickness.value = 2.;
+    process();
+    REQUIRE_FALSE(print.objects().front()->hollowed_interior_mesh().empty());
+    const double hollow = area_sum();
+    CHECK(hollow > 0.);
+    CHECK(hollow < solid);
+
+    object->sla_drain_holes.emplace_back(Vec3f(10.f, 10.f, 0.f),
+                                         Vec3f(0.f, 0.f, 1.f), 2.f, 8.f);
+    process();
+    CHECK(area_sum() < hollow);
+    object->sla_drain_holes.clear();
+    options.hollowing_enable.value = false;
+    process();
+    CHECK(area_sum() == Catch::Approx(solid));
+
+    // A pad can be regenerated independently even with supports off.
+    options.pad_enable.value = true;
+    options.pad_around_object.value = true;
+    options.pad_around_object_everywhere.value = true;
+    process();
+    REQUIRE(print.is_step_done(slaposPad));
+    CHECK_FALSE(print.objects().front()->pad_mesh().empty());
+    const auto has_support_slices = [&] {
+        const auto &index = print.objects().front()->get_slice_index();
+        return std::any_of(index.begin(), index.end(), [](const auto &record) {
+            return !record.get_slice(soSupport).empty();
+        });
+    };
+    REQUIRE(has_support_slices());
+    options.pad_enable.value = false;
+    process();
+    CHECK(print.objects().front()->pad_mesh().empty());
+    CHECK_FALSE(has_support_slices());
+}
+
+
+TEST_CASE("SLA printer preset transition has no FDM extruder variant options", "[Model][SLA]")
+{
+    PresetBundle bundle;
+    bundle.printers.select_preset(0);
+    REQUIRE(bundle.printers.get_edited_preset().printer_technology() == ptFFF);
+    REQUIRE(bundle.printers.get_edited_preset().config.option("extruder_type") != nullptr);
+
+    // This is the fallback resin preset used by the workspace selector.
+    // It is intentionally not populated with artificial FDM values.
+    bundle.printers.select_preset(1);
+    bundle.update_compatible(PresetSelectCompatibleType::Always, PresetSelectCompatibleType::Always);
+    const auto &resin = bundle.printers.get_edited_preset();
+    REQUIRE(resin.printer_technology() == ptSLA);
+    CHECK(resin.config.option("extruder_type") == nullptr);
+    CHECK(resin.config.option("nozzle_diameter") == nullptr);
+    CHECK(resin.config.option("printer_agent") == nullptr);
+    CHECK(resin.config.option("single_extruder_multi_material") == nullptr);
+    // The public filament-update hooks must be no-ops for a resin preset.
+    // Keep private implementation details private and verify the user-visible state.
+    const auto remembered_filaments = bundle.filament_presets;
+    bundle.update_filament_count();
+    bundle.update_multi_material_filament_presets();
+    CHECK(bundle.filament_presets == remembered_filaments);
+    CHECK(bundle.get_printer_extruder_count() == 1);
+    const auto resin_config = bundle.full_config();
+    CHECK(resin_config.opt_enum<PrinterTechnology>("printer_technology") == ptSLA);
+    CHECK(resin_config.option("hollowing_enable") != nullptr);
+
+    bundle.printers.select_preset(0);
+    bundle.update_compatible(PresetSelectCompatibleType::Always, PresetSelectCompatibleType::Always);
+    CHECK(bundle.printers.get_edited_preset().printer_technology() == ptFFF);
+    CHECK(bundle.printers.get_edited_preset().config.option("extruder_type") != nullptr);
+}
+
+
+TEST_CASE("Native SLA automatic supports and LCD archive are consistent across reslicing", "[Model][SLA]")
+{
+    Model model;
+    auto *object = model.add_object();
+    object->add_volume(make_cube(20, 20, 10), ModelVolumeType::MODEL_PART, false);
+    object->add_instance()->set_offset(Vec3d(25., 25., 0.));
+
+    SLAFullPrintConfig options;
+    options.printer_technology.value = ptSLA;
+    options.supports_enable.value = true;
+    options.support_object_elevation.value = 5.;
+    options.support_points_density_relative.value = 100;
+    options.pad_enable.value = true;
+    options.pad_around_object.value = false;
+    options.hollowing_enable.value = false;
+    options.layer_height.value = 0.5;
+    options.initial_layer_height.value = 0.5;
+    options.display_width.value = 100.;
+    options.display_height.value = 80.;
+    options.display_pixels_x.value = 200;
+    options.display_pixels_y.value = 160;
+    options.display_orientation.value = sladoLandscape;
+    options.display_mirror_x.value = false;
+    options.display_mirror_y.value = false;
+    options.absolute_correction.value = 0.;
+    options.elefant_foot_compensation.value = 0.;
+
+    SL1Archive archive;
+    SLAPrint print;
+    print.set_printer(&archive);
+    auto apply = [&] {
+        print.apply(model, DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    };
+    auto process = [&](int object_step = -1) {
+        apply();
+        PrintBase::TaskParams task;
+        task.to_object_step = object_step;
+        print.set_task(task);
+        print.process();
+        print.finalize();
+        REQUIRE(print.objects().size() == 1);
+    };
+
+    // The support gizmo uses the partial object task. It must provide points
+    // without treating the plate as ready for printing.
+    process(slaposSupportPoints);
+    REQUIRE(print.is_step_done(slaposSupportPoints));
+    REQUIRE_FALSE(print.objects().front()->get_support_points().empty());
+    CHECK_FALSE(print.finished());
+    CHECK(print.exposure_layer_heights().empty());
+    CHECK(print.exposure_layer(0).size() == 0);
+    CHECK_FALSE(print.exposure_stack_ready());
+    CHECK_THROWS_AS(print.island_report(), SlicingError);
+    CHECK_THROWS_AS(print.print_report(), SlicingError);
+    CHECK_THROWS_AS(print.geometry_components(), SlicingError);
+    ScopedTemporaryFile premature(".sl1");
+    CHECK_THROWS_AS(archive.export_print(premature.string(), print), Slic3r::SlicingError);
+    CHECK_FALSE(boost::filesystem::exists(premature.path()));
+
+    // Automatic placement, support tree, pad, merged layers and rasterization
+    // must all complete using the same native SLAPrint entry point.
+    process();
+    REQUIRE(print.finished());
+    REQUIRE(print.is_step_done(slaposSupportTree));
+    REQUIRE_FALSE(print.objects().front()->support_mesh().empty());
+    REQUIRE_FALSE(print.objects().front()->pad_mesh().empty());
+    const auto &index = print.objects().front()->get_slice_index();
+    REQUIRE(std::any_of(index.begin(), index.end(), [](const auto &record) {
+        return !record.get_slice(soSupport).empty();
+    }));
+    REQUIRE_FALSE(print.print_layers().empty());
+    const auto islands = print.island_report();
+    CHECK(islands.checked_layers == print.print_layers().size());
+    CHECK(islands.findings.size() <= islands.disconnected_regions);
+    CHECK(islands.affected_layer_indices.size() == islands.affected_layers);
+    for (size_t i : islands.affected_layer_indices)
+        CHECK_FALSE(print.island_layer_polygons(i).empty());
+    CHECK(std::all_of(islands.findings.begin(), islands.findings.end(), [&](const auto &f) {
+        return f.layer < print.print_layers().size() && f.region.area_mm2 >= 0.01;
+    }));
+
+    // The report's model and support/pad volumes are real native
+    // material estimates; no fabricated weight or cost is substituted.
+    {
+        const auto report=print.print_report();
+        CHECK(report.layers.size()==print.print_layers().size());
+        CHECK(report.model_volume_mm3>0.);
+        CHECK(report.support_pad_volume_mm3>0.);
+        const auto wall=print.objects().front()->wall_thickness_report(1.);
+        CHECK(wall.evaluated);
+        CHECK(wall.measured>0);
+        CHECK(wall.measured+wall.uncertain==wall.samples);
+        CHECK(report.disconnected_regions==islands.disconnected_regions);
+        CHECK(report.affected_layers==islands.affected_layers);
+        CHECK(report.disconnected_area_mm2==Catch::Approx(islands.disconnected_area_mm2));
+        double volume=0.;
+        for (const auto& layer:report.layers) volume+=layer.area_mm2*layer.thickness_mm;
+        CHECK(volume==Catch::Approx(report.model_volume_mm3+report.support_pad_volume_mm3).margin(1e-3));
+        ScopedTemporaryFile vectors(".zip");
+        SLALaserVectorStackSummary summary;
+        {
+            Zipper zip(vectors.string(),Zipper::NO_COMPRESSION);
+            summary=print.export_laser_vector_stack(zip,1.,30.,true);
+            REQUIRE(summary.complete);zip.finalize();
+        }
+        REQUIRE(summary.layers==report.layers.size());
+        struct VectorReader {mz_zip_archive zip{};~VectorReader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+        REQUIRE(open_zip_reader(&reader.zip,vectors.string()));
+        REQUIRE(mz_zip_reader_get_num_files(&reader.zip)==summary.layers+2);
+        auto read_text=[&](const std::string& name){
+            const int id=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);REQUIRE(id>=0);
+            mz_zip_archive_file_stat st{};REQUIRE(mz_zip_reader_file_stat(&reader.zip,mz_uint(id),&st));
+            std::string bytes(size_t(st.m_uncomp_size),'\0');
+            REQUIRE(mz_zip_reader_extract_to_mem(&reader.zip,mz_uint(id),bytes.data(),bytes.size(),0));return bytes;
+        };
+        double total_contour=0.,total_hatch=0.;size_t n_contour=0,n_hatch=0;
+        for(size_t i=0;i<summary.layers;++i) {
+            const double angle=i%2?120.:30.;
+            const auto plan=print.laser_vector_layer(i,1.,angle);
+            CHECK(plan.area_mm2==Catch::Approx(report.layers[i].area_mm2).margin(.0001));
+            CHECK(plan.z_mm==Catch::Approx(report.layers[i].z_center_mm).margin(.0001));
+            CHECK(read_text(sla_laser_vector_entry_name(i))==plan.csv());
+            total_contour+=plan.contour_length_mm;total_hatch+=plan.hatch_length_mm;
+            n_contour+=plan.contours.size();n_hatch+=plan.hatches.size();
+        }
+        CHECK(summary.contour_length_mm==Catch::Approx(total_contour));
+        CHECK(summary.hatch_length_mm==Catch::Approx(total_hatch));
+        CHECK(summary.contour_segments==n_contour);CHECK(summary.hatch_segments==n_hatch);
+        CHECK(read_text("manifest.csv").find("contour_segments,hatch_segments")!=std::string::npos);
+        CHECK(read_text("README.txt").find("NOT A PRINTER JOB")!=std::string::npos);
+        ScopedTemporaryFile canceled(".zip");
+        {
+            Zipper zip(canceled.string(),Zipper::NO_COMPRESSION);
+            const auto partial=print.export_laser_vector_stack(zip,1.,30.,true,[](size_t done,size_t){return done<1;});
+            CHECK_FALSE(partial.complete);CHECK(partial.layers==1);
+        }
+
+    }
+
+    // Separate, native model/support/pad geometry must retain its common
+    // origin. Reconstructing a combined file must not add or drop triangles.
+    {
+        const auto components = print.geometry_components();
+        REQUIRE_FALSE(components.model.empty());
+        REQUIRE_FALSE(components.supports.empty());
+        REQUIRE_FALSE(components.pad.empty());
+        const auto combined = components.combined(true, true, true);
+        CHECK(combined.facets_count() == components.model.facets_count() +
+              components.supports.facets_count() + components.pad.facets_count());
+        CHECK(combined.bounding_box().min.z() == Catch::Approx(0.).margin(1e-5));
+        CHECK(components.model.bounding_box().min.z() > 0.);
+        CHECK(components.combined(false, true, true).facets_count() ==
+              components.supports.facets_count() + components.pad.facets_count());
+        ScopedTemporaryFile zipfile(".zip");
+        {
+            Zipper zip(zipfile.string(), Zipper::NO_COMPRESSION);
+            REQUIRE_NOTHROW(print.export_geometry_components(zip));
+            zip.finalize();
+        }
+        struct Reader {
+            mz_zip_archive zip{};
+            ~Reader() { if (zip.m_pState) close_zip_reader(&zip); }
+        } reader;
+        REQUIRE(open_zip_reader(&reader.zip, zipfile.string()));
+        REQUIRE(mz_zip_reader_get_num_files(&reader.zip) == 4);
+        auto check_stl = [&](const char* name, const TriangleMesh& mesh) {
+            const int idx = mz_zip_reader_locate_file(&reader.zip, name, nullptr, 0);
+            REQUIRE(idx >= 0);
+            mz_zip_archive_file_stat stat{};
+            REQUIRE(mz_zip_reader_file_stat(&reader.zip, mz_uint(idx), &stat));
+            REQUIRE(stat.m_uncomp_size == 84 + mesh.facets_count() * 50);
+            std::vector<uint8_t> bytes(size_t(stat.m_uncomp_size), 0);
+            REQUIRE(mz_zip_reader_extract_to_mem(&reader.zip, mz_uint(idx), bytes.data(), bytes.size(), 0));
+            const uint32_t facets = uint32_t(bytes[80]) | uint32_t(bytes[81]) << 8 |
+                                    uint32_t(bytes[82]) << 16 | uint32_t(bytes[83]) << 24;
+            CHECK(facets == mesh.facets_count());
+        };
+        check_stl("model.stl", components.model);
+        check_stl("supports.stl", components.supports);
+        check_stl("pad.stl", components.pad);
+        CHECK(mz_zip_reader_locate_file(&reader.zip, "README.txt", nullptr, 0) >= 0);
+    }
+
+    // Write an actual SL1 archive, check its metadata and every PNG's pixel
+    // dimensions, and ensure that at least one exposure pixel is nonzero.
+    auto check_archive = [&](int width, int height) {
+        ScopedTemporaryFile tmp(".sl1");
+        REQUIRE_NOTHROW(archive.export_print(tmp.string(), print, "lcd_test"));
+        struct Reader {
+            mz_zip_archive zip{};
+            ~Reader() { if (zip.m_pState) close_zip_reader(&zip); }
+        } reader;
+        REQUIRE(open_zip_reader(&reader.zip, tmp.string()));
+        const auto count = print.print_layers().size();
+        const auto layers = print.exposure_layer_heights();
+        REQUIRE(layers.size() == count);
+        REQUIRE_FALSE(layers.empty());
+        CHECK(layers.front() == Catch::Approx(0.25));
+        CHECK(std::is_sorted(layers.begin(), layers.end()));
+        CHECK(print.exposure_layer(count).size() == 0);
+        REQUIRE(mz_zip_reader_get_num_files(&reader.zip) == count + 2);
+        REQUIRE(mz_zip_reader_locate_file(&reader.zip, "config.ini", nullptr, 0) >= 0);
+        REQUIRE(mz_zip_reader_locate_file(&reader.zip, "prusaslicer.ini", nullptr, 0) >= 0);
+        size_t png_count = 0;
+        bool exposes_pixels = false;
+        for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&reader.zip); ++i) {
+            mz_zip_archive_file_stat stat{};
+            REQUIRE(mz_zip_reader_file_stat(&reader.zip, i, &stat));
+            const std::string name(stat.m_filename);
+            if (name.size() < 4 || name.substr(name.size() - 4) != ".png")
+                continue;
+            REQUIRE(stat.m_uncomp_size > 0);
+            std::vector<uint8_t> bytes(size_t(stat.m_uncomp_size), 0);
+            REQUIRE(mz_zip_reader_extract_to_mem(&reader.zip, i, bytes.data(), bytes.size(), 0));
+            // Preview must return the exact byte-for-byte exported exposure,
+            // not an independently re-rendered polygon image.
+            const auto exposure = print.exposure_layer(png_count);
+            REQUIRE(exposure.size() == bytes.size());
+            CHECK(std::equal(bytes.begin(), bytes.end(), static_cast<const uint8_t*>(exposure.data())));
+            png::ImageGreyscale img{};
+            REQUIRE(png::decode_png(png::ReadBuf{bytes.data(), bytes.size()}, img));
+            CHECK(img.cols == size_t(width));
+            CHECK(img.rows == size_t(height));
+            exposes_pixels = exposes_pixels || std::any_of(img.buf.begin(), img.buf.end(), [](uint8_t px) { return px > 0; });
+            ++png_count;
+        }
+        CHECK(png_count == count);
+        CHECK(exposes_pixels);
+        size_t checked=0;
+        const auto inspected=inspect_sl1_archive(tmp.string(),{},[&](size_t i,const std::vector<uint8_t>& bytes) {
+            CHECK(i==checked++);
+            const auto exposure=print.exposure_layer(i);
+            REQUIRE(exposure.size()==bytes.size());
+            CHECK(std::equal(bytes.begin(),bytes.end(),static_cast<const uint8_t*>(exposure.data())));
+        });
+        CHECK_FALSE(inspected.canceled);
+        CHECK(inspected.checked_layers==count);
+        CHECK(inspected.expected_layers==count);
+        CHECK(inspected.width==size_t(width));CHECK(inspected.height==size_t(height));
+        CHECK(inspected.exposure_seconds==Catch::Approx(print.material_config().exposure_time.getFloat()));
+        CHECK(inspected.initial_exposure_seconds==Catch::Approx(print.material_config().initial_exposure_time.getFloat()));
+        CHECK(inspected.layer_height==Catch::Approx(print.default_object_config().layer_height.getFloat()));
+        CHECK(inspected.portrait==(options.display_orientation.value==sladoPortrait));
+        CHECK(inspected.mirror_x==options.display_mirror_x.value);
+        CHECK(inspected.mirror_y==options.display_mirror_y.value);
+        CHECK(inspected.white_pixels+inspected.gray_pixels>0);
+    };
+    check_archive(200, 160);
+
+    // The independent LCD analysis ZIP must contain the native raster bytes,
+    // the layer-height manifest and the explicit non-firmware-format notice.
+    {
+        REQUIRE(print.exposure_stack_ready());
+        ScopedTemporaryFile stack_file(".zip");
+        {
+            Zipper zip(stack_file.string(), Zipper::NO_COMPRESSION);
+            REQUIRE_NOTHROW(print.export_exposure_stack(zip));
+            zip.finalize();
+        }
+        struct Reader {
+            mz_zip_archive zip{};
+            ~Reader() { if (zip.m_pState) close_zip_reader(&zip); }
+        } reader;
+        REQUIRE(open_zip_reader(&reader.zip, stack_file.string()));
+        const size_t count = print.print_layers().size();
+        REQUIRE(mz_zip_reader_get_num_files(&reader.zip) == count + 2);
+        REQUIRE(mz_zip_reader_locate_file(&reader.zip, "layers.csv", nullptr, 0) >= 0);
+        REQUIRE(mz_zip_reader_locate_file(&reader.zip, "README.txt", nullptr, 0) >= 0);
+        size_t manifest_size = 0;
+        auto* manifest = mz_zip_reader_extract_file_to_heap(&reader.zip, "layers.csv", &manifest_size, 0);
+        REQUIRE(manifest != nullptr);
+        const std::string csv(static_cast<const char*>(manifest), manifest_size);
+        mz_free(manifest);
+        CHECK(csv.find("layer,z_center_mm,thickness_mm,estimated_cycle_seconds,image") == 0);
+        CHECK(csv.find("layers/000001.png") != std::string::npos);
+        for (size_t i=0; i<count; ++i) {
+            char name[64];
+            std::snprintf(name, sizeof(name), "layers/%06u.png", unsigned(i+1));
+            const int index = mz_zip_reader_locate_file(&reader.zip, name, nullptr, 0);
+            REQUIRE(index >= 0);
+            const auto image = print.exposure_layer(i);
+            std::vector<uint8_t> bytes(image.size());
+            REQUIRE(mz_zip_reader_extract_to_mem(&reader.zip, mz_uint(index), bytes.data(), bytes.size(), 0));
+            CHECK(std::equal(bytes.begin(), bytes.end(), static_cast<const uint8_t*>(image.data())));
+        }
+    }
+
+    // Changing a metadata-only printer bound must not discard a completed image stack.
+    options.printable_height.value += 10.;
+    options.material_print_speed.value = options.material_print_speed.value == slamsFast ? slamsSlow : slamsFast;
+    apply();
+    REQUIRE(print.finished());
+    REQUIRE(archive.has_complete_layers(print.print_layers().size()));
+    check_archive(200, 160);
+
+    // Changing actual LCD resolution must invalidate and regenerate the raster stack.
+    options.display_pixels_x.value = 240;
+    apply();
+    CHECK_FALSE(print.finished());
+    CHECK_THROWS_AS(archive.validate_export(print), Slic3r::SlicingError);
+    // Full slicing can replace a queued partial support task before finalize.
+    PrintBase::TaskParams partial;
+    partial.to_object_step = slaposSupportPoints;
+    print.set_task(partial);
+    print.set_task(PrintBase::TaskParams{});
+    print.process();
+    print.finalize();
+    REQUIRE(print.finished());
+    check_archive(240, 160);
+
+    // A manually cleared support set is intentional, not an auto-generation request.
+    object->clear_sla_support_points();
+    process(slaposSupportPoints);
+    CHECK(print.objects().front()->get_support_points().empty());
+    CHECK_FALSE(print.finished());
+
+    // Re-enter automatic mode and verify the support tree and export recover.
+    object->sla_points_status = sla::PointsStatus::NoPoints;
+    process();
+    REQUIRE(print.finished());
+    REQUIRE_FALSE(print.objects().front()->get_support_points().empty());
+    REQUIRE_FALSE(print.objects().front()->support_mesh().empty());
+    check_archive(240, 160);
+}
+
+
+TEST_CASE("Native SLA exposure images update independently for multiple models", "[Model][SLA]")
+{
+    Model model;
+    auto *first = model.add_object();
+    first->add_volume(make_cube(20, 20, 10), ModelVolumeType::MODEL_PART, false);
+    first->add_instance()->set_offset(Vec3d(15., 20., 0.));
+    auto *second = model.add_object();
+    second->add_volume(make_cube(10, 10, 8), ModelVolumeType::MODEL_PART, false);
+    second->add_instance()->set_offset(Vec3d(60., 20., 0.));
+
+    SLAFullPrintConfig options;
+    options.printer_technology.value = ptSLA;
+    options.supports_enable.value = false;
+    options.pad_enable.value = false;
+    options.hollowing_enable.value = false;
+    options.layer_height.value = 0.5;
+    options.initial_layer_height.value = 0.5;
+    options.display_width.value = 100.;
+    options.display_height.value = 80.;
+    options.display_pixels_x.value = 200;
+    options.display_pixels_y.value = 160;
+    options.display_orientation.value = sladoLandscape;
+    options.display_mirror_x.value = false;
+    options.display_mirror_y.value = false;
+    options.absolute_correction.value = 0.;
+    options.elefant_foot_compensation.value = 0.;
+
+    SL1Archive archive;
+    SLAPrint print;
+    print.set_printer(&archive);
+    auto slice = [&] {
+        print.apply(model, DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        print.set_task(PrintBase::TaskParams{});
+        print.process();
+        print.finalize();
+        REQUIRE(print.finished());
+        REQUIRE(print.objects().size() == 2);
+    };
+    auto model_area = [&](ObjectID id) {
+        const auto *obj = print.get_print_object_by_model_object_id(id);
+        REQUIRE(obj != nullptr);
+        double area = 0.;
+        for (const auto &layer : obj->get_slice_index())
+            for (const auto &polygon : layer.get_slice(soModel))
+                area += polygon.area();
+        return area;
+    };
+    auto exposure_sum = [&] {
+        const auto heights = print.exposure_layer_heights();
+        REQUIRE_FALSE(heights.empty());
+        uint64_t sum = 0;
+        for (size_t i = 0; i < heights.size(); ++i) {
+            const auto exposure = print.exposure_layer(i);
+            REQUIRE(exposure.size() > 0);
+            png::ImageGreyscale image{};
+            REQUIRE(png::decode_png(png::ReadBuf{exposure.data(), exposure.size()}, image));
+            for (const auto pixel : image.buf) sum += pixel;
+        }
+        return sum;
+    };
+
+    slice();
+    const auto layer_heights = print.exposure_layer_heights();
+    const auto initial_first = model_area(first->id());
+    const auto initial_second = model_area(second->id());
+    const auto initial_exposure = exposure_sum();
+    REQUIRE(initial_exposure > 0);
+
+    // Edit the first model only. Its hollow interior and drain cylinder must
+    // survive through the merged stack, without changing the second model.
+    first->config.set_key_value("hollowing_enable", new ConfigOptionBool(true));
+    first->config.set_key_value("hollowing_min_thickness", new ConfigOptionFloat(2.));
+    first->sla_drain_holes.emplace_back(Vec3f(10.f, 10.f, 0.f), Vec3f(0.f, 0.f, 1.f), 2.f, 8.f);
+    slice();
+    CHECK(model_area(first->id()) < initial_first);
+    CHECK(model_area(second->id()) == Catch::Approx(initial_second));
+    CHECK(print.exposure_layer_heights() == layer_heights);
+    CHECK(exposure_sum() < initial_exposure);
+
+    first->config.set_key_value("hollowing_enable", new ConfigOptionBool(false));
+    first->sla_drain_holes.clear();
+    slice();
+    CHECK(model_area(first->id()) == Catch::Approx(initial_first));
+    CHECK(model_area(second->id()) == Catch::Approx(initial_second));
+    CHECK(exposure_sum() == initial_exposure);
+}
+
+
+TEST_CASE("SLA workspace ignores FDM wipe tower placement estimates", "[Model][SLA]")
+{
+    PresetBundle bundle;
+    bundle.printers.select_preset(1);
+    auto resin = bundle.full_config();
+    REQUIRE(resin.opt_enum<PrinterTechnology>("printer_technology") == ptSLA);
+    REQUIRE(resin.option("wipe_tower_x") == nullptr);
+    REQUIRE(resin.option("nozzle_diameter") == nullptr);
+
+    // A platform resize formerly requested a two-tool wipe tower estimate even
+    // for an empty resin project. The estimate and outline must remain empty.
+    const auto type = resolve_wipe_tower_type(resin);
+    const auto footprint = estimate_wipe_tower_footprint(resin, type, {0u, 1u}, 0.05, 0.);
+    CHECK(footprint.width == 0.);
+    CHECK(footprint.depth == 0.);
+    CHECK(footprint.height == 0.);
+    CHECK(estimate_wipe_tower_first_layer_outline(resin, type, 30., 30., 20.).points.empty());
+
+    // Even stale FDM values may not enable a purge tower under resin technology.
+    resin.set_key_value("enable_prime_tower", new ConfigOptionBool(true));
+    CHECK_FALSE(prime_tower_is_printed(resin, 2, 1, true));
+    CHECK(estimate_wipe_tower_footprint(resin, type, {0u, 1u}, 0.05, 20.).width == 0.);
+    // A fresh bundle has no initialized filament slots here. Moving back to
+    // FFF must synthesize a valid config without indexing the empty list.
+    bundle.printers.select_preset(0);
+    const auto fff = bundle.full_config();
+    CHECK(fff.opt_enum<PrinterTechnology>("printer_technology") == ptFFF);
+    REQUIRE(fff.option<ConfigOptionStrings>("filament_settings_id") != nullptr);
+    CHECK(fff.option<ConfigOptionStrings>("filament_settings_id")->values.size() == 1);
+}
+
+TEST_CASE("FFF config is valid while filament selections are not initialized", "[Model][SLA]")
+{
+    PresetBundle bundle;
+    bundle.filament_presets.clear();
+    const std::vector<std::string> expected = {bundle.filaments.get_selected_preset_name()};
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        CAPTURE(cycle);
+        bundle.printers.select_preset(1);
+        const auto resin = bundle.full_config();
+        REQUIRE(resin.opt_enum<PrinterTechnology>("printer_technology") == ptSLA);
+        CHECK(resin.option("nozzle_diameter") == nullptr);
+        CHECK(bundle.filament_presets.empty());
+
+        bundle.printers.select_preset(0);
+        for (const bool apply_extruder : {false, true}) {
+            CAPTURE(apply_extruder);
+            const auto fff = bundle.full_config(apply_extruder);
+            REQUIRE(fff.opt_enum<PrinterTechnology>("printer_technology") == ptFFF);
+            REQUIRE(fff.option<ConfigOptionStrings>("filament_settings_id") != nullptr);
+            CHECK(fff.option<ConfigOptionStrings>("filament_settings_id")->values == expected);
+            REQUIRE(fff.option<ConfigOptionInts>("filament_map") != nullptr);
+            CHECK(fff.option<ConfigOptionInts>("filament_map")->values.size() == 1);
+            CHECK(bundle.filament_presets.empty());
+        }
+    }
+
+    // A normal configured project must keep its stored selection instead of
+    // replacing it with the fallback on either side of a workspace switch.
+    bundle.filament_presets = expected;
+    bundle.printers.select_preset(1);
+    CHECK(bundle.full_config().opt_enum<PrinterTechnology>("printer_technology") == ptSLA);
+    CHECK(bundle.filament_presets == expected);
+    bundle.printers.select_preset(0);
+    const auto restored = bundle.full_config();
+    REQUIRE(restored.option<ConfigOptionStrings>("filament_settings_id") != nullptr);
+    CHECK(restored.option<ConfigOptionStrings>("filament_settings_id")->values == expected);
+    CHECK(bundle.filament_presets == expected);
+}
+
+
+// Included in the Windows native regression gate: use the real processor
+// that supplies preview times, with non-extrusion dwell between motion blocks.
+TEST_CASE("Native planner exposes layer smoothing line times", "[Model][SLA][LayerTimeSmooth]")
+{
+    const std::string original =
+        "G21\nG90\nM83\nG92 X0 Y0 Z0 E0\nG1 Z0.2 F600\n"
+        "; CHANGE_LAYER\n; FEATURE: Inner wall\nG1 X100 Y0 E1 F600\nG1 X0 Y0 E1 F600\n"
+        "; CHANGE_LAYER\n; FEATURE: Inner wall\nG1 X100 Y0 E1 F600\nG4 S8\nG1 X0 Y0 E1 F600\n"
+        "; CHANGE_LAYER\n; FEATURE: Inner wall\nG1 X100 Y0 E1 F600\nG1 X0 Y0 E1 F600\n"
+        "; CHANGE_LAYER\n; FEATURE: Inner wall\nG1 X100 Y0 E1 F600\nG4 S8\nG1 X0 Y0 E1 F600\n"
+        "; CHANGE_LAYER\n; FEATURE: Inner wall\nG1 X100 Y0 E1 F600\nG1 X0 Y0 E1 F600\n";
+    const auto timings = [](const std::string& code) {
+        GCodeProcessor processor;
+        processor.initialize_result_moves();
+        processor.apply_config(static_cast<const PrintConfig&>(FullPrintConfig::defaults()));
+        processor.initialize("layer_smoothing_regression.gcode");
+        processor.process_buffer(code);
+        const auto lines = static_cast<size_t>(std::count(code.begin(), code.end(), '\n'));
+        return processor.layer_smoothing_line_times(lines);
+    };
+    const auto before = timings(original);
+    REQUIRE(before.size() == static_cast<size_t>(std::count(original.begin(), original.end(), '\n')));
+    CHECK(std::accumulate(before.begin(), before.end(), 0.0) > 100.0);
+
+    GCodeSmoothing::LayerTimeSmoothConfig config;
+    config.min_speed_mm_s = 1.0;
+    config.max_slowdown_percent = 60.0;
+    config.max_total_time_increase_percent = 50.0;
+    config.quality_speed = 1.0;
+    config.smooth_radius = 5;
+    std::string candidate = original;
+    GCodeSmoothing::LayerTimeSmoothReport report;
+    REQUIRE(GCodeSmoothing::LayerTimeSmooth::process(candidate, config, &report, &before));
+    CHECK(report.time_before_per_layer.size() == 5);
+    CHECK(report.native_timing_used);
+    const auto after = timings(candidate);
+    REQUIRE(after.size() == static_cast<size_t>(std::count(candidate.begin(), candidate.end(), '\n')));
+    REQUIRE(GCodeSmoothing::LayerTimeSmooth::verify_native_result(candidate, after, config, report));
+    CHECK(report.native_timing_verified);
+    CHECK(report.max_jump_after < report.max_jump_before);
+    CHECK(candidate.find("; LTS_V5_NATIVE_TIMING=1") != std::string::npos);
+}
+
+
+TEST_CASE("Returning to FFF repairs an empty or malformed purge layout", "[Model][SLA]")
+{
+    PresetBundle bundle;
+    bundle.printers.select_preset(0);
+    bundle.filament_presets = {bundle.filaments.get_selected_preset_name(),
+                               bundle.filaments.get_selected_preset_name()};
+    auto *matrix = bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix");
+    auto *multiplier = bundle.project_config.option<ConfigOptionFloats>("flush_multiplier");
+    auto *pair_volumes = bundle.project_config.option<ConfigOptionFloats>("flush_volumes_vector");
+    REQUIRE(matrix);
+    REQUIRE(multiplier);
+    REQUIRE(pair_volumes);
+    for (const bool malformed_matrix : {false, true}) {
+        CAPTURE(malformed_matrix);
+        matrix->values = malformed_matrix ? std::vector<double>{10., 20., 30.} : std::vector<double>{};
+        multiplier->values.clear();
+        pair_volumes->values = {123., 456., 789.};
+        const auto remembered = matrix->values;
+        bundle.printers.select_preset(1);
+        bundle.reset_default_nozzle_volume_type();
+        bundle.update_multi_material_filament_presets();
+        CHECK(matrix->values == remembered);
+        CHECK(multiplier->values.empty());
+        bundle.printers.select_preset(0);
+        bundle.update_multi_material_filament_presets();
+        REQUIRE(multiplier->values.size() == size_t(bundle.get_printer_extruder_count()));
+        REQUIRE(pair_volumes->values.size() == 4);
+        REQUIRE(matrix->values.size() == 4 * multiplier->values.size());
+        CHECK(matrix->values[0] == 0.);
+        CHECK(matrix->values[1] == 579.);
+        CHECK(matrix->values[2] == 579.);
+        CHECK(matrix->values[3] == 0.);
+        CHECK(bundle.full_config().opt_enum<PrinterTechnology>("printer_technology") == ptFFF);
+    }
+}
+
+TEST_CASE("SLA drain placement uses inward normal and correct scaled coordinates", "[Model][SLA]")
+{
+    Transform3d instance = Transform3d::Identity();
+    instance.linear() = Eigen::AngleAxisd(0.6, Vec3d::UnitY()).toRotationMatrix() *
+                        Vec3d(2., 0.75, 1.4).asDiagonal();
+    instance.translation() = Vec3d(20., 15., 3.);
+    const Vec3d local_point(5., 6., 7.);
+    const Vec3d local_outward = Vec3d(1., 1., 1.).normalized();
+    const Vec3d world_point = instance * local_point;
+    const Vec3d world_outward = (instance.linear().inverse().transpose() * local_outward).normalized();
+    const auto hole = sla::drain_hole_from_surface(instance, world_point, world_outward, 4., 8.);
+    REQUIRE(hole.has_value());
+    CHECK(hole->pos.cast<double>().isApprox(local_point, 1e-5));
+    CHECK(hole->normal.cast<double>().isApprox(-local_outward, 1e-5));
+    CHECK(hole->radius == Catch::Approx(2.));
+    CHECK(hole->height == Catch::Approx(8.));
+    CHECK_FALSE(sla::drain_hole_from_surface(instance, world_point, Vec3d::Zero(), 4., 8.));
+    CHECK_FALSE(sla::drain_hole_from_surface(instance, world_point, world_outward, -1., 8.));
+    CHECK_FALSE(sla::drain_hole_from_surface(instance, world_point, world_outward, 4., 101.));
+    CHECK_FALSE(sla::drain_hole_from_surface(instance, world_point, world_outward,
+        std::numeric_limits<double>::quiet_NaN(), 8.));
+    Transform3d singular = Transform3d::Identity();
+    singular.linear()(0, 0) = 0.;
+    CHECK_FALSE(sla::drain_hole_from_surface(singular, world_point, world_outward, 4., 8.));
+
+    Model model;
+    auto* object = model.add_object();
+    object->add_volume(make_cube(20, 20, 20), ModelVolumeType::MODEL_PART, false);
+    auto* inst = object->add_instance();
+    inst->set_scaling_factor(Vec3d(2., 0.75, 1.4));
+    inst->set_rotation(Vec3d(0., 0.6, 0.));
+    object->sla_drain_holes.push_back(*hole);
+    SLAFullPrintConfig opts;
+    opts.printer_technology.value = ptSLA;
+    SLAPrint print;
+    print.apply(model, DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(opts)));
+    REQUIRE(print.objects().size() == 1);
+    const auto* printed = print.objects().front();
+    const auto transformed = printed->transformed_drainhole_points();
+    REQUIRE(transformed.size() == 1);
+    const Vec3d expected_axis = (printed->trafo().linear().inverse().transpose() *
+                                hole->normal.cast<double>()).normalized();
+    CHECK(transformed[0].normal.cast<double>().isApprox(expected_axis, 1e-5));
+    CHECK(transformed[0].normal.norm() == Catch::Approx(1.0));
+    CHECK((transformed[0].pos.cast<double>() + expected_axis * sla::HoleStickOutLength)
+          .isApprox(printed->trafo() * hole->pos.cast<double>(), 1e-5));
+    CHECK(transformed[0].height == Catch::Approx(8. + sla::HoleStickOutLength));
+}
+
+TEST_CASE("SLA support quality detects detached, deep and overlapping contacts", "[Model][SLA]")
+{
+    const TriangleMesh cube = make_cube(20,20,20);
+    const sla::IndexedMesh mesh(cube);
+    sla::SupportPoints points;
+    points.emplace_back(Vec3f(0.f,5.f,5.f), 0.4f, false);
+    points.emplace_back(Vec3f(0.f,5.2f,5.f), 0.4f, false);
+    points.emplace_back(Vec3f(-2.f,10.f,10.f), 0.4f, false);
+    points.emplace_back(Vec3f(2.f,10.f,10.f), 0.4f, false);
+    points.emplace_back(Vec3f(0.f,10.f,10.f), -1.f, false);
+    const std::vector<Vec3f> samples{Vec3f(10.f,10.f,10.f),Vec3f(-3.f,10.f,10.f),Vec3f(0.1f,5.f,5.f)};
+    const auto report = sla::assess_support_quality(mesh, points, samples, 0.5);
+    CHECK(report.contacts == 5);
+    CHECK(report.invalid_contacts == 1);
+    CHECK(report.detached_contacts == 1);
+    CHECK(report.deep_contacts == 1);
+    CHECK(report.overlapping_pairs == 1);
+    CHECK(report.worst_surface_distance_mm == Catch::Approx(2.));
+    CHECK(report.sampled_vertices == 3);
+    CHECK(report.suspected_penetrating_vertices == 1);
+    CHECK(report.suspect_contact_indices.size() == 5);
+    CHECK_FALSE(report.overlap_scan_limited);
+    // Dense duplicate inputs must be bounded and reported, never quadratic without a limit.
+    sla::SupportPoints dense(2100, points.front());
+    const auto limited = sla::assess_support_quality(mesh, dense, {}, 0.5);
+    CHECK(limited.overlap_scan_limited);
+    CHECK(limited.overlapping_pairs == 2000000);
+}
+
+
+TEST_CASE("SLA neutral laser vector hatch clips real contours holes and separate regions", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+            Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    auto ring=rect(0,0,10,10);Polygon hole=rect(3,3,4,4).contour;hole.reverse();ring.holes.push_back(hole);
+    const ExPolygons section{ring,rect(12,2,2,2)};
+    const auto plan=plan_sla_laser_section(section,1.,0.);
+    CHECK(plan.area_mm2==Catch::Approx(88.));CHECK(plan.contour_length_mm==Catch::Approx(64.));
+    CHECK(plan.hatch_length_mm==Catch::Approx(88.));CHECK(plan.contours.size()==12);
+    CHECK(plan.hatches.size()==16);
+    for(const auto& seg:plan.hatches) {
+        CHECK(std::abs(seg.start.y()-seg.end.y())<1.e-5);
+        for(double t:{.2,.5,.8}) {
+            const Vec2d p=seg.start+t*(seg.end-seg.start);
+            CHECK_FALSE((p.x()>3.&&p.x()<7.&&p.y()>3.&&p.y()<7.));
+            CHECK_FALSE((p.x()>10.&&p.x()<12.));
+        }
+    }
+    const auto angled=plan_sla_laser_section(section,.75,45.);
+    REQUIRE_FALSE(angled.hatches.empty());CHECK(angled.area_mm2==Catch::Approx(88.));
+    for(const auto& seg:angled.hatches) {
+        const auto d=seg.end-seg.start;
+        CHECK(std::abs(std::abs(d.x())-std::abs(d.y()))<1.e-5);
+        for(double t:{.2,.5,.8}) {
+            const Vec2d p=seg.start+t*d;const Point point(scaled(p.x()),scaled(p.y()));
+            CHECK(std::any_of(section.begin(),section.end(),[&](const auto& poly){return poly.contains(point,true);}));
+        }
+    }
+    const auto csv=plan.csv();
+    CHECK(csv.find("Geometry analysis only; not a printer job")!=std::string::npos);
+    CHECK(csv.find(",contour,")!=std::string::npos);CHECK(csv.find(",hatch,")!=std::string::npos);
+    CHECK(plan_sla_laser_section({},1.,0.).hatches.empty());
+    CHECK_THROWS_AS(plan_sla_laser_section(section,.01,0.),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section(section,1.,180.),SlicingError);
+    CHECK(sla_laser_vector_angle(135.,true,1)==Catch::Approx(45.));
+    CHECK(sla_laser_vector_angle(135.,true,2)==Catch::Approx(135.));
+    CHECK(sla_laser_vector_angle(135.,false,1)==Catch::Approx(135.));
+    CHECK_THROWS_AS(sla_laser_vector_angle(180.,true,1),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section({rect(0,0,2000,2000)},.05,0.),SlicingError);
+}
+
+TEST_CASE("Native SLA islands distinguish positive overlap, holes, touch and unsupported layers", "[Model][SLA]")
+{
+    auto rect = [](double x, double y, double w, double h) {
+        return ExPolygon{Point(scaled(x),scaled(y)), Point(scaled(x+w),scaled(y)),
+                         Point(scaled(x+w),scaled(y+h)), Point(scaled(x),scaled(y+h))};
+    };
+    const ExPolygon supported = rect(0, 0, 10, 10);
+    const ExPolygon overlap = rect(9, 2, 2, 2);
+    const ExPolygon edge_only = rect(10, 4, 3, 2);
+    const ExPolygon separate = rect(20, 20, 2, 2);
+    ExPolygons highlighted;
+    const auto report = find_sla_layer_islands({overlap, edge_only, separate}, {supported}, 0., &highlighted);
+    REQUIRE(highlighted.size() == 2);
+    CHECK(highlighted[0] == edge_only);
+    CHECK(highlighted[1] == separate);
+    REQUIRE(report.size() == 2);
+    CHECK(report[0].area_mm2 == Catch::Approx(6.));
+    CHECK(report[1].area_mm2 == Catch::Approx(4.));
+    CHECK(report[1].center_x_mm == Catch::Approx(21.));
+    CHECK(report[1].center_y_mm == Catch::Approx(21.));
+    CHECK(find_sla_layer_islands({separate}, {supported}, 4.1).empty());
+    // A region inside a hole in the layer below has no material beneath it.
+    ExPolygon ring = rect(0,0,10,10);
+    Polygon hole = rect(2,2,6,6).contour;
+    hole.reverse();
+    ring.holes.push_back(hole);
+    CHECK(find_sla_layer_islands({rect(3,3,1,1)}, {ring}, 0.).size() == 1);
+    // Highlight geometry retains the hole; a bounding-box proxy would fill it.
+    CHECK(find_sla_layer_islands({ring}, {}, 0., &highlighted).size() == 1);
+    REQUIRE(highlighted.size() == 1);
+    CHECK(highlighted.front().holes.size() == 1);
+    CHECK(highlighted.front().area() * SCALING_FACTOR * SCALING_FACTOR == Catch::Approx(64.));
+    CHECK(find_sla_layer_islands({rect(1,1,2,2)}, {ring}, 0.).empty());
+    CHECK(find_sla_layer_islands({separate}, {}, 0.).size() == 1);
+    CHECK(find_sla_layer_islands({}, {supported}, 0.).empty());
+    CHECK_THROWS_AS(find_sla_layer_islands({separate}, {}, -1.), SlicingError);
+}
+TEST_CASE("Native SLA layer contact coverage counts connected overhang and disconnected regions exactly", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+                         Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    size_t work=0;
+    const auto result=sla_layer_contact_coverage({rect(0,0,10,10),rect(15,0,2,2),rect(21,0,4,4)},
+        {rect(0,0,2,10),rect(1,0,2,10),rect(13,0,2,2),rect(21,0,4,4)},.01,work);
+    REQUIRE(result.size()==3);
+    CHECK(result[0].area_mm2==Catch::Approx(100.));
+    CHECK(result[0].covered_mm2==Catch::Approx(30.)); // duplicate 10 mm² only counted once
+    CHECK(result[1].covered_mm2==0.); // touching edge has zero contact area
+    CHECK(result[2].covered_mm2==Catch::Approx(16.));
+    CHECK(result[0].center_x_mm==Catch::Approx(5.));
+    ExPolygon ring=rect(0,0,10,10);Polygon hole=rect(2,2,6,6).contour;hole.reverse();ring.holes.push_back(hole);
+    const auto coverage=sla_layer_contact_coverage({rect(0,0,10,10)}, {ring},.01,work);
+    REQUIRE(coverage.size()==1);CHECK(coverage[0].covered_mm2==Catch::Approx(64.));
+    CHECK(sla_layer_contact_coverage({rect(3,3,1,1)},{ring},.01,work)[0].covered_mm2==0.);
+    CHECK(sla_layer_contact_coverage({rect(3,3,1,1)},{ring},2.,work).empty());
+    size_t limited=0;CHECK_THROWS_AS(sla_layer_contact_coverage({ring},{ring},.01,limited,5),SlicingError);
+    CHECK_THROWS_AS(sla_layer_contact_coverage({ring},{ring},-1.,work),SlicingError);
+}
+
+
+TEST_CASE("Native SLA island repair proposes real contacts and preserves manual points", "[Model][SLA]")
+{
+    Model model;
+    auto* object = model.add_object();
+    TriangleMesh mesh = make_cube(8, 8, 4);
+    TriangleMesh floating = make_cube(6, 6, 3);
+    floating.translate(12.f, 0.f, 4.f);
+    mesh.merge(floating);
+    object->add_volume(mesh, false); // copy model part; keep mesh for surface checks
+    object->add_instance()->set_offset(Vec3d(25., 25., 0.));
+    const sla::SupportPoint existing(Vec3f(4.f,4.f,0.f), 0.4f, false);
+    object->replace_sla_support_points({existing});
+    SLAFullPrintConfig options;
+    options.printer_technology.value = ptSLA;
+    options.supports_enable.value = true;
+    options.support_object_elevation.value = 5.;
+    options.support_head_front_diameter.value = 0.8;
+    options.pad_enable.value = false;
+    options.hollowing_enable.value = false;
+    options.layer_height.value = 0.25;
+    options.initial_layer_height.value = 0.25;
+    options.display_width.value = 100.;
+    options.display_height.value = 80.;
+    options.display_pixels_x.value = 200;
+    options.display_pixels_y.value = 160;
+    options.display_orientation.value = sladoLandscape;
+    options.display_mirror_x.value = false;
+    options.display_mirror_y.value = false;
+    options.absolute_correction.value = 0.;
+    options.elefant_foot_compensation.value = 0.;
+
+    SL1Archive archive;
+    SLAPrint print;
+    print.set_printer(&archive);
+    auto process = [&] {
+        print.apply(model, DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        print.set_task(PrintBase::TaskParams());
+        print.process();
+        print.finalize();
+        REQUIRE(print.exposure_stack_ready());
+    };
+    process();
+    const auto before = print.island_report();
+    REQUIRE(before.disconnected_regions > 0);
+    const auto inside=print.support_overlap_report();
+    CHECK_FALSE(inside.invalid);CHECK_FALSE(inside.limited);CHECK(inside.checked_layers==print.print_layers().size());
+    double independent_volume=0.,independent_peak=0.;size_t positive_layers=0,positive_pairs=0;
+    for(const auto& layer:print.print_layers()){
+        double layer_area=0.;size_t count=0;
+        for(const auto& wrapper:layer.slices()){
+            const auto& record=wrapper.get();const auto& model=record.get_slice(soModel);const auto& supports=record.get_slice(soSupport);
+            if(model.empty()||supports.empty())continue;
+            // Independently measure A minus A\B, not the implementation's
+            // direct intersection, on actual native integer sections.
+            const auto a=union_ex(model),b=union_ex(supports);
+            double model_area=0.,uncovered=0.;
+            for(const auto& p:a)model_area+=p.area()*SCALING_FACTOR*SCALING_FACTOR;
+            for(const auto& p:diff_ex(a,b))uncovered+=p.area()*SCALING_FACTOR*SCALING_FACTOR;
+            const double overlap=std::max(0.,model_area-uncovered);
+            if(overlap>1e-10){const size_t n=record.print_obj()->instances().size();count+=n;layer_area+=overlap*double(n);}
+        }
+        if(count){++positive_layers;positive_pairs+=count;independent_peak=std::max(independent_peak,layer_area);
+            independent_volume+=layer_area*layer.slices().front().get().layer_height();}
+    }
+    CHECK(inside.positive_pairs==positive_pairs);
+    CHECK(inside.affected_layers==positive_layers);
+    CHECK(inside.overlap_volume_mm3==Catch::Approx(independent_volume).margin(1e-5));
+    CHECK(inside.peak_area_mm2==Catch::Approx(independent_peak).margin(1e-5));
+    CHECK(inside.instance_layer_pairs>0);
+    CHECK(inside.positive_pairs>0);
+    CHECK(print.support_overlap_report(0,10).limited);
+    const auto coverage=print.layer_contact_report(1.);
+    CHECK(coverage.checked_layers==before.checked_layers);
+    CHECK(coverage.disconnected_regions==before.disconnected_regions);
+    REQUIRE(coverage.weak_regions>0);
+    CHECK(coverage.minimum_positive_ratio>0.);
+    CHECK(coverage.minimum_positive_ratio<1.);
+    REQUIRE(coverage.worst_layer>0);
+    CHECK(coverage.worst_layer<=coverage.checked_layers);
+    REQUIRE(coverage.affected_layer_indices.size()==coverage.affected_layers);
+    CHECK(std::is_sorted(coverage.affected_layer_indices.begin(),coverage.affected_layer_indices.end()));
+    REQUIRE(std::find(coverage.affected_layer_indices.begin(),coverage.affected_layer_indices.end(),coverage.worst_layer-1)!=coverage.affected_layer_indices.end());
+    REQUIRE(coverage.findings.size()==coverage.weak_regions);
+    double expected=0.;
+    for(const auto& weak:coverage.findings)if(weak.layer==coverage.worst_layer-1)expected+=weak.region.area_mm2-weak.region.covered_mm2;
+    const auto orange=print.weak_contact_layer_polygons(coverage.worst_layer-1,1.);
+    REQUIRE_FALSE(orange.empty());double actual=0.;
+    for(const auto& polygon:orange)actual+=polygon.area()*SCALING_FACTOR*SCALING_FACTOR;
+    CHECK(actual==Catch::Approx(expected).margin(std::max(1e-6,expected*1e-6)));
+    const auto islands_on_layer=print.island_layer_polygons(coverage.worst_layer-1);
+    if(!islands_on_layer.empty())CHECK(intersection_ex(orange,islands_on_layer).empty());
+    CHECK(print.weak_contact_layer_polygons(coverage.checked_layers,1.).empty());
+    CHECK_THROWS_AS(print.layer_contact_report(0.),SlicingError);
+    SLAIslandSupportPlan weak_plan;std::optional<size_t> weak_layer;
+    for(size_t i:coverage.affected_layer_indices){
+        auto next=print.island_support_plan(.01,2,1.5,i,1.);
+        if(!next.limited&&next.added_points){weak_plan=std::move(next);weak_layer=i;break;}
+    }
+    REQUIRE(weak_layer);REQUIRE(weak_plan.edits.size()==1);
+    CHECK(weak_plan.edits.front().points.front()==existing);
+    CHECK(weak_plan.edits.front().points.size()==1+weak_plan.added_points);
+    CHECK(object->sla_support_points.size()==1);
+    const sla::IndexedMesh weak_surface(mesh);
+    for(size_t i=1;i<weak_plan.edits.front().points.size();++i) {
+        const auto& p=weak_plan.edits.front().points[i];
+        CHECK_FALSE(p.is_new_island);CHECK(weak_surface.squared_distance(p.pos.cast<double>())<1e-8);
+        CHECK(p.pos.x()>=0.f);CHECK(p.pos.x()<=8.f);CHECK(std::abs(p.pos.z())<1e-4f);
+    }
+    CHECK_THROWS_AS(print.island_support_plan(.01,2,1.5,coverage.checked_layers,1.),SlicingError);
+    CHECK_THROWS_AS(print.island_support_plan(.01,2,1.5,*weak_layer,0.),SlicingError);
+    const auto plan = print.island_support_plan();
+    CHECK(plan.regions == before.disconnected_regions);
+    CHECK(plan.proposed_regions + plan.unresolved_regions == plan.regions);
+    REQUIRE(plan.added_points > 0);
+    REQUIRE(plan.edits.size() == 1);
+    REQUIRE(plan.edits.front().object_id == object->id());
+    const auto& contacts = plan.edits.front().points;
+    REQUIRE(contacts.size() == 1 + plan.added_points);
+    CHECK(contacts.front() == existing);
+    CHECK(object->sla_support_points.size() == 1); // proposal is read-only
+    const sla::IndexedMesh real_surface(mesh);
+    bool found_floating = false;
+    for (size_t i = 1; i < contacts.size(); ++i) {
+        CHECK(contacts[i].is_new_island);
+        CHECK(real_surface.squared_distance(contacts[i].pos.cast<double>()) < 1e-8);
+        CHECK(contacts[i].head_front_radius == Catch::Approx(0.4));
+        if (contacts[i].pos.x() > 12.f && contacts[i].pos.x() < 18.f &&
+            std::abs(contacts[i].pos.z()-4.f) < 1e-4f)
+            found_floating = true;
+    }
+    REQUIRE(found_floating);
+    // A broad unsupported island can request multiple spatially separated
+    // verified underside contacts without modifying the original plan/input.
+    const auto multiple=print.island_support_plan(.01,3,1.5);
+    CHECK_FALSE(multiple.limited);
+    CHECK(multiple.regions==plan.regions);
+    CHECK(multiple.requested_contacts>=multiple.added_points);
+    CHECK(multiple.added_points>plan.added_points);
+    REQUIRE(multiple.edits.size()==1);
+    CHECK(multiple.edits.front().points.front()==existing);
+    std::vector<Vec3d> floating_contacts;
+    for(size_t i=1;i<multiple.edits.front().points.size();++i) {
+        const auto& p=multiple.edits.front().points[i];
+        CHECK(p.is_new_island);CHECK(real_surface.squared_distance(p.pos.cast<double>())<1e-8);
+        if(p.pos.x()>12.f&&p.pos.x()<18.f&&std::abs(p.pos.z()-4.f)<1e-4f)
+            floating_contacts.push_back(p.pos.cast<double>());
+    }
+    REQUIRE(floating_contacts.size()==3);
+    for(size_t i=0;i<floating_contacts.size();++i)for(size_t j=0;j<i;++j)
+        CHECK((floating_contacts[i]-floating_contacts[j]).head<2>().norm()>=1.4999);
+    CHECK(object->sla_support_points.size()==1);
+    CHECK_THROWS_AS(print.island_support_plan(.01,9,1.5),SlicingError);
+    CHECK_THROWS_AS(print.island_support_plan(.01,2,.1),SlicingError);
+    object->replace_sla_support_points(contacts);
+    process();
+    REQUIRE_FALSE(print.objects().front()->support_mesh().empty());
+    const auto after = print.island_report();
+    CHECK(after.disconnected_regions < before.disconnected_regions);
+    CHECK(object->sla_support_points.front() == existing);
+    CHECK(object->sla_points_status == sla::PointsStatus::UserModified);
+
+    // A model with supports disabled cannot be silently changed by the tool.
+    options.supports_enable.value = false;
+    process();
+    const auto disabled = print.island_support_plan();
+    CHECK(disabled.added_points == 0);
+    CHECK(disabled.edits.empty());
+    CHECK(disabled.unresolved_regions == disabled.regions);
+}
+
+
+TEST_CASE("SLA lasso contour and concave region sampling are bounded and distinct", "[Model][SLA]")
+{
+    const std::vector<Vec2d> lasso{{0.,0.},{60.,0.},{60.,20.},{20.,20.},{20.,60.},{0.,60.}};
+    const auto filled = sla::support_brush_region_samples(lasso,false);
+    REQUIRE(filled.positions.size() > 20);
+    CHECK_FALSE(filled.coarsened);
+    for (const auto& p : filled.positions) {
+        CHECK(sla::support_brush_region_contains(lasso,p));
+        CHECK_FALSE((p.x() >= 20. && p.y() >= 20.));
+    }
+    const auto boundary = sla::support_brush_region_samples(lasso,true);
+    REQUIRE(boundary.positions.size() > 20);
+    CHECK_FALSE(boundary.coarsened);
+    for (const auto& p : boundary.positions) {
+        bool on_edge = false;
+        for (size_t i = 0; i < lasso.size(); ++i) {
+            const Vec2d a = lasso[i], b = lasso[(i+1)%lasso.size()];
+            const Vec2d ab = b-a;
+            const double u = std::clamp((p-a).dot(ab)/ab.squaredNorm(),0.,1.);
+            if ((p-(a+u*ab)).squaredNorm() < 1e-8) on_edge = true;
+        }
+        CHECK(on_edge);
+    }
+    const std::vector<Vec2d> huge{{0.,0.},{10000.,0.},{10000.,10000.},{0.,10000.}};
+    const auto bounded = sla::support_brush_region_samples(huge,false,128);
+    REQUIRE_FALSE(bounded.positions.empty());
+    CHECK(bounded.positions.size() <= 128);
+    CHECK(bounded.coarsened);
+    const auto bounded_edges = sla::support_brush_region_samples(huge,true,128);
+    CHECK(bounded_edges.positions.size() == 128);
+    CHECK(bounded_edges.coarsened);
+    CHECK(sla::support_brush_region_samples({{0.,0.},{1.,0.},{0.,1.}},false).positions.empty());
+    CHECK(sla::support_brush_region_samples(lasso,false,0).positions.empty());
+}
+
+
+TEST_CASE("SLA visible plane support sampling respects angular and depth tolerances", "[Model][SLA]")
+{
+    const Vec3d origin(1.,2.,3.), normal(0.,0.,1.);
+    CHECK(sla::support_brush_same_plane(origin,normal,Vec3d(20.,30.,3.03),normal));
+    CHECK_FALSE(sla::support_brush_same_plane(origin,normal,Vec3d(20.,30.,3.2),normal));
+    CHECK_FALSE(sla::support_brush_same_plane(origin,normal,origin,Vec3d(0.2,0.,1.)));
+    CHECK_FALSE(sla::support_brush_same_plane(origin,normal,origin,-normal));
+    CHECK_FALSE(sla::support_brush_same_plane(origin,Vec3d::Zero(),origin,normal));
+    // Simulated visible hit predicate: two coplanar patches separated by an
+    // occluded band. Start on the left; four-neighbor flood cannot jump to
+    // the disconnected right patch, even though both satisfy the same plane.
+    const auto points = sla::support_brush_plane_samples(Vec2d(10.,10.),Vec2d(100.,70.),
+        [](const Vec2d& p) { return (p.x() < 30. || p.x() > 60.) && p.y() < 40.; });
+    REQUIRE(points.positions.size() > 5);
+    for (const auto& p : points.positions) {
+        CHECK(p.x() < 30.);
+        CHECK(p.y() < 40.);
+    }
+    const auto rejected = sla::support_brush_plane_samples(Vec2d(50.,20.),Vec2d(100.,70.),
+        [](const Vec2d&) { return false; });
+    CHECK(rejected.positions.empty());
+    size_t raycasts = 0;
+    const auto bounded = sla::support_brush_plane_samples(Vec2d(500.,500.),Vec2d(10000.,10000.),
+        [&](const Vec2d&) { ++raycasts; return true; }, 128);
+    REQUIRE_FALSE(bounded.positions.empty());
+    CHECK(bounded.coarsened);
+    CHECK(raycasts <= 128);
+    CHECK(bounded.positions.size() == raycasts);
+}
+
+
+TEST_CASE("SLA native triangle intersection scan separates contact envelopes and real surface intersections", "[Model][SLA]")
+{
+    const TriangleMesh cube = make_cube(20,20,20);
+    const sla::IndexedMesh model(cube);
+    sla::SupportPoints contacts;
+    contacts.emplace_back(Vec3f(0.f,5.f,5.f), 0.4f, false);
+    indexed_triangle_set support;
+    auto add_triangle = [&](const Vec3f& a,const Vec3f& b,const Vec3f& c) {
+        const int i = int(support.vertices.size());
+        support.vertices.insert(support.vertices.end(),{a,b,c});
+        support.indices.emplace_back(i,i+1,i+2);
+    };
+    // Intended pinhead surface intersection close to its assigned contact.
+    add_triangle(Vec3f(-0.2f,5.f,5.f),Vec3f(0.2f,5.f,5.f),Vec3f(0.f,5.2f,5.f));
+    // Crosses the model far from the contact; no whole support vertex has
+    // to be deeply inside for the actual triangle-surface intersection to count.
+    add_triangle(Vec3f(-1.f,10.f,10.f),Vec3f(1.f,10.f,10.f),Vec3f(-1.f,11.f,10.f));
+    add_triangle(Vec3f(-2.f,2.f,2.f),Vec3f(-1.f,3.f,2.f),Vec3f(-1.f,2.f,3.f));
+    const auto report = sla::assess_support_mesh_intersections(model,contacts,support,0.5);
+    CHECK(report.evaluated);
+    CHECK_FALSE(report.limited);
+    CHECK(report.support_faces == 3);
+    CHECK(report.reviewed_faces == 3);
+    CHECK(report.invalid_faces == 0);
+    CHECK(report.near_tip_pairs > 0);
+    CHECK(report.outside_tip_pairs > 0);
+    CHECK(report.intersection_pairs == report.near_tip_pairs + report.outside_tip_pairs);
+    const auto limited = sla::assess_support_mesh_intersections(model,contacts,support,0.5,1);
+    CHECK(limited.limited);
+    CHECK(limited.candidate_pairs == 1);
+    CHECK(limited.reviewed_faces < 3);
+
+    // Coplanar AABBs overlap, although the triangles are strictly disjoint.
+    // The second support triangle intersects the model triangle.
+    indexed_triangle_set plane;
+    plane.vertices = {Vec3f(0,0,0),Vec3f(2,0,0),Vec3f(0,2,0)};
+    plane.indices.emplace_back(0,1,2);
+    const sla::IndexedMesh flat(plane);
+    indexed_triangle_set planar_support;
+    planar_support.vertices = {Vec3f(1.2f,1.2f,0),Vec3f(2,1.2f,0),Vec3f(1.2f,2,0),
+        Vec3f(0.5f,0.5f,0),Vec3f(1.f,0.5f,0),Vec3f(0.5f,1.f,0)};
+    planar_support.indices.emplace_back(0,1,2);
+    planar_support.indices.emplace_back(3,4,5);
+    const auto coplanar = sla::assess_support_mesh_intersections(flat,{},planar_support,0.);
+    CHECK(coplanar.candidate_pairs == 2);
+    CHECK(coplanar.reviewed_faces == 2);
+    CHECK(coplanar.intersection_pairs == 1);
+    CHECK(coplanar.outside_tip_pairs == 1);
+}
+
+
+TEST_CASE("SLA dual mesh containment detects nested solids without a surface crossing", "[Model][SLA]")
+{
+    const TriangleMesh large = make_cube(20,20,20);
+    auto small = make_cube(4,4,4);
+    small.translate(5.f,5.f,5.f);
+    const sla::IndexedMesh outer(large), inner(small);
+
+    // The small support is wholly contained by the model and therefore has
+    // no triangle pair crossing its outer surface.
+    const auto surface = sla::assess_support_mesh_intersections(outer,{},small.its,0.);
+    CHECK(surface.intersection_pairs == 0);
+    const auto forward = sla::assess_support_containment(outer,{},small.its,0.);
+    CHECK(forward.support_in_model.evaluated);
+    CHECK_FALSE(forward.support_in_model.limited);
+    CHECK(forward.support_in_model.reviewed == small.its.vertices.size());
+    CHECK(forward.support_in_model.outside_tip == small.its.vertices.size());
+    CHECK(forward.support_in_model.max_suspect_depth_mm == Catch::Approx(9.));
+    CHECK(forward.model_in_support.evaluated);
+    CHECK(forward.model_in_support.reviewed == large.its.vertices.size());
+    CHECK(forward.model_in_support.outside_tip == 0);
+
+    // Swapping meshes finds the inverse containment without inventing
+    // surface intersections or treating all distant support tips as safe.
+    const auto reverse = sla::assess_support_containment(inner,{},large.its,0.);
+    CHECK_FALSE(reverse.reverse_unavailable);
+    CHECK(reverse.support_in_model.outside_tip == 0);
+    CHECK(reverse.model_in_support.outside_tip == small.its.vertices.size());
+    CHECK(reverse.model_in_support.reviewed == small.its.vertices.size());
+
+    auto tip_part = make_cube(0.1,0.1,0.1);
+    tip_part.translate(0.1f,5.f,5.f);
+    sla::SupportPoints contact;
+    contact.emplace_back(Vec3f(0.f,5.f,5.f),0.4f,false);
+    const auto tip = sla::assess_support_containment(outer,contact,tip_part.its,0.5);
+    CHECK(tip.support_in_model.near_tip == tip_part.its.vertices.size());
+    CHECK(tip.support_in_model.outside_tip == 0);
+    auto far = make_cube(1,1,1);
+    far.translate(40.f,40.f,40.f);
+    const auto disjoint = sla::assess_support_containment(outer,{},far.its,0.);
+    CHECK(disjoint.support_in_model.reviewed == far.its.vertices.size());
+    CHECK(disjoint.support_in_model.geometric_queries == 0);
+    CHECK(disjoint.model_in_support.geometric_queries == 0);
+    CHECK(disjoint.support_in_model.outside_tip == 0);
+    CHECK(disjoint.model_in_support.outside_tip == 0);
+    const auto limited = sla::assess_support_containment(outer,{},small.its,0.,1);
+    CHECK(limited.support_in_model.limited);
+    CHECK(limited.support_in_model.reviewed < small.its.vertices.size());
+    CHECK(limited.support_in_model.geometric_queries == 1);
+}
+
+
+TEST_CASE("SLA generated support members retain distinct bodies and joint envelopes", "[Model][SLA]")
+{
+    using sla::SupportMember;
+    using sla::SupportMemberKind;
+    const SupportMember pillar{Vec3d(0,0,0),Vec3d(0,0,20),0.5,0.5,SupportMemberKind::Pillar};
+    const SupportMember crossing{Vec3d(-10,0,10),Vec3d(10,0,10),0.5,0.5,SupportMemberKind::Bridge};
+    const SupportMember endpoint{Vec3d(0,0,20),Vec3d(10,0,20),0.5,0.5,SupportMemberKind::Crossbridge};
+    const SupportMember parallel{Vec3d(0.75,0,1),Vec3d(0.75,0,19),0.5,0.5,SupportMemberKind::Pillar};
+    const SupportMember far{Vec3d(5,5,0),Vec3d(5,5,20),0.5,0.5,SupportMemberKind::Pillar};
+    const SupportMember taper{Vec3d(1.1,0,0),Vec3d(1.1,0,20),1.,0.2,SupportMemberKind::TaperedBridge};
+    const auto cross=sla::assess_support_member_clearance({pillar,crossing});
+    CHECK(cross.evaluated);
+    CHECK(cross.valid_members==2);
+    CHECK(cross.pillars==1);
+    CHECK(cross.bridges==1);
+    CHECK(cross.body_proximity_pairs==1);
+    CHECK(cross.end_region_pairs==0);
+    const auto joint=sla::assess_support_member_clearance({pillar,endpoint});
+    CHECK(joint.crossbridges==1);
+    CHECK(joint.body_proximity_pairs==0);
+    CHECK(joint.end_region_pairs==1);
+    const auto near_parallel=sla::assess_support_member_clearance({pillar,parallel});
+    CHECK(near_parallel.body_proximity_pairs==1);
+    const auto distant=sla::assess_support_member_clearance({pillar,far});
+    CHECK(distant.candidate_pairs==0);
+    CHECK(distant.body_proximity_pairs==0);
+    const auto tapered=sla::assess_support_member_clearance({pillar,taper});
+    CHECK(tapered.tapered_bridges==1);
+    CHECK(tapered.body_proximity_pairs==0);
+    CHECK(tapered.end_region_pairs==1);
+    const auto bounded=sla::assess_support_member_clearance({pillar,crossing,parallel},1);
+    CHECK(bounded.limited);
+    CHECK(bounded.candidate_pairs==1);
+    auto invalid=pillar;
+    invalid.end=invalid.start;
+    const auto bad=sla::assess_support_member_clearance({pillar,invalid});
+    CHECK(bad.invalid_members==1);
+    CHECK(bad.valid_members==1);
+
+    // Use the native builder and force its real mesh-merge/metadata cleanup.
+    sla::SupportTreeBuilder builder;
+    builder.add_pillar(Vec3d(0,0,0),20.,0.5);
+    builder.add_bridge(crossing.start,crossing.end,0.5);
+    CHECK_FALSE(builder.member_clearance_report().evaluated);
+    REQUIRE_FALSE(builder.merge_and_cleanup().indices.empty());
+    const auto retained=builder.member_clearance_report();
+    CHECK(retained.evaluated);
+    CHECK(retained.members==2);
+    CHECK(retained.body_proximity_pairs==1);
+    CHECK(retained.end_region_pairs==0);
+    const sla::SupportTreeBuilder copied(builder);
+    CHECK(copied.member_clearance_report().body_proximity_pairs==1);
+    const auto& mesh_review=retained.mesh_review;
+    CHECK(mesh_review.evaluated);
+    CHECK_FALSE(mesh_review.limited);
+    CHECK(mesh_review.valid_members==2);
+    CHECK(mesh_review.reviewed_pairs==1);
+    CHECK(mesh_review.surface_pairs==1);
+    CHECK(mesh_review.contained_pairs==0);
+    REQUIRE(mesh_review.findings.size()==1);
+    CHECK(mesh_review.findings.front().triangle_pairs>0);
+    CHECK_FALSE(mesh_review.findings.front().contained);
+    CHECK(copied.member_clearance_report().mesh_review.surface_pairs==1);
+
+    // Native 12-sided polygons can be disjoint even though circular-axis
+    // screening predicts proximity. Retain the actual facet resolution.
+    const Vec3d separation(0.99*std::cos(PI/12.),0.99*std::sin(PI/12.),0.);
+    sla::SupportTreeBuilder faceted;
+    faceted.add_pillar(Vec3d(0,0,0),20.,.5);
+    faceted.add_pillar(separation,20.,.5);
+    REQUIRE_FALSE(faceted.merged_mesh(12).indices.empty());
+    REQUIRE_FALSE(faceted.merge_and_cleanup().indices.empty());
+    const auto facet_report=faceted.member_clearance_report();
+    CHECK(facet_report.body_proximity_pairs==1);
+    CHECK(facet_report.mesh_review.reviewed_pairs==1);
+    CHECK(facet_report.mesh_review.surface_pairs==0);
+    CHECK(facet_report.mesh_review.contained_pairs==0);
+    CHECK_FALSE(facet_report.mesh_review.limited);
+
+    // A completely contained shorter cylinder has no surface crossing.
+    sla::SupportTreeBuilder nested;
+    nested.add_pillar(Vec3d(0,0,0),20.,1.);
+    nested.add_pillar(Vec3d(0,0,5),10.,.2);
+    REQUIRE_FALSE(nested.merge_and_cleanup().indices.empty());
+    const auto inner=nested.member_clearance_report().mesh_review;
+    CHECK(inner.reviewed_pairs==1);
+    CHECK(inner.surface_pairs==0);
+    CHECK(inner.contained_pairs==1);
+    REQUIRE(inner.findings.size()==1);
+    CHECK(inner.findings.front().contained);
+    CHECK(inner.containment_queries>0);
+    CHECK_FALSE(inner.limited);
+
+    // The original straight-member report remains independent. Include all
+    // auxiliary components using the exact same native mesher as the tree.
+    sla::SupportTreeBuilder auxiliary;
+    const auto pid=auxiliary.add_pillar(Vec3d(0,0,0),20.,.5);
+    auxiliary.add_pillar_base(pid,2.,1.5);
+    auxiliary.add_junction(Vec3d(0,0,10),.8);
+    auxiliary.add_head(0,.5,.2,1.,.1,sla::DOWN,Vec3d(30,0,20));
+    auxiliary.add_head(1,.5,.2,1.,.1,sla::DOWN,Vec3d(50,0,20)).invalidate();
+    auxiliary.add_anchor(.5,.2,1.,.1,sla::DOWN,Vec3d(40,0,20));
+    REQUIRE_FALSE(auxiliary.merged_mesh(24).indices.empty());
+    REQUIRE_FALSE(auxiliary.merge_and_cleanup().indices.empty());
+    const auto ar=auxiliary.member_clearance_report();
+    const auto& ax=ar.auxiliary_mesh_review;
+    CHECK(ar.mesh_review.members==1);
+    CHECK(ar.mesh_review.reviewed_pairs==0);
+    CHECK(ax.straight==1);
+    CHECK(ax.heads==1);
+    CHECK(ax.junctions==1);
+    CHECK(ax.pedestals==1);
+    CHECK(ax.anchors==1);
+    CHECK(ax.pairs.evaluated);
+    CHECK_FALSE(ax.pairs.limited);
+    CHECK(ax.pairs.members==5);
+    CHECK(ax.pairs.valid_members==5);
+    CHECK(ax.mesh_triangles>0);
+    CHECK(ax.pairs.reviewed_pairs==2);
+    CHECK(ax.pairs.surface_pairs==2);
+    auto pair_found=[&](size_t a,size_t b) {
+        return std::any_of(ax.pairs.findings.begin(),ax.pairs.findings.end(),[&](const auto& f) {
+            return ((f.first==a && f.second==b)||(f.first==b && f.second==a)) &&
+                !f.contained && f.triangle_pairs>0;
+        });
+    };
+    CHECK(pair_found(0,2)); // true cylinder/sphere surface crossing
+    CHECK(pair_found(0,3)); // actual native base/top and pillar contact
+    sla::SupportTreeBuilder auxcopy(auxiliary);
+    CHECK(auxcopy.member_clearance_report().auxiliary_mesh_review.pairs.surface_pairs==2);
+    sla::SupportTreeBuilder auxmove(std::move(auxcopy));
+    CHECK(auxmove.member_clearance_report().auxiliary_mesh_review.heads==1);
+
+    // Native head and model anchor intersect one another at real geometry,
+    // even in a tree with no straight members.
+    sla::SupportTreeBuilder tips;
+    tips.add_head(0,.5,.2,1.,.1,sla::DOWN,Vec3d(0,0,20));
+    tips.add_anchor(.5,.2,1.,.1,sla::DOWN,Vec3d(.25,0,20));
+    REQUIRE_FALSE(tips.merged_mesh(24).indices.empty());
+    REQUIRE_FALSE(tips.merge_and_cleanup().indices.empty());
+    const auto tip_pairs=tips.member_clearance_report().auxiliary_mesh_review;
+    CHECK(tip_pairs.heads==1);
+    CHECK(tip_pairs.anchors==1);
+    CHECK(tip_pairs.pairs.reviewed_pairs==1);
+    CHECK(tip_pairs.pairs.surface_pairs==1);
+    CHECK_FALSE(tip_pairs.pairs.limited);
+
+    // Distinct actual native junction inside a larger closed pillar.
+    sla::SupportTreeBuilder auxnested;
+    auxnested.add_pillar(Vec3d(0,0,0),20.,3.);
+    auxnested.add_junction(Vec3d(0,0,10),.5);
+    REQUIRE_FALSE(auxnested.merged_mesh(24).indices.empty());
+    REQUIRE_FALSE(auxnested.merge_and_cleanup().indices.empty());
+    const auto axn=auxnested.member_clearance_report().auxiliary_mesh_review;
+    CHECK_FALSE(axn.pairs.limited);
+    CHECK(axn.pairs.reviewed_pairs==1);
+    CHECK(axn.pairs.surface_pairs==0);
+    CHECK(axn.pairs.containment_queries>0);
+    CHECK(axn.pairs.contained_pairs==1);
+    REQUIRE(axn.pairs.findings.size()==1);
+    CHECK(axn.pairs.findings.front().contained);
+
+    // Previously 513 real sparse junctions exceeded the eager mesh budget.
+    // The conservative sweep now completes without remeshing distant spheres.
+    sla::SupportTreeBuilder many_aux;
+    for(size_t i=0;i<513;++i)
+        many_aux.add_junction(Vec3d(double(i)*3.,0,5),.2);
+    REQUIRE_FALSE(many_aux.merged_mesh(12).indices.empty());
+    REQUIRE_FALSE(many_aux.merge_and_cleanup().indices.empty());
+    const auto big=many_aux.member_clearance_report().auxiliary_mesh_review;
+    CHECK(big.junctions==513);
+    CHECK(big.pairs.evaluated);
+    CHECK_FALSE(big.pairs.limited);
+    CHECK(big.pairs.valid_members==513);
+    CHECK(big.pairs.reviewed_pairs==0);
+    CHECK(big.pairs.surface_pairs==0);
+    CHECK(big.meshed_components==0);
+    CHECK(big.mesh_triangles==0);
+
+    // A genuine pair after the old cutoff still gets the actual native
+    // surface evaluation, not a broad-phase-only answer.
+    sla::SupportTreeBuilder far_contact;
+    far_contact.add_pillar(Vec3d(1536,0,0),10.,.1);
+    for(size_t i=0;i<513;++i)
+        far_contact.add_junction(Vec3d(double(i)*3.,0,5),.2);
+    REQUIRE_FALSE(far_contact.merged_mesh(12).indices.empty());
+    REQUIRE_FALSE(far_contact.merge_and_cleanup().indices.empty());
+    const auto far_result=far_contact.member_clearance_report().auxiliary_mesh_review;
+    CHECK_FALSE(far_result.pairs.limited);
+    CHECK(far_result.pairs.valid_members==514);
+    CHECK(far_result.pairs.reviewed_pairs==1);
+    CHECK(far_result.pairs.surface_pairs==1);
+    CHECK(far_result.meshed_components==2);
+    REQUIRE(far_result.pairs.findings.size()==1);
+    CHECK((far_result.pairs.findings.front().first==513 || far_result.pairs.findings.front().second==513));
+
+    // A dense real case is still explicitly incomplete at a work budget.
+    sla::SupportTreeBuilder dense;
+    for(size_t i=0;i<50;++i)dense.add_junction(Vec3d(0,0,5),.5);
+    REQUIRE_FALSE(dense.merged_mesh(12).indices.empty());
+    REQUIRE_FALSE(dense.merge_and_cleanup().indices.empty());
+    const auto dense_result=dense.member_clearance_report().auxiliary_mesh_review;
+    CHECK(dense_result.pairs.evaluated);
+    CHECK(dense_result.pairs.limited);
+    CHECK(dense_result.pairs.reviewed_pairs>0);
+    CHECK(dense_result.pairs.surface_pairs>0);
+    CHECK(dense_result.meshed_components<=50);
+}
+
+
+TEST_CASE("SLA member inspection identifies actual source members and physical wire dimensions", "[Model][SLA]")
+{
+    using sla::SupportMember;
+    using sla::SupportMemberKind;
+    const SupportMember pillar{Vec3d(1,2,3),Vec3d(1,2,23),.5,.5,SupportMemberKind::Pillar};
+    const SupportMember cross{Vec3d(-9,2,13),Vec3d(11,2,13),.5,.5,SupportMemberKind::Bridge};
+    const SupportMember end{Vec3d(1,2,23),Vec3d(11,2,23),.4,.4,SupportMemberKind::Crossbridge};
+    const SupportMember taper{Vec3d(30,2,3),Vec3d(33,6,15),1.2,.4,SupportMemberKind::TaperedBridge};
+    auto invalid=pillar;invalid.end=invalid.start;
+    const auto report=sla::assess_support_member_clearance({invalid,pillar,cross,end,taper});
+    REQUIRE(report.inspections.size()==4);
+    CHECK(report.invalid_members==1);
+    CHECK(report.inspections[0].index==1);
+    CHECK(report.inspections[0].member.kind==SupportMemberKind::Pillar);
+    CHECK(report.inspections[0].body_pairs==1);
+    CHECK(report.inspections[0].end_pairs==1);
+    CHECK(report.inspections[1].body_pairs==1);
+    CHECK(report.inspections[2].end_pairs==1);
+    CHECK(report.inspections[3].index==4);
+    CHECK(report.inspections[3].body_pairs==0);
+    const auto& member=report.inspections[3].member;
+    CHECK((member.start-taper.start).norm()==0.);
+    CHECK((member.end-taper.end).norm()==0.);
+    CHECK(member.start_radius==taper.start_radius);
+    CHECK(member.end_radius==taper.end_radius);
+    const auto lines=sla::support_member_outline(member);
+    REQUIRE(lines.size()==74);
+    CHECK((lines[72]-taper.start).norm()==0.);
+    CHECK((lines[73]-taper.end).norm()==0.);
+    const Vec3d axis=(taper.end-taper.start).normalized();
+    for(size_t i=0;i<72;++i) {
+        const auto& p=lines[i];
+        const double t=(p-taper.start).dot(axis);
+        const bool first=std::abs(t)<1e-8;
+        CHECK((first || std::abs(t-(taper.end-taper.start).norm())<1e-8));
+        const Vec3d center=first?taper.start:taper.end;
+        CHECK_THAT((p-center).norm(),Catch::Matchers::WithinAbs(first?taper.start_radius:taper.end_radius,1e-8));
+    }
+    CHECK(sla::support_member_outline(invalid).empty());
+    std::vector<SupportMember> many;
+    for(int i=0;i<501;++i) {
+        auto m=pillar;
+        m.start.x()+=5.*i; m.end.x()+=5.*i;
+        many.push_back(m);
+    }
+    const auto capped=sla::assess_support_member_clearance(many);
+    CHECK(capped.valid_members==501);
+    REQUIRE(capped.inspections.size()==500);
+    CHECK(capped.inspections.back().index==499);
+    CHECK_FALSE(capped.limited);
+    // Actual tree metadata after mesh merge, not artificially generated UI samples.
+    sla::SupportTreeBuilder builder;
+    builder.add_pillar(Vec3d(0,0,0),20.,.5);
+    builder.add_bridge(Vec3d(-10,0,10),Vec3d(10,0,10),.5);
+    REQUIRE_FALSE(builder.merge_and_cleanup().indices.empty());
+    const auto built=builder.member_clearance_report();
+    REQUIRE(built.inspections.size()==2);
+    CHECK(built.inspections[0].body_pairs==1);
+    CHECK(built.inspections[1].body_pairs==1);
+    for(const auto& row:built.inspections) CHECK(sla::support_member_outline(row.member).size()==74);
+    // Two actual meshed straight members, one vertical and one crossing.
+    REQUIRE(built.mesh_steps>=3);
+    const auto exact=sla::exact_support_member_overlap(built.inspections[0].member,built.inspections[1].member,built.mesh_steps);
+    REQUIRE(exact.valid);CHECK_FALSE(exact.empty);CHECK(exact.overlap_volume_mm3>0.);
+    CHECK(exact.overlap_volume_mm3<std::min(exact.first_volume_mm3,exact.second_volume_mm3));
+    auto moved_member=built.inspections[1].member;moved_member.start.y()+=10.;moved_member.end.y()+=10.;
+    const auto disjoint=sla::exact_support_member_overlap(built.inspections[0].member,moved_member,built.mesh_steps);
+    REQUIRE(disjoint.valid);CHECK(disjoint.empty);CHECK(disjoint.overlap_volume_mm3==0.);
+    CHECK_FALSE(sla::exact_support_member_overlap(invalid,built.inspections[0].member,built.mesh_steps).valid);
+    CHECK(sla::exact_support_member_overlap(built.inspections[0].member,moved_member,0).limited);
+}
+
+TEST_CASE("SLA exact auxiliary component overlap uses actual cached bases", "[Model][SLA]")
+{
+    sla::SupportTreeBuilder builder;
+    for(double x:{0.,1.,20.}){
+        const long pillar=builder.add_pillar(Vec3d(x,0,0),10.,.5);
+        builder.add_pillar_base(pillar,3.,2.);
+    }
+    REQUIRE_FALSE(builder.merged_mesh(12).indices.empty());
+    REQUIRE_FALSE(builder.merge_and_cleanup().indices.empty());
+    const auto review=builder.member_clearance_report();
+    REQUIRE(review.mesh_steps>=3);REQUIRE(review.auxiliary_mesh_review.straight==3);
+    REQUIRE(review.auxiliary_mesh_review.pedestals==3);
+    REQUIRE(review.auxiliary_mesh_review.heads==0);REQUIRE(review.auxiliary_mesh_review.junctions==0);
+    const size_t bases=review.auxiliary_mesh_review.straight;
+    const auto overlap=builder.exact_component_overlap(bases,bases+1);
+    INFO("Actual base candidate volumes: " << overlap.first_volume_mm3 << ", " << overlap.second_volume_mm3 << ", intersection " << overlap.overlap_volume_mm3);
+    REQUIRE(overlap.valid);CHECK_FALSE(overlap.empty);CHECK(overlap.overlap_volume_mm3>0.);
+    CHECK(overlap.overlap_volume_mm3<std::min(overlap.first_volume_mm3,overlap.second_volume_mm3));
+    const auto separated=builder.exact_component_overlap(bases,bases+2);
+    REQUIRE(separated.valid);CHECK(separated.empty);CHECK(separated.overlap_volume_mm3==0.);
+    CHECK_FALSE(builder.exact_component_overlap(bases,bases).valid);
+    CHECK_FALSE(builder.exact_component_overlap(bases,100).valid);
+    const auto copied=sla::SupportTreeBuilder(builder);
+    const auto after_copy=copied.exact_component_overlap(bases,bases+1);
+    REQUIRE(after_copy.valid);CHECK(after_copy.overlap_volume_mm3==Catch::Approx(overlap.overlap_volume_mm3));
+}
+
+TEST_CASE("SLA uniquely matched pillar diameter override enlarges actual shaft without new straight-member contact", "[Model][SLA]")
+{
+    const auto cube=make_cube(20,20,4);
+    sla::IndexedMesh model(cube.its);
+    using sla::SupportMemberKind;
+    std::vector<sla::SupportMember> members {
+        {Vec3d(4,10,-4),Vec3d(4,10,-12),.5,.5,SupportMemberKind::Pillar},
+        {Vec3d(12,10,-4),Vec3d(12,10,-12),.5,.5,SupportMemberKind::Pillar}
+    };
+    CHECK(sla::clear_pillar_override_radius(model,members,0,150,.5)==Catch::Approx(.75));
+    auto blocked=members;
+    blocked[1].start.x()=blocked[1].end.x()=5.3;
+    CHECK(sla::clear_pillar_override_radius(model,blocked,0,150,.5)==Catch::Approx(.5));
+    blocked[1].kind=SupportMemberKind::Bridge;
+    CHECK(sla::clear_pillar_override_radius(model,blocked,0,150,.5)==Catch::Approx(.5));
+    blocked=members;blocked[0].start.z()=-.4;
+    CHECK(sla::clear_pillar_override_radius(model,blocked,0,150,.5)==Catch::Approx(.5));
+    const auto key=sla::crossbrace_axis_key(members[0].start,members[0].end);
+    REQUIRE(key);
+    sla::SupportTreeBuilder original,modified;
+    for(auto* b:{&original,&modified}) {
+        b->add_pillar(Vec3d(4,10,-12),8.,.5);
+        b->add_pillar(Vec3d(12,10,-12),8.,.5);
+    }
+    const auto initial_volume=std::abs(its_volume(original.merge_and_cleanup()));
+    modified.apply_pillar_width_overrides(model,{{*key,150}},.5);
+    const auto actual_volume=std::abs(its_volume(modified.merge_and_cleanup()));
+    CHECK(actual_volume>initial_volume+.01);
+    const auto report=modified.member_clearance_report();
+    CHECK(report.pillar_width_overrides_requested==1);CHECK(report.pillar_width_overrides_applied==1);
+    REQUIRE(report.inspections.size()==2);
+    CHECK(report.inspections[0].member.start_radius==Catch::Approx(.75));
+    CHECK(report.inspections[1].member.start_radius==Catch::Approx(.5));
+    CHECK(sla::crossbrace_axis_key(report.inspections[0].member.start,report.inspections[0].member.end)==key);
+    sla::SupportTreeBuilder copied(modified);CHECK(copied.member_clearance_report().pillar_width_overrides_applied==1);
+    sla::SupportTreeBuilder duplicate;
+    duplicate.add_pillar(Vec3d(4,10,-12),8.,.5);duplicate.add_pillar(Vec3d(4,10,-12),8.,.5);
+    duplicate.apply_pillar_width_overrides(model,{{*key,150}},.5);
+    CHECK(duplicate.pillar(0).r==Catch::Approx(.5));CHECK(duplicate.pillar(1).r==Catch::Approx(.5));
+    sla::SupportTreeConfig config;
+    config.object_elevation_mm=18.;config.head_front_radius_mm=.4;config.head_back_radius_mm=.5;
+    config.head_width_mm=2.5;config.head_penetration_mm=.25;config.pillar_connection_mode=sla::PillarConnectionMode::cross;
+    config.ground_facing_only=true;config.max_pillar_link_distance_mm=10.;
+    sla::SupportPoints contacts{sla::SupportPoint(Vec3f(6,10,0),.4f,false),sla::SupportPoint(Vec3f(12,10,0),.4f,false)};
+    auto tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));REQUIRE(tree);
+    const auto prior=tree->member_clearance_report();
+    std::vector<sla::SupportMember> generated;
+    for(const auto& row:prior.inspections)generated.push_back(row.member);
+    std::optional<sla::CrossbraceAxisKey> chosen;
+    for(size_t i=0;i<generated.size();++i)if(generated[i].kind==SupportMemberKind::Pillar &&
+        sla::clear_pillar_override_radius(model,generated,i,125,.5)>generated[i].start_radius+1.e-6){
+        chosen=sla::crossbrace_axis_key(generated[i].start,generated[i].end);break;
+    }
+    REQUIRE(chosen);
+    config.crossbrace_width_overrides={{*chosen,125}};
+    auto rebuilt=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));REQUIRE(rebuilt);
+    const auto after=rebuilt->member_clearance_report();
+    CHECK(after.pillar_width_overrides_requested==1);CHECK(after.pillar_width_overrides_applied==1);
+    CHECK(after.pillars==prior.pillars);CHECK(after.crossbridges==prior.crossbridges);
+    size_t changed=0;
+    for(const auto& row:after.inspections)if(row.member.kind==SupportMemberKind::Pillar && row.member.start_radius>.5+1.e-5){
+        ++changed;CHECK(sla::crossbrace_axis_key(row.member.start,row.member.end)==chosen);
+        CHECK(row.member.start_radius==Catch::Approx(.625));
+    }
+    CHECK(changed==1);
+}
+
+TEST_CASE("SLA generated crossbrace expansion preserves accepted routes and checks actual model envelope", "[Model][SLA]")
+{
+    auto cube=make_cube(20,20,4);
+    sla::IndexedMesh mesh(cube.its);
+    // Genuine triangle BVH clearance, surface-envelope rejection and complete
+    // containment rejection even when no triangle intersects a segment box.
+    CHECK(sla::clear_crossbrace_radius(mesh,Vec3d(4,10,-4),Vec3d(12,10,-8),.5,150,.5)==Catch::Approx(.75));
+    CHECK(sla::clear_crossbrace_radius(mesh,Vec3d(4,10,-.8),Vec3d(12,10,-.8),.5,150,.5)==Catch::Approx(.5));
+    CHECK(sla::clear_crossbrace_radius(mesh,Vec3d(5,10,2),Vec3d(10,10,2),.2,150,.2)==Catch::Approx(.2));
+    CHECK(sla::clear_crossbrace_radius(mesh,Vec3d(4,10,-4),Vec3d(12,10,-8),.5,100,.5)==Catch::Approx(.5));
+    CHECK(sla::clear_crossbrace_radius(mesh,Vec3d(4,10,-4),Vec3d(4,10,-4),.5,150,.5)==Catch::Approx(.5));
+
+    sla::SupportPoints contacts{sla::SupportPoint(Vec3f(6,10,0),.4f,false),
+        sla::SupportPoint(Vec3f(12,10,0),.4f,false)};
+    sla::SupportTreeConfig config;
+    config.object_elevation_mm=18.;
+    config.head_front_radius_mm=.4;
+    config.head_back_radius_mm=.5;
+    config.head_width_mm=1.;
+    config.head_penetration_mm=.25;
+    config.pillar_connection_mode=sla::PillarConnectionMode::cross;
+    config.ground_facing_only=true;
+    config.max_pillar_link_distance_mm=10.;
+    auto original=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));
+    REQUIRE(original);
+    const auto old=original->member_clearance_report();
+    REQUIRE(old.pillars>=2);
+    REQUIRE(old.crossbridges>0);
+    config.crossbrace_diameter_percent=150;
+    auto strong=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));
+    REQUIRE(strong);
+    const auto report=strong->member_clearance_report();
+    CHECK(report.pillars==old.pillars);
+    CHECK(report.crossbridges==old.crossbridges);
+    size_t enlarged=0;
+    for(const auto& row:report.inspections) {
+        const auto& member=row.member;
+        if(member.kind==sla::SupportMemberKind::Pillar)
+            CHECK(member.start_radius==Catch::Approx(.5));
+        if(member.kind==sla::SupportMemberKind::Crossbridge && member.start_radius>.5+1.e-6) {
+            ++enlarged;
+            CHECK(member.start_radius==Catch::Approx(.75));
+            CHECK(member.end_radius==Catch::Approx(.75));
+            CHECK(sla::clear_crossbrace_radius(mesh,member.start,member.end,.5,150,.5)==Catch::Approx(.75));
+        }
+    }
+    REQUIRE(enlarged>0);
+    const auto& original_mesh=original->retrieve_mesh(sla::MeshType::Support);
+    const auto& strong_mesh=strong->retrieve_mesh(sla::MeshType::Support);
+    REQUIRE_FALSE(original_mesh.indices.empty());
+    REQUIRE_FALSE(strong_mesh.indices.empty());
+    CHECK(its_volume(strong_mesh)>its_volume(original_mesh)+.01);
+    const std::vector<float> levels{-15.f,-13.f,-11.f,-9.f,-7.f,-5.f};
+    const auto before=original->slice(levels,0.f),after=strong->slice(levels,0.f);
+    REQUIRE(before.size()==levels.size());
+    REQUIRE(after.size()==levels.size());
+    double before_area=0.,after_area=0.;
+    for(size_t i=0;i<levels.size();++i) {
+        for(const auto& poly:before[i])before_area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+        for(const auto& poly:after[i])after_area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+    }
+    CHECK(after_area>before_area+.01);
+
+    // Pick the actual axis that the generator has already demonstrated can
+    // accept expansion. Return global width to nominal, apply one persisted
+    // geometry-keyed override, and verify only that actual crossbrace changes.
+    const auto chosen=std::find_if(report.inspections.begin(),report.inspections.end(),[](const auto& row) {
+        return row.member.kind==sla::SupportMemberKind::Crossbridge && row.member.start_radius>.5+1.e-6;
+    });
+    REQUIRE(chosen!=report.inspections.end());
+    const auto key=sla::crossbrace_axis_key(chosen->member.start,chosen->member.end);
+    REQUIRE(key);
+    config.crossbrace_diameter_percent=100;
+    REQUIRE(sla::edit_crossbrace_width_override(config.crossbrace_width_overrides,*key,150));
+    auto individual=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));
+    REQUIRE(individual);
+    const auto actual=individual->member_clearance_report();
+    CHECK(actual.crossbridges==old.crossbridges);
+    size_t individual_wide=0;
+    for(const auto& row:actual.inspections)if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
+        row.member.start_radius>.5+1.e-6) {
+        ++individual_wide;
+        CHECK(sla::crossbrace_axis_key(row.member.start,row.member.end)==key);
+        CHECK(row.member.start_radius==Catch::Approx(.75));
+        CHECK(row.member.end_radius==Catch::Approx(.75));
+    }
+    CHECK(individual_wide==1);
+    CHECK(its_volume(individual->retrieve_mesh(sla::MeshType::Support))>its_volume(original_mesh)+.01);
+    REQUIRE(sla::edit_crossbrace_width_override(config.crossbrace_width_overrides,*key,0));
+    CHECK(config.crossbrace_width_overrides.empty());
+
+    std::vector<sla::SupportMember> source_members;
+    for (const auto& row:old.inspections) source_members.push_back(row.member);
+    std::optional<sla::CrossbraceAxisKey> removable;
+    for (const auto& m:source_members) if(m.kind==sla::SupportMemberKind::Crossbridge) {
+        const auto axis=sla::crossbrace_axis_key(m.start,m.end);
+        if (axis && !sla::plan_crossbrace_suppressions(source_members,{*axis}).empty()) {removable=axis;break;}
+    }
+    REQUIRE(removable);
+    REQUIRE(sla::add_crossbrace_suppression(config.crossbrace_suppressions,*removable));
+    const auto reduced=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));
+    REQUIRE(reduced);
+    const auto removed=reduced->member_clearance_report();
+    CHECK(removed.crossbrace_suppressions_requested==1);
+    REQUIRE(removed.crossbrace_suppressions_applied==1);
+    CHECK(removed.crossbridges+1==old.crossbridges);
+    CHECK(removed.pillars==old.pillars);
+    CHECK(removed.bridges==old.bridges);
+    CHECK(removed.tapered_bridges==old.tapered_bridges);
+    for (const auto& row:removed.inspections)
+        if (row.member.kind==sla::SupportMemberKind::Crossbridge)
+            CHECK(sla::crossbrace_axis_key(row.member.start,row.member.end)!=removable);
+    CHECK(its_volume(reduced->retrieve_mesh(sla::MeshType::Support))<its_volume(original_mesh)-.01);
+    const auto reduced_slices=reduced->slice(levels,0.f);
+    REQUIRE(reduced_slices.size()==levels.size());
+    double reduced_area=0.;
+    for (const auto& layer:reduced_slices) for (const auto& poly:layer) reduced_area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+    CHECK(reduced_area<before_area-.01);
+    config.crossbrace_suppressions.clear();
+    const auto restored=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));
+    REQUIRE(restored);
+    CHECK(restored->member_clearance_report().crossbridges==old.crossbridges);
+    CHECK(its_volume(restored->retrieve_mesh(sla::MeshType::Support))==Catch::Approx(its_volume(original_mesh)).margin(.01));
+}
+
+TEST_CASE("SLA individual crossbrace override metadata is bounded and axis keyed", "[Model][SLA]")
+{
+    const auto first=sla::crossbrace_axis_key(Vec3d(1,2,-3),Vec3d(4,5,-6));
+    REQUIRE(first);
+    CHECK(sla::crossbrace_axis_key(Vec3d(4,5,-6),Vec3d(1,2,-3))==first);
+    CHECK_FALSE(sla::crossbrace_axis_key(Vec3d::Zero(),Vec3d::Zero()).has_value());
+    const auto second=sla::crossbrace_axis_key(Vec3d(1,2,-3),Vec3d(4,5,-7));
+    REQUIRE(second);
+    CHECK(*first!=*second);
+    std::vector<sla::CrossbraceWidthOverride> values;
+    REQUIRE(sla::edit_crossbrace_width_override(values,*first,150));
+    REQUIRE(sla::edit_crossbrace_width_override(values,*second,100));
+    REQUIRE(sla::edit_crossbrace_width_override(values,*first,125));
+    REQUIRE(values.size()==2);
+    const auto encoded=sla::serialize_crossbrace_width_overrides(values);
+    std::vector<sla::CrossbraceWidthOverride> decoded;
+    REQUIRE(sla::parse_crossbrace_width_overrides(encoded,decoded));
+    REQUIRE(decoded.size()==2);
+    CHECK(decoded[0].axis==*first);
+    CHECK(decoded[0].percent==125);
+    CHECK(decoded[1].axis==*second);
+    CHECK(decoded[1].percent==100);
+    CHECK_FALSE(sla::parse_crossbrace_width_overrides(encoded+" trailing",decoded));
+    CHECK_FALSE(sla::parse_crossbrace_width_overrides("v1 65",decoded));
+    CHECK_FALSE(sla::parse_crossbrace_width_overrides("v1 1 0 0 0 0 0 0 120",decoded));
+    CHECK_FALSE(sla::parse_crossbrace_width_overrides("v1 2 0 0 0 1 1 1 100 0 0 0 1 1 1 150",decoded));
+    CHECK(decoded.size()==2); // malformed input does not partially alter existing data
+    CHECK_FALSE(sla::edit_crossbrace_width_override(decoded,*first,151));
+    REQUIRE(sla::edit_crossbrace_width_override(decoded,*first,0));
+    REQUIRE(decoded.size()==1);
+    CHECK(decoded.front().axis==*second);
+    REQUIRE(sla::parse_crossbrace_width_overrides("",decoded));
+    CHECK(decoded.empty());
+    for(int i=1;i<=64;++i) {
+        const auto key=sla::crossbrace_axis_key(Vec3d(i,0,0),Vec3d(i,0,1));
+        REQUIRE(key);
+        REQUIRE(sla::edit_crossbrace_width_override(decoded,*key,110));
+    }
+    const auto extra=sla::crossbrace_axis_key(Vec3d(65,0,0),Vec3d(65,0,1));
+    REQUIRE(extra);
+    CHECK_FALSE(sla::edit_crossbrace_width_override(decoded,*extra,110));
+    CHECK(decoded.size()==64);
+
+    std::vector<sla::CrossbraceAxisKey> suppression;
+    REQUIRE(sla::add_crossbrace_suppression(suppression,*first));
+    CHECK_FALSE(sla::add_crossbrace_suppression(suppression,*first));
+    REQUIRE(sla::add_crossbrace_suppression(suppression,*second));
+    const auto encoded_suppression=sla::serialize_crossbrace_suppressions(suppression);
+    std::vector<sla::CrossbraceAxisKey> roundtrip;
+    REQUIRE(sla::parse_crossbrace_suppressions(encoded_suppression,roundtrip));
+    CHECK(roundtrip==suppression);
+    CHECK_FALSE(sla::parse_crossbrace_suppressions(encoded_suppression+" trailing",roundtrip));
+    CHECK_FALSE(sla::parse_crossbrace_suppressions("v1 65",roundtrip));
+    CHECK(roundtrip==suppression);
+
+    using Kind=sla::SupportMemberKind;
+    const sla::SupportMember a{Vec3d(0,0,0),Vec3d(0,0,10),.5,.5,Kind::Pillar};
+    const sla::SupportMember b{Vec3d(4,0,0),Vec3d(4,0,10),.5,.5,Kind::Pillar};
+    const sla::SupportMember x{Vec3d(0,0,2),Vec3d(4,0,8),.5,.5,Kind::Crossbridge};
+    const sla::SupportMember y{Vec3d(0,0,8),Vec3d(4,0,2),.5,.5,Kind::Crossbridge};
+    const auto kx=sla::crossbrace_axis_key(x.start,x.end),ky=sla::crossbrace_axis_key(y.start,y.end);
+    REQUIRE(kx);REQUIRE(ky);
+    const std::vector<sla::SupportMember> members{a,b,x,y};
+    CHECK((sla::plan_crossbrace_suppressions(members,{*kx,*ky})==std::vector<size_t>{2}));
+    CHECK((sla::plan_crossbrace_suppressions(members,{*ky,*kx})==std::vector<size_t>{3}));
+    CHECK(sla::plan_crossbrace_suppressions({a,b,x},{*kx}).empty());
+    CHECK(sla::plan_crossbrace_suppressions({a,b,x,x},{*kx}).empty());
+    CHECK(sla::plan_crossbrace_suppressions({a,a,b,x,y},{*kx}).empty());
+    auto manual=y;manual.kind=Kind::ManualCrossbridge;
+    CHECK(sla::plan_crossbrace_suppressions({a,b,x,manual},{*kx}).empty());
+    auto outside=y;outside.end.z()=-1.;
+    CHECK(sla::plan_crossbrace_suppressions({a,b,x,outside},{*kx}).empty());
+}
+
+TEST_CASE("SLA repeated pillar connections are atomic and regenerate real separated links", "[Model][SLA]")
+{
+    using sla::SupportMember;using sla::SupportMemberKind;
+    const auto cube=make_cube(20,20,4);
+    sla::IndexedMesh mesh(cube.its);
+    const SupportMember first{Vec3d(4,10,-22),Vec3d(4,10,-2),.5,.5,SupportMemberKind::Pillar};
+    const SupportMember second{Vec3d(12,10,-22),Vec3d(12,10,-2),.5,.5,SupportMemberKind::Pillar};
+    const auto k1=sla::crossbrace_axis_key(first.start,first.end),k2=sla::crossbrace_axis_key(second.start,second.end);
+    REQUIRE(k1);REQUIRE(k2);
+    const sla::ManualCrossbraceLink base{*k1,*k2,20,70,80};
+    std::vector<sla::ManualCrossbraceLink> stored;
+    REQUIRE(sla::add_manual_crossbrace_series(stored,base,first,second,mesh,2,15,PI/4,20.,-19.,.5));
+    REQUIRE(stored.size()==2);
+    CHECK(stored[0].first_height==20);CHECK(stored[1].first_height==35);
+    CHECK(stored[0].second_height==70);CHECK(stored[1].second_height==85);
+    const auto encoded=sla::serialize_manual_crossbrace_links(stored);
+    CHECK_FALSE(sla::add_manual_crossbrace_series(stored,base,first,second,mesh,2,15,PI/4,20.,-19.,.5));
+    CHECK(sla::serialize_manual_crossbrace_links(stored)==encoded);
+    std::vector<sla::ManualCrossbraceLink> bad;
+    CHECK_FALSE(sla::add_manual_crossbrace_series(bad,base,first,second,mesh,3,15,PI/4,20.,-19.,.5));
+    CHECK(bad.empty());
+    CHECK_FALSE(sla::add_manual_crossbrace_series(bad,base,first,second,mesh,2,2,PI/4,20.,-19.,.5));
+    CHECK(bad.empty());
+    auto near=second;near.start.z()+=20.;near.end.z()+=20.;
+    auto obstructed=base;obstructed.second=*sla::crossbrace_axis_key(near.start,near.end);
+    CHECK_FALSE(sla::add_manual_crossbrace_series(bad,obstructed,first,near,mesh,2,10,PI/4,40.,-19.,.5));
+    CHECK(bad.empty());
+    sla::SupportTreeConfig cfg;
+    cfg.object_elevation_mm=18.;cfg.head_front_radius_mm=.4;cfg.head_back_radius_mm=.5;
+    cfg.head_width_mm=2.5;cfg.head_penetration_mm=.25;cfg.ground_facing_only=true;
+    cfg.pillar_connection_mode=sla::PillarConnectionMode::cross;cfg.max_pillar_link_distance_mm=10.;cfg.max_bridge_length_mm=20.;
+    sla::SupportPoints contacts{sla::SupportPoint(Vec3f(6,10,0),.4f,false),sla::SupportPoint(Vec3f(12,10,0),.4f,false)};
+    auto original=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(original);
+    const auto baseline=original->member_clearance_report();
+    std::vector<SupportMember> pillars;
+    for(const auto& row:baseline.inspections)if(row.member.kind==SupportMemberKind::Pillar)pillars.push_back(row.member);
+    REQUIRE(pillars.size()>=2);
+    const auto p1=sla::crossbrace_axis_key(pillars[0].start,pillars[0].end),p2=sla::crossbrace_axis_key(pillars[1].start,pillars[1].end);
+    REQUIRE(p1);REQUIRE(p2);
+    REQUIRE(sla::add_manual_crossbrace_series(cfg.manual_crossbrace_links,{*p1,*p2,24,74,70},
+        pillars[0],pillars[1],mesh,2,14,cfg.bridge_slope,cfg.max_bridge_length_mm,-18.+cfg.base_height_mm,.5));
+    auto generated=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(generated);
+    const auto report=generated->member_clearance_report();
+    CHECK(report.manual_links_requested==2);CHECK(report.manual_links_applied==2);
+    CHECK(report.manual_crossbridges==2);CHECK(report.crossbridges==baseline.crossbridges);
+    CHECK(its_volume(generated->retrieve_mesh(sla::MeshType::Support))>its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
+}
+
+TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated support mesh", "[Model][SLA]")
+{
+    using sla::SupportMember;
+    using sla::SupportMemberKind;
+    const SupportMember pa{Vec3d(0,0,0),Vec3d(0,0,20),.5,.5,SupportMemberKind::Pillar};
+    const SupportMember pb{Vec3d(6,0,0),Vec3d(6,0,20),.5,.5,SupportMemberKind::Pillar};
+    const auto ka=sla::crossbrace_axis_key(pa.start,pa.end),kb=sla::crossbrace_axis_key(pb.start,pb.end);
+    REQUIRE(ka);REQUIRE(kb);
+    std::vector<sla::ManualCrossbraceLink> specs;
+    REQUIRE(sla::add_manual_crossbrace_link(specs,{*ka,*kb,23,79,80}));
+    REQUIRE(specs.size()==1);
+    CHECK_FALSE(sla::add_manual_crossbrace_link(specs,{*kb,*ka,79,23,90}));
+    const auto encoded=sla::serialize_manual_crossbrace_links(specs);
+    std::vector<sla::ManualCrossbraceLink> decoded;
+    REQUIRE(sla::parse_manual_crossbrace_links(encoded,decoded));
+    REQUIRE(decoded.size()==1);
+    CHECK(decoded[0].first==*ka);
+    CHECK(decoded[0].second==*kb);
+    CHECK(decoded[0].first_height==23);
+    CHECK(decoded[0].second_height==79);
+    CHECK(decoded[0].diameter_percent==80);
+    CHECK_FALSE(sla::parse_manual_crossbrace_links(encoded+" extra",decoded));
+    CHECK(decoded.size()==1);
+    const auto rod=sla::make_manual_crossbrace(decoded[0],pa,pb,PI/4,20.,1.);
+    REQUIRE(rod);
+    CHECK(rod->kind==SupportMemberKind::ManualCrossbridge);
+    CHECK((rod->start-Vec3d(6,0,15.8)).norm()<1.e-8);
+    CHECK((rod->end-Vec3d(0,0,4.6)).norm()<1.e-8);
+    CHECK(rod->start_radius==Catch::Approx(.4));
+    const SupportMember brace{Vec3d(6,0,14),Vec3d(10,0,10),.45,.45,SupportMemberKind::Crossbridge};
+    const auto kc=sla::crossbrace_axis_key(brace.start,brace.end);REQUIRE(kc);
+    sla::ManualCrossbraceLink branch_spec{*ka,*kc,10,50,80};
+    std::vector<sla::ManualCrossbraceLink> branch_rows;
+    REQUIRE(sla::add_manual_crossbrace_link(branch_rows,branch_spec));
+    const auto v2=sla::serialize_manual_crossbrace_links(branch_rows);
+    CHECK(v2.rfind("v2 ",0)==0);std::vector<sla::ManualCrossbraceLink> branch_roundtrip;
+    REQUIRE(sla::parse_manual_crossbrace_links(v2,branch_roundtrip));CHECK(branch_roundtrip.size()==1);
+    CHECK_FALSE(sla::parse_manual_crossbrace_links("v1"+v2.substr(2),branch_roundtrip));
+    const auto branch=sla::make_manual_crossbrace(branch_spec,pa,brace,PI/4,20.,1.);
+    REQUIRE(branch);CHECK((branch->start-Vec3d(8,0,12)).norm()<1e-8);
+    CHECK((branch->end-Vec3d(0,0,2)).norm()<1e-8);CHECK(branch->start_radius==Catch::Approx(.36));
+    CHECK(sla::manual_branch_clear(*branch,{pa,brace},*ka,*kc));
+    const SupportMember blocker{Vec3d(4,0,0),Vec3d(4,0,20),.5,.5,SupportMemberKind::Pillar};
+    CHECK_FALSE(sla::manual_branch_clear(*branch,{pa,brace,blocker},*ka,*kc));
+    CHECK_FALSE(sla::manual_branch_clear(*branch,{pa,brace,brace},*ka,*kc));
+    const SupportMember lower_brace{Vec3d(0,4,6),Vec3d(4,4,2),.5,.5,SupportMemberKind::Crossbridge};
+    const auto kd=sla::crossbrace_axis_key(lower_brace.start,lower_brace.end);REQUIRE(kd);
+    const sla::ManualCrossbraceLink dual_spec{*kc,*kd,50,50,60};
+    std::vector<sla::ManualCrossbraceLink> dual_rows;
+    REQUIRE(sla::add_manual_crossbrace_link(dual_rows,dual_spec));
+    const auto v3=sla::serialize_manual_crossbrace_links(dual_rows);
+    CHECK(v3.rfind("v3 ",0)==0);
+    std::vector<sla::ManualCrossbraceLink> dual_roundtrip;
+    REQUIRE(sla::parse_manual_crossbrace_links(v3,dual_roundtrip));REQUIRE(dual_roundtrip.size()==1);
+    CHECK_FALSE(sla::parse_manual_crossbrace_links("v2"+v3.substr(2),dual_roundtrip));
+    const auto dual=sla::make_manual_crossbrace(dual_spec,brace,lower_brace,PI/4,20.,1.);
+    REQUIRE(dual);CHECK((dual->start-Vec3d(8,0,12)).norm()<1.e-8);CHECK((dual->end-Vec3d(2,4,4)).norm()<1.e-8);
+    CHECK(sla::manual_branch_clear(*dual,{brace,lower_brace},*kc,*kd));
+    const SupportMember obstructing{Vec3d(5,2,0),Vec3d(5,2,20),.5,.5,SupportMemberKind::Pillar};
+    CHECK_FALSE(sla::manual_branch_clear(*dual,{brace,lower_brace,obstructing},*kc,*kd));
+    CHECK_FALSE(sla::manual_branch_clear(*dual,{brace,lower_brace,lower_brace},*kc,*kd));
+    auto manual_target=lower_brace;manual_target.kind=SupportMemberKind::ManualCrossbridge;
+    CHECK_FALSE(sla::make_manual_crossbrace(dual_spec,brace,manual_target,PI/4,20.,1.).has_value());
+    auto split_spec=decoded[0];split_spec.joint_percent=50;split_spec.joint_offset_um={0,1000,0};
+    std::vector<sla::ManualCrossbraceLink> split_rows;REQUIRE(sla::add_manual_crossbrace_link(split_rows,split_spec));
+    const auto v4=sla::serialize_manual_crossbrace_links(split_rows);CHECK(v4.rfind("v4 ",0)==0);
+    std::vector<sla::ManualCrossbraceLink> split_roundtrip;REQUIRE(sla::parse_manual_crossbrace_links(v4,split_roundtrip));
+    REQUIRE(split_roundtrip.size()==1);CHECK(split_roundtrip[0].joint_percent==50);
+    CHECK((split_roundtrip[0].joint_offset_um==std::array<int,3>{0,1000,0}));
+    CHECK_FALSE(sla::parse_manual_crossbrace_links("v3"+v4.substr(2),split_roundtrip));
+    CHECK_FALSE(sla::make_manual_crossbrace(split_spec,pa,pb,PI/4,20.,1.).has_value());
+    const auto split_path=sla::make_split_manual_crossbrace(split_spec,pa,pb,PI/4,20.,1.);
+    REQUIRE(split_path);CHECK(((*split_path)[0].start-rod->start).norm()<1.e-8);
+    CHECK(((*split_path)[1].end-rod->end).norm()<1.e-8);
+    CHECK(((*split_path)[0].end-(*split_path)[1].start).norm()<1.e-8);
+    CHECK(((*split_path)[0].end-(rod->start+rod->end)*.5-Vec3d(0,1,0)).norm()<1.e-8);
+    auto invalid_split=split_spec;invalid_split.joint_offset_um={0,3500,0};
+    CHECK_FALSE(sla::make_split_manual_crossbrace(invalid_split,pa,pb,PI/4,20.,1.).has_value());
+    invalid_split=split_spec;invalid_split.joint_offset_um={0,0,3000};invalid_split.joint_percent=20;
+    CHECK_FALSE(sla::make_split_manual_crossbrace(invalid_split,pa,pb,PI/4,20.,1.).has_value());
+    CHECK_FALSE(sla::make_split_manual_crossbrace(split_spec,pa,brace,PI/4,20.,1.).has_value());
+    CHECK_FALSE(sla::make_manual_crossbrace(decoded[0],pa,pb,PI/4,5.,1.).has_value());
+    CHECK_FALSE(sla::make_manual_crossbrace(decoded[0],pa,pb,PI/4,20.,5.).has_value());
+    auto level=decoded[0];level.second_height=level.first_height;
+    CHECK_FALSE(sla::make_manual_crossbrace(level,pa,pb,PI/4,20.,1.).has_value());
+    auto edited=decoded;
+    REQUIRE(sla::add_manual_crossbrace_link(edited,{*ka,*kb,24,78,90}));
+    const auto before_edit=sla::serialize_manual_crossbrace_links(edited);
+    CHECK_FALSE(sla::replace_manual_crossbrace_link(edited,0,{*kb,*ka,78,24,70}));
+    CHECK_FALSE(sla::replace_manual_crossbrace_link(edited,2,{*ka,*kb,20,80,70}));
+    CHECK_FALSE(sla::replace_manual_crossbrace_link(edited,0,{*ka,*ka,20,80,70}));
+    CHECK(sla::serialize_manual_crossbrace_links(edited)==before_edit);
+    REQUIRE(sla::replace_manual_crossbrace_link(edited,0,{*kb,*ka,80,22,70}));
+    REQUIRE(edited.size()==2);
+    CHECK(edited[0].first==*ka);CHECK(edited[0].first_height==22);
+    CHECK(edited[0].second_height==80);CHECK(edited[0].diameter_percent==70);
+    CHECK(edited[1].first_height==24);CHECK(edited[1].diameter_percent==90);
+    const auto moved=sla::make_manual_crossbrace(edited[0],pa,pb,PI/4,20.,1.);
+    REQUIRE(moved);
+    CHECK((moved->start-Vec3d(6,0,16.)).norm()<1.e-8);
+    CHECK((moved->end-Vec3d(0,0,4.4)).norm()<1.e-8);
+    CHECK(moved->start_radius==Catch::Approx(.35));
+
+    auto cube=make_cube(20,20,4);
+    sla::SupportPoints contacts{sla::SupportPoint(Vec3f(6,10,0),.4f,false),
+        sla::SupportPoint(Vec3f(12,10,0),.4f,false)};
+    sla::SupportTreeConfig cfg;
+    cfg.object_elevation_mm=18.;cfg.head_front_radius_mm=.4;cfg.head_back_radius_mm=.5;
+    cfg.head_width_mm=1.;cfg.head_penetration_mm=.25;cfg.ground_facing_only=true;
+    cfg.pillar_connection_mode=sla::PillarConnectionMode::cross;
+    cfg.max_pillar_link_distance_mm=10.;cfg.max_bridge_length_mm=20.;
+    auto original=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));
+    REQUIRE(original);
+    const auto baseline=original->member_clearance_report();
+    REQUIRE(baseline.pillars>=2);
+    const sla::SupportMemberInspection* first=nullptr;
+    const sla::SupportMemberInspection* second=nullptr;
+    std::optional<SupportMember> desired;
+    sla::IndexedMesh mesh(cube.its);
+    for(const auto& a:baseline.inspections) {
+        if(a.member.kind!=SupportMemberKind::Pillar)continue;
+        for(const auto& b:baseline.inspections) {
+            if(b.member.kind!=SupportMemberKind::Pillar)continue;
+            const auto k1=sla::crossbrace_axis_key(a.member.start,a.member.end),k2=sla::crossbrace_axis_key(b.member.start,b.member.end);
+            if(!k1 || !k2 || !(*k1<*k2))continue;
+            auto candidate=sla::make_manual_crossbrace({*k1,*k2,23,79,80},a.member,b.member,PI/4,20.,-17.);
+            if(candidate && sla::crossbrace_envelope_clear(mesh,candidate->start,candidate->end,candidate->start_radius,.5)) {
+                first=&a;second=&b;desired=candidate;break;
+            }
+        }
+        if(desired)break;
+    }
+    REQUIRE(first);REQUIRE(second);REQUIRE(desired);
+    REQUIRE(sla::add_manual_crossbrace_link(cfg.manual_crossbrace_links,
+        {*sla::crossbrace_axis_key(first->member.start,first->member.end),
+         *sla::crossbrace_axis_key(second->member.start,second->member.end),23,79,80}));
+    auto linked=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));
+    REQUIRE(linked);
+    const auto report=linked->member_clearance_report();
+    CHECK(report.manual_links_requested==1);
+    REQUIRE(report.manual_links_applied==1);
+    CHECK(report.manual_crossbridges==1);
+    CHECK(report.crossbridges==baseline.crossbridges);
+    const auto actual=std::find_if(report.inspections.begin(),report.inspections.end(),[](const auto& row){
+        return row.member.kind==SupportMemberKind::ManualCrossbridge;
+    });
+    REQUIRE(actual!=report.inspections.end());
+    CHECK((actual->member.start-desired->start).norm()<1.e-6);
+    CHECK((actual->member.end-desired->end).norm()<1.e-6);
+    CHECK(actual->member.start_radius==Catch::Approx(desired->start_radius));
+    CHECK(its_volume(linked->retrieve_mesh(sla::MeshType::Support))>
+        its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
+    auto revised=cfg.manual_crossbrace_links.front();
+    const auto original_spec=revised;
+    if(revised.first_height<revised.second_height)--revised.first_height;else --revised.second_height;
+    revised.diameter_percent=70;
+    REQUIRE(sla::replace_manual_crossbrace_link(cfg.manual_crossbrace_links,0,revised));
+    auto revised_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));
+    REQUIRE(revised_tree);
+    const auto revised_report=revised_tree->member_clearance_report();
+    REQUIRE(revised_report.manual_links_applied==1);
+    CHECK(revised_report.manual_crossbridges==1);
+    CHECK(revised_report.crossbridges==baseline.crossbridges);
+    const auto revised_member=std::find_if(revised_report.inspections.begin(),revised_report.inspections.end(),[](const auto& row){
+        return row.member.kind==SupportMemberKind::ManualCrossbridge;
+    });
+    REQUIRE(revised_member!=revised_report.inspections.end());
+    CHECK(revised_member->member.start_radius==Catch::Approx(actual->member.start_radius*0.875));
+    CHECK((revised_member->member.end-actual->member.end).norm()>1.e-3);
+    CHECK(its_volume(revised_tree->retrieve_mesh(sla::MeshType::Support))<
+        its_volume(linked->retrieve_mesh(sla::MeshType::Support)));
+    std::vector<sla::ManualCrossbraceLink> roundtrip;
+    REQUIRE(sla::parse_manual_crossbrace_links(sla::serialize_manual_crossbrace_links(cfg.manual_crossbrace_links),roundtrip));
+    REQUIRE(roundtrip.size()==1);
+    CHECK(roundtrip[0].diameter_percent==70);
+    CHECK(roundtrip[0].first_height==revised.first_height);
+    CHECK(roundtrip[0].second_height==revised.second_height);
+    REQUIRE(sla::replace_manual_crossbrace_link(cfg.manual_crossbrace_links,0,original_spec));
+    cfg.manual_crossbrace_links[0].first[0]+=100;cfg.manual_crossbrace_links[0].first[3]+=100;
+    auto unmatched=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));
+    REQUIRE(unmatched);
+    const auto rejected=unmatched->member_clearance_report();
+    CHECK(rejected.manual_links_requested==1);
+    CHECK(rejected.manual_links_applied==0);
+    CHECK(rejected.manual_crossbridges==0);
+    CHECK(rejected.crossbridges==baseline.crossbridges);
+    // Find a true generated pillar-to-crossbrace route in the actual native
+    // tree, then verify real regeneration and geometry-keyed persistence.
+    std::vector<SupportMember> original_members;
+    for(const auto& row:baseline.inspections)original_members.push_back(row.member);
+    std::optional<sla::ManualCrossbraceLink> selected_branch;
+    std::optional<SupportMember> selected_geometry;
+    for(const auto& a:original_members)for(const auto& b:original_members){
+        if(a.kind!=SupportMemberKind::Pillar||b.kind!=SupportMemberKind::Crossbridge)continue;
+        const auto akey=sla::crossbrace_axis_key(a.start,a.end),bkey=sla::crossbrace_axis_key(b.start,b.end);
+        if(!akey||!bkey)continue;
+        for(int h1=10;h1<=90&&!selected_branch;h1+=5)for(int h2=10;h2<=90&&!selected_branch;h2+=5){
+            const sla::ManualCrossbraceLink spec{*akey,*bkey,h1,h2,50};
+            auto candidate=sla::make_manual_crossbrace(spec,a,b,PI/4,20.,-17.);
+            if(candidate&&sla::manual_branch_clear(*candidate,original_members,*akey,*bkey)&&
+               sla::crossbrace_envelope_clear(mesh,candidate->start,candidate->end,candidate->start_radius,.5)){
+                selected_branch=spec;selected_geometry=candidate;
+            }
+        }
+    }
+    REQUIRE(selected_branch);REQUIRE(selected_geometry);
+    cfg.manual_crossbrace_links.clear();REQUIRE(sla::add_manual_crossbrace_link(cfg.manual_crossbrace_links,*selected_branch));
+    auto branched=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(branched);
+    const auto actual_branch=branched->member_clearance_report();
+    REQUIRE(actual_branch.manual_links_applied==1);CHECK(actual_branch.crossbridges==baseline.crossbridges);
+    auto found=std::find_if(actual_branch.inspections.begin(),actual_branch.inspections.end(),[](const auto& row){return row.member.kind==SupportMemberKind::ManualCrossbridge;});
+    REQUIRE(found!=actual_branch.inspections.end());
+    CHECK((found->member.start-selected_geometry->start).norm()<1e-6);CHECK((found->member.end-selected_geometry->end).norm()<1e-6);
+    CHECK(found->member.start_radius==Catch::Approx(selected_geometry->start_radius));
+    CHECK(its_volume(branched->retrieve_mesh(sla::MeshType::Support))>its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
+    // Select two original automatic members in the same real generated tree.
+    std::optional<sla::ManualCrossbraceLink> dual_join;
+    std::optional<SupportMember> dual_geometry;
+    for(const auto& a:original_members)for(const auto& b:original_members){
+        if(dual_join||a.kind!=SupportMemberKind::Crossbridge||b.kind!=SupportMemberKind::Crossbridge)continue;
+        const auto ka2=sla::crossbrace_axis_key(a.start,a.end),kb2=sla::crossbrace_axis_key(b.start,b.end);
+        if(!ka2||!kb2||!(*ka2<*kb2))continue;
+        for(int h1=10;h1<=90&&!dual_join;h1+=5)for(int h2=10;h2<=90&&!dual_join;h2+=5){
+            const sla::ManualCrossbraceLink spec{*ka2,*kb2,h1,h2,50};
+            const auto candidate=sla::make_manual_crossbrace(spec,a,b,PI/4,20.,-17.);
+            if(candidate&&sla::manual_branch_clear(*candidate,original_members,*ka2,*kb2)&&
+               sla::crossbrace_envelope_clear(mesh,candidate->start,candidate->end,candidate->start_radius,.5)){
+                dual_join=spec;dual_geometry=candidate;
+            }
+        }
+    }
+    REQUIRE(dual_join);REQUIRE(dual_geometry);
+    cfg.manual_crossbrace_links.clear();REQUIRE(sla::add_manual_crossbrace_link(cfg.manual_crossbrace_links,*dual_join));
+    const auto joined=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(joined);
+    const auto dual_report=joined->member_clearance_report();
+    REQUIRE(dual_report.manual_links_applied==1);CHECK(dual_report.manual_crossbridges==1);CHECK(dual_report.crossbridges==baseline.crossbridges);
+    const auto actual_dual=std::find_if(dual_report.inspections.begin(),dual_report.inspections.end(),[](const auto& row){return row.member.kind==SupportMemberKind::ManualCrossbridge;});
+    REQUIRE(actual_dual!=dual_report.inspections.end());
+    CHECK((actual_dual->member.start-dual_geometry->start).norm()<1.e-6);CHECK((actual_dual->member.end-dual_geometry->end).norm()<1.e-6);
+    CHECK(its_volume(joined->retrieve_mesh(sla::MeshType::Support))>its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
+    // Find a two-leg downward route between actual generated pillars, with
+    // a nonzero transverse control-joint offset and clearance against all
+    // previously generated straight members and the actual model.
+    std::optional<sla::ManualCrossbraceLink> split_request;
+    std::optional<std::array<SupportMember,2>> split_geometry;
+    const std::array<std::array<int,3>,4> offsets={{{0,1500,0},{0,-1500,0},{1500,0,0},{-1500,0,0}}};
+    for(const auto& a:original_members)for(const auto& b:original_members){
+        if(split_request||a.kind!=SupportMemberKind::Pillar||b.kind!=SupportMemberKind::Pillar)continue;
+        const auto akey=sla::crossbrace_axis_key(a.start,a.end),bkey=sla::crossbrace_axis_key(b.start,b.end);
+        if(!akey||!bkey||!(*akey<*bkey))continue;
+        for(int h1=10;h1<=90&&!split_request;h1+=5)for(int h2=10;h2<=90&&!split_request;h2+=5)for(const auto& off:offsets){
+            sla::ManualCrossbraceLink spec{*akey,*bkey,h1,h2,50};spec.joint_percent=50;spec.joint_offset_um=off;
+            const auto path=sla::make_split_manual_crossbrace(spec,a,b,PI/4,20.,-17.);
+            bool clear=path.has_value();
+            if(path)for(const auto& leg:*path)clear=clear&&sla::manual_branch_clear(leg,original_members,*akey,*bkey)&&
+                sla::crossbrace_envelope_clear(mesh,leg.start,leg.end,leg.start_radius,.5);
+            if(clear){split_request=spec;split_geometry=path;break;}
+        }
+    }
+    REQUIRE(split_request);REQUIRE(split_geometry);
+    cfg.manual_crossbrace_links.clear();REQUIRE(sla::add_manual_crossbrace_link(cfg.manual_crossbrace_links,*split_request));
+    const auto split_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(split_tree);
+    const auto split_report=split_tree->member_clearance_report();
+    REQUIRE(split_report.manual_links_applied==1);CHECK(split_report.manual_crossbridges==2);
+    CHECK(split_report.crossbridges==baseline.crossbridges);
+    CHECK(split_report.auxiliary_mesh_review.junctions==baseline.auxiliary_mesh_review.junctions+1);
+    for(const auto& leg:*split_geometry){
+        const auto key=sla::crossbrace_axis_key(leg.start,leg.end);
+        CHECK(std::count_if(split_report.inspections.begin(),split_report.inspections.end(),[&](const auto& row){
+            return row.member.kind==SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==key;})==1);
+    }
+    CHECK(its_volume(split_tree->retrieve_mesh(sla::MeshType::Support))>its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
+    auto merged_spec=*split_request;merged_spec.joint_percent=0;merged_spec.joint_offset_um={0,0,0};
+    REQUIRE(sla::replace_manual_crossbrace_link(cfg.manual_crossbrace_links,0,merged_spec));
+    CHECK(sla::serialize_manual_crossbrace_links(cfg.manual_crossbrace_links).rfind("v1 ",0)==0);
+    const auto merged_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(merged_tree);
+    const auto merged_report=merged_tree->member_clearance_report();
+    REQUIRE(merged_report.manual_links_applied==1);CHECK(merged_report.manual_crossbridges==1);
+    CHECK(merged_report.auxiliary_mesh_review.junctions==baseline.auxiliary_mesh_review.junctions);
+
+
+}
+
+TEST_CASE("SLA proposes only redundant automatic crossbraces with verified model penetration", "[Model][SLA]")
+{
+    auto make_tree=[]{
+        sla::SupportTreeBuilder builder;
+        builder.add_pillar(Vec3d(0,0,0),20.,.5);
+        builder.add_pillar(Vec3d(10,0,0),20.,.5);
+        builder.add_crossbridge(Vec3d(0,0,15),Vec3d(10,0,5),.5);
+        builder.add_crossbridge(Vec3d(0,0,5),Vec3d(10,0,1),.5);
+        return builder;
+    };
+    auto original=make_tree();REQUIRE_FALSE(original.merged_mesh(12).indices.empty());
+    REQUIRE_FALSE(original.merge_and_cleanup().indices.empty());
+    const auto review=original.member_clearance_report();
+    REQUIRE(review.inspections.size()==4);REQUIRE(review.mesh_steps>=3);
+    std::vector<sla::SupportMember> members;for(const auto& row:review.inspections)members.push_back(row.member);
+    const auto intersecting=sla::crossbrace_axis_key(Vec3d(0,0,15),Vec3d(10,0,5));
+    const auto clear=sla::crossbrace_axis_key(Vec3d(0,0,5),Vec3d(10,0,1));REQUIRE(intersecting);REQUIRE(clear);
+    TriangleMesh model=make_cube(2,2,2);model.translate(4.f,-1.f,9.f);
+    const auto plan=sla::propose_crossbrace_model_repairs(model,members,review.mesh_steps,{},{});
+    CHECK_FALSE(plan.limited);CHECK(plan.eligible==2);CHECK(plan.separated==1);CHECK(plan.exact_attempts==1);
+    CHECK(plan.positive==1);CHECK(plan.unverified==0);REQUIRE(plan.recommended.size()==1);
+    CHECK(plan.recommended[0].axis==*intersecting);CHECK(plan.recommended[0].overlap_volume_mm3>0.);
+    const auto pillar_key=sla::crossbrace_axis_key(Vec3d(0,0,0),Vec3d(0,0,20));REQUIRE(pillar_key);
+    const std::vector<sla::ManualCrossbraceLink> manual{{*pillar_key,*intersecting,20,50,80}};
+    const auto protected_plan=sla::propose_crossbrace_model_repairs(model,members,review.mesh_steps,manual,{});
+    CHECK(protected_plan.protected_branches==1);CHECK(protected_plan.recommended.empty());
+    const auto limited=sla::propose_crossbrace_model_repairs(model,members,review.mesh_steps,{},{},0);
+    CHECK(limited.limited);CHECK(limited.unverified==1);CHECK(limited.recommended.empty());
+    auto no_alternative=members;no_alternative.erase(no_alternative.begin()+3);
+    CHECK(sla::propose_crossbrace_model_repairs(model,no_alternative,review.mesh_steps,{},{}).recommended.empty());
+    auto repaired=make_tree();repaired.suppress_redundant_crossbraces({*intersecting});REQUIRE_FALSE(repaired.merge_and_cleanup().indices.empty());
+    const auto result=repaired.member_clearance_report();
+    CHECK(result.crossbrace_suppressions_applied==1);CHECK(result.pillars==2);CHECK(result.crossbridges==1);
+    const auto remaining=std::find_if(result.inspections.begin(),result.inspections.end(),[](const auto& m){return m.member.kind==sla::SupportMemberKind::Crossbridge;});
+    REQUIRE(remaining!=result.inspections.end());CHECK(sla::crossbrace_axis_key(remaining->member.start,remaining->member.end)==clear);
+    CHECK(its_volume(repaired.retrieve_mesh(sla::MeshType::Support))<its_volume(original.retrieve_mesh(sla::MeshType::Support)));
+}
+
+TEST_CASE("SLA native print report keeps exposure and tilt times in physical layer order", "[Model][SLA]")
+{
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(make_cube(20,20,4),ModelVolumeType::MODEL_PART,false);
+    auto upper=make_cube(10,10,4);
+    upper.translate(5.f,5.f,4.f);
+    object->add_volume(std::move(upper),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;
+    options.pad_enable.value=false;
+    options.hollowing_enable.value=false;
+    options.layer_height.value=0.5;
+    options.initial_layer_height.value=0.5;
+    options.display_width.value=100.;
+    options.display_height.value=80.;
+    options.display_pixels_x.value=200;
+    options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;
+    options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;
+    options.initial_exposure_time.value=20.;
+    options.exposure_time.value=4.;
+    options.faded_layers.value=4;
+    options.fast_tilt_time.value=1.25;
+    options.slow_tilt_time.value=3.25;
+    options.area_fill.value=3.;
+    SL1Archive archive;
+    SLAPrint print;
+    print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});
+    print.process();
+    print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    const auto report=print.print_report();
+    const auto& stats=print.print_statistics();
+    const auto heights=print.exposure_layer_heights();
+    REQUIRE(report.layers.size()==print.print_layers().size());
+    REQUIRE(report.layers.size()>10);
+    REQUIRE(stats.layers_times.size()==report.layers.size());
+    REQUIRE(heights.size()==report.layers.size());
+    CHECK(report.objects==1);
+    CHECK(report.instances==1);
+    CHECK(report.fast_layers+report.slow_layers==report.layers.size());
+    REQUIRE(report.fast_layers>0);
+    REQUIRE(report.slow_layers>0);
+    const auto islands=print.island_report();
+    CHECK(report.disconnected_regions==islands.disconnected_regions);
+    CHECK(report.affected_layers==islands.affected_layers);
+    double volume=0., total=0., peak=0.;
+    size_t fast=0, slow=0, disconnected=0;
+    const double display_area=print.printer_config().display_width.getFloat()*print.printer_config().display_height.getFloat();
+    const double threshold=display_area*print.printer_config().area_fill.getFloat()*0.01;
+    const double initial=print.material_config().initial_exposure_time.getFloat();
+    const double normal=print.material_config().exposure_time.getFloat();
+    const int fade=print.default_object_config().faded_layers.getInt();
+    REQUIRE(initial==Catch::Approx(20.));
+    REQUIRE(normal==Catch::Approx(4.));
+    REQUIRE(fade==4);
+    REQUIRE(print.printer_config().fast_tilt_time.getFloat()==Catch::Approx(1.25));
+    REQUIRE(print.printer_config().slow_tilt_time.getFloat()==Catch::Approx(3.25));
+    for(size_t i=0;i<report.layers.size();++i) {
+        const auto& row=report.layers[i];
+        double actual_area=0.;
+        for(const auto& polygon:print.print_layers()[i].transformed_slices())
+            actual_area+=polygon.area()*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(row.area_mm2==Catch::Approx(actual_area).margin(1e-8));
+        CHECK(row.z_center_mm==Catch::Approx(heights[i]));
+        const bool is_fast=actual_area<=threshold;
+        if(is_fast) ++fast; else ++slow;
+        const double tilt=is_fast?print.printer_config().fast_tilt_time.getFloat():print.printer_config().slow_tilt_time.getFloat();
+        const double exposure=i<3?initial:std::max(normal,initial-double(i-2)*(initial-normal)/double(fade+1));
+        CHECK(row.cycle_seconds==Catch::Approx(exposure+tilt));
+        CHECK(row.cycle_seconds==Catch::Approx(stats.layers_times[i]));
+        volume+=row.area_mm2*row.thickness_mm;
+        total+=row.cycle_seconds;
+        peak=std::max(peak,row.area_mm2);
+        disconnected+=row.island_regions;
+    }
+    CHECK(fast==report.fast_layers);
+    CHECK(slow==report.slow_layers);
+    CHECK(disconnected==report.disconnected_regions);
+    CHECK(total==Catch::Approx(report.estimated_seconds));
+    CHECK(peak==Catch::Approx(report.peak_area_mm2));
+    CHECK(volume==Catch::Approx(report.model_volume_mm3+report.support_pad_volume_mm3).margin(1e-3));
+    ScopedTemporaryFile file(".zip");
+    {
+        Zipper zip(file.string(),Zipper::NO_COMPRESSION);
+        report.export_zip(zip);
+        zip.finalize();
+    }
+    struct Reader { mz_zip_archive zip{}; ~Reader(){ if(zip.m_pState) close_zip_reader(&zip); } } reader;
+    REQUIRE(open_zip_reader(&reader.zip,file.string()));
+    REQUIRE(mz_zip_reader_get_num_files(&reader.zip)==3);
+    auto read=[&](const char* name) {
+        size_t size=0;
+        auto* bytes=mz_zip_reader_extract_file_to_heap(&reader.zip,name,&size,0);
+        REQUIRE(bytes!=nullptr);
+        std::string result(static_cast<const char*>(bytes),size);
+        mz_free(bytes);
+        return result;
+    };
+    const auto summary=read("summary.csv");
+    const auto layers=read("layers.csv");
+    CHECK(summary.find("exposure_layers,"+std::to_string(report.layers.size())+",count")!=std::string::npos);
+    CHECK(summary.find("disconnected_regions,"+std::to_string(report.disconnected_regions)+",count")!=std::string::npos);
+    CHECK(layers.find("layer,z_center_mm,thickness_mm,merged_area_mm2,estimated_cycle_seconds,island_regions,island_area_mm2")==0);
+    CHECK(size_t(std::count(layers.begin(),layers.end(),'\n'))==report.layers.size()+1);
+    std::istringstream csv(layers);
+    csv.imbue(std::locale::classic());
+    std::string line;
+    REQUIRE(bool(std::getline(csv,line)));
+    for (size_t i=0;i<report.layers.size();++i) {
+        REQUIRE(bool(std::getline(csv,line)));
+        std::replace(line.begin(),line.end(),',',' ');
+        std::istringstream values(line);
+        values.imbue(std::locale::classic());
+        size_t number=0, regions=0;
+        double z=0., thickness=0., area=0., time=0., island_area=0.;
+        REQUIRE(bool(values>>number>>z>>thickness>>area>>time>>regions>>island_area));
+        CHECK(number==i+1);
+        CHECK(z==Catch::Approx(report.layers[i].z_center_mm).margin(1e-6));
+        CHECK(thickness==Catch::Approx(report.layers[i].thickness_mm).margin(1e-6));
+        CHECK(area==Catch::Approx(report.layers[i].area_mm2).margin(1e-6));
+        CHECK(time==Catch::Approx(report.layers[i].cycle_seconds).margin(1e-6));
+        CHECK(regions==report.layers[i].island_regions);
+        CHECK(island_area==Catch::Approx(report.layers[i].island_area_mm2).margin(1e-6));
+    }
+    CHECK(read("README.txt").find("not a printer job")!=std::string::npos);
+    // The existing exposure manifest must use the same fixed indexed times.
+    ScopedTemporaryFile exposure_file(".zip");
+    {
+        Zipper zip(exposure_file.string(),Zipper::NO_COMPRESSION);
+        print.export_exposure_stack(zip);
+        zip.finalize();
+    }
+    Reader exposure_reader;
+    REQUIRE(open_zip_reader(&exposure_reader.zip,exposure_file.string()));
+    size_t byte_count=0;
+    auto* manifest_bytes=mz_zip_reader_extract_file_to_heap(&exposure_reader.zip,"layers.csv",&byte_count,0);
+    REQUIRE(manifest_bytes!=nullptr);
+    std::string manifest(static_cast<const char*>(manifest_bytes),byte_count);
+    mz_free(manifest_bytes);
+    std::istringstream exposure_csv(manifest);
+    REQUIRE(bool(std::getline(exposure_csv,line)));
+    for (size_t i=0;i<report.layers.size();++i) {
+        REQUIRE(bool(std::getline(exposure_csv,line)));
+        std::replace(line.begin(),line.end(),',',' ');
+        std::istringstream values(line);
+        values.imbue(std::locale::classic());
+        size_t number=0;
+        double z=0., thickness=0., time=0.;
+        std::string image;
+        REQUIRE(bool(values>>number>>z>>thickness>>time>>image));
+        CHECK(number==i+1);
+        CHECK(time==Catch::Approx(report.layers[i].cycle_seconds).margin(1e-6));
+    }
+}
+
+
+TEST_CASE("SLA wall screening measures thin solid and hollow material with reciprocal rays", "[Model][SLA]")
+{
+    auto slab=make_cube(10,10,0.4);
+    const auto thin=sla::assess_wall_thickness(slab.its,1.);
+    REQUIRE(thin.evaluated);
+    CHECK_FALSE(thin.limited);
+    CHECK(thin.samples==slab.its.indices.size()*4);
+    CHECK(thin.sampled_faces==slab.its.indices.size());
+    CHECK(thin.measured==thin.samples);
+    CHECK(thin.thin>0);
+    CHECK(thin.thin<thin.measured);
+    CHECK(thin.min_measured_mm==Catch::Approx(0.4).margin(1e-4));
+    REQUIRE_FALSE(thin.findings.empty());
+    CHECK(thin.findings.front().thickness_mm==Catch::Approx(0.4).margin(1e-4));
+    CHECK(thin.risk_markers.size()==thin.thin);
+    const auto thick_mesh=make_cube(5,5,5);
+    const auto thick=sla::assess_wall_thickness(thick_mesh.its,1.);
+    CHECK(thick.samples==thick.measured);
+    CHECK(thick.thin==0);
+    CHECK(thick.risk_markers.empty());
+    CHECK(thick.min_measured_mm==Catch::Approx(5.).margin(1e-4));
+
+    // The cavity faces point toward the air; reciprocal rays must measure
+    // resin thickness, not the interior void or whole outer dimension.
+    auto shell=make_cube(10,10,10);
+    auto cavity=make_cube(9.2,9.2,9.2);
+    cavity.translate(0.4f,0.4f,0.4f);
+    for (auto& f:cavity.its.indices) std::swap(f[1],f[2]);
+    its_merge(shell.its,cavity.its);
+    const auto hollow=sla::assess_wall_thickness(shell.its,1.);
+    REQUIRE(hollow.evaluated);
+    CHECK(hollow.measured==hollow.samples);
+    CHECK(hollow.thin==hollow.measured);
+    CHECK(hollow.min_measured_mm==Catch::Approx(0.4).margin(1e-4));
+
+    const auto limited=sla::assess_wall_thickness(shell.its,1.,7);
+    CHECK(limited.limited);
+    CHECK(limited.samples==7);
+    CHECK(limited.measured+limited.uncertain==7);
+    CHECK(limited.sampled_faces<shell.its.indices.size());
+    indexed_triangle_set open;
+    open.vertices={Vec3f(0,0,0),Vec3f(10,0,0),Vec3f(0,10,0)};
+    open.indices.emplace_back(0,1,2);
+    const auto ambiguous=sla::assess_wall_thickness(open,1.);
+    CHECK(ambiguous.evaluated);
+    CHECK(ambiguous.measured==0);
+    CHECK(ambiguous.uncertain==4);
+    CHECK(ambiguous.risk_markers.empty());
+    open.indices.emplace_back(0,1,3);
+    const auto invalid=sla::assess_wall_thickness(open,1.);
+    CHECK(invalid.geometry_unavailable);
+    CHECK_FALSE(invalid.evaluated);
+    CHECK(invalid.invalid_indices==1);
+}
+
+
+TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and exterior passages", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+            Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    const ExPolygon outer=rect(0,0,10,10);
+    ExPolygon ring=outer;
+    Polygon hole=rect(2,2,6,6).contour;
+    hole.reverse();
+    ring.holes.push_back(hole);
+    const ExPolygons solid{outer}, hollow{ring};
+    const auto side=diff_ex(outer,ExPolygons{rect(2,2,6,6),rect(7,4,4,2)});
+    auto scan=[](const std::vector<const ExPolygons*>& sections,size_t limit=500000){
+        std::vector<SLACavityLayerView> layers;
+        for(size_t i=0;i<sections.size();++i) layers.push_back({sections[i],double(i)+0.5,1.});
+        return analyze_sla_cavities(layers,limit);
+    };
+    const auto closed=scan({&solid,&hollow,&hollow,&solid});
+    REQUIRE(closed.evaluated);
+    CHECK(closed.checked_layers==4);
+    CHECK(closed.enclosed_components==1);
+    CHECK(closed.inner_void_sections==2);
+    CHECK(closed.exterior_connected_inner_sections==0);
+    CHECK(closed.temporary_pocket_sections==0);
+    CHECK(closed.temporary_pocket_layers==0);
+    CHECK(closed.enclosed_volume_mm3==Catch::Approx(72.));
+    REQUIRE(closed.findings.size()==1);
+    CHECK(closed.findings.front().bottom_z_mm==Catch::Approx(1.));
+    CHECK(closed.findings.front().top_z_mm==Catch::Approx(3.));
+    CHECK(closed.findings.front().peak_area_mm2==Catch::Approx(36.));
+    CHECK(closed.outline_sections==1);
+    CHECK_FALSE(closed.outlines_limited);
+    CHECK(closed.findings.front().peak_z_mm==Catch::Approx(1.5));
+    CHECK(closed.findings.front().peak_section.area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.));
+    const auto top=scan({&solid,&hollow,&hollow,&hollow});
+    REQUIRE(top.evaluated);
+    CHECK(top.enclosed_components==0);
+    CHECK(top.exterior_connected_inner_sections==3);
+    CHECK(top.outline_sections==0);
+    CHECK(top.temporary_pocket_sections==3);
+    CHECK(top.temporary_pocket_layers==3);
+    CHECK(top.temporary_pocket_peak_area_mm2==Catch::Approx(36.));
+    CHECK(top.temporary_pocket_peak_layer==2);
+    CHECK(top.temporary_pocket_peak_z_mm==Catch::Approx(1.5));
+    CHECK((top.temporary_pocket_affected_layers==std::vector<size_t>{2,3,4}));
+    const std::vector<SLACavityLayerView> browsing{{&solid,.5,1.},{&hollow,1.5,1.},{&hollow,2.5,1.},{&hollow,3.5,1.}};
+    const auto second=analyze_sla_cavities(browsing,500000,false,3);
+    REQUIRE(second.evaluated);
+    CHECK(second.temporary_pocket_selected_layer==3);
+    CHECK(second.temporary_pocket_selected_z_mm==Catch::Approx(2.5));
+    CHECK(second.temporary_pocket_selected_area_mm2==Catch::Approx(36.));
+    REQUIRE(second.temporary_pocket_selected_outlines.size()==1);
+    CHECK(second.temporary_pocket_selected_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.));
+    const auto clear=analyze_sla_cavities(browsing,500000,false,1);
+    REQUIRE(clear.evaluated);
+    CHECK(clear.temporary_pocket_selected_layer==1);
+    CHECK(clear.temporary_pocket_selected_area_mm2==0.);
+    CHECK(clear.temporary_pocket_selected_outlines.empty());
+    const auto absent=analyze_sla_cavities(browsing,500000,false,9);
+    REQUIRE(absent.evaluated);
+    CHECK(absent.temporary_pocket_selected_layer==0);
+    CHECK(absent.temporary_pocket_selected_outlines.empty());
+    REQUIRE(top.temporary_pocket_peak_outlines.size()==1);
+    CHECK_FALSE(top.temporary_pocket_outlines_limited);
+    CHECK(top.temporary_pocket_peak_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.));
+    const auto bottom=scan({&hollow,&hollow,&solid});
+    REQUIRE(bottom.evaluated);
+    CHECK(bottom.enclosed_components==0);
+    CHECK(bottom.exterior_connected_inner_sections==2);
+    CHECK(bottom.temporary_pocket_sections==0);
+    CHECK(bottom.temporary_pocket_peak_layer==0);
+    CHECK(bottom.temporary_pocket_peak_outlines.empty());
+    const auto vent=scan({&solid,&hollow,&side,&hollow,&solid});
+    REQUIRE(vent.evaluated);
+    CHECK(vent.enclosed_components==0);
+    CHECK(vent.exterior_connected_inner_sections==2);
+    CHECK(vent.temporary_pocket_sections==1);
+    CHECK(vent.temporary_pocket_layers==1);
+    CHECK(vent.temporary_pocket_peak_area_mm2==Catch::Approx(36.));
+    const ExPolygons empty;
+    const auto gap=scan({&solid,&hollow,&empty,&hollow,&solid});
+    REQUIRE(gap.evaluated);
+    CHECK(gap.enclosed_components==0);
+    CHECK(gap.exterior_connected_inner_sections==2);
+    CHECK(gap.temporary_pocket_sections==1);
+    CHECK(gap.temporary_pocket_layers==1);
+
+    ExPolygon two=outer;
+    auto h1=rect(1,1,3,3).contour, h2=rect(6,6,2,2).contour;
+    h1.reverse(); h2.reverse();
+    two.holes={h1,h2};
+    const ExPolygons split{two};
+    const auto multiple=scan({&solid,&split,&solid});
+    REQUIRE(multiple.evaluated);
+    CHECK(multiple.enclosed_components==2);
+    CHECK(multiple.enclosed_volume_mm3==Catch::Approx(13.));
+    REQUIRE(multiple.findings.size()==2);
+    CHECK(multiple.findings.front().volume_mm3==Catch::Approx(9.));
+    const auto limited=scan({&solid,&hollow,&solid},1);
+    CHECK(limited.limited);
+    CHECK_FALSE(limited.evaluated);
+    CHECK(limited.enclosed_components==0);
+    CHECK(limited.temporary_pocket_sections==0);
+    const std::vector<SLACavityLayerView> missing{{&solid,.5,1.},{&hollow,2.5,1.}};
+    const auto invalid=analyze_sla_cavities(missing);
+    CHECK(invalid.invalid_layers);
+    CHECK_FALSE(invalid.evaluated);
+
+    // A real sliced closed shell, not synthetic layer data. Inner cavity
+    // normals are reversed so the native material sections contain a void.
+    Model model;
+    auto* object=model.add_object();
+    auto shell=make_cube(10,10,10);
+    auto inside=make_cube(6,6,6);
+    inside.translate(2.f,2.f,2.f);
+    for(auto& f:inside.its.indices) std::swap(f[1],f[2]);
+    its_merge(shell.its,inside.its);
+    object->add_volume(std::move(shell),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;
+    options.pad_enable.value=false;
+    options.hollowing_enable.value=false;
+    options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;
+    options.display_width.value=100.;
+    options.display_height.value=80.;
+    options.display_pixels_x.value=200;
+    options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;
+    options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;
+    SLAPrint print;
+    print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});
+    print.process();
+    print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    REQUIRE(print.objects().size()==1);
+    const auto actual=print.objects().front()->cavity_report(500000,true);
+    REQUIRE(actual.evaluated);
+    CHECK(actual.checked_layers==actual.layers);
+    CHECK(actual.enclosed_components==1);
+    CHECK(actual.enclosed_volume_mm3==Catch::Approx(216.).margin(.05));
+    REQUIRE(actual.findings.size()==1);
+    CHECK(actual.findings.front().sections==12);
+    CHECK(actual.outline_sections==1);
+    const auto& peak=actual.findings.front();
+    CHECK(peak.peak_section.area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.).margin(.05));
+    CHECK(peak.peak_z_mm>peak.bottom_z_mm);
+    CHECK(peak.peak_z_mm<peak.top_z_mm);
+    REQUIRE(actual.volume_components==1);
+    REQUIRE_FALSE(actual.volumes_limited);
+    REQUIRE(peak.volume_triangles.size()==actual.volume_triangle_count*3);
+    double volume=0.;
+    for(size_t j=0;j+2<peak.volume_triangles.size();j+=3) {
+        const auto& a=peak.volume_triangles[j]; const auto& b=peak.volume_triangles[j+1]; const auto& c=peak.volume_triangles[j+2];
+        volume+=a.dot(b.cross(c))/6.;
+    }
+    CHECK(volume==Catch::Approx(actual.enclosed_volume_mm3).margin(.05));
+    CHECK(actual.temporary_pocket_sections==0);
+
+    // Closed, consistently wound 10x10x10 cup: 6x6 void, open at top,
+    // 2mm bottom, no future exterior path until final upper opening.
+    indexed_triangle_set cup;
+    const auto add_ring=[&](float low,float high,float z) {
+        cup.vertices.emplace_back(low,low,z); cup.vertices.emplace_back(high,low,z);
+        cup.vertices.emplace_back(high,high,z); cup.vertices.emplace_back(low,high,z);
+    };
+    add_ring(0,10,0); add_ring(0,10,10); add_ring(2,8,2); add_ring(2,8,10);
+    cup.indices.emplace_back(0,2,1); cup.indices.emplace_back(0,3,2);
+    cup.indices.emplace_back(8,9,10); cup.indices.emplace_back(8,10,11);
+    for (int a=0;a<4;++a) {
+        const int b=(a+1)%4;
+        cup.indices.emplace_back(a,b,b+4); cup.indices.emplace_back(a,b+4,a+4);
+        cup.indices.emplace_back(a+8,b+12,b+8); cup.indices.emplace_back(a+8,a+12,b+12);
+        cup.indices.emplace_back(a+4,b+4,b+12); cup.indices.emplace_back(a+4,b+12,a+12);
+    }
+    Model cup_model;
+    auto* cup_obj=cup_model.add_object();
+    cup_obj->add_volume(TriangleMesh(cup),ModelVolumeType::MODEL_PART,false);
+    cup_obj->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    SL1Archive cup_archive;
+    SLAPrint cup_print;
+    cup_print.set_printer(&cup_archive);
+    cup_print.apply(cup_model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    cup_print.set_task(PrintBase::TaskParams{});
+    cup_print.process();
+    cup_print.finalize();
+    REQUIRE(cup_print.exposure_stack_ready());
+    REQUIRE(cup_print.objects().size()==1);
+    const auto opened=cup_print.objects().front()->cavity_report();
+    REQUIRE(opened.evaluated);
+    CHECK(opened.enclosed_components==0);
+    CHECK(opened.temporary_pocket_sections==16);
+    CHECK(opened.temporary_pocket_layers==16);
+    CHECK(opened.exterior_connected_inner_sections==16);
+    CHECK(opened.temporary_pocket_peak_area_mm2==Catch::Approx(36.).margin(.02));
+    CHECK(opened.temporary_pocket_peak_layer==5);
+    CHECK(opened.temporary_pocket_peak_z_mm==Catch::Approx(2.25).margin(.01));
+    REQUIRE(opened.temporary_pocket_affected_layers.size()==16);
+    const auto alternate=cup_print.objects().front()->cavity_report(500000,false,opened.temporary_pocket_affected_layers.back());
+    REQUIRE(alternate.evaluated);
+    CHECK(alternate.temporary_pocket_selected_layer==20);
+    CHECK(alternate.temporary_pocket_selected_z_mm==Catch::Approx(9.75).margin(.01));
+    CHECK(alternate.temporary_pocket_selected_area_mm2==Catch::Approx(36.).margin(.02));
+    REQUIRE(alternate.temporary_pocket_selected_outlines.size()==1);
+    REQUIRE(opened.temporary_pocket_peak_outlines.size()==1);
+    CHECK(opened.temporary_pocket_peak_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.).margin(.02));
+    const auto wide=cup_print.objects().front()->cavity_report(500000,false,0,20.);
+    REQUIRE(wide.evaluated);CHECK(wide.restricted_vent_sections==0);
+    const auto restricted=cup_print.objects().front()->cavity_report(500000,false,0,40.);
+    REQUIRE(restricted.evaluated);CHECK(restricted.enclosed_components==0);
+    CHECK(restricted.restricted_vent_sections==15);CHECK(restricted.restricted_vent_components==15);
+    CHECK(restricted.restricted_vent_volume_mm3==Catch::Approx(270.).margin(.2));
+    CHECK(restricted.restricted_vent_layers==15);
+    CHECK(restricted.restricted_vent_peak_area_mm2==Catch::Approx(36.).margin(.02));
+    REQUIRE(restricted.restricted_vent_area_by_layer.size()==restricted.layers);
+    CHECK(restricted.restricted_vent_peak_layer>0);
+    CHECK(restricted.restricted_vent_area_by_layer[restricted.restricted_vent_peak_layer-1]==Catch::Approx(36.).margin(.02));
+    REQUIRE(restricted.restricted_vent_peak_outlines.size()==1);
+    CHECK(restricted.restricted_vent_peak_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.).margin(.02));
+    CHECK(wide.restricted_vent_layers==0);CHECK(wide.restricted_vent_peak_layer==0);
+    CHECK(restricted.temporary_pocket_sections==opened.temporary_pocket_sections);
+}
+
+TEST_CASE("SLA enclosed cavity peak outlines preserve islands and display limits", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+            Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    auto outer=rect(0,0,10,10),ring=outer;
+    auto void_ring=rect(2,2,6,6).contour; void_ring.reverse(); ring.holes.push_back(void_ring);
+    // A solid island inside the void makes its box centre invalid as a risk point.
+    const ExPolygons solid{outer},hollow{ring,rect(4,4,2,2)};
+    const std::vector<SLACavityLayerView> layers{{&solid,.5,1.},{&hollow,1.5,1.},{&solid,2.5,1.}};
+    const auto report=analyze_sla_cavities(layers);
+    REQUIRE(report.evaluated);
+    REQUIRE(report.findings.size()==1);
+    REQUIRE(report.outline_sections==1);
+    const auto& peak=report.findings.front().peak_section;
+    CHECK(peak.area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(32.));
+    REQUIRE(peak.holes.size()==1);
+    CHECK_FALSE(peak.contains(Point(scaled(5.),scaled(5.)),false));
+    CHECK(peak.contains(Point(scaled(3.),scaled(3.)),false));
+    const auto open=analyze_sla_cavities({{&solid,.5,1.},{&hollow,1.5,1.}});
+    REQUIRE(open.evaluated);
+    CHECK(open.enclosed_components==0);
+    CHECK(open.temporary_pocket_peak_area_mm2==Catch::Approx(32.));
+    REQUIRE(open.temporary_pocket_peak_outlines.size()==1);
+    const auto& open_peak=open.temporary_pocket_peak_outlines.front();
+    REQUIRE(open_peak.holes.size()==1);
+    CHECK_FALSE(open_peak.contains(Point(scaled(5.),scaled(5.)),false));
+    CHECK(open_peak.contains(Point(scaled(3.),scaled(3.)),false));
+    // Open cavity with a real 1 mm² contiguous opening at its neck.
+    ExPolygon narrow_ring=outer;auto narrow_hole=rect(4.5,4.5,1,1).contour;
+    narrow_hole.reverse();narrow_ring.holes.push_back(narrow_hole);
+    const ExPolygons wide_void{ring},narrow_void{narrow_ring};
+    const std::vector<SLACavityLayerView> neck{{&solid,.5,1.},{&wide_void,1.5,1.},{&narrow_void,2.5,1.},{&narrow_void,3.5,1.}};
+    const auto narrow=analyze_sla_cavities(neck,500000,false,0,2.);
+    REQUIRE(narrow.evaluated);CHECK(narrow.enclosed_components==0);CHECK(narrow.restricted_vent_sections==2);
+    CHECK(narrow.restricted_vent_components==2);CHECK(narrow.restricted_vent_volume_mm3==Catch::Approx(37.));
+    REQUIRE(narrow.restricted_vent_area_by_layer.size()==4);
+    CHECK(narrow.restricted_vent_area_by_layer[0]==0.);
+    CHECK(narrow.restricted_vent_area_by_layer[1]==Catch::Approx(36.));
+    CHECK(narrow.restricted_vent_area_by_layer[2]==Catch::Approx(1.));
+    CHECK(narrow.restricted_vent_area_by_layer[3]==0.);
+    CHECK(narrow.restricted_vent_layers==2);CHECK(narrow.restricted_vent_peak_layer==2);
+    CHECK(narrow.restricted_vent_peak_z_mm==Catch::Approx(1.5));CHECK(narrow.restricted_vent_peak_area_mm2==Catch::Approx(36.));
+    REQUIRE(narrow.restricted_vent_peak_outlines.size()==1);
+    CHECK(narrow.restricted_vent_peak_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.));
+    const auto selected_neck=analyze_sla_cavities(neck,500000,false,3,2.);
+    REQUIRE(selected_neck.restricted_vent_selected_outlines.size()==1);
+    CHECK(selected_neck.restricted_vent_selected_layer==3);CHECK(selected_neck.restricted_vent_selected_z_mm==Catch::Approx(2.5));
+    CHECK(selected_neck.restricted_vent_selected_area_mm2==Catch::Approx(1.));
+    CHECK(selected_neck.restricted_vent_selected_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(1.));
+    const auto safe_neck=analyze_sla_cavities(neck,500000,false,4,2.);
+    CHECK(safe_neck.restricted_vent_selected_layer==4);CHECK(safe_neck.restricted_vent_selected_area_mm2==0.);CHECK(safe_neck.restricted_vent_selected_outlines.empty());
+    const auto invalid_neck=analyze_sla_cavities(neck,500000,false,5,2.);
+    CHECK(invalid_neck.restricted_vent_selected_layer==0);CHECK(invalid_neck.restricted_vent_selected_outlines.empty());
+    CHECK(open.restricted_vent_area_by_layer.empty());
+    const auto allowed=analyze_sla_cavities(neck,500000,false,0,1.);
+    REQUIRE(allowed.evaluated);CHECK(allowed.restricted_vent_sections==0);CHECK(allowed.restricted_vent_volume_mm3==0.);
+    REQUIRE(allowed.restricted_vent_area_by_layer.size()==4);
+    CHECK(std::all_of(allowed.restricted_vent_area_by_layer.begin(),allowed.restricted_vent_area_by_layer.end(),[](double area){return area==0.;}));
+    CHECK(allowed.restricted_vent_peak_layer==0);
+    CHECK(analyze_sla_cavities(neck,500000,false,0,-1.).invalid_layers);
+    // 101 disconnected voids: classify all, show whole contours for the largest 100.
+    ExPolygon board=rect(0,0,40,40),perforated=board;
+    for (size_t i=0;i<101;++i) {
+        auto hole=rect(1.+3.*double(i%12),1.+3.*double(i/12),1.,1.).contour;
+        hole.reverse(); perforated.holes.push_back(std::move(hole));
+    }
+    const ExPolygons full{board},many{perforated};
+    const auto bounded=analyze_sla_cavities({{&full,.5,1.},{&many,1.5,1.},{&full,2.5,1.}});
+    REQUIRE(bounded.evaluated);
+    CHECK(bounded.enclosed_components==101);
+    const auto open_many=analyze_sla_cavities({{&full,.5,1.},{&many,1.5,1.}});
+    REQUIRE(open_many.evaluated);
+    CHECK(open_many.temporary_pocket_sections==101);
+    CHECK(open_many.temporary_pocket_layers==1);
+    CHECK(open_many.temporary_pocket_peak_area_mm2==Catch::Approx(101.));
+    CHECK(open_many.temporary_pocket_outlines_limited);
+    CHECK(open_many.temporary_pocket_peak_outlines.empty());
+    const auto small_open_many=analyze_sla_cavities({{&full,.5,1.},{&many,1.5,1.},{&many,2.5,1.}},500000,false,2,2.);
+    REQUIRE(small_open_many.evaluated);CHECK(small_open_many.restricted_vent_sections==101);
+    CHECK(small_open_many.restricted_vent_peak_area_mm2==Catch::Approx(101.));
+    CHECK(small_open_many.restricted_vent_peak_limited);CHECK(small_open_many.restricted_vent_peak_outlines.empty());
+    CHECK(small_open_many.restricted_vent_selected_limited);CHECK(small_open_many.restricted_vent_selected_outlines.empty());
+    CHECK(bounded.outlines_limited);
+    REQUIRE(bounded.outline_sections==100);
+    REQUIRE(bounded.findings.size()==100);
+    for (const auto& f:bounded.findings) {
+        CHECK(f.peak_section.contour.points.size()==4);
+        CHECK(f.peak_section.area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(1.));
+    }
+}
+
+
+TEST_CASE("SLA angled drain placement preserves physical axis and opens the full entry cross section", "[Model][SLA]")
+{
+    Transform3d transform=Transform3d::Identity();
+    transform.linear()=Eigen::AngleAxisd(.4,Vec3d::UnitY()).toRotationMatrix()*Vec3d(2.,.75,1.3).asDiagonal();
+    const Vec3d local(10.,10.,0.);
+    const Vec3d outward=(transform.linear().inverse().transpose()*Vec3d(0,0,-1)).normalized();
+    const auto angled=sla::drain_hole_from_surface(transform,transform*local,outward,4.,8.,45.,90.);
+    REQUIRE(angled.has_value());
+    const Vec3d world_axis=(transform.linear().inverse().transpose()*angled->normal.cast<double>()).normalized();
+    CHECK(world_axis.dot(-outward)==Catch::Approx(std::sqrt(.5)).margin(1e-6));
+    CHECK(angled->pos.cast<double>().isApprox(local,1e-5));
+    CHECK_FALSE(sla::drain_hole_from_surface(transform,transform*local,outward,4.,8.,61.,0.));
+    CHECK_FALSE(sla::drain_hole_from_surface(transform,transform*local,outward,4.,8.,45.,361.));
+
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(make_cube(20,20,20),ModelVolumeType::MODEL_PART,false);
+    object->add_instance();
+    const auto hole=sla::drain_hole_from_surface(Transform3d::Identity(),local,Vec3d(0,0,-1),4.,8.,45.,0.);
+    REQUIRE(hole.has_value());
+    object->sla_drain_holes.push_back(*hole);
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;
+    options.pad_enable.value=false;
+    options.hollowing_enable.value=false;
+    options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;
+    SLAPrint print;
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    PrintBase::TaskParams task; task.to_object_step=slaposSliceSupports;
+    print.set_task(task); print.process(); print.finalize();
+    REQUIRE(print.objects().size()==1);
+    const auto* printed=print.objects().front();
+    REQUIRE(printed->is_step_done(slaposObjectSlice));
+    const auto holes=printed->transformed_drainhole_points();
+    REQUIRE(holes.size()==1);
+    const auto& transformed=holes.front();
+    REQUIRE(transformed.height==Catch::Approx(11.).margin(1e-4));
+    const Vec3d axis=transformed.normal.cast<double>();
+    const Vec3d pos=transformed.pos.cast<double>();
+    const Vec3d anchor=printed->trafo()*hole->pos.cast<double>();
+    CHECK((pos+3.*axis).isApprox(anchor,1e-5));
+    CHECK((pos+double(transformed.height)*axis).isApprox(anchor+8.*axis,1e-5));
+    size_t checked=0;
+    for (const auto& rec:printed->get_slice_index()) {
+        const double z=rec.slice_level();
+        const double relative=z-anchor.z();
+        if (relative<0.2 || relative>4.) continue;
+        const auto& section=rec.get_slice(soModel);
+        REQUIRE(section.size()==1);
+        REQUIRE(section.front().holes.size()==1);
+        const auto& opening=section.front().holes.front();
+        const Point center=opening.bounding_box().center();
+        const Vec3d expected=pos+((z-pos.z())/axis.z())*axis;
+        CHECK(unscaled<double>(center.x())==Catch::Approx(expected.x()).margin(.15));
+        CHECK(unscaled<double>(center.y())==Catch::Approx(expected.y()).margin(.15));
+        const double area=std::abs(opening.area())*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(area==Catch::Approx(PI*4./std::sqrt(.5)).margin(.25));
+        ++checked;
+    }
+    CHECK(checked>=6);
+}
+
+TEST_CASE("SLA existing drain holes can be reoriented atomically on the original physical surface", "[Model][SLA]")
+{
+    const auto mesh=make_cube(20,20,20);
+    Transform3d scene=Transform3d::Identity();
+    scene.linear()=Eigen::AngleAxisd(.31,Vec3d::UnitY()).toRotationMatrix()*Vec3d(-1.4,.8,1.2).asDiagonal();
+    scene.translation()=Vec3d(32.,4.,7.);
+    const Vec3d a(8.,6.,0.), b(0.,8.,11.);
+    const Vec3d out_a=(scene.linear().inverse().transpose()*Vec3d(0,0,-1)).normalized();
+    const Vec3d out_b=(scene.linear().inverse().transpose()*Vec3d(-1,0,0)).normalized();
+    auto first=sla::drain_hole_from_surface(scene,scene*a,out_a,4.,8.,25.,90.);
+    auto second=sla::drain_hole_from_surface(scene,scene*b,out_b,3.,7.,10.,0.);
+    REQUIRE(first.has_value());
+    REQUIRE(second.has_value());
+    sla::DrainHoles holes{*first,*second,sla::DrainHole(Vec3f(10,10,10),Vec3f::UnitZ(),1.f,4.f)};
+    auto updated=sla::reorient_drain_holes(mesh,scene,holes,{true,true,false},45.,120.);
+    REQUIRE(updated.has_value());
+    REQUIRE(updated->size()==holes.size());
+    for (size_t i=0;i<2;++i) {
+        CHECK((*updated)[i].pos==holes[i].pos);
+        CHECK((*updated)[i].radius==holes[i].radius);
+        CHECK((*updated)[i].height==holes[i].height);
+        const Vec3d axis=(scene.linear().inverse().transpose()*(*updated)[i].normal.cast<double>()).normalized();
+        const Vec3d inward=-(i==0?out_a:out_b);
+        CHECK(axis.dot(inward)==Catch::Approx(std::sqrt(.5)).margin(1e-5));
+        auto expected=sla::drain_hole_from_surface(scene,scene*(i==0?a:b),-inward,
+            holes[i].radius*2.,holes[i].height,45.,120.);
+        REQUIRE(expected.has_value());
+        CHECK((*updated)[i].normal.isApprox(expected->normal,1e-5f));
+    }
+    CHECK((*updated)[2]==holes[2]);
+    CHECK_FALSE(sla::reorient_drain_holes(mesh,scene,holes,{true,false,true},45.,0.));
+    CHECK_FALSE(sla::reorient_drain_holes(mesh,scene,holes,{false,false,false},45.,0.));
+    CHECK_FALSE(sla::reorient_drain_holes(mesh,scene,holes,{true},45.,0.));
+    CHECK_FALSE(sla::reorient_drain_holes(mesh,scene,holes,{true,false,false},61.,0.));
+    CHECK_FALSE(sla::reorient_drain_holes(mesh,scene,holes,{true,false,false},45.,361.));
+    auto one=sla::reorient_drain_holes(mesh,scene,holes,{false,true,false},0.,0.);
+    REQUIRE(one.has_value());
+    CHECK(one->front()==holes.front());
+    const Vec3d axis=(scene.linear().inverse().transpose()*(*one)[1].normal.cast<double>()).normalized();
+    CHECK(axis.dot(-out_b)==Catch::Approx(1.).margin(1e-6));
+
+    // A changed stored axis must reach the native slice geometry rather
+    // than being just a UI/metadata change.
+    const Vec3d base(10.,10.,0.);
+    auto initial=sla::drain_hole_from_surface(Transform3d::Identity(),base,Vec3d(0,0,-1),4.,8.,30.,0.);
+    REQUIRE(initial.has_value());
+    auto normal=sla::reorient_drain_holes(mesh,Transform3d::Identity(),{*initial},{true},0.,0.);
+    REQUIRE(normal.has_value());
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(TriangleMesh(mesh),ModelVolumeType::MODEL_PART,false);
+    object->add_instance();
+    object->sla_drain_holes=*normal;
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;
+    options.pad_enable.value=false;
+    options.hollowing_enable.value=false;
+    options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;
+    SLAPrint print;
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    PrintBase::TaskParams task; task.to_object_step=slaposSliceSupports;
+    print.set_task(task); print.process(); print.finalize();
+    REQUIRE(print.objects().size()==1);
+    const auto* printed=print.objects().front();
+    REQUIRE(printed->is_step_done(slaposObjectSlice));
+    const auto cutters=printed->transformed_drainhole_points();
+    REQUIRE(cutters.size()==1);
+    CHECK(cutters.front().height==Catch::Approx(9.).margin(1e-5));
+    const Vec3d anchor=printed->trafo()*base;
+    size_t checked=0;
+    for (const auto& rec:printed->get_slice_index()) {
+        const double relative=rec.slice_level()-anchor.z();
+        if (relative<.2 || relative>4.) continue;
+        const auto& section=rec.get_slice(soModel);
+        REQUIRE(section.size()==1);
+        REQUIRE(section.front().holes.size()==1);
+        const auto& opening=section.front().holes.front();
+        const Point center=opening.bounding_box().center();
+        CHECK(unscaled<double>(center.x())==Catch::Approx(anchor.x()).margin(.1));
+        CHECK(unscaled<double>(center.y())==Catch::Approx(anchor.y()).margin(.1));
+        CHECK(std::abs(opening.area())*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(PI*4.).margin(.25));
+        ++checked;
+    }
+    CHECK(checked>=6);
+}
+
+TEST_CASE("SLA auto through-hole verifies actual crossings and clears the full far bore", "[Model][SLA]")
+{
+    const Transform3d identity=Transform3d::Identity();
+    const Vec3d base(10.,10.,0.), outward(0,0,-1);
+    const auto cube=make_cube(20,20,20);
+    auto straight=sla::through_drain_hole_from_surface(cube,identity,base,outward,4.);
+    REQUIRE(straight.has_value());
+    CHECK(straight->height==Catch::Approx(21.).margin(1e-5));
+    CHECK(straight->pos.cast<double>().isApprox(base,1e-6));
+    CHECK(straight->normal.isApprox(Vec3f::UnitZ(),1e-6f));
+
+    // Do not size the hole to unrelated distant parts of the same object.
+    auto distant=cube;
+    auto tall=make_cube(20,20,120);
+    tall.translate(50.f,0.f,0.f);
+    distant.merge(tall);
+    auto near=sla::through_drain_hole_from_surface(distant,identity,base,outward,4.);
+    REQUIRE(near.has_value());
+    CHECK(near->height==Catch::Approx(21.).margin(1e-5));
+    auto multiple=cube;
+    auto upper=make_cube(20,20,10);
+    upper.translate(0.f,0.f,30.f);
+    multiple.merge(upper);
+    auto multi=sla::through_drain_hole_from_surface(multiple,identity,base,outward,4.);
+    REQUIRE(multi.has_value());
+    CHECK(multi->height==Catch::Approx(41.).margin(1e-5));
+
+    CHECK_FALSE(sla::through_drain_hole_from_surface(cube,identity,Vec3d(10,10,5),outward,4.));
+    CHECK_FALSE(sla::through_drain_hole_from_surface(cube,identity,base,-outward,4.));
+    CHECK_FALSE(sla::through_drain_hole_from_surface(make_cube(20,20,120),identity,base,outward,4.));
+    auto open=cube;
+    open.its.indices.erase(std::remove_if(open.its.indices.begin(),open.its.indices.end(),[&](const Vec3i32& f) {
+        return open.its.vertices[f[0]].z()>19.99f && open.its.vertices[f[1]].z()>19.99f && open.its.vertices[f[2]].z()>19.99f;
+    }),open.its.indices.end());
+    CHECK_FALSE(sla::through_drain_hole_from_surface(open,identity,base,outward,4.));
+
+    Transform3d scaled=Transform3d::Identity();
+    scaled.linear()=Vec3d(-1.2,.8,1.5).asDiagonal();
+    scaled.translation()=Vec3d(6.,9.,3.);
+    auto mirrored=sla::through_drain_hole_from_surface(cube,scaled,scaled*base,outward,4.);
+    REQUIRE(mirrored.has_value());
+    CHECK(mirrored->height==Catch::Approx(31.).margin(1e-4));
+
+    // Test the native LCD object-only slices for the actual oblique bore
+    // from first to last layer, not only the computed center-ray depth.
+    const double angle=20., radians=angle*PI/180.;
+    auto tilted=sla::through_drain_hole_from_surface(cube,identity,base,outward,4.,angle,0.);
+    REQUIRE(tilted.has_value());
+    CHECK(tilted->height>20./std::cos(radians)+.5);
+    CHECK(tilted->height<=100.);
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(TriangleMesh(cube),ModelVolumeType::MODEL_PART,false);
+    object->add_instance();
+    object->sla_drain_holes.push_back(*tilted);
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;
+    options.pad_enable.value=false;
+    options.hollowing_enable.value=false;
+    options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;
+    SLAPrint print;
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    PrintBase::TaskParams task; task.to_object_step=slaposSliceSupports;
+    print.set_task(task); print.process(); print.finalize();
+    REQUIRE(print.objects().size()==1);
+    const auto* printed=print.objects().front();
+    REQUIRE(printed->is_step_done(slaposObjectSlice));
+    const auto holes=printed->transformed_drainhole_points();
+    REQUIRE(holes.size()==1);
+    const Vec3d pos=holes.front().pos.cast<double>(),axis=holes.front().normal.cast<double>();
+    const Vec3d anchor=printed->trafo()*base;
+    size_t checked=0;
+    bool bottom=false,top=false;
+    for (const auto& rec:printed->get_slice_index()) {
+        const double z=rec.slice_level(), dz=z-anchor.z();
+        if (dz<.1 || dz>19.99) continue;
+        const auto& section=rec.get_slice(soModel);
+        REQUIRE(section.size()==1);
+        REQUIRE(section.front().holes.size()==1);
+        const auto& opening=section.front().holes.front();
+        const Point center=opening.bounding_box().center();
+        const Vec3d expected=pos+((z-pos.z())/axis.z())*axis;
+        CHECK(unscaled<double>(center.x())==Catch::Approx(expected.x()).margin(.15));
+        CHECK(unscaled<double>(center.y())==Catch::Approx(expected.y()).margin(.15));
+        CHECK(std::abs(opening.area())*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(PI*4./std::cos(radians)).margin(.25));
+        bottom|=dz<.6;
+        top|=dz>19.4;
+        ++checked;
+    }
+    CHECK(checked>=38);
+    CHECK(bottom);
+    CHECK(top);
+}
+
+TEST_CASE("SLA automatic tapered through hole uses conservative far envelope and real tapered layers", "[Model][SLA]")
+{
+    const auto cube=make_cube(20,20,20);
+    const auto pose=Transform3d::Identity();
+    const Vec3d base(10,10,0),outward(0,0,-1);
+    const auto straight=sla::through_drain_hole_from_surface(cube,pose,base,outward,4.,0.,0.,1.5);
+    REQUIRE(straight);
+    CHECK(straight->height==Catch::Approx(21.));
+    CHECK(straight->radius==Catch::Approx(2.));
+    CHECK(straight->end_radius==Catch::Approx(.75));
+    auto distant=cube;auto tall=make_cube(20,20,120);tall.translate(50.f,0.f,0.f);distant.merge(tall);
+    const auto near=sla::through_drain_hole_from_surface(distant,pose,base,outward,4.,0.,0.,1.5);
+    REQUIRE(near);CHECK(near->height==Catch::Approx(21.));
+    auto shells=cube;auto upper=make_cube(20,20,10);upper.translate(0.f,0.f,30.f);shells.merge(upper);
+    const auto multi=sla::through_drain_hole_from_surface(shells,pose,base,outward,4.,0.,0.,1.5);
+    REQUIRE(multi);CHECK(multi->height==Catch::Approx(41.));
+    CHECK_FALSE(sla::through_drain_hole_from_surface(cube,pose,base,outward,4.,0.,0.,.4));
+    CHECK_FALSE(sla::through_drain_hole_from_surface(cube,pose,base,outward,4.,0.,0.,5.));
+    CHECK_FALSE(sla::through_drain_hole_from_surface(make_cube(20,20,120),pose,base,outward,4.,0.,0.,1.5));
+    auto open=cube;open.its.indices.erase(std::remove_if(open.its.indices.begin(),open.its.indices.end(),[&](const Vec3i32& f) {
+        return open.its.vertices[f[0]].z()>19.99f && open.its.vertices[f[1]].z()>19.99f && open.its.vertices[f[2]].z()>19.99f;
+    }),open.its.indices.end());
+    CHECK_FALSE(sla::through_drain_hole_from_surface(open,pose,base,outward,4.,0.,0.,1.5));
+    Transform3d mirrored=Transform3d::Identity();mirrored.linear()=Vec3d(-1.2,.8,1.5).asDiagonal();
+    const auto scaled=sla::through_drain_hole_from_surface(cube,mirrored,mirrored*base,outward,4.,0.,0.,1.5);
+    REQUIRE(scaled);CHECK(scaled->height==Catch::Approx(31.).margin(.001));
+    const auto cylindrical=sla::through_drain_hole_from_surface(cube,pose,base,outward,4.,15.,0.);
+    const auto tapered=sla::through_drain_hole_from_surface(cube,pose,base,outward,4.,15.,0.,1.5);
+    REQUIRE(cylindrical);REQUIRE(tapered);REQUIRE(tapered->tapered());
+    CHECK(tapered->height==cylindrical->height);
+    CHECK(tapered->pos==cylindrical->pos);
+    CHECK(tapered->normal.isApprox(cylindrical->normal,1.e-6f));
+    CHECK(tapered->height>20./std::cos(15.*PI/180.)+.5);
+
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(cube,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    object->sla_drain_holes={*tapered};
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;options.supports_enable.value=false;options.pad_enable.value=false;
+    options.hollowing_enable.value=false;options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+    REQUIRE(print.exposure_stack_ready());REQUIRE(print.objects().size()==1);
+    const auto* po=print.objects().front();const auto cutters=po->transformed_drainhole_points();
+    REQUIRE(cutters.size()==1);
+    const auto& cutter=cutters.front();
+    const Vec3d anchor=po->trafo()*tapered->pos.cast<double>(),axis=cutter.normal.cast<double>();
+    const double cos_t=axis.z(),sin_t=std::sqrt(std::max(0.,1.-cos_t*cos_t));
+    const double k=double(tapered->radius-tapered->end_radius)/double(tapered->height);
+    const double e=(cos_t+double(tapered->radius)*sin_t)/(cos_t-k*sin_t);
+    CHECK(cutter.height==Catch::Approx(double(tapered->height)+e).margin(.001));
+    CHECK(cutter.radius==Catch::Approx(double(tapered->radius)+k*e).margin(.001));
+    CHECK(cutter.end_radius==tapered->end_radius);
+    CHECK((cutter.pos.cast<double>()+axis*double(cutter.height)).isApprox(anchor+axis*double(tapered->height),1.e-5));
+    const auto rotation=Eigen::Quaterniond::FromTwoVectors(Vec3d::UnitZ(),axis.normalized());
+    size_t checked=0;bool bottom=false,top=false;
+    for(const auto& record:po->get_slice_index()) {
+        const double z=record.slice_level(),dz=z-anchor.z();
+        if(dz<.1 || dz>19.99)continue;
+        std::vector<Vec3d> ring;
+        for(int i=0;i<32;++i) {
+            const double phi=2.*PI*i/32.;
+            const Vec3d radial=rotation*Vec3d(std::cos(phi),std::sin(phi),0.);
+            const Vec3d a=anchor-e*axis+(double(tapered->radius)+k*e)*radial,
+                b=anchor+double(tapered->height)*axis+double(tapered->end_radius)*radial;
+            const double t=(z-a.z())/(b.z()-a.z());
+            REQUIRE(t>=0.);REQUIRE(t<=1.);
+            ring.push_back(a+t*(b-a));
+        }
+        double area=0.;
+        for(size_t i=0;i<ring.size();++i){const auto& a=ring[i];const auto& b=ring[(i+1)%ring.size()];area+=a.x()*b.y()-b.x()*a.y();}
+        const auto& section=record.get_slice(soModel);
+        REQUIRE(section.size()==1);REQUIRE(section.front().holes.size()==1);
+        const double real_area=std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(real_area==Catch::Approx(std::abs(area)*.5).margin(.18));
+        bottom|=dz<.6;top|=dz>19.4;++checked;
+    }
+    CHECK(checked>=38);CHECK(bottom);CHECK(top);
+    CHECK(object->sla_drain_holes.front()==*tapered);
+}
+
+TEST_CASE("SLA wall risk markers are bounded actual samples across disjoint thin regions", "[Model][SLA]")
+{
+    auto slab=make_cube(10,10,.4);
+    for (int i=1;i<160;++i) {
+        auto part=make_cube(10,10,.4);
+        part.translate(float(i*15),0.f,0.f);
+        its_merge(slab.its,part.its);
+    }
+    const auto report=sla::assess_wall_thickness(slab.its,1.);
+    REQUIRE(report.evaluated);
+    REQUIRE_FALSE(report.limited);
+    REQUIRE(report.thin>2000);
+    REQUIRE(report.risk_markers.size()==2000);
+    CHECK(report.findings.size()==100);
+    CHECK(report.risk_markers.front().face<12);
+    CHECK(report.risk_markers.back().face>=slab.its.indices.size()-12);
+    bool ordered=true,valid=true;
+    size_t previous=0;
+    for (const auto& mark:report.risk_markers) {
+        ordered&=mark.face>=previous; previous=mark.face;
+        if (mark.face>=slab.its.indices.size()) {valid=false;continue;}
+        const auto& f=slab.its.indices[mark.face];
+        const Vec3d a=slab.its.vertices[f[0]].cast<double>(),b=slab.its.vertices[f[1]].cast<double>(),
+                    c=slab.its.vertices[f[2]].cast<double>();
+        const Vec3d n=(b-a).cross(c-a).normalized();
+        valid&=mark.point.allFinite() && std::abs(n.dot(mark.point-a))<1e-5 &&
+            std::abs(mark.thickness_mm-.4)<1e-3;
+    }
+    CHECK(ordered);
+    CHECK(valid);
+    const auto repeat=sla::assess_wall_thickness(slab.its,1.);
+    REQUIRE(repeat.risk_markers.size()==report.risk_markers.size());
+    CHECK(std::equal(repeat.risk_markers.begin(),repeat.risk_markers.end(),report.risk_markers.begin(),
+        [](const auto& a,const auto& b){return a.face==b.face && a.point==b.point && a.thickness_mm==b.thickness_mm;}));
+}
+
+
+TEST_CASE("SLA drain plug layout uses real physical sizes and closed independent meshes", "[Model][SLA]")
+{
+    const sla::DrainHoles source{
+        sla::DrainHole(Vec3f(0,0,0),Vec3f::UnitZ(),1.f,12.f),
+        sla::DrainHole(Vec3f(5,0,0),Vec3f(1,0,0),2.f,2.f),
+        sla::DrainHole(Vec3f(8,0,0),Vec3f::UnitZ(),.4f,4.f)};
+    const auto layout=sla::make_drain_plug_layout(source,{true,true,false},.15,3.,10.,10.);
+    REQUIRE(layout.has_value());
+    REQUIRE(layout->entries.size()==2);
+    CHECK(layout->entries[0].hole_index==1);
+    CHECK(layout->entries[1].hole_index==0);
+    CHECK(layout->entries[0].radius_mm==Catch::Approx(2.*std::cos(PI/32.)-.15));
+    CHECK(layout->entries[1].radius_mm==Catch::Approx(std::cos(PI/32.)-.15));
+    CHECK(layout->entries[0].length_mm==Catch::Approx(2.));
+    CHECK(layout->entries[1].length_mm==Catch::Approx(3.));
+    CHECK(std::hypot(layout->entries[0].x_mm-layout->entries[1].x_mm,
+                     layout->entries[0].y_mm-layout->entries[1].y_mm)>=
+          layout->entries[0].radius_mm+layout->entries[1].radius_mm+2.-1e-6);
+    REQUIRE(its_num_open_edges(layout->mesh)==0);
+    const auto parts=its_split(layout->mesh);
+    REQUIRE(parts.size()==2);
+    for (size_t i=0;i<parts.size();++i) {
+        const auto bounds=bounding_box(parts[i]);
+        const auto center=bounds.center();
+        const auto found=std::find_if(layout->entries.begin(),layout->entries.end(),[&](const auto& e){
+            return std::hypot(e.x_mm-center.x(),e.y_mm-center.y())<1e-4;});
+        REQUIRE(found!=layout->entries.end());
+        const auto& entry=*found;
+        CHECK(bounds.min.z()==Catch::Approx(0.).margin(1e-5));
+        CHECK(bounds.size().z()==Catch::Approx(entry.length_mm).margin(1e-5));
+        CHECK(bounds.size().x()==Catch::Approx(2.*entry.radius_mm).margin(1e-5));
+        CHECK(its_num_open_edges(parts[i])==0);
+        const double area=16.*entry.radius_mm*entry.radius_mm*std::sin(2.*PI/32.);
+        CHECK(its_volume(parts[i])==Catch::Approx(area*entry.length_mm).margin(1e-4));
+    }
+    REQUIRE_FALSE(sla::make_drain_plug_layout(source,{true,true,false},.15,3.,3.,3.));
+    REQUIRE_FALSE(sla::make_drain_plug_layout(source,{false,false,true},.5,3.,20.,20.));
+    REQUIRE_FALSE(sla::make_drain_plug_layout(source,{false,false,false},.15,3.,20.,20.));
+    REQUIRE_FALSE(sla::make_drain_plug_layout(source,{true},.15,3.,20.,20.));
+    auto failed=source; failed[0].failed=true;
+    REQUIRE_FALSE(sla::make_drain_plug_layout(failed,{true,false,false},.15,3.,20.,20.));
+
+    // Real native LCD slicing of generated plugs, not just mesh dimensions.
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(TriangleMesh(layout->mesh),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;
+    options.pad_enable.value=false;
+    options.hollowing_enable.value=false;
+    options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;
+    options.display_width.value=100.;
+    options.display_height.value=80.;
+    options.display_pixels_x.value=200;
+    options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;
+    options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;
+    SLAPrint print;
+    print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});
+    print.process();
+    print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    REQUIRE(print.objects().size()==1);
+    const auto& slices=print.objects().front()->get_slice_index();
+    REQUIRE(slices.size()==6);
+    for(size_t i=0;i<slices.size();++i) {
+        const auto& section=slices[i].get_slice(soModel);
+        REQUIRE(section.size()==(i<4?2:1));
+        double expected=0.,actual=0.;
+        for(const auto& e:layout->entries) if ((double(i)+.5)*.5<e.length_mm)
+            expected+=16.*e.radius_mm*e.radius_mm*std::sin(2.*PI/32.);
+        for(const auto& s:section) actual+=s.area()*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(actual==Catch::Approx(expected).margin(.05));
+    }
+}
+
+
+TEST_CASE("SLA complete cavity surfaces preserve split merge slabs and interior material islands", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+            Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    const auto outer=rect(0,0,10,10);
+    auto ring=outer,split=outer;
+    auto h=rect(2,2,6,6).contour;h.reverse();ring.holes={h};
+    auto left=rect(2,2,2.5,6).contour,right=rect(5.5,2,2.5,6).contour;
+    left.reverse();right.reverse();split.holes={left,right};
+    const ExPolygons solid{outer},joined{ring},separate{split},island{ring,rect(4,4,2,2)};
+    auto scan=[](const std::vector<const ExPolygons*>& sections,bool volume=true) {
+        std::vector<SLACavityLayerView> layers;
+        for(size_t i=0;i<sections.size();++i) layers.push_back({sections[i],double(i)+.5,1.});
+        return analyze_sla_cavities(layers,500000,volume);
+    };
+    auto signed_volume=[](const Pointf3s& tris){
+        double v=0.;
+        for(size_t j=0;j+2<tris.size();j+=3)v+=tris[j].dot(tris[j+1].cross(tris[j+2]))/6.;
+        return v;
+    };
+    const auto result=scan({&solid,&joined,&separate,&joined,&solid});
+    REQUIRE(result.evaluated);
+    REQUIRE(result.enclosed_components==1);
+    REQUIRE(result.volume_components==1);
+    REQUIRE_FALSE(result.volumes_limited);
+    REQUIRE(result.findings.size()==1);
+    const auto& tris=result.findings.front().volume_triangles;
+    REQUIRE(tris.size()==result.volume_triangle_count*3);
+    CHECK(result.enclosed_volume_mm3==Catch::Approx(102.));
+    CHECK(signed_volume(tris)==Catch::Approx(102.).margin(.01));
+    // Joining to two voids removes only the shared footprint from exposed
+    // horizontal caps. The actual intervening 1x6 mm strip remains a face.
+    double split_cap=0.;
+    for(size_t j=0;j+2<tris.size();j+=3) {
+        const auto& a=tris[j];const auto& b=tris[j+1];const auto& c=tris[j+2];
+        if(std::abs(a.z()-2.)<1e-6 && std::abs(b.z()-2.)<1e-6 && std::abs(c.z()-2.)<1e-6)
+            split_cap+=.5*(b-a).cross(c-a).norm();
+    }
+    CHECK(split_cap==Catch::Approx(6.).margin(.01));
+    const auto island_report=scan({&solid,&island,&solid});
+    REQUIRE(island_report.volume_components==1);
+    CHECK(signed_volume(island_report.findings.front().volume_triangles)==Catch::Approx(32.).margin(.01));
+    const auto open=scan({&solid,&joined,&joined});
+    REQUIRE(open.evaluated);
+    CHECK(open.volume_components==0);
+    const auto disabled=scan({&solid,&joined,&solid},false);
+    REQUIRE(disabled.evaluated);
+    CHECK(disabled.enclosed_components==1);
+    CHECK(disabled.volume_components==0);
+    CHECK(disabled.findings.front().volume_triangles.empty());
+    ExPolygon board=rect(0,0,40,40),perforated=board;
+    for(size_t i=0;i<101;++i) {
+        auto hole=rect(1.+3.*double(i%12),1.+3.*double(i/12),1.,1.).contour;
+        hole.reverse();perforated.holes.push_back(std::move(hole));
+    }
+    const ExPolygons full{board},many{perforated};
+    const auto limited=scan({&full,&many,&full});
+    REQUIRE(limited.evaluated);
+    CHECK(limited.enclosed_components==101);
+    CHECK(limited.volume_components==100);
+    CHECK(limited.volumes_limited);
+    for(const auto& f:limited.findings) CHECK(signed_volume(f.volume_triangles)==Catch::Approx(1.).margin(.001));
+}
+
+
+TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual slice radii", "[Model][SLA]")
+{
+    const auto hole=sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,8.,0.,0.,2.);
+    REQUIRE(hole.has_value());
+    REQUIRE(hole->tapered());
+    CHECK(hole->radius==Catch::Approx(3.));
+    CHECK(hole->end_radius==Catch::Approx(1.));
+    CHECK(sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,8.,20.,0.,2.).has_value());
+    CHECK_FALSE(sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,2.,60.,0.,2.).has_value());
+    CHECK_FALSE(sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,.5,0.,0.,2.).has_value());
+    CHECK_FALSE(sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,8.,0.,0.,8.).has_value());
+    sla::DrainHole local(Vec3f::Zero(),Vec3f::UnitZ(),3.f,8.f);
+    local.end_radius=1.f;
+    auto mesh=local.to_mesh();
+    REQUIRE(its_num_open_edges(mesh)==0);
+    const double polygon_scale=16.*std::sin(2.*PI/32.);
+    CHECK(its_volume(mesh)==Catch::Approx(polygon_scale*8./3.*13.).margin(.001));
+    CHECK(local.is_inside(Vec3f(1.9f,0.f,4.f)));
+    CHECK_FALSE(local.is_inside(Vec3f(2.1f,0.f,4.f)));
+    std::array<std::pair<float,Vec3d>,2> hits;
+    REQUIRE(local.get_intersections(Vec3f(-10,0,4),Vec3f::UnitX(),hits));
+    CHECK(hits[0].first==Catch::Approx(8.));
+    CHECK(hits[1].first==Catch::Approx(12.));
+    CHECK(hits[0].second.x()>0.);
+    CHECK(hits[0].second.z()<0.);
+    REQUIRE(local.get_intersections(Vec3f(0,0,-2),Vec3f::UnitZ(),hits));
+    CHECK(hits[0].first==Catch::Approx(2.));
+    CHECK(hits[1].first==Catch::Approx(10.));
+    const auto pins=sla::make_drain_plug_layout({local},{true},.15,3.,20.,20.);
+    REQUIRE(pins.has_value());
+    CHECK(pins->entries.front().radius_mm==Catch::Approx(std::cos(PI/32.)-.15));
+    const auto cube_mesh=make_cube(20,20,20);
+    const auto angled=sla::reorient_drain_holes(cube_mesh,Transform3d::Identity(),{*hole},{true},20.,0.);
+    REQUIRE(angled.has_value());CHECK(angled->front().end_radius==hole->end_radius);
+    CHECK(angled->front().height==hole->height);CHECK(angled->front().pos==hole->pos);
+    auto steep=*hole;steep.height=2.;
+    CHECK_FALSE(sla::reorient_drain_holes(cube_mesh,Transform3d::Identity(),{steep},{true},60.,0.).has_value());
+    const auto reoriented=sla::reorient_drain_holes(cube_mesh,Transform3d::Identity(),{*hole},{true},0.,0.);
+    REQUIRE(reoriented.has_value());
+    CHECK(reoriented->front().end_radius==Catch::Approx(1.));
+
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(cube_mesh, false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    object->sla_drain_holes.push_back(*hole);
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false; options.pad_enable.value=false; options.hollowing_enable.value=false;
+    options.layer_height.value=.5; options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive; SLAPrint print;print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    REQUIRE(print.objects().size()==1);
+    const auto* po=print.objects().front();
+    const auto cutters=po->transformed_drainhole_points();
+    REQUIRE(cutters.size()==1);
+    CHECK(cutters.front().radius==Catch::Approx(3.25));
+    CHECK(cutters.front().height==Catch::Approx(9.));
+    CHECK(cutters.front().end_radius==Catch::Approx(1.));
+    const auto anchor=po->trafo()*hole->pos.cast<double>();
+    size_t checked=0;
+    for(const auto& rec:po->get_slice_index()) {
+        const double depth=anchor.z()-rec.slice_level();
+        if(depth<.1 || depth>7.9)continue;
+        const auto& section=rec.get_slice(soModel);
+        REQUIRE(section.size()==1);
+        REQUIRE(section.front().holes.size()==1);
+        const double r=3.-depth/4.;
+        const double area=std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(area==Catch::Approx(polygon_scale*r*r).margin(.12));
+        ++checked;
+    }
+    CHECK(checked==16);
+}
+
+
+TEST_CASE("SLA tilted taper clears tangent cap and preserves actual oblique frustum sections", "[Model][SLA]")
+{
+    const double cosine=std::cos(30.*PI/180.),sine=std::sin(30.*PI/180.);
+    const auto extension=sla::tapered_drain_cap_extension(3.,1.,8.,cosine);
+    REQUIRE(extension);
+    CHECK(*extension==Catch::Approx((cosine+3.*sine)/(cosine-.25*sine)));
+    CHECK(*extension*cosine-(3.+.25*(*extension))*sine>=cosine-1.e-8);
+    CHECK_FALSE(sla::tapered_drain_cap_extension(3.,1.,2.,.5).has_value());
+    CHECK_FALSE(sla::tapered_drain_cap_extension(15.,.25,15.,.5).has_value());
+    const auto hole=sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,8.,30.,0.,2.);
+    REQUIRE(hole);
+    REQUIRE(hole->tapered());
+    CHECK(hole->normal.cast<double>().isApprox(Vec3d(sine,0.,-cosine),1.e-6));
+    CHECK(hole->radius==Catch::Approx(3.));
+    CHECK(hole->end_radius==Catch::Approx(1.));
+    CHECK(hole->height==Catch::Approx(8.));
+    const auto mesh=make_cube(20,20,20);
+    const sla::IndexedMesh surface(mesh);
+    const auto actual_extension=sla::verified_tapered_drain_entry_extension(surface,*hole);
+    REQUIRE(actual_extension);CHECK(*actual_extension==Catch::Approx(*extension));
+    Model model;
+    auto* object=model.add_object();object->add_volume(mesh,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    object->sla_drain_holes={*hole};
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;options.supports_enable.value=false;options.pad_enable.value=false;
+    options.hollowing_enable.value=false;options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+    REQUIRE(print.exposure_stack_ready());REQUIRE(print.objects().size()==1);
+    const auto* po=print.objects().front();
+    const auto cutters=po->transformed_drainhole_points();
+    REQUIRE(cutters.size()==1);
+    const auto& cutter=cutters.front();
+    const Vec3d anchor=po->trafo()*hole->pos.cast<double>(),axis=cutter.normal.cast<double>();
+    CHECK(cutter.height==Catch::Approx(8.+*extension).margin(.001));
+    CHECK(cutter.radius==Catch::Approx(3.+.25*(*extension)).margin(.001));
+    CHECK(cutter.end_radius==Catch::Approx(1.));
+    CHECK((cutter.pos.cast<double>()+axis*double(cutter.height)).isApprox(anchor+axis*8.,1.e-5));
+    CHECK((anchor-cutter.pos.cast<double>()).isApprox(axis*(*extension),1.e-5));
+    // Independently intersect the original 32 physical tapered side edges
+    // with each complete horizontal section and check its polygon area.
+    const auto rotation=Eigen::Quaterniond::FromTwoVectors(Vec3d::UnitZ(),axis.normalized());
+    size_t checked=0;
+    for(const auto& record:po->get_slice_index()) {
+        std::vector<Vec3d> ring;
+        for(int i=0;i<32;++i) {
+            const double phi=2.*PI*i/32.;
+            const Vec3d radial=rotation*Vec3d(std::cos(phi),std::sin(phi),0.);
+            const Vec3d a=anchor+3.*radial,b=anchor+8.*axis+radial;
+            const double t=(record.slice_level()-a.z())/(b.z()-a.z());
+            if(t<=.001 || t>=.999){ring.clear();break;}
+            ring.push_back(a+t*(b-a));
+        }
+        if(ring.size()!=32)continue;
+        double area=0.;
+        for(size_t i=0;i<ring.size();++i){const auto& a=ring[i];const auto& b=ring[(i+1)%ring.size()];area+=a.x()*b.y()-b.x()*a.y();}
+        const auto& section=record.get_slice(soModel);
+        REQUIRE(section.size()==1);REQUIRE(section.front().holes.size()==1);
+        const double real_area=std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(real_area==Catch::Approx(std::abs(area)*.5).margin(.18));
+        ++checked;
+    }
+    CHECK(checked>=6);
+    CHECK(object->sla_drain_holes.front()==*hole);
+}
+
+TEST_CASE("SLA matching tapered plugs use the actual insertion-length profile", "[Model][SLA]")
+{
+    sla::DrainHole taper(Vec3f::Zero(),Vec3f::UnitZ(),3.f,8.f);taper.end_radius=1.f;
+    const sla::DrainHole plain(Vec3f(8,0,0),Vec3f::UnitZ(),1.5f,2.f);
+    const double factor=std::cos(PI/32.),clearance=.15;
+    const auto layout=sla::make_drain_plug_layout({taper,plain},{true,true},clearance,4.,20.,20.,true);
+    REQUIRE(layout.has_value());
+    REQUIRE(layout->entries.size()==2);
+    const auto& entry=layout->entries.front();
+    CHECK(entry.hole_index==0);
+    CHECK(entry.radius_mm==Catch::Approx(3.*factor-clearance));
+    CHECK(entry.tip_radius_mm==Catch::Approx(2.*factor-clearance)); // only half the original taper depth
+    CHECK(entry.length_mm==Catch::Approx(4.));
+    CHECK(layout->entries[1].tip_radius_mm==Catch::Approx(layout->entries[1].radius_mm));
+    REQUIRE(its_num_open_edges(layout->mesh)==0);
+    const auto parts=its_split(layout->mesh);
+    REQUIRE(parts.size()==2);
+    const double polygon_scale=16.*std::sin(2.*PI/32.);
+    for(const auto& part:parts) {
+        const auto bb=bounding_box(part);
+        const auto center=bb.center();
+        const auto found=std::find_if(layout->entries.begin(),layout->entries.end(),[&](const auto& e){
+            return std::hypot(center.x()-e.x_mm,center.y()-e.y_mm)<1e-4;});
+        REQUIRE(found!=layout->entries.end());
+        double bottom=0.,top=0.;
+        for(const auto& v:part.vertices) {
+            const double r=std::hypot(double(v.x())-found->x_mm,double(v.y())-found->y_mm);
+            if(std::abs(v.z())<1e-5)bottom=std::max(bottom,r);
+            if(std::abs(v.z()-found->length_mm)<1e-5)top=std::max(top,r);
+        }
+        CHECK(bottom==Catch::Approx(found->radius_mm).margin(1e-5));
+        CHECK(top==Catch::Approx(found->tip_radius_mm).margin(1e-5));
+        CHECK(its_volume(part)==Catch::Approx(polygon_scale*found->length_mm/3.*
+            (found->radius_mm*found->radius_mm+found->radius_mm*found->tip_radius_mm+found->tip_radius_mm*found->tip_radius_mm)).margin(.001));
+    }
+    const auto conservative=sla::make_drain_plug_layout({taper},{true},clearance,4.,20.,20.,false);
+    REQUIRE(conservative.has_value());
+    CHECK(conservative->entries.front().radius_mm==Catch::Approx(factor-clearance));
+    CHECK(conservative->entries.front().tip_radius_mm==Catch::Approx(factor-clearance));
+    const auto full=sla::make_drain_plug_layout({taper},{true},clearance,20.,20.,20.,true);
+    REQUIRE(full.has_value());
+    CHECK(full->entries.front().length_mm==Catch::Approx(8.));
+    CHECK(full->entries.front().tip_radius_mm==Catch::Approx(factor-clearance));
+    REQUIRE_FALSE(sla::make_drain_plug_layout({taper},{true},1.,8.,20.,20.,true).has_value());
+
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(TriangleMesh(layout->mesh),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;options.supports_enable.value=false;options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    REQUIRE(print.objects().size()==1);
+    const auto& index=print.objects().front()->get_slice_index();
+    REQUIRE(index.size()==8);
+    for(size_t i=0;i<index.size();++i) {
+        const auto& section=index[i].get_slice(soModel);
+        REQUIRE(section.size()==(i<4?2:1));
+        const double z=(double(i)+.5)*.5;
+        double expected=0.,actual=0.;
+        for(const auto& e:layout->entries)if(z<e.length_mm) {
+            const double radius=e.radius_mm+(e.tip_radius_mm-e.radius_mm)*z/e.length_mm;
+            expected+=polygon_scale*radius*radius;
+        }
+        for(const auto& poly:section)actual+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(actual==Catch::Approx(expected).margin(.06));
+    }
+}
+
+
+TEST_CASE("SLA explicit hole profile edit preserves anchors and axes atomically", "[Model][SLA]")
+{
+    const auto mesh=make_cube(20,20,20);
+    const auto pose=Transform3d::Identity();
+    const auto a=sla::drain_hole_from_surface(pose,Vec3d(6,6,20),Vec3d::UnitZ(),4.,4.,0.,0.);
+    const auto b=sla::drain_hole_from_surface(pose,Vec3d(14,14,20),Vec3d::UnitZ(),4.,4.,25.,60.);
+    REQUIRE(a.has_value());REQUIRE(b.has_value());
+    const sla::DrainHoles original{*a,*b};
+    const auto edit=sla::edit_drain_hole_profiles(mesh,pose,original,{true,false},6.,2.,8.);
+    REQUIRE(edit.has_value());REQUIRE(edit->size()==2);
+    const auto& taper=edit->front();
+    CHECK(taper.pos==a->pos);CHECK(taper.normal==a->normal);
+    CHECK(taper.radius==Catch::Approx(3.));CHECK(taper.end_radius==Catch::Approx(1.));
+    CHECK(taper.height==Catch::Approx(8.));CHECK(edit->back()==*b);
+    CHECK(original.front()==*a);
+    const auto batch=sla::edit_drain_hole_profiles(mesh,pose,original,{true,true},6.,2.,8.);
+    REQUIRE(batch.has_value());
+    CHECK(batch->back().pos==b->pos);CHECK(batch->back().normal==b->normal);
+    CHECK(batch->back().end_radius==Catch::Approx(1.));
+    const auto steep=sla::drain_hole_from_surface(pose,Vec3d(14,14,20),Vec3d::UnitZ(),4.,4.,60.,0.);
+    REQUIRE(steep.has_value());
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,{*a,*steep},{true,true},6.,2.,2.).has_value());
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{true,false},6.,.4,8.).has_value());
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{true,false},6.,2.,1.).has_value());
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{true,false},6.,8.,8.).has_value());
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,original,{false,false},6.,2.,8.).has_value());
+    auto off_surface=original;off_surface.front().pos.z()=16.f;
+    CHECK_FALSE(sla::edit_drain_hole_profiles(mesh,pose,off_surface,{true,false},6.,2.,8.).has_value());
+    const auto cylinder=sla::edit_drain_hole_profiles(mesh,pose,*edit,{true,true},5.,0.,5.);
+    REQUIRE(cylinder.has_value());
+    for(size_t i=0;i<cylinder->size();++i) {
+        CHECK((*cylinder)[i].pos==original[i].pos);
+        CHECK((*cylinder)[i].normal==original[i].normal);
+        CHECK((*cylinder)[i].radius==Catch::Approx(2.5));
+        CHECK((*cylinder)[i].end_radius==0.f);
+        CHECK((*cylinder)[i].height==Catch::Approx(5.));
+    }
+    const auto closed=taper.to_mesh();
+    REQUIRE(its_num_open_edges(closed)==0);
+    const double polygon_scale=16.*std::sin(2.*PI/32.);
+    CHECK(its_volume(closed)==Catch::Approx(polygon_scale*8./3.*13.).margin(.002));
+
+    // Check the actual normal in a nonuniform mirrored physical instance.
+    Transform3d mirrored=Transform3d::Identity();
+    mirrored.linear()=Vec3d(-1.4,.7,1.2).asDiagonal();
+    mirrored.translation()=Vec3d(40,5,2);
+    const auto normal=sla::drain_hole_from_surface(mirrored,mirrored*Vec3d(6,6,20),Vec3d::UnitZ(),4.,4.,0.,0.);
+    REQUIRE(normal.has_value());
+    const auto mirrored_edit=sla::edit_drain_hole_profiles(mesh,mirrored,{*normal},{true},6.,2.,8.);
+    REQUIRE(mirrored_edit.has_value());
+    CHECK(mirrored_edit->front().pos==normal->pos);
+    CHECK(mirrored_edit->front().normal==normal->normal);
+    CHECK(mirrored_edit->front().end_radius==Catch::Approx(1.));
+
+    // Exercise the real native model geometry after editing, not just the
+    // annotation. Each layer of the edited bore must follow its true profile.
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(mesh,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    object->sla_drain_holes={taper};
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+    REQUIRE(print.exposure_stack_ready());REQUIRE(print.objects().size()==1);
+    const auto* po=print.objects().front();
+    const auto cutters=po->transformed_drainhole_points();
+    REQUIRE(cutters.size()==1);
+    CHECK(cutters.front().radius==Catch::Approx(3.25));CHECK(cutters.front().height==Catch::Approx(9.));
+    CHECK(cutters.front().end_radius==Catch::Approx(1.));
+    const auto anchor=po->trafo()*taper.pos.cast<double>();
+    size_t checked=0;
+    for(const auto& rec:po->get_slice_index()) {
+        const double depth=anchor.z()-rec.slice_level();
+        if(depth<.1 || depth>7.9)continue;
+        const auto& section=rec.get_slice(soModel);
+        REQUIRE(section.size()==1);REQUIRE(section.front().holes.size()==1);
+        const double r=3.-depth/4.;
+        CHECK(std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR==
+            Catch::Approx(polygon_scale*r*r).margin(.12));
+        ++checked;
+    }
+    CHECK(checked==16);
+}
+
+
+TEST_CASE("SLA support quality markers retain actual geometry provenance and bounds", "[Model][SLA]")
+{
+    const auto cube=make_cube(20,20,20);
+    const sla::IndexedMesh model(cube);
+    sla::SupportPoints contacts;
+    contacts.emplace_back(Vec3f(0,5,5),.4f,false);
+    contacts.emplace_back(Vec3f(-2,10,10),.4f,false);
+    contacts.emplace_back(Vec3f(2,10,10),.4f,false);
+    const auto quality=sla::assess_support_quality(model,contacts,{},.5);
+    REQUIRE(quality.unflagged_contact_markers.size()==1);
+    REQUIRE(quality.flagged_contact_markers.size()==2);
+    CHECK(quality.unflagged_contact_markers[0].isApprox(contacts[0].pos.cast<double>()));
+    CHECK(quality.flagged_contact_markers[0].isApprox(contacts[1].pos.cast<double>()));
+    CHECK(quality.flagged_contact_markers[1].isApprox(contacts[2].pos.cast<double>()));
+    sla::SupportPoints dense(1001,contacts.front());
+    dense.push_back(contacts[1]);
+    const auto bounded=sla::assess_support_quality(model,dense,{},.5);
+    CHECK(bounded.flagged_contact_markers.size()==1000);
+    CHECK(bounded.contacts==1002);
+    CHECK(bounded.overlapping_pairs==1001ull*1000ull/2ull);
+    CHECK_FALSE(bounded.overlap_scan_limited);
+
+    indexed_triangle_set support;
+    support.vertices={Vec3f(-.2f,5,5),Vec3f(.2f,5,5),Vec3f(0,5.2f,5),
+        Vec3f(-1,10,10),Vec3f(1,10,10),Vec3f(-1,11,10)};
+    support.indices.emplace_back(0,1,2);
+    for(size_t i=0;i<1001;++i)support.indices.emplace_back(3,4,5);
+    const auto triangles=sla::assess_support_mesh_intersections(model,{contacts.front()},support,.5);
+    CHECK_FALSE(triangles.limited);
+    CHECK(triangles.near_tip_pairs>0);
+    CHECK(triangles.outside_tip_faces==1001);
+    REQUIRE(triangles.outside_tip_face_markers.size()==1000);
+    const Vec3d centroid=(support.vertices[3].cast<double>()+support.vertices[4].cast<double>()+support.vertices[5].cast<double>())/3.;
+    for(const auto& marker:triangles.outside_tip_face_markers)CHECK(marker.isApprox(centroid,1e-8));
+    // The displayed sample is the real face center, not a fictitious
+    // exact point on the model surface.
+
+    auto nested=make_cube(4,4,4);
+    nested.translate(5.f,5.f,5.f);
+    const sla::IndexedMesh inner(nested);
+    const auto forward=sla::assess_support_containment(model,{},nested.its,0.);
+    REQUIRE(forward.support_in_model.outside_tip_vertex_markers.size()==nested.its.vertices.size());
+    CHECK(forward.model_in_support.outside_tip_vertex_markers.empty());
+    for(size_t i=0;i<nested.its.vertices.size();++i)
+        CHECK(forward.support_in_model.outside_tip_vertex_markers[i].isApprox(nested.its.vertices[i].cast<double>()));
+    const auto reverse=sla::assess_support_containment(inner,{},cube.its,0.);
+    CHECK(reverse.support_in_model.outside_tip_vertex_markers.empty());
+    REQUIRE(reverse.model_in_support.outside_tip_vertex_markers.size()==nested.its.vertices.size());
+    for(size_t i=0;i<nested.its.vertices.size();++i)
+        CHECK(reverse.model_in_support.outside_tip_vertex_markers[i].isApprox(nested.its.vertices[i].cast<double>()));
+    auto repeated=nested.its;
+    repeated.vertices.insert(repeated.vertices.end(),1001,Vec3f(6,6,6));
+    const auto cap=sla::assess_support_containment(model,{},repeated,0.);
+    CHECK(cap.support_in_model.outside_tip==repeated.vertices.size());
+    CHECK(cap.support_in_model.outside_tip_vertex_markers.size()==1000);
+}
+
+
+TEST_CASE("SLA full mesh plane placement follows shared edges and true triangle surfaces", "[Model][SLA]")
+{
+    indexed_triangle_set ring;
+    ring.vertices={Vec3f(0,0,0),Vec3f(10,0,0),Vec3f(10,10,0),Vec3f(0,10,0),
+        Vec3f(3,3,0),Vec3f(7,3,0),Vec3f(7,7,0),Vec3f(3,7,0),
+        Vec3f(12,0,0),Vec3f(14,0,0),Vec3f(12,2,0),Vec3f(0,0,2)};
+    ring.indices={Vec3i32(0,1,5),Vec3i32(0,5,4),Vec3i32(1,2,6),Vec3i32(1,6,5),
+        Vec3i32(2,3,7),Vec3i32(2,7,6),Vec3i32(3,0,4),Vec3i32(3,4,7),
+        Vec3i32(8,9,10),Vec3i32(1,0,11)};
+    const TriangleMesh mesh(ring);
+    const sla::IndexedMesh surface(mesh);
+    Transform3d pose=Transform3d::Identity();
+    pose.linear()=Vec3d(-1.6,.8,1.2).asDiagonal(); // mirrored nonuniform physical scale
+    pose.translation()=Vec3d(40,20,8);
+    const auto samples=sla::support_brush_topology_samples(mesh,pose,Vec3d(5,1,0),1.);
+    REQUIRE(samples.evaluated);CHECK_FALSE(samples.limited);
+    CHECK(samples.connected_faces==8); // never enter the island or perpendicular flap
+    REQUIRE(samples.positions.size()>30);
+    bool far_side=false;
+    sla::SupportPoints contacts;
+    const sla::SupportPoint original(Vec3f(5,1,0),.25f,false);
+    contacts.push_back(original);
+    for(const auto& q:samples.positions) {
+        CHECK(q.z()==Catch::Approx(0.).margin(1e-5));
+        CHECK(q.x()>=-1e-5);CHECK(q.x()<=10.+1e-5);
+        CHECK(q.y()>=-1e-5);CHECK(q.y()<=10.+1e-5);
+        CHECK_FALSE((q.x()>3.+1e-5 && q.x()<7.-1e-5 && q.y()>3.+1e-5 && q.y()<7.-1e-5));
+        CHECK(surface.squared_distance(q)<1e-8);
+        if(q.y()>8.)far_side=true;
+        sla::support_brush_add(contacts,q,pose,1.,.25);
+    }
+    CHECK(far_side);
+    CHECK(contacts.front()==original);
+    REQUIRE(contacts.size()>30);
+    for(size_t i=1;i<contacts.size();++i)for(size_t j=0;j<i;++j)
+        CHECK(((pose*contacts[i].pos.cast<double>())-(pose*contacts[j].pos.cast<double>())).norm()>=.9999);
+    const auto cap=sla::support_brush_topology_samples(mesh,pose,Vec3d(5,1,0),1.,2);
+    CHECK(cap.limited);CHECK(cap.positions.empty());CHECK(cap.connected_faces==8);
+    const auto work=sla::support_brush_topology_samples(mesh,pose,Vec3d(5,1,0),1.,2048,1);
+    CHECK(work.limited);CHECK(work.positions.empty());
+    const auto off=sla::support_brush_topology_samples(mesh,pose,Vec3d(5,1,3),1.);
+    CHECK_FALSE(off.evaluated);CHECK(off.positions.empty());
+}
+
+
+// A real two-facet roof, with a sharp vertical wall and a detached island.
+// The new mode must bend across the smooth ridge but not jump to either.
+TEST_CASE("SLA curved topology fill follows smooth manifold faces without crossing creases", "[Model][SLA]")
+{
+    indexed_triangle_set roof;
+    roof.vertices={Vec3f(0,0,10),Vec3f(5,0,11.25),Vec3f(10,0,10),
+        Vec3f(0,10,10),Vec3f(5,10,11.25),Vec3f(10,10,10),
+        Vec3f(10,0,0),Vec3f(10,10,0),
+        Vec3f(12,0,10),Vec3f(14,0,10),Vec3f(12,2,10)};
+    roof.indices={Vec3i32(0,1,4),Vec3i32(0,4,3),Vec3i32(1,2,5),Vec3i32(1,5,4),
+        Vec3i32(2,6,7),Vec3i32(2,7,5),Vec3i32(8,9,10)};
+    const TriangleMesh mesh(roof);
+    const sla::IndexedMesh surface(mesh);
+    Transform3d pose=Transform3d::Identity();
+    pose.linear()=Vec3d(-1.2,.9,1.).asDiagonal();
+    pose.translation()=Vec3d(30,20,3);
+    const Vec3d seed(2,5,10.5);
+    const auto plane=sla::support_brush_topology_samples(mesh,pose,seed,1.);
+    REQUIRE(plane.evaluated);CHECK(plane.connected_faces==2);
+    const auto curved=sla::support_brush_topology_samples(mesh,pose,seed,1.,2048,200000,true);
+    REQUIRE(curved.evaluated);CHECK_FALSE(curved.limited);CHECK(curved.connected_faces==4);
+    REQUIRE(curved.positions.size()>plane.positions.size());
+    bool left=false,right=false;
+    sla::SupportPoints contacts{sla::SupportPoint(seed.cast<float>(),.25f,false)};
+    const auto original=contacts.front();
+    for(const auto& q:curved.positions) {
+        CHECK(surface.squared_distance(q)<1.e-8);
+        CHECK(q.x()>=-1.e-5);CHECK(q.x()<=10.+1.e-5);
+        CHECK(q.y()>=-1.e-5);CHECK(q.y()<=10.+1.e-5);
+        CHECK(q.z()==Catch::Approx(11.25-.25*std::abs(q.x()-5.)).margin(1.e-5));
+        if(q.x()<3.)left=true;
+        if(q.x()>7.)right=true;
+        sla::support_brush_add(contacts,q,pose,1.,.25);
+    }
+    CHECK(left);CHECK(right);CHECK(contacts.front()==original);
+    REQUIRE(contacts.size()>30);
+    for(size_t i=1;i<contacts.size();++i)for(size_t j=0;j<i;++j)
+        CHECK(((pose*contacts[i].pos.cast<double>())-(pose*contacts[j].pos.cast<double>())).norm()>=.9999);
+    const auto limited=sla::support_brush_topology_samples(mesh,pose,seed,1.,2,200000,true);
+    CHECK(limited.limited);CHECK(limited.positions.empty());CHECK(limited.connected_faces==4);
+    const auto work=sla::support_brush_topology_samples(mesh,pose,seed,1.,2048,1,true);
+    CHECK(work.limited);CHECK(work.positions.empty());
+    // Third face incident on the ridge creates a nonmanifold boundary.
+    roof.vertices.push_back(Vec3f(5,5,14));
+    roof.indices.push_back(Vec3i32(1,4,11));
+    const auto branch=sla::support_brush_topology_samples(TriangleMesh(roof),pose,seed,1.,2048,200000,true);
+    REQUIRE(branch.evaluated);CHECK(branch.connected_faces==2);
+    for(const auto& q:branch.positions)CHECK(q.x()<=5.+1.e-5);
+
+    // A smoothly connected chain of 25-degree turns stops at 50 degrees
+    // from the seed, even though the final 75-degree facet is locally smooth.
+    indexed_triangle_set strip;
+    double x=0.,z=0.;
+    for(int i=0;i<=4;++i) {
+        strip.vertices.emplace_back(float(x),0.f,float(z));
+        strip.vertices.emplace_back(float(x),6.f,float(z));
+        if(i<4){const double a=i*25.*PI/180.;x+=5.*std::cos(a);z+=5.*std::sin(a);}
+    }
+    for(int i=0;i<4;++i) {
+        const int a=2*i,b=a+2;
+        strip.indices.emplace_back(a,b,b+1);strip.indices.emplace_back(a,b+1,a+1);
+    }
+    const auto bounded=sla::support_brush_topology_samples(TriangleMesh(strip),Transform3d::Identity(),
+        Vec3d(2,3,0),1.,2048,200000,true);
+    REQUIRE(bounded.evaluated);CHECK_FALSE(bounded.limited);CHECK(bounded.connected_faces==6);
+    const double end_x=5.+5.*std::cos(25.*PI/180.)+5.*std::cos(50.*PI/180.);
+    bool reached_third=false;
+    for(const auto& q:bounded.positions){CHECK(q.x()<=end_x+1.e-5);if(q.x()>10.)reached_third=true;}
+    CHECK(reached_third);
+}
+
+
+
+TEST_CASE("SL1 strict archive inspection preserves original gray exposure bytes and rejects damaged stacks","[Model][SLA]")
+{
+    const std::string config="jobDir = job\nnumFast = 3\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 3\nexpTimeFirst = 20\n";
+    const std::string profile="display_pixels_x = 2\ndisplay_pixels_y = 3\ndisplay_width = 20\ndisplay_height = 30\n"
+        "display_orientation = portrait\ndisplay_mirror_x = 1\ndisplay_mirror_y = 0\n"
+        "layer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 3\ninitial_exposure_time = 20\n";
+    const std::array<std::array<uint8_t,6>,4> pixels={{{0,32,255,0,127,255},
+        {255,0,0,128,0,255},{0,0,0,0,0,0},{64,128,192,255,0,255}}};
+    std::vector<std::vector<uint8_t>> encoded;
+    for(const auto& row:pixels) {
+        const auto img=sla::PNGRasterEncoder{}(row.data(),3,2,1);
+        REQUIRE(img.size()>0);
+        const auto* ptr=static_cast<const uint8_t*>(img.data());
+        encoded.emplace_back(ptr,ptr+img.size());
+    }
+    auto write=[&](const std::string& path,const std::vector<int>& order,
+        const std::vector<std::vector<uint8_t>>& images,const std::string& metadata,
+        bool duplicate=false) {
+        Zipper zip(path,Zipper::NO_COMPRESSION);
+        zip.add_entry("config.ini");zip<<config;
+        zip.add_entry("prusaslicer.ini");zip<<metadata;
+        for(int i:order) {
+            const std::string name="job0000"+std::to_string(i)+".png";
+            zip.add_entry(name,images[size_t(i)].data(),images[size_t(i)].size());
+        }
+        if(duplicate)zip.add_entry("JOB00000.PNG",images.front().data(),images.front().size());
+        // A thumbnail must never be interpreted as an exposure layer.
+        zip.add_entry("thumbnail/thumbnail3x2.png",encoded[0].data(),encoded[0].size());
+        zip.finalize();
+    };
+    ScopedTemporaryFile good(".sl1");write(good.string(),{2,0,3,1},encoded,profile);
+    size_t visited=0;
+    const auto inspected=inspect_sl1_archive(good.string(),{},[&](size_t layer,const std::vector<uint8_t>& bytes) {
+        REQUIRE(layer==visited++);CHECK(bytes==encoded[layer]);
+        png::ImageGreyscale decoded{};
+        REQUIRE(png::decode_png(png::ReadBuf{bytes.data(),bytes.size()},decoded));
+        CHECK(std::equal(pixels[layer].begin(),pixels[layer].end(),decoded.buf.begin()));
+    });
+    CHECK(visited==4);CHECK(inspected.checked_layers==4);CHECK(inspected.expected_layers==4);
+    CHECK(inspected.width==3);CHECK(inspected.height==2);CHECK(inspected.portrait);
+    CHECK(inspected.mirror_x);CHECK_FALSE(inspected.mirror_y);
+    CHECK(inspected.layer_height==Catch::Approx(.05));
+    CHECK(inspected.exposure_seconds==Catch::Approx(3.));
+    CHECK(inspected.initial_exposure_seconds==Catch::Approx(20.));
+    CHECK(inspected.white_pixels==6);CHECK(inspected.gray_pixels==6);CHECK(inspected.black_pixels==12);
+    REQUIRE(inspected.layers.size()==4);
+    CHECK(inspected.layers[2].black_pixels==6);CHECK(inspected.layers[2].white_pixels==0);
+    for(size_t i=0;i<4;++i) {
+        const auto original=read_sl1_original_layer(good.string(),inspected,i);
+        CHECK(original.encoded==encoded[i]);CHECK(original.width==3);CHECK(original.height==2);
+        CHECK(original.pixels==std::vector<uint8_t>(pixels[i].begin(),pixels[i].end()));
+    }
+    ScopedTemporaryFile saved(".png");
+    REQUIRE_NOTHROW(save_sl1_original_layer(good.string(),inspected,1,saved.string()));
+    auto read_saved=[&](){
+        std::ifstream in(std::filesystem::u8path(saved.string()),std::ios::binary);
+        REQUIRE(bool(in));
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>());
+    };
+    CHECK(read_saved()==encoded[1]);
+    CHECK_THROWS_AS(save_sl1_original_layer(good.string(),inspected,0,saved.string()),FileIOError);
+    CHECK(read_saved()==encoded[1]);
+    CHECK_THROWS_AS(read_sl1_original_layer(good.string(),inspected,4),FileIOError);
+    auto read_file=[&](const std::string& path){
+        std::ifstream in(std::filesystem::u8path(path),std::ios::binary);
+        REQUIRE(bool(in));return std::vector<uint8_t>(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>());
+    };
+    // Verify the complete original archive, not just re-encoded layer images.
+    // The fixture contains shuffled ZIP order and an extra thumbnail entry.
+    const auto original_zip=read_file(good.string());
+    ScopedTemporaryFile copied(".sl1");
+    int last_progress=-1;
+    REQUIRE(copy_original_sl1_archive(good.string(),inspected,copied.string(),[&](int percent){
+        CHECK(percent>=last_progress);last_progress=percent;return true;
+    }));
+    CHECK(last_progress==100);
+    CHECK(read_file(copied.string())==original_zip);
+    const auto checked_copy=inspect_sl1_archive(copied.string());
+    CHECK(checked_copy.checked_layers==4);CHECK(checked_copy.gray_pixels==6);
+    CHECK_THROWS_AS(copy_original_sl1_archive(good.string(),inspected,copied.string()),FileIOError);
+    CHECK_THROWS_AS(copy_original_sl1_archive(good.string(),inspected,good.string()),FileIOError);
+    CHECK(read_file(copied.string())==original_zip);CHECK(read_file(good.string())==original_zip);
+    ScopedTemporaryFile canceled_copy(".sl1");
+    CHECK_FALSE(copy_original_sl1_archive(good.string(),inspected,canceled_copy.string(),[](int percent){return percent<50;}));
+    CHECK_FALSE(boost::filesystem::exists(canceled_copy.path()));
+    ScopedTemporaryFile canceled_commit(".sl1");
+    CHECK_FALSE(copy_original_sl1_archive(good.string(),inspected,canceled_commit.string(),[](int percent){return percent<100;}));
+    CHECK_FALSE(boost::filesystem::exists(canceled_commit.path()));
+    size_t canceled_visited=0;
+    const auto canceled=inspect_sl1_archive(good.string(),[](size_t i,size_t){return i<1;},
+        [&](size_t,const std::vector<uint8_t>&){++canceled_visited;});
+    CHECK(canceled.canceled);CHECK(canceled.checked_layers==1);CHECK(canceled_visited==1);
+    CHECK_THROWS_AS(read_sl1_original_layer(good.string(),canceled,0),FileIOError);
+    ScopedTemporaryFile not_checked(".sl1");
+    CHECK_THROWS_AS(copy_original_sl1_archive(good.string(),canceled,not_checked.string()),FileIOError);
+    CHECK_FALSE(boost::filesystem::exists(not_checked.path()));
+    ScopedTemporaryFile missing(".sl1");write(missing.string(),{0,2,3},encoded,profile);
+    CHECK_THROWS_AS(inspect_sl1_archive(missing.string()),FileIOError);
+    ScopedTemporaryFile last(".sl1");write(last.string(),{0,1,2},encoded,profile);
+    CHECK_THROWS_AS(inspect_sl1_archive(last.string()),FileIOError);
+    ScopedTemporaryFile duplicate(".sl1");write(duplicate.string(),{0,1,2,3},encoded,profile,true);
+    CHECK_THROWS_AS(inspect_sl1_archive(duplicate.string()),FileIOError);
+    auto damaged=encoded;damaged[2].back()^=0xff; // corrupt IEND CRC, not just header
+    ScopedTemporaryFile corrupt(".sl1");write(corrupt.string(),{0,1,2,3},damaged,profile);
+    CHECK_THROWS_AS(inspect_sl1_archive(corrupt.string()),FileIOError);
+    auto undecodable=encoded;undecodable[2][0]=0;
+    ScopedTemporaryFile undecodable_file(".sl1");write(undecodable_file.string(),{0,1,2,3},undecodable,profile);
+    indexed_triangle_set reconstructed;
+    DynamicPrintConfig imported_profile;
+    CHECK_THROWS_AS(import_sla_archive(undecodable_file.string(),Vec2i32(2,2),reconstructed,imported_profile),FileIOError);
+    CHECK(reconstructed.indices.empty());
+    auto wrong=encoded;
+    const uint8_t incorrect[8]={0,32,255,0,0,127,255,0};
+    const auto img=sla::PNGRasterEncoder{}(incorrect,4,2,1);
+    REQUIRE(img.size()>0);
+    const auto* ptr=static_cast<const uint8_t*>(img.data());
+    wrong[1].assign(ptr,ptr+img.size());
+    ScopedTemporaryFile dimensions(".sl1");write(dimensions.string(),{0,1,2,3},wrong,profile);
+    CHECK_THROWS_AS(inspect_sl1_archive(dimensions.string()),FileIOError);
+    auto metadata=profile;
+    metadata.replace(metadata.find("exposure_time = 3"),17,"exposure_time = 4");
+    ScopedTemporaryFile inconsistent(".sl1");write(inconsistent.string(),{0,1,2,3},encoded,metadata);
+    CHECK_THROWS_AS(inspect_sl1_archive(inconsistent.string()),FileIOError);
+    {
+        std::ofstream change(std::filesystem::u8path(good.string()),std::ios::binary|std::ios::app);
+        REQUIRE(bool(change));change.put('x');
+    }
+    CHECK_THROWS_AS(read_sl1_original_layer(good.string(),inspected,1),FileIOError);
+    ScopedTemporaryFile stale(".png");
+    CHECK_THROWS_AS(save_sl1_original_layer(good.string(),inspected,1,stale.string()),FileIOError);
+    CHECK_FALSE(boost::filesystem::exists(stale.path()));
+    ScopedTemporaryFile stale_copy(".sl1");
+    CHECK_THROWS_AS(copy_original_sl1_archive(good.string(),inspected,stale_copy.string()),FileIOError);
+    CHECK_FALSE(boost::filesystem::exists(stale_copy.path()));
+    CHECK(read_file(copied.string())==original_zip);
+}
+
+
+TEST_CASE("SLA generic platform matches the LCD and off-screen geometry cannot produce black jobs","[Model][SLA]")
+{
+    PresetBundle bundle;
+    const auto& generic=bundle.printers.default_preset(1).config;
+    const auto* area=generic.option<ConfigOptionPoints>("printable_area");
+    REQUIRE(area);REQUIRE(area->values.size()==4);
+    const double w=generic.opt_float("display_width"),h=generic.opt_float("display_height");
+    CHECK(area->values[0].isApprox(Vec2d(0,0)));
+    CHECK(area->values[1].isApprox(Vec2d(w,0)));
+    CHECK(area->values[2].isApprox(Vec2d(w,h)));
+    CHECK(area->values[3].isApprox(Vec2d(0,h)));
+    Model model;
+    auto* object=model.add_object();
+    object->add_volume(make_cube(10,10,2),ModelVolumeType::MODEL_PART,false);
+    auto* instance=object->add_instance();
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=120.;options.display_height.value=68.;
+    options.display_pixels_x.value=480;options.display_pixels_y.value=136;
+    options.display_orientation.value=sladoPortrait;
+    options.display_mirror_x.value=true;options.display_mirror_y.value=false;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    // Reproduce the old generic profile inheriting the 200 x 200 FFF bed
+    // while the actual LCD is 120 x 68.
+    options.printable_area.values={Vec2d(0,0),Vec2d(200,0),Vec2d(200,200),Vec2d(0,200)};
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    auto process=[&] {
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        print.set_task(PrintBase::TaskParams{});
+        print.process();
+    };
+    SECTION("Entire model outside the physical LCD") {
+        instance->set_offset(Vec3d(100,100,0));
+        CHECK_THROWS_AS(process(),SlicingError);
+        print.finalize();
+        CHECK_FALSE(print.exposure_stack_ready());
+        ScopedTemporaryFile rejected(".sl1");
+        CHECK_THROWS_AS(archive.export_print(rejected.string(),print),SlicingError);
+        CHECK_FALSE(boost::filesystem::exists(rejected.path()));
+    }
+    SECTION("A partly outside model is not silently clipped") {
+        instance->set_offset(Vec3d(30,64,0));
+        CHECK_THROWS_AS(process(),SlicingError);
+        print.finalize();
+        CHECK_FALSE(print.exposure_stack_ready());
+    }
+    SECTION("A model placed on the real LCD produces physical exposure") {
+        instance->set_offset(Vec3d(30,25,0));
+        REQUIRE_NOTHROW(process());print.finalize();
+        REQUIRE(print.exposure_stack_ready());
+        const auto first=print.exposure_layer(0);
+        png::ImageGreyscale image{};
+        REQUIRE(png::decode_png(png::ReadBuf{first.data(),first.size()},image));
+        CHECK(image.cols==136);CHECK(image.rows==480);
+        CHECK(std::any_of(image.buf.begin(),image.buf.end(),[](uint8_t v){return v==255;}));
+        CHECK(std::any_of(image.buf.begin(),image.buf.end(),[](uint8_t v){return v==0;}));
+        REQUIRE_FALSE(print.print_layers().front().transformed_slices().empty());
+        const auto box=print.print_layers().front().transformed_slices().front().contour.bounding_box();
+        size_t min_x=image.cols,min_y=image.rows,max_x=0,max_y=0;
+        for(size_t y=0;y<image.rows;++y)for(size_t x=0;x<image.cols;++x)if(image.get(y,x)) {
+            min_x=std::min(min_x,x);max_x=std::max(max_x,x);
+            min_y=std::min(min_y,y);max_y=std::max(max_y,y);
+        }
+        // The portrait orientation swaps physical X/Y, then mirror_y
+        // (true for user mirror_y=false) flips the raster rows. Distinct
+        // pixel pitches ensure the original wrong axis-pitch mapping fails.
+        CHECK(double(min_x)==Catch::Approx(unscaled<double>(box.min.y())*136./68.).margin(2.));
+        CHECK(double(max_x+1)==Catch::Approx(unscaled<double>(box.max.y())*136./68.).margin(2.));
+        CHECK(double(min_y)==Catch::Approx(480.-unscaled<double>(box.max.x())*480./120.).margin(2.));
+        CHECK(double(max_y+1)==Catch::Approx(480.-unscaled<double>(box.min.x())*480./120.).margin(2.));
+    }
+}
+
+
+TEST_CASE("SLA selected plate preserves world geometry but exports local LCD exposures only","[Model][SLA]")
+{
+    Model model;
+    auto* first=model.add_object();
+    first->add_volume(make_cube(10,10,2),ModelVolumeType::MODEL_PART,false);
+    auto* first_instance=first->add_instance();
+    first_instance->set_offset(Vec3d(25,25,0));
+    auto* second=model.add_object();
+    second->add_volume(make_cube(10,10,2),ModelVolumeType::MODEL_PART,false);
+    auto* second_instance=second->add_instance();
+    second_instance->set_offset(Vec3d(175,25,0));
+    const auto id1=first_instance->id(),id2=second_instance->id();
+    const auto origin2=Point::new_scale(150.,0.);
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;options.supports_enable.value=false;
+    options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    auto apply=[&]{
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        print.set_task(PrintBase::TaskParams{});
+    };
+    REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{id1}));
+    apply();REQUIRE_NOTHROW(print.process());print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    REQUIRE(print.get_print_object_by_model_object_id(first->id())!=nullptr);
+    CHECK(print.get_print_object_by_model_object_id(second->id())==nullptr);
+    const auto count=print.print_layers().size();
+    REQUIRE(count>0);
+    std::vector<std::vector<uint8_t>> pixels;
+    for(size_t i=0;i<count;++i) {
+        const auto original=print.exposure_layer(i);
+        REQUIRE(original.size()>0);
+        const auto* bytes=static_cast<const uint8_t*>(original.data());
+        pixels.emplace_back(bytes,bytes+original.size());
+    }
+    REQUIRE(print.set_plate_context(origin2,std::vector<ObjectID>{id2}));
+    CHECK_FALSE(print.exposure_stack_ready());
+    apply();REQUIRE_NOTHROW(print.process());print.finalize();
+    REQUIRE(print.exposure_stack_ready());
+    CHECK(print.plate_origin()==origin2);
+    CHECK(print.get_print_object_by_model_object_id(first->id())==nullptr);
+    REQUIRE(print.get_print_object_by_model_object_id(second->id())!=nullptr);
+    REQUIRE(print.print_layers().size()==count);
+    // The preview polygons remain in the shared scene's world frame.
+    const auto& polys=print.print_layers().front().transformed_slices();
+    REQUIRE_FALSE(polys.empty());
+    CHECK(unscaled<double>(polys.front().contour.bounding_box().min.x())>150.);
+    // The physically identical object on the next plate produces the
+    // same original encoded LCD images, not blank off-screen images.
+    for(size_t i=0;i<count;++i) {
+        const auto actual=print.exposure_layer(i);
+        REQUIRE(actual.size()==pixels[i].size());
+        CHECK(std::equal(pixels[i].begin(),pixels[i].end(),static_cast<const uint8_t*>(actual.data())));
+    }
+    CHECK(first_instance->get_offset().isApprox(Vec3d(25,25,0)));
+    CHECK(second_instance->get_offset().isApprox(Vec3d(175,25,0)));
+    REQUIRE(print.set_plate_context(origin2,std::vector<ObjectID>{}));
+    apply();
+    CHECK(print.empty());
+    CHECK_FALSE(print.exposure_stack_ready());
+    CHECK(print.exposure_layer(0).size()==0);
+}
+
+
+TEST_CASE("SLA precise support contact translation is atomic on real print mesh", "[Model][SLA]")
+{
+    indexed_triangle_set plane;
+    plane.vertices={Vec3f(0,0,0),Vec3f(10,0,0),Vec3f(10,10,0),Vec3f(0,10,0),
+                    Vec3f(0,0,1),Vec3f(10,0,1),Vec3f(10,10,1),Vec3f(0,10,1)};
+    plane.indices={Vec3i32(0,1,2),Vec3i32(0,2,3),Vec3i32(4,6,5),Vec3i32(4,7,6)};
+    Transform3d pose=Transform3d::Identity();
+    pose.linear()=Vec3d(2.,.5,1.).asDiagonal();
+    pose.translation()=Vec3d(20.,30.,10.);
+    for(auto& v:plane.vertices)v=(pose*v.cast<double>()).cast<float>();
+    const sla::IndexedMesh mesh(plane);
+    const sla::SupportPoints points{
+        sla::SupportPoint(Vec3f(2,2,0),.3f,false),
+        sla::SupportPoint(Vec3f(6,2,0),.4f,true),
+        sla::SupportPoint(Vec3f(8,8,0),.5f,false)};
+    auto moved=sla::translate_support_contacts(mesh,points,{0,1},pose,Vec3d(1.,.5,.1));
+    REQUIRE(moved);
+    REQUIRE(moved->size()==3);
+    CHECK((*moved)[2]==points[2]);
+    for(size_t i:{size_t(0),size_t(1)}) {
+        const Vec3d actual=pose*(*moved)[i].pos.cast<double>();
+        const Vec3d expected=pose*points[i].pos.cast<double>()+Vec3d(1.,.5,0.);
+        CHECK(actual.isApprox(expected,1e-6));
+        CHECK(mesh.squared_distance(actual)<1e-8);
+        auto restored=(*moved)[i];restored.pos=points[i].pos;
+        CHECK(restored==points[i]);
+    }
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{0,1},pose,Vec3d(2.,0.,.4)));
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{0,1},pose,Vec3d(0.,0.,1.)));
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{0},pose,Vec3d(8.,0.,0.)));
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{0,1},pose,Vec3d(12.,0.,0.)));
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{1,1},pose,Vec3d(1.,0.,0.)));
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{5},pose,Vec3d(1.,0.,0.)));
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{0},pose,Vec3d::Zero()));
+    const Vec3d center=(pose*points[0].pos.cast<double>()+pose*points[1].pos.cast<double>())*.5;
+    const Eigen::AngleAxisd rotation(10.*std::acos(-1.)/180.,Vec3d::UnitZ());
+    auto transformed=sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),10.,Vec3d::UnitZ(),1.1);
+    REQUIRE(transformed);CHECK((*transformed)[2]==points[2]);
+    for(size_t i:{size_t(0),size_t(1)}) {
+        const Vec3d expected=center+rotation*(1.1*(pose*points[i].pos.cast<double>()-center));
+        const Vec3d actual=pose*(*transformed)[i].pos.cast<double>();
+        CHECK(actual.isApprox(expected,1e-6));CHECK(mesh.squared_distance(actual)<1e-8);
+        auto restored=(*transformed)[i];restored.pos=points[i].pos;CHECK(restored==points[i]);
+    }
+    CHECK((pose*(*transformed)[0].pos.cast<double>()-pose*(*transformed)[1].pos.cast<double>()).norm()==Catch::Approx(8.8).margin(1e-5));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),90.,Vec3d::UnitZ(),1.));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),90.,Vec3d::UnitY(),1.));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),0.,Vec3d::UnitZ(),4.));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0},pose,Vec3d::Zero(),15.,Vec3d::UnitZ(),1.));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),15.,Vec3d::Zero(),1.));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),181.,Vec3d::UnitZ(),1.));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),0.,Vec3d::UnitZ(),.1));
+}
+
+
+TEST_CASE("SLA facet-plane measurement reports angle and only true parallel separation", "[Model][SLA]")
+{
+    using Measure::sla_plane_pair;
+    const Vec3d a(2,3,4), b(5,1,12);
+    const auto parallel=sla_plane_pair(a,Vec3d(0,0,2),b,Vec3d(0,0,4));
+    REQUIRE(parallel);REQUIRE(parallel->parallel_gap_mm);
+    CHECK(parallel->plane_angle_degrees==Catch::Approx(0.));
+    CHECK(parallel->normal_angle_degrees==Catch::Approx(0.));
+    CHECK(*parallel->parallel_gap_mm==Catch::Approx(8.));
+    const auto opposite=sla_plane_pair(a,Vec3d::UnitZ(),b,-Vec3d::UnitZ());
+    REQUIRE(opposite);REQUIRE(opposite->parallel_gap_mm);
+    CHECK(opposite->plane_angle_degrees==Catch::Approx(0.));
+    CHECK(opposite->normal_angle_degrees==Catch::Approx(180.));
+    CHECK(*opposite->parallel_gap_mm==Catch::Approx(8.));
+    const auto upright=sla_plane_pair(a,Vec3d::UnitZ(),b,Vec3d::UnitX());
+    REQUIRE(upright);CHECK_FALSE(upright->parallel_gap_mm);
+    CHECK(upright->plane_angle_degrees==Catch::Approx(90.));
+    CHECK(upright->normal_angle_degrees==Catch::Approx(90.));
+    const auto obtuse=sla_plane_pair(a,Vec3d::UnitZ(),b,Vec3d(1,0,-1));
+    REQUIRE(obtuse);CHECK_FALSE(obtuse->parallel_gap_mm);
+    CHECK(obtuse->plane_angle_degrees==Catch::Approx(45.));
+    CHECK(obtuse->normal_angle_degrees==Catch::Approx(135.));
+    const auto almost=sla_plane_pair(a,Vec3d::UnitZ(),b,Vec3d(.001,0,1));
+    REQUIRE(almost);CHECK_FALSE(almost->parallel_gap_mm);
+    const auto coplanar=sla_plane_pair(a,Vec3d(1,2,0),a+Vec3d(-2,1,4),Vec3d(-3,-6,0));
+    REQUIRE(coplanar);REQUIRE(coplanar->parallel_gap_mm);
+    CHECK(*coplanar->parallel_gap_mm==Catch::Approx(0.).margin(1e-9));
+    CHECK_FALSE(sla_plane_pair(a,Vec3d::Zero(),b,Vec3d::UnitZ()));
+    CHECK_FALSE(sla_plane_pair(a,Vec3d::UnitZ(),Vec3d(std::numeric_limits<double>::quiet_NaN(),0,0),Vec3d::UnitX()));
+}
+
+
+TEST_CASE("SLA circular boundary is measured from the full connected real mesh loop", "[Model][SLA]")
+{
+    indexed_triangle_set annulus;
+    constexpr int count=64;
+    for(double r:{5.,2.})for(int i=0;i<count;++i) {
+        const double theta=2.*std::acos(-1.)*i/count;
+        annulus.vertices.emplace_back(float(r*std::cos(theta)),float(r*std::sin(theta)),0.f);
+    }
+    for(int i=0;i<count;++i) {
+        const int j=(i+1)%count;
+        annulus.indices.emplace_back(i,j,count+j);annulus.indices.emplace_back(i,count+j,count+i);
+    }
+    Transform3d world=Transform3d::Identity();
+    world.linear()=Eigen::AngleAxisd(.6,Vec3d(1,2,3).normalized()).toRotationMatrix()*2.;
+    world.translation()=Vec3d(20,30,5);
+    const Vec3d normal=(world.linear()*Vec3d::UnitZ()).normalized();
+    const auto outer=Measure::sla_circular_boundary(annulus,world,world*Vec3d(4.8,.1,0),normal);
+    REQUIRE(outer);CHECK(outer->radius==Catch::Approx(10.).margin(.0001));
+    CHECK(outer->center.isApprox(world.translation(),1e-7));
+    CHECK(outer->boundary.size()==count);CHECK(outer->max_radial_error<.0001);
+    for(const auto& p:outer->boundary)CHECK((p-outer->center).norm()==Catch::Approx(10.).margin(.0001));
+    const auto inner=Measure::sla_circular_boundary(annulus,world,world*Vec3d(2.15,.1,0),normal);
+    REQUIRE(inner);CHECK(inner->radius==Catch::Approx(4.).margin(.0001));CHECK(inner->boundary.size()==count);
+    CHECK_FALSE(Measure::sla_circular_boundary(annulus,world,world*Vec3d(3.5,0,0),normal));
+    CHECK_FALSE(Measure::sla_circular_boundary(annulus,world,world*Vec3d(0,0,0),normal));
+    CHECK_FALSE(Measure::sla_circular_boundary(annulus,world,world*Vec3d(4.8,0,1),normal));
+    Transform3d nonuniform=Transform3d::Identity();nonuniform.linear()=Vec3d(2,1,1).asDiagonal();
+    CHECK_FALSE(Measure::sla_circular_boundary(annulus,nonuniform,nonuniform*Vec3d(4.8,.1,0),Vec3d::UnitZ()));
+    auto open=annulus;open.indices.erase(open.indices.begin(),open.indices.begin()+4);
+    CHECK_FALSE(Measure::sla_circular_boundary(open,world,world*Vec3d(-4.8,.1,0),normal));
+    indexed_triangle_set square;square.vertices={Vec3f(0,0,0),Vec3f(10,0,0),Vec3f(10,10,0),Vec3f(0,10,0)};
+    square.indices={Vec3i32(0,1,2),Vec3i32(0,2,3)};
+    CHECK_FALSE(Measure::sla_circular_boundary(square,Transform3d::Identity(),Vec3d(9.9,5,0),Vec3d::UnitZ()));
+}
+
+
+TEST_CASE("SLA cross-instance component screening checks exact model support and pad geometry", "[Model][SLA]")
+{
+    std::vector<SLAGeometryComponents> instances(3);
+    instances[0].model=make_cube(10,10,10);
+    instances[0].supports=make_cube(2,2,2); // overlap with own model is expected/excluded
+    instances[0].pad=make_cube(2,2,1);
+    instances[1].model=make_cube(5,5,5);instances[1].model.translate(30.f,0.f,0.f);
+    instances[1].pad=make_cube(5,5,5);instances[1].pad.translate(8.f,2.f,2.f);
+    instances[2].model=make_cube(3,3,3);instances[2].model.translate(60.f,0.f,0.f);
+    const auto result=review_sla_component_collisions(instances);
+    CHECK_FALSE(result.limited);CHECK(result.instances==3);CHECK(result.model_components==3);
+    CHECK(result.support_components==1);CHECK(result.pad_components==2);
+    CHECK(result.component_pairs==11); // 3*2 + 3*1 + 2*1
+    CHECK(result.checked_pairs==1);CHECK(result.broadphase_rejected==10);
+    REQUIRE(result.findings.size()==1);
+    CHECK(result.findings[0].first_instance==0);CHECK(result.findings[0].second_instance==1);
+    CHECK(result.findings[0].first_component==0);CHECK(result.findings[0].second_component==2);
+    CHECK(result.surface_pairs>0);CHECK(result.inside_vertices>0);
+    CHECK(result.suspect_component_pairs==1);
+    const auto limited=review_sla_component_collisions(instances,0,0);
+    CHECK(limited.limited);CHECK(limited.checked_pairs==0);
+    instances[1].pad.translate(80.f,0.f,0.f);
+    const auto clear=review_sla_component_collisions(instances);
+    CHECK_FALSE(clear.limited);CHECK(clear.checked_pairs==0);CHECK(clear.broadphase_rejected==11);
+    CHECK(clear.findings.empty());
+}
+
+TEST_CASE("SLA completed native plate reports actual aligned overlapping instances and excludes other plates", "[Model][SLA]")
+{
+    Model model;
+    auto* first=model.add_object();first->name="First model";
+    first->add_volume(make_cube(10,10,4),ModelVolumeType::MODEL_PART,false);
+    auto* ia=first->add_instance();ia->set_offset(Vec3d(25,25,0));
+    auto* second=model.add_object();second->name="Second model";
+    second->add_volume(make_cube(10,10,4),ModelVolumeType::MODEL_PART,false);
+    auto* ib=second->add_instance();ib->set_offset(Vec3d(30,27,0));
+    auto* other=model.add_object();other->name="Other plate";
+    other->add_volume(make_cube(10,10,4),ModelVolumeType::MODEL_PART,false);
+    auto* ic=other->add_instance();ic->set_offset(Vec3d(175,25,0));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;options.supports_enable.value=false;options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{ia->id(),ib->id()}));
+    auto process=[&]{
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+        REQUIRE(print.exposure_stack_ready());
+    };
+    process();
+    const auto hit=print.plate_collision_report();
+    CHECK_FALSE(hit.limited);CHECK(hit.instances==2);CHECK(hit.model_components==2);
+    CHECK(hit.component_pairs==1);CHECK(hit.checked_pairs==1);CHECK(hit.surface_pairs>0);CHECK(hit.suspect_component_pairs==1);
+    REQUIRE(hit.labels.size()==2);
+    CHECK(std::none_of(hit.labels.begin(),hit.labels.end(),[](const std::string& name){return name.find("Other plate")!=std::string::npos;}));
+    const auto exact_components=print.plate_exact_components();
+    REQUIRE(exact_components.size()==2);
+    CHECK(exact_components[0].kind==0);CHECK(exact_components[1].kind==0);
+    const auto exact=print.plate_exact_overlap(0,1);
+    REQUIRE(exact.valid);CHECK_FALSE(exact.empty);CHECK_FALSE(exact.limited);
+    CHECK(exact.first_volume_mm3==Catch::Approx(400.).margin(.02));
+    CHECK(exact.second_volume_mm3==Catch::Approx(400.).margin(.02));
+    CHECK(exact.overlap_volume_mm3==Catch::Approx(160.).margin(.02));
+    CHECK_FALSE(print.plate_exact_overlap(0,0).valid);CHECK_FALSE(print.plate_exact_overlap(0,2).valid);
+    const auto batch=print.plate_exact_collision_report();
+    CHECK_FALSE(batch.limited);CHECK(batch.components==2);CHECK(batch.cross_instance_pairs==1);
+    CHECK(batch.separated_pairs==0);CHECK(batch.exact_attempts==1);CHECK(batch.positive_pairs==1);
+    CHECK(batch.zero_pairs==0);CHECK(batch.unverified_pairs==0);CHECK(batch.unchecked_pairs==0);
+    REQUIRE(batch.findings.size()==1);CHECK(batch.findings[0].verified);
+    CHECK(batch.findings[0].overlap_volume_mm3==Catch::Approx(160.).margin(.02));
+    const auto overlap=print.plate_overlap_report();
+    CHECK_FALSE(overlap.limited);CHECK_FALSE(overlap.invalid);
+    REQUIRE(overlap.affected_layers>0);CHECK(overlap.checked_layers==print.print_layers().size());
+    CHECK(overlap.peak_area_mm2==Catch::Approx(40.).margin(.02));
+    double thickness=0.;
+    for(const auto& f:overlap.findings) {
+        CHECK(f.area_mm2==Catch::Approx(40.).margin(.02));CHECK(f.pairs==1);
+        thickness+=print.print_layers().at(f.layer).slices().front().get().layer_height();
+    }
+    CHECK(overlap.overlap_volume_mm3==Catch::Approx(40.*thickness).margin(.1));
+    CHECK(print.plate_overlap_report(0,0).limited);
+    // A third real instance exactly overlaps the first; pairwise areas
+    // 100+40+40 must yield just one 100 mm² overlapping region per layer.
+    ic->set_offset(Vec3d(25,25,0));
+    REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{ia->id(),ib->id(),ic->id()}));
+    process();const auto triple=print.plate_overlap_report();
+    CHECK_FALSE(triple.limited);CHECK_FALSE(triple.invalid);
+    REQUIRE(triple.affected_layers>0);CHECK(triple.peak_area_mm2==Catch::Approx(100.).margin(.02));
+    for(const auto& f:triple.findings)CHECK(f.pairs==3);
+    const auto exact_triple=print.plate_exact_collision_report();
+    CHECK_FALSE(exact_triple.limited);CHECK(exact_triple.cross_instance_pairs==3);
+    CHECK(exact_triple.exact_attempts==3);CHECK(exact_triple.positive_pairs==3);
+    REQUIRE(exact_triple.findings.size()==3);
+    std::vector<double> volumes;for(const auto& row:exact_triple.findings){CHECK(row.verified);volumes.push_back(row.overlap_volume_mm3);}
+    std::sort(volumes.begin(),volumes.end());
+    CHECK(volumes[0]==Catch::Approx(160.).margin(.02));CHECK(volumes[1]==Catch::Approx(160.).margin(.02));CHECK(volumes[2]==Catch::Approx(400.).margin(.02));
+    const auto limited_batch=print.plate_exact_collision_report(false,1,1000000);
+    CHECK(limited_batch.limited);CHECK(limited_batch.cross_instance_pairs==3);CHECK(limited_batch.exact_attempts==1);
+    CHECK(limited_batch.unchecked_pairs==2);CHECK(limited_batch.positive_pairs==1);
+    const auto no_work=print.plate_exact_collision_report(false,32,0);
+    CHECK(no_work.limited);CHECK(no_work.exact_attempts==0);CHECK(no_work.unchecked_pairs==3);CHECK(no_work.zero_pairs==0);
+    ic->set_offset(Vec3d(175,25,0));
+    REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{ia->id(),ib->id()}));
+    ib->set_offset(Vec3d(65,25,0));process();
+    const auto clear=print.plate_collision_report();
+    CHECK_FALSE(clear.limited);CHECK(clear.instances==2);CHECK(clear.broadphase_rejected==1);
+    CHECK(clear.checked_pairs==0);CHECK(clear.surface_pairs==0);CHECK(clear.suspect_component_pairs==0);
+    CHECK(ic->get_offset().isApprox(Vec3d(175,25,0)));
+    const auto clear_overlap=print.plate_overlap_report();
+    CHECK_FALSE(clear_overlap.limited);CHECK_FALSE(clear_overlap.invalid);
+    CHECK(clear_overlap.affected_layers==0);CHECK(clear_overlap.overlap_volume_mm3==0.);
+    const auto exact_clear=print.plate_exact_overlap(0,1);
+    REQUIRE(exact_clear.valid);CHECK(exact_clear.empty);CHECK(exact_clear.overlap_volume_mm3==0.);
+    const auto exact_clear_batch=print.plate_exact_collision_report();
+    CHECK_FALSE(exact_clear_batch.limited);CHECK(exact_clear_batch.cross_instance_pairs==1);
+    CHECK(exact_clear_batch.separated_pairs==1);CHECK(exact_clear_batch.exact_attempts==0);
+    CHECK(exact_clear_batch.positive_pairs==0);CHECK(exact_clear_batch.unverified_pairs==0);CHECK(exact_clear_batch.unchecked_pairs==0);
+    CHECK(ic->get_offset().isApprox(Vec3d(175,25,0)));
+}
+
+
+TEST_CASE("SLA optional shell normalization preserves valid solids and rejects uncertain cavities", "[Model][SLA]")
+{
+    using namespace MeshBoolean;
+    auto a=make_cube(10,10,4);auto b=make_cube(10,10,4);b.translate(5.f,0.f,0.f);
+    auto original=a;original.merge(b);original.translate(30.f,20.f,7.f);
+    const auto old=original.its.vertices;
+    const auto result=sla_union_closed_shells_for_analysis(original);
+    REQUIRE(result.valid);CHECK(result.changed);CHECK(result.shells==2);CHECK(result.volume==Catch::Approx(600.).margin(.03));
+    CHECK(original.its.vertices==old);CHECK(original.its.indices.size()==24);
+    TriangleMesh united(result.mesh);
+    CHECK(united.bounding_box().min.isApprox(original.bounding_box().min,1e-6));
+    CHECK(united.bounding_box().max.isApprox(original.bounding_box().max,1e-6));
+    auto probe=make_cube(4,4,2);probe.translate(36.f,22.f,8.f);
+    const auto hit=sla_validated_boolean(united,probe,SLABooleanOperation::Intersection);
+    REQUIRE(hit.valid);CHECK(hit.result_volume==Catch::Approx(32.).margin(.02));
+    const auto preserved=sla_union_closed_shells_for_analysis(a);
+    REQUIRE(preserved.valid);CHECK_FALSE(preserved.changed);CHECK(preserved.volume==Catch::Approx(400.));
+    auto inward=b;for(auto& f:inward.its.indices)std::swap(f[1],f[2]);
+    auto uncertain=a;uncertain.merge(inward);
+    CHECK_FALSE(sla_union_closed_shells_for_analysis(uncertain).valid);
+    auto open=a;open.its.indices.pop_back();CHECK_FALSE(sla_union_closed_shells_for_analysis(open).valid);
+}
+
+TEST_CASE("SLA compact topology supports dense connected mesh beyond the old face cap", "[Model][SLA]")
+{
+    constexpr int n=400;
+    indexed_triangle_set grid;
+    grid.vertices.reserve(size_t(n+1)*(n+1));grid.indices.reserve(size_t(n)*n*2);
+    for(int y=0;y<=n;++y)for(int x=0;x<=n;++x)
+        grid.vertices.emplace_back(float(24.*x/n),float(24.*y/n),0.f);
+    for(int y=0;y<n;++y)for(int x=0;x<n;++x) {
+        const int a=y*(n+1)+x,b=a+1,c=a+n+1,d=c+1;
+        grid.indices.emplace_back(a,b,d);grid.indices.emplace_back(a,d,c);
+    }
+    const TriangleMesh mesh(std::move(grid));
+    REQUIRE(mesh.its.indices.size()==320000);
+    const Transform3d pose=Transform3d::Identity();
+    const Vec3d seed(12.,12.,0.);
+    const auto begin=std::chrono::steady_clock::now();
+    const auto plane=sla::support_brush_topology_samples(mesh,pose,seed,2.);
+    const auto mid=std::chrono::steady_clock::now();
+    const auto curved=sla::support_brush_topology_samples(mesh,pose,seed,2.,2048,200000,true);
+    const auto end=std::chrono::steady_clock::now();
+    REQUIRE(plane.evaluated);CHECK_FALSE(plane.limited);
+    REQUIRE(curved.evaluated);CHECK_FALSE(curved.limited);
+    CHECK(plane.connected_faces==mesh.its.indices.size());CHECK(curved.connected_faces==mesh.its.indices.size());
+    REQUIRE(plane.positions.size()>=140);REQUIRE(curved.positions.size()==plane.positions.size());
+    const sla::IndexedMesh surface(mesh);
+    for(size_t i=0;i<plane.positions.size();++i) {
+        CHECK(plane.positions[i].isApprox(curved.positions[i],1e-8));
+        CHECK(surface.squared_distance(plane.positions[i])<1e-8);
+        CHECK(plane.positions[i].x()>=-1e-5);CHECK(plane.positions[i].x()<=24.+1e-5);
+        CHECK(plane.positions[i].y()>=-1e-5);CHECK(plane.positions[i].y()<=24.+1e-5);
+    }
+    std::cout<<"SLA dense native topology: faces="<<mesh.its.indices.size()
+        <<", contacts="<<plane.positions.size()
+        <<", plane_ms="<<std::chrono::duration_cast<std::chrono::milliseconds>(mid-begin).count()
+        <<", curved_ms="<<std::chrono::duration_cast<std::chrono::milliseconds>(end-mid).count()<<std::endl;
+}
+
+
+TEST_CASE("SLA smooth wrap support samples follow a full curved manifold without tangent projection", "[Model][SLA]")
+{
+    // Closed cylindrical fixture: local adjacent side normals are 11.25
+    // degrees apart, but opposite sides are 180 degrees from the seed.
+    // The top and bottom are sharp creases and must not be traversed.
+    constexpr int segments=32;
+    indexed_triangle_set cylinder;
+    for(int i=0;i<segments;++i){
+        const double angle=2.*PI*double(i)/segments;
+        const float x=float(8.*std::cos(angle)),y=float(8.*std::sin(angle));
+        cylinder.vertices.emplace_back(x,y,0.f);cylinder.vertices.emplace_back(x,y,6.f);
+    }
+    cylinder.vertices.emplace_back(0.f,0.f,0.f);cylinder.vertices.emplace_back(0.f,0.f,6.f);
+    for(int i=0;i<segments;++i){
+        const int j=(i+1)%segments,a=2*i,b=2*j;
+        cylinder.indices.emplace_back(a,b,b+1);cylinder.indices.emplace_back(a,b+1,a+1);
+        cylinder.indices.emplace_back(2*segments,b,a);cylinder.indices.emplace_back(2*segments+1,a+1,b+1);
+    }
+    const TriangleMesh mesh(cylinder);
+    const sla::IndexedMesh surface(mesh);
+    const Vec3d seed=(mesh.its.vertices[0].cast<double>()+mesh.its.vertices[2].cast<double>()+mesh.its.vertices[3].cast<double>())/3.;
+    for(int variant=0;variant<2;++variant){
+        Transform3d pose=Transform3d::Identity();
+        if(variant){pose.linear()=Vec3d(-1.3,.8,1.1).asDiagonal();pose.translation()=Vec3d(20,30,5);}
+        const auto limited_patch=sla::support_brush_topology_samples(mesh,pose,seed,1.5,2048,200000,true);
+        REQUIRE(limited_patch.evaluated);CHECK_FALSE(limited_patch.limited);
+        CHECK(limited_patch.connected_faces<size_t(2*segments));
+        const auto wrap=sla::support_brush_topology_samples(mesh,pose,seed,1.5,2048,200000,true,true);
+        REQUIRE(wrap.evaluated);CHECK_FALSE(wrap.limited);CHECK(wrap.connected_faces==size_t(2*segments));
+        REQUIRE(wrap.positions.size()>50);
+        bool xp=false,xn=false,yp=false,yn=false;
+        for(size_t i=0;i<wrap.positions.size();++i){
+            const auto& q=wrap.positions[i];
+            CHECK(surface.squared_distance(q)<1.e-7);
+            CHECK(q.head<2>().norm()>7.8); // no points in the interior of sharp caps
+            xp|=q.x()>6.;xn|=q.x()<-6.;yp|=q.y()>6.;yn|=q.y()<-6.;
+            for(size_t j=0;j<i;++j)CHECK((pose*q-pose*wrap.positions[j]).norm()>=1.49999);
+        }
+        CHECK(xp);CHECK(xn);CHECK(yp);CHECK(yn);
+        sla::SupportPoints points{sla::SupportPoint(seed.cast<float>(),.25f,true)};
+        const auto original=points.front();
+        const auto batch=sla::support_brush_add_batch(points,wrap.positions,pose,1.5,.35);
+        CHECK_FALSE(batch.invalid);CHECK_FALSE(batch.limited);CHECK(batch.added>40);CHECK(points.front()==original);
+        const auto cap=sla::support_brush_topology_samples(mesh,pose,seed,1.5,2,200000,true,true);
+        CHECK(cap.limited);CHECK(cap.positions.empty());
+        const auto work=sla::support_brush_topology_samples(mesh,pose,seed,1.5,2048,1,true,true);
+        CHECK(work.limited);CHECK(work.positions.empty());
+    }
+    const auto invalid=sla::support_brush_topology_samples(mesh,Transform3d::Identity(),seed,1.5,2048,200000,false,true);
+    CHECK_FALSE(invalid.evaluated);
+}
+
+TEST_CASE("SLA spatial batch support contact placement is identical and atomic", "[Model][SLA]")
+{
+    Transform3d pose=Transform3d::Identity();
+    pose.linear()=Vec3d(-1.5,.75,1.).asDiagonal();
+    pose.translation()=Vec3d(40.,20.,5.);
+    sla::SupportPoints original;
+    for(int y=0;y<9;++y)for(int x=0;x<9;++x)
+        original.emplace_back(Vec3f(float(x*2),float(y*4),0.f),float(.25+.05*((x+y)%5)),(x+y)%2==0);
+    std::vector<Vec3d> candidates;
+    for(int y=0;y<12;++y)for(int x=0;x<12;++x)
+        candidates.emplace_back(double(x*2)+.3,double(y*4)+.2,0.);
+    auto reference=original;
+    size_t expected=0;
+    for(const auto& p:candidates)expected+=sla::support_brush_add(reference,p,pose,2.,.4);
+    auto actual=original;
+    const auto result=sla::support_brush_add_batch(actual,candidates,pose,2.,.4);
+    CHECK_FALSE(result.limited);CHECK_FALSE(result.invalid);
+    CHECK(result.added==expected);CHECK(actual==reference);
+    CHECK(result.comparisons<candidates.size()*original.size());
+    auto atomic=original;
+    const std::vector<Vec3d> limited_points{Vec3d(100.,100.,0.),original.front().pos.cast<double>()};
+    const auto limited=sla::support_brush_add_batch(atomic,limited_points,pose,2.,.4,0);
+    CHECK(limited.limited);CHECK(limited.added==0);CHECK(atomic==original);
+    auto invalid_points=limited_points;invalid_points[1].x()=std::numeric_limits<double>::quiet_NaN();
+    const auto invalid=sla::support_brush_add_batch(atomic,invalid_points,pose,2.,.4);
+    CHECK(invalid.invalid);CHECK(invalid.added==0);CHECK(atomic==original);
+}
+
+TEST_CASE("SLA spatial support batch handles ten thousand existing contacts", "[Model][SLA]")
+{
+    sla::SupportPoints points;
+    for(int y=0;y<100;++y)for(int x=0;x<100;++x)points.emplace_back(Vec3f(float(x*3),float(y*3),0.f),.3f,false);
+    const auto original=points;
+    std::vector<Vec3d> candidates;
+    for(size_t i=0;i<1024;++i)candidates.push_back(points[i].pos.cast<double>());
+    for(int y=0;y<32;++y)for(int x=0;x<32;++x)candidates.emplace_back(3.*x,320.+3.*y,0.);
+    const auto begin=std::chrono::steady_clock::now();
+    const auto result=sla::support_brush_add_batch(points,candidates,Transform3d::Identity(),2.,.4);
+    const auto duration=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-begin).count();
+    CHECK_FALSE(result.invalid);CHECK_FALSE(result.limited);CHECK(result.added==1024);
+    REQUIRE(points.size()==11024);CHECK(std::equal(original.begin(),original.end(),points.begin()));
+    for(size_t i=0;i<1024;++i)CHECK(points[10000+i].pos.isApprox(candidates[1024+i].cast<float>(),1e-6f));
+    CHECK(result.comparisons<100000);
+    std::cout<<"SLA spatial support batch: existing=10000, candidates=2048, added="<<result.added
+        <<", comparisons="<<result.comparisons<<", elapsed_ms="<<duration<<std::endl;
+}
+
+
+TEST_CASE("Legacy ARC SLA job inspection preserves actual layer framing and typed XY comparisons", "[Model][SLA]")
+{
+    const auto path=boost::filesystem::temp_directory_path()/boost::filesystem::unique_path("arc-inspect-%%%%-%%%%.gcode");
+    auto write=[&](const std::string& data){
+        std::ofstream f(std::filesystem::u8path(path.string()),std::ios::binary);
+        f.write(data.data(),std::streamsize(data.size()));f.close();
+    };
+    const std::string job="G5 L2\r\nG21\r\nG90\r\n;LAYER:1\r\nG29 F1\r\n"
+        ";TYPE:WALL-INNER\r\nG0 X1 Y2\r\nG1 X3 Y4\r\n"
+        ";TYPE:FILL\r\nG0 X5 Y6\r\nG1 X7 Y8\r\n"
+        ";TYPE:WALL-INNER\r\nG0 X1.0 Y2.0\r\nG1 X3 Y4\r\n"
+        ";TYPE:FILL\r\nG0 X5 Y6\r\nG1 X7 Y9\r\nG6 Y\r\n"
+        ";LAYER:2\r\n;TYPE:WALL-OUTER\r\nG0 X0 Y1\r\nG1 X10 Y11\r\nG1 X12\r\nG100\r\n";
+    write(job);
+    const auto inspected=inspect_arc_sla_job(path.string());
+    CHECK_FALSE(inspected.canceled);CHECK(inspected.declared_layers==2);REQUIRE(inspected.layers.size()==2);
+    CHECK(inspected.layer_xy_records==10);CHECK(inspected.partial_xy_records==1);
+    CHECK(inspected.min_x==Catch::Approx(0.));CHECK(inspected.max_x==Catch::Approx(10.));
+    CHECK(inspected.min_y==Catch::Approx(1.));CHECK(inspected.max_y==Catch::Approx(11.));
+    REQUIRE(inspected.first_groups.size()==4);
+    CHECK(inspected.first_groups[2].previous_group==1);CHECK(inspected.first_groups[2].same_ordered_xy);
+    CHECK(inspected.first_groups[3].previous_group==2);CHECK_FALSE(inspected.first_groups[3].same_ordered_xy);
+    for(const auto& g:inspected.first_groups)CHECK(g.xy_records==2);
+    CHECK(inspected.command_counts.at("G6")==1);CHECK(inspected.type_counts.at("FILL")==2);
+    CHECK(inspected.total_connected_segments==8);CHECK(inspected.longest_trace_layer==1);
+    const double first_length=5.*std::sqrt(8.)+std::sqrt(72.)+std::sqrt(13.);
+    CHECK(inspected.layers[0].raw_trace_length==Catch::Approx(first_length));
+    CHECK(inspected.layers[1].raw_trace_length==Catch::Approx(std::sqrt(200.)));
+    CHECK(inspected.total_raw_trace_length==Catch::Approx(first_length+std::sqrt(200.)));
+    CHECK(inspected.layers[0].connected_segments==7);CHECK(inspected.layers[0].trace_runs==1);
+    CHECK(inspected.layers[0].g0_records==4);CHECK(inspected.layers[0].g1_records==4);
+    CHECK(inspected.layers[1].connected_segments==1);CHECK(inspected.layers[1].trace_runs==1);
+    CHECK(inspected.layers[1].max_raw_step==Catch::Approx(std::sqrt(200.)));
+    CHECK(inspected.layers[0].min_x==Catch::Approx(1.));CHECK(inspected.layers[0].max_y==Catch::Approx(9.));
+    ScopedTemporaryFile csv(".csv"),canceled_csv(".csv"),changed_csv(".csv");
+    const auto expected_csv=arc_sla_layer_statistics_csv(inspected);
+    CHECK(expected_csv.find("layer,explicit_xy,g0_xy,g1_xy,partial_xy,type_groups,trace_runs,connected_segments,raw_trace_length")==0);
+    CHECK(expected_csv.find("\n1,8,4,4,0,4,1,7,")!=std::string::npos);
+    CHECK(expected_csv.find("\n2,2,1,1,1,1,1,1,")!=std::string::npos);
+    REQUIRE(save_arc_sla_layer_statistics_csv(path.string(),inspected,csv.string()));
+    std::ifstream csv_input(std::filesystem::u8path(csv.string()),std::ios::binary);
+    CHECK(std::string((std::istreambuf_iterator<char>(csv_input)),std::istreambuf_iterator<char>())==expected_csv);csv_input.close();
+    CHECK_THROWS(save_arc_sla_layer_statistics_csv(path.string(),inspected,csv.string()));
+    CHECK_FALSE(save_arc_sla_layer_statistics_csv(path.string(),inspected,canceled_csv.string(),[](uint64_t,uint64_t){return false;}));
+    CHECK_FALSE(boost::filesystem::exists(canceled_csv.path()));
+    const auto first=read_arc_sla_layer(path.string(),inspected,0);
+    REQUIRE(first.groups.size()==4);REQUIRE(first.records.size()==8);
+    CHECK(first.layer==1);CHECK(first.records[0].g1==false);CHECK_FALSE(first.records[0].connected_to_previous);
+    CHECK(first.records[1].g1);CHECK(first.records[1].connected_to_previous);
+    CHECK(first.records[2].group==2);CHECK(first.records[2].connected_to_previous);
+    const auto second=read_arc_sla_layer(path.string(),inspected,1);
+    REQUIRE(second.records.size()==2);REQUIRE(second.groups.size()==1);
+    CHECK(second.layer==2);CHECK(second.partial_xy_records==1);
+    CHECK_FALSE(second.records[0].connected_to_previous);CHECK(second.records[1].connected_to_previous);
+    CHECK(second.records[1].x==Catch::Approx(10.));CHECK(second.records[1].y==Catch::Approx(11.));
+    CHECK_THROWS(read_arc_sla_layer(path.string(),inspected,2));
+    std::ifstream original(std::filesystem::u8path(path.string()),std::ios::binary);
+    CHECK(std::string((std::istreambuf_iterator<char>(original)),std::istreambuf_iterator<char>())==job);original.close();
+    CHECK(inspect_arc_sla_job(path.string(),[](uint64_t,uint64_t){return false;}).canceled);
+    const auto canceled=inspect_arc_sla_job(path.string(),[](uint64_t,uint64_t){return false;});
+    CHECK_THROWS(read_arc_sla_layer(path.string(),canceled,0));
+    auto changed=job;changed.replace(changed.find("X10"),3,"X09");
+    write(changed);
+    std::filesystem::last_write_time(std::filesystem::u8path(path.string()),inspected.modified);
+    CHECK_THROWS(read_arc_sla_layer(path.string(),inspected,1)); // exact-length and timestamp change fingerprint
+    CHECK_THROWS(save_arc_sla_layer_statistics_csv(path.string(),inspected,changed_csv.string()));
+    CHECK_FALSE(boost::filesystem::exists(changed_csv.path()));
+    write(job);
+    auto omit=job;omit.replace(omit.find(";LAYER:2"),8,";LAYER:3");
+    write(omit);CHECK_THROWS(inspect_arc_sla_job(path.string()));
+    auto duplicate=job;duplicate.replace(duplicate.find(";LAYER:2"),8,";LAYER:1");
+    write(duplicate);CHECK_THROWS(inspect_arc_sla_job(path.string()));
+    auto bad=job;bad.replace(bad.find("X10"),3,"Xnan");
+    write(bad);CHECK_THROWS(inspect_arc_sla_job(path.string()));
+    write("G5 L2\n;LAYER:1\nG0 X1 Y2\n");CHECK_THROWS(inspect_arc_sla_job(path.string()));
+    write("G5 L1\n;LAYER:1\nG0 X1 X2 Y3\n");CHECK_THROWS(inspect_arc_sla_job(path.string()));
+    write("G5 L1\n;LAYER:1\n"+std::string(5000,'X')+"\n");CHECK_THROWS(inspect_arc_sla_job(path.string()));
+    boost::filesystem::remove(path);
+}
+
+
+TEST_CASE("ARC factory and controller configuration sources remain raw and separate", "[Model][SLA]")
+{
+    const auto parent=boost::filesystem::temp_directory_path()/boost::filesystem::unique_path("arc-config-%%%%-%%%%");
+    boost::filesystem::create_directory(parent);
+    const auto cfg=parent/"factory.cfg",board=parent/"controller.gcode";
+    auto write=[](const auto& file,const std::string& data){
+        std::ofstream f(std::filesystem::u8path(file.string()),std::ios::binary);
+        f.write(data.data(),std::streamsize(data.size()));f.close();
+    };
+    const std::string factory="\xef\xbb\xbf[default]\r\nbuildareax=100\r\nbuildareay=101\r\nbuildareaz=200\r\n"
+        "Pumpingenable=2\r\nresintemperature=17\r\nunknown=raw-text\r\n";
+    const std::string controller="; sample \xb2\xe2\xca\xd4\r\nM606 X100 Y99 Z200 S12\r\nM699 R7\r\nM1000\r\n";
+    write(cfg,factory);write(board,controller);
+    const auto f=inspect_arc_factory_cfg(cfg.string());const auto b=inspect_arc_controller_config(board.string());
+    REQUIRE(f.settings.size()==6);CHECK(f.duplicate_keys==0);
+    CHECK(f.settings[3].key=="Pumpingenable");CHECK(f.settings[3].value=="2");
+    REQUIRE(b.records.size()==3);CHECK(b.terminal_marker);CHECK(b.non_ascii_comments);
+    CHECK(b.records[1].tag=="M699");CHECK(b.records[1].fields.front().value=="7");
+    const auto cross=compare_arc_build_area(f,b);REQUIRE(cross.size()==3);
+    CHECK(cross[0].match==ArcSourceMatch::NumericallyEqual);
+    CHECK(cross[1].match==ArcSourceMatch::NumericallyDifferent);
+    CHECK(cross[1].cfg_value=="101");CHECK(cross[1].controller_value=="99");
+    CHECK(cross[2].match==ArcSourceMatch::NumericallyEqual);
+    auto read=[](const auto& file){std::ifstream f(std::filesystem::u8path(file.string()),std::ios::binary);return std::string(std::istreambuf_iterator<char>(f),std::istreambuf_iterator<char>());};
+    CHECK(read(cfg)==factory);CHECK(read(board)==controller);
+    write(cfg,factory+"buildareax=900\n");
+    const auto duplicate=inspect_arc_factory_cfg(cfg.string());CHECK(duplicate.duplicate_keys==1);
+    CHECK(compare_arc_build_area(duplicate,b)[0].match==ArcSourceMatch::MissingOrAmbiguous);
+    write(board,"M606 X100 Y99 Z200\nM606 X100 Y99 Z200\nM1000\n");
+    const auto tags=inspect_arc_controller_config(board.string());CHECK(tags.duplicate_tags==1);
+    CHECK(compare_arc_build_area(f,tags)[1].match==ArcSourceMatch::MissingOrAmbiguous);
+    write(board,"M606 X100 X90 Y99 Zbad\nM1000\n");
+    const auto fields=inspect_arc_controller_config(board.string());CHECK(fields.duplicate_fields==1);
+    CHECK(compare_arc_build_area(f,fields)[0].match==ArcSourceMatch::MissingOrAmbiguous);
+    CHECK(compare_arc_build_area(f,fields)[2].match==ArcSourceMatch::NonNumeric);
+    write(board,"M606 X100\n");CHECK_THROWS(inspect_arc_controller_config(board.string()));
+    write(board,"M1000\nM606 X100\n");CHECK_THROWS(inspect_arc_controller_config(board.string()));
+    write(cfg,"field=1\n");CHECK_THROWS(inspect_arc_factory_cfg(cfg.string()));
+    boost::filesystem::remove_all(parent);
 }

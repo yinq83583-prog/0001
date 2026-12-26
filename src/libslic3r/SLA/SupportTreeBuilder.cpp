@@ -14,10 +14,13 @@
 #include <cassert>
 #include <cstddef>
 #include <algorithm>
+#include <map>
+#include <memory>
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/SLA/SupportTree.hpp"
 
 #include <libslic3r/SLA/SupportTreeBuilder.hpp>
+#include "libslic3r/MeshBoolean.hpp"
 #include <libslic3r/SLA/SupportTreeBuildsteps.hpp>
 #include <libslic3r/SLA/SupportTreeMesher.hpp>
 #include "libslic3r/SLA/JobController.hpp"
@@ -79,8 +82,21 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_bridges{std::move(o.m_bridges)}
     , m_crossbridges{std::move(o.m_crossbridges)}
     , m_pad{std::move(o.m_pad)}
+    , m_completed_members{std::move(o.m_completed_members)}
+    , m_completed_heads{std::move(o.m_completed_heads)}
+    , m_completed_junctions{std::move(o.m_completed_junctions)}
+    , m_completed_pedestals{std::move(o.m_completed_pedestals)}
+    , m_completed_anchors{std::move(o.m_completed_anchors)}
+    , m_member_metadata_ready{o.m_member_metadata_ready}
+    , m_manual_links_requested{o.m_manual_links_requested}
+    , m_manual_links_applied{o.m_manual_links_applied}
+    , m_suppressions_requested{o.m_suppressions_requested}
+    , m_suppressions_applied{o.m_suppressions_applied}
+    , m_pillar_width_requested{o.m_pillar_width_requested}
+    , m_pillar_width_applied{o.m_pillar_width_applied}
     , m_meshcache{std::move(o.m_meshcache)}
     , m_meshcache_valid{o.m_meshcache_valid}
+    , m_meshcache_steps{o.m_meshcache_steps}
     , m_model_height{o.m_model_height}
     , ground_level{o.ground_level}
 {}
@@ -92,8 +108,21 @@ SupportTreeBuilder::SupportTreeBuilder(const SupportTreeBuilder &o)
     , m_bridges{o.m_bridges}
     , m_crossbridges{o.m_crossbridges}
     , m_pad{o.m_pad}
+    , m_completed_members{o.m_completed_members}
+    , m_completed_heads{o.m_completed_heads}
+    , m_completed_junctions{o.m_completed_junctions}
+    , m_completed_pedestals{o.m_completed_pedestals}
+    , m_completed_anchors{o.m_completed_anchors}
+    , m_member_metadata_ready{o.m_member_metadata_ready}
+    , m_manual_links_requested{o.m_manual_links_requested}
+    , m_manual_links_applied{o.m_manual_links_applied}
+    , m_suppressions_requested{o.m_suppressions_requested}
+    , m_suppressions_applied{o.m_suppressions_applied}
+    , m_pillar_width_requested{o.m_pillar_width_requested}
+    , m_pillar_width_applied{o.m_pillar_width_applied}
     , m_meshcache{o.m_meshcache}
     , m_meshcache_valid{o.m_meshcache_valid}
+    , m_meshcache_steps{o.m_meshcache_steps}
     , m_model_height{o.m_model_height}
     , ground_level{o.ground_level}
 {}
@@ -106,8 +135,21 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_bridges = std::move(o.m_bridges);
     m_crossbridges = std::move(o.m_crossbridges);
     m_pad = std::move(o.m_pad);
+    m_completed_members = std::move(o.m_completed_members);
+    m_completed_heads = std::move(o.m_completed_heads);
+    m_completed_junctions = std::move(o.m_completed_junctions);
+    m_completed_pedestals = std::move(o.m_completed_pedestals);
+    m_completed_anchors = std::move(o.m_completed_anchors);
+    m_member_metadata_ready = o.m_member_metadata_ready;
+    m_manual_links_requested=o.m_manual_links_requested;
+    m_manual_links_applied=o.m_manual_links_applied;
+    m_suppressions_requested=o.m_suppressions_requested;
+    m_suppressions_applied=o.m_suppressions_applied;
+    m_pillar_width_requested=o.m_pillar_width_requested;
+    m_pillar_width_applied=o.m_pillar_width_applied;
     m_meshcache = std::move(o.m_meshcache);
     m_meshcache_valid = o.m_meshcache_valid;
+    m_meshcache_steps = o.m_meshcache_steps;
     m_model_height = o.m_model_height;
     ground_level = o.ground_level;
     return *this;
@@ -121,8 +163,21 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_bridges = o.m_bridges;
     m_crossbridges = o.m_crossbridges;
     m_pad = o.m_pad;
+    m_completed_members = o.m_completed_members;
+    m_completed_heads = o.m_completed_heads;
+    m_completed_junctions = o.m_completed_junctions;
+    m_completed_pedestals = o.m_completed_pedestals;
+    m_completed_anchors = o.m_completed_anchors;
+    m_member_metadata_ready = o.m_member_metadata_ready;
+    m_manual_links_requested=o.m_manual_links_requested;
+    m_manual_links_applied=o.m_manual_links_applied;
+    m_suppressions_requested=o.m_suppressions_requested;
+    m_suppressions_applied=o.m_suppressions_applied;
+    m_pillar_width_requested=o.m_pillar_width_requested;
+    m_pillar_width_applied=o.m_pillar_width_applied;
     m_meshcache = o.m_meshcache;
     m_meshcache_valid = o.m_meshcache_valid;
+    m_meshcache_steps = o.m_meshcache_steps;
     m_model_height = o.m_model_height;
     ground_level = o.ground_level;
     return *this;
@@ -138,6 +193,60 @@ void SupportTreeBuilder::add_pillar_base(long pid, double baseheight, double rad
 
     m_pedestals.back().id = m_pedestals.size() - 1;
     m_meshcache_valid = false;
+}
+
+void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
+    const std::vector<CrossbraceWidthOverride>& requests,double safety_mm)
+{
+    m_pillar_width_requested=0;m_pillar_width_applied=0;
+    for(const auto& req:requests)if(req.axis[0]==req.axis[3] && req.axis[1]==req.axis[4] && req.axis[2]<req.axis[5])
+        ++m_pillar_width_requested;
+    if(!m_pillar_width_requested || requests.size()>64 ||
+        m_pillars.size()+m_crossbridges.size()+m_bridges.size()+m_diffbridges.size()>50000)return;
+    std::vector<SupportMember> actual;actual.reserve(m_pillars.size()+m_crossbridges.size()+m_bridges.size()+m_diffbridges.size());
+    for(const auto& p:m_pillars)actual.push_back({p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar});
+    for(const auto& p:m_bridges)actual.push_back({p.startp,p.endp,p.r,p.r,SupportMemberKind::Bridge});
+    for(const auto& p:m_crossbridges)actual.push_back({p.startp,p.endp,p.r,p.r,
+        p.manual_crossbrace?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge});
+    for(const auto& p:m_diffbridges)actual.push_back({p.startp,p.endp,p.r,p.end_r,SupportMemberKind::TaperedBridge});
+    for(const auto& req:requests) {
+        if(ctl().cancelfn)ctl().cancelfn();
+        if(req.axis[0]!=req.axis[3] || req.axis[1]!=req.axis[4] || req.axis[2]>=req.axis[5])continue;
+        size_t matched=m_pillars.size(),count=0;
+        for(size_t i=0;i<m_pillars.size();++i)
+            if(crossbrace_axis_key(actual[i].start,actual[i].end)==std::optional<CrossbraceAxisKey>{req.axis}){matched=i;++count;}
+        if(count!=1 || req.percent<100 || req.percent>150)continue;
+        if(req.percent==100){++m_pillar_width_applied;continue;}
+        const double radius=clear_pillar_override_radius(model,actual,matched,req.percent,safety_mm);
+        if(radius>m_pillars[matched].r+1.e-8) {
+            m_pillars[matched].r=radius;
+            actual[matched].start_radius=actual[matched].end_radius=radius;
+            ++m_pillar_width_applied;m_meshcache_valid=false;
+        }
+    }
+}
+
+void SupportTreeBuilder::suppress_redundant_crossbraces(const std::vector<CrossbraceAxisKey>& requests)
+{
+    m_suppressions_requested=requests.size(); m_suppressions_applied=0;
+    if (requests.empty() || requests.size()>64 || m_pillars.size()>50000 ||
+        m_crossbridges.size()>250000 || ctl().stopcondition()) return;
+    std::lock_guard<Mutex> lk(m_mutex);
+    std::vector<SupportMember> actual;
+    actual.reserve(m_pillars.size()+m_crossbridges.size());
+    for (const auto& p:m_pillars)
+        actual.push_back({p.startpoint(),p.endpoint(),p.height>EPSILON?p.r:0.,p.r,SupportMemberKind::Pillar});
+    for (const auto& b:m_crossbridges)
+        actual.push_back({b.startp,b.endp,b.r,b.r,b.manual_crossbrace?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge});
+    const auto removed=plan_crossbrace_suppressions(actual,requests);
+    if (removed.empty() || ctl().stopcondition()) return;
+    // Routing is already complete. The returned indices only identify
+    // actual redundant automatic crossbridges; never remove a pillar,
+    // head, junction, load-bearing bridge or manual brace.
+    for (auto it=removed.rbegin();it!=removed.rend();++it)
+        m_crossbridges.erase(m_crossbridges.begin()+(*it-m_pillars.size()));
+    m_suppressions_applied=removed.size();
+    m_meshcache_valid=false;
 }
 
 const indexed_triangle_set &SupportTreeBuilder::merged_mesh(size_t steps) const
@@ -201,6 +310,7 @@ const indexed_triangle_set &SupportTreeBuilder::merged_mesh(size_t steps) const
     BoundingBoxf3 bb = bounding_box(m_meshcache);
     m_model_height   = bb.max(Z) - bb.min(Z);
 
+    m_meshcache_steps = steps;
     m_meshcache_valid = true;
     return m_meshcache;
 }
@@ -220,6 +330,34 @@ const indexed_triangle_set &SupportTreeBuilder::merge_and_cleanup()
     // in case the mesh is not generated, it should be...
     auto &ret = merged_mesh(); 
     
+    // Capture straight-member descriptors while their identities still
+    // exist. Avoid trying to infer branches from the vertex-welded mesh.
+    m_member_metadata_ready = m_meshcache_valid && !ctl().stopcondition();
+    m_completed_members.clear();
+    m_completed_heads.clear();
+    m_completed_junctions.clear();
+    m_completed_pedestals.clear();
+    m_completed_anchors.clear();
+    if (m_member_metadata_ready) {
+        // Same components as merged_mesh(): invalid heads were not meshed.
+        for (const auto& head : m_heads)
+            if (head.is_valid()) m_completed_heads.push_back(head);
+        m_completed_junctions=m_junctions;
+        m_completed_pedestals=m_pedestals;
+        m_completed_anchors=m_anchors;
+        m_completed_members.reserve(m_pillars.size()+m_bridges.size()+m_crossbridges.size()+m_diffbridges.size());
+        for (const auto& member : m_pillars)
+            m_completed_members.push_back({member.startpoint(),member.endpoint(),
+                member.height > EPSILON ? member.r : 0.,member.r,SupportMemberKind::Pillar});
+        for (const auto& member : m_bridges)
+            m_completed_members.push_back({member.startp,member.endp,member.r,member.r,SupportMemberKind::Bridge});
+        for (const auto& member : m_crossbridges)
+            m_completed_members.push_back({member.startp,member.endp,member.r,member.r,
+                member.manual_crossbrace?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge});
+        for (const auto& member : m_diffbridges)
+            m_completed_members.push_back({member.startp,member.endp,member.r,member.end_r,SupportMemberKind::TaperedBridge});
+    }
+
     // Doing clear() does not garantee to release the memory.
     m_heads = {};
     m_head_indices = {};
@@ -228,6 +366,439 @@ const indexed_triangle_set &SupportTreeBuilder::merge_and_cleanup()
     m_bridges = {};
     
     return ret;
+}
+
+namespace {
+// Recreate the original component with exactly the native mesher, physical
+// endpoints, radii and facet resolution used by merged_mesh(). The welded
+// mesh no longer retains identities, so keep the source descriptors.
+indexed_triangle_set native_member_mesh(const SupportMember& m,size_t steps)
+{
+    switch(m.kind) {
+    case SupportMemberKind::Pillar:
+        return get_mesh(Pillar(m.end,(m.start-m.end).norm(),m.start_radius),steps);
+    case SupportMemberKind::TaperedBridge:
+        return get_mesh(DiffBridge(m.start,m.end,m.start_radius,m.end_radius),steps);
+    default:
+        return get_mesh(Bridge(m.start,m.end,m.start_radius),steps);
+    }
+}
+
+SupportMemberMeshReview review_member_mesh_pairs(const std::vector<SupportMember>& members,size_t steps)
+{
+    SupportMemberMeshReview out;
+    out.evaluated=true;out.members=members.size();
+    if(steps<3 || steps>360 || members.size()>250000){out.limited=true;return out;}
+    constexpr size_t sweep_limit=500000,mesh_pair_limit=1024,triangle_limit=1000000,containment_limit=200000;
+    struct Bounds { size_t index; Vec3d lo,hi; };
+    std::vector<Bounds> bounds;bounds.reserve(members.size());
+    for(size_t i=0;i<members.size();++i) {
+        const auto& m=members[i];
+        const double len=(m.start-m.end).norm(),r=std::max(m.start_radius,m.end_radius);
+        if(!m.start.allFinite() || !m.end.allFinite() || !std::isfinite(len) || len<=EPSILON ||
+           !std::isfinite(m.start_radius) || !std::isfinite(m.end_radius) || m.start_radius<=0. || m.end_radius<=0. ||
+           m.start.cwiseAbs().maxCoeff()>1.e6 || m.end.cwiseAbs().maxCoeff()>1.e6 || r>1.e5) {
+            ++out.invalid_members;continue;
+        }
+        // Include a conservative margin for native float vertices and rotations.
+        const double margin=1.e-5+2.e-6*(m.start.cwiseAbs().maxCoeff()+m.end.cwiseAbs().maxCoeff()+len+r);
+        bounds.push_back({i,(m.start.cwiseMin(m.end).array()-r-margin).matrix(),
+                            (m.start.cwiseMax(m.end).array()+r+margin).matrix()});
+    }
+    out.valid_members=bounds.size();
+    std::sort(bounds.begin(),bounds.end(),[](const auto& a,const auto& b) {
+        return a.lo.x()<b.lo.x() || (a.lo.x()==b.lo.x() && a.index<b.index);
+    });
+    auto tight_bounds=[](const indexed_triangle_set& mesh) {
+        Eigen::AlignedBox<double,3> box;box.setEmpty();
+        for(const auto& v:mesh.vertices)box.extend(v.cast<double>());
+        return box;
+    };
+    for(size_t i=0;i<bounds.size();++i) {
+        const auto& a=bounds[i];
+        for(size_t j=i+1;j<bounds.size() && bounds[j].lo.x()<=a.hi.x();++j) {
+            if(out.sweep_pairs>=sweep_limit){out.limited=true;return out;}
+            ++out.sweep_pairs;
+            const auto& b=bounds[j];
+            if(a.hi.y()<b.lo.y() || b.hi.y()<a.lo.y() || a.hi.z()<b.lo.z() || b.hi.z()<a.lo.z())continue;
+            if(out.reviewed_pairs>=mesh_pair_limit || out.triangle_candidates>=triangle_limit ||
+               out.containment_queries>=containment_limit){out.limited=true;return out;}
+            auto ma=native_member_mesh(members[a.index],steps),mb=native_member_mesh(members[b.index],steps);
+            if(ma.indices.empty() || mb.indices.empty() || ma.vertices.empty() || mb.vertices.empty()) {
+                ++out.uncertain_pairs;++out.reviewed_pairs;continue;
+            }
+            const auto ba=tight_bounds(ma),bb=tight_bounds(mb);
+            const IndexedMesh index(ma);
+            const auto surface=assess_support_mesh_intersections(index,{},mb,0.,triangle_limit-out.triangle_candidates);
+            out.triangle_candidates+=surface.candidate_pairs;
+            ++out.reviewed_pairs;
+            if(surface.intersection_pairs) {
+                ++out.surface_pairs;
+                if(out.findings.size()<100)out.findings.push_back({a.index,b.index,surface.intersection_pairs,false});
+            }
+            if(surface.limited){out.limited=true;++out.uncertain_pairs;return out;}
+            if(!surface.evaluated || surface.invalid_faces){++out.uncertain_pairs;continue;}
+            if(!surface.intersection_pairs && (ba.contains(bb) || bb.contains(ba))) {
+                // With no surface intersection, possible complete containment
+                // is separately checked in both directions on the real vertices.
+                const size_t left=containment_limit-out.containment_queries;
+                const auto inside=assess_support_containment(index,{},mb,0.,left/2);
+                const auto& x=inside.support_in_model;const auto& y=inside.model_in_support;
+                out.containment_queries+=x.geometric_queries+y.geometric_queries;
+                if(x.outside_tip || y.outside_tip) {
+                    ++out.contained_pairs;
+                    if(out.findings.size()<100)out.findings.push_back({a.index,b.index,0,true});
+                }
+                if(inside.reverse_unavailable || !x.evaluated || !y.evaluated || x.ambiguous || y.ambiguous ||
+                   x.invalid || y.invalid || x.limited || y.limited)++out.uncertain_pairs;
+                if(x.limited || y.limited){out.limited=true;return out;}
+            }
+        }
+    }
+    return out;
+}
+// Check actual native auxiliary component surfaces against every other tree
+// component, including the straight members. The pad is a separate part.
+// Do not repeat the straight/straight pair review or classify intended joints
+// as failures. Bound memory, triangle work and containment queries explicitly.
+SupportAuxiliaryMeshReview review_auxiliary_mesh_pairs(
+    const std::vector<SupportMember>& straight,const std::vector<Head>& heads,
+    const std::vector<Junction>& junctions,const std::vector<Pedestal>& pedestals,
+    const std::vector<Anchor>& anchors,size_t steps)
+{
+    SupportAuxiliaryMeshReview result;
+    auto& out=result.pairs;
+    result.straight=straight.size(); result.heads=heads.size();
+    result.junctions=junctions.size(); result.pedestals=pedestals.size(); result.anchors=anchors.size();
+    out.members=straight.size()+heads.size()+junctions.size()+pedestals.size()+anchors.size();
+    out.evaluated=true;
+    if(out.members==straight.size())return result;
+    constexpr size_t component_limit=10000,cache_face_limit=600000,face_work_limit=5000000,
+        cache_component_limit=64,sweep_limit=500000,pair_limit=1024,triangle_limit=1000000,containment_limit=200000;
+    if(out.members>component_limit || steps<3 || steps>90){out.limited=true;return result;}
+
+    // Broad phase from conservative physical component envelopes. Building
+    // every sphere/pinhead mesh first forced even distant sparse trees to
+    // stop at 512 components. Only actual overlapping candidates are meshed.
+    struct Bounds { size_t source; Vec3d lo,hi; };
+    std::vector<Bounds> bounds;bounds.reserve(out.members);
+    size_t source=0;
+    auto point_valid=[](const Vec3d& v) { return v.allFinite() && v.cwiseAbs().maxCoeff()<=1.e6; };
+    auto radius_valid=[](double r) { return std::isfinite(r) && r>EPSILON && r<=1.e5; };
+    auto head_valid=[&](const Head& h) {
+        return point_valid(h.pos) && h.dir.allFinite() && std::abs(h.dir.norm()-1.)<1.e-3 &&
+            radius_valid(h.r_pin_mm) && radius_valid(h.r_back_mm) &&
+            std::isfinite(h.width_mm) && h.width_mm>=0. && h.width_mm<=1.e6 &&
+            std::isfinite(h.penetration_mm) && std::abs(h.penetration_mm)<=1.e6;
+    };
+    auto append_bounds=[&](bool valid,const Vec3d& a,const Vec3d& b,double radius) {
+        const size_t id=source++;
+        if(!valid || !a.allFinite() || !b.allFinite() || !std::isfinite(radius)) {
+            ++out.invalid_members;return;
+        }
+        // Conservative float rotation/translation rounding and a little
+        // extra margin for native facet closure. Not a collision assertion.
+        const double margin=.0001+8.e-6*(a.cwiseAbs().maxCoeff()+b.cwiseAbs().maxCoeff()+(a-b).norm()+radius);
+        bounds.push_back({id,(a.cwiseMin(b).array()-radius-margin).matrix(),
+                            (a.cwiseMax(b).array()+radius+margin).matrix()});
+    };
+    for(const auto& m:straight) {
+        const double length=(m.start-m.end).norm();
+        append_bounds(point_valid(m.start) && point_valid(m.end) && std::isfinite(length) &&
+            length>EPSILON && radius_valid(m.start_radius) && radius_valid(m.end_radius),
+            m.start,m.end,std::max(m.start_radius,m.end_radius));
+    }
+    auto add_head=[&](const Head& h) {
+        // Native pinhead axial extent before the direction rotation is
+        // [-fullwidth, penetration] relative to its surface anchor.
+        append_bounds(head_valid(h),h.pos+h.dir*h.fullwidth(),h.pos-h.dir*h.penetration_mm,
+            std::max(h.r_pin_mm,h.r_back_mm));
+    };
+    for(const auto& h:heads)add_head(h);
+    for(const auto& j:junctions)append_bounds(point_valid(j.pos)&&radius_valid(j.r),j.pos,j.pos,j.r);
+    for(const auto& p:pedestals)append_bounds(point_valid(p.pos)&&radius_valid(p.height)&&radius_valid(p.r_top)&&radius_valid(p.r_bottom),
+        p.pos,p.pos+Vec3d(0,0,p.height),std::max(p.r_bottom,p.r_top));
+    for(const auto& a:anchors)add_head(a);
+    out.valid_members=bounds.size();
+    if(bounds.empty())return result;
+    Vec3d lo=bounds.front().lo,hi=bounds.front().hi;
+    for(const auto& b:bounds){lo=lo.cwiseMin(b.lo);hi=hi.cwiseMax(b.hi);}
+    Eigen::Index axis=0;(hi-lo).maxCoeff(&axis);
+    std::sort(bounds.begin(),bounds.end(),[axis](const auto& a,const auto& b) {
+        return a.lo[axis]<b.lo[axis] || (a.lo[axis]==b.lo[axis] && a.source<b.source);
+    });
+
+    struct MeshData {
+        indexed_triangle_set mesh;
+        Eigen::AlignedBox<double,3> box;
+        bool usable=false,valid_faces=true;
+    };
+    std::map<size_t,std::shared_ptr<MeshData>> cache;
+    size_t cache_faces=0;
+    std::vector<unsigned char> built(out.members,0);
+    auto generate=[&](size_t id)->indexed_triangle_set {
+        if(id<straight.size())return native_member_mesh(straight[id],steps);
+        id-=straight.size();
+        if(id<heads.size())return get_mesh(heads[id],steps);
+        id-=heads.size();
+        if(id<junctions.size())return get_mesh(junctions[id],steps);
+        id-=junctions.size();
+        if(id<pedestals.size())return get_mesh(pedestals[id],steps);
+        return get_mesh(anchors[id-pedestals.size()],steps);
+    };
+    auto acquire=[&](size_t id)->std::shared_ptr<MeshData> {
+        const auto prior=cache.find(id);
+        if(prior!=cache.end())return prior->second;
+        auto data=std::make_shared<MeshData>();
+        data->mesh=generate(id);
+        const auto& mesh=data->mesh;
+        if(mesh.indices.size()>face_work_limit-result.mesh_triangles){out.limited=true;return {};}
+        result.mesh_triangles+=mesh.indices.size();
+        const bool first_time=!built[id];
+        if(first_time){built[id]=1;++result.meshed_components;}
+        data->box.setEmpty();
+        data->usable=!mesh.vertices.empty() && !mesh.indices.empty();
+        if(data->usable)for(const auto& v:mesh.vertices) {
+            if(!v.allFinite()){data->usable=false;break;}
+            data->box.extend(v.cast<double>());
+        }
+        if(data->usable)for(const auto& f:mesh.indices) {
+            if((f.array()<0).any() || size_t(f.maxCoeff())>=mesh.vertices.size()) {
+                data->usable=false;break;
+            }
+            const Vec3d a=mesh.vertices[size_t(f[0])].cast<double>();
+            const Vec3d b=mesh.vertices[size_t(f[1])].cast<double>();
+            const Vec3d c=mesh.vertices[size_t(f[2])].cast<double>();
+            if((b-a).cross(c-a).squaredNorm()<=1.e-24)data->valid_faces=false;
+        }
+        if(first_time && !data->usable)++result.invalid_mesh_components;
+        // Existing pair handles are shared_ptrs and remain alive if the
+        // bounded cache is released before acquiring the second mesh.
+        if(cache.size()>=cache_component_limit || mesh.indices.size()>cache_face_limit-cache_faces) {
+            cache.clear();cache_faces=0;
+        }
+        if(mesh.indices.size()<=cache_face_limit) {
+            cache.emplace(id,data);cache_faces+=mesh.indices.size();
+        }
+        return data;
+    };
+    for(size_t i=0;i<bounds.size();++i) {
+        const auto& a=bounds[i];
+        for(size_t j=i+1;j<bounds.size() && bounds[j].lo[axis]<=a.hi[axis];++j) {
+            if(out.sweep_pairs>=sweep_limit){out.limited=true;return result;}
+            ++out.sweep_pairs;
+            const auto& b=bounds[j];
+            if(a.source<straight.size() && b.source<straight.size())continue;
+            if((a.hi-b.lo).minCoeff()<0. || (b.hi-a.lo).minCoeff()<0.)continue;
+            if(out.reviewed_pairs>=pair_limit || out.triangle_candidates>=triangle_limit ||
+               out.containment_queries>=containment_limit){out.limited=true;return result;}
+            const auto ma=acquire(a.source),mb=acquire(b.source);
+            if(!ma || !mb){out.limited=true;return result;}
+            if(!ma->usable || !mb->usable){++out.reviewed_pairs;++out.uncertain_pairs;continue;}
+            // Actual tight AABBs before triangle-level confirmation.
+            if((ma->box.max()-mb->box.min()).minCoeff() < -1.e-6 ||
+               (mb->box.max()-ma->box.min()).minCoeff() < -1.e-6)continue;
+            const IndexedMesh index(ma->mesh);
+            const auto surface=assess_support_mesh_intersections(index,{},mb->mesh,0.,triangle_limit-out.triangle_candidates);
+            out.triangle_candidates+=surface.candidate_pairs;++out.reviewed_pairs;
+            if(surface.intersection_pairs) {
+                ++out.surface_pairs;
+                if(out.findings.size()<100)out.findings.push_back({a.source,b.source,surface.intersection_pairs,false});
+            }
+            if(surface.limited){out.limited=true;++out.uncertain_pairs;return result;}
+            if(!surface.evaluated){++out.uncertain_pairs;continue;}
+            bool uncertain=surface.invalid_faces || !ma->valid_faces || !mb->valid_faces;
+            const bool ab=ma->valid_faces && ma->box.contains(mb->box);
+            const bool ba=mb->valid_faces && mb->box.contains(ma->box);
+            if(!surface.intersection_pairs && (ab || ba)) {
+                const size_t left=containment_limit-out.containment_queries;
+                if(left<2){out.limited=true;return result;}
+                const auto inside=assess_support_containment(index,{},mb->mesh,0.,left/2);
+                const auto& x=inside.support_in_model;const auto& y=inside.model_in_support;
+                out.containment_queries+=x.geometric_queries+y.geometric_queries;
+                if((ab && x.outside_tip) || (ba && y.outside_tip)) {
+                    ++out.contained_pairs;
+                    if(out.findings.size()<100)out.findings.push_back({a.source,b.source,0,true});
+                }
+                uncertain=uncertain || inside.reverse_unavailable || !x.evaluated || !y.evaluated ||
+                    x.ambiguous || y.ambiguous || x.invalid || y.invalid || x.limited || y.limited;
+                if(x.limited || y.limited){out.limited=true;++out.uncertain_pairs;return result;}
+            }
+            if(uncertain)++out.uncertain_pairs;
+        }
+    }
+    return result;
+}
+} // namespace
+
+SupportMemberExactOverlap exact_support_member_overlap(const SupportMember& first,const SupportMember& second,size_t mesh_steps)
+{
+    SupportMemberExactOverlap report;
+    if(mesh_steps<3||mesh_steps>360){report.limited=true;return report;}
+    auto valid=[](const SupportMember& m){
+        const double len=(m.start-m.end).norm();
+        if(!m.start.allFinite()||!m.end.allFinite()||!std::isfinite(len)||len<=EPSILON||
+           !std::isfinite(m.start_radius)||!std::isfinite(m.end_radius)||m.start_radius<=0.||m.end_radius<=0.||
+           m.start.cwiseAbs().maxCoeff()>1.e6||m.end.cwiseAbs().maxCoeff()>1.e6||std::max(m.start_radius,m.end_radius)>1.e5)return false;
+        switch(m.kind){
+        case SupportMemberKind::Pillar:return (m.start-m.end).head<2>().norm()<1.e-5&&std::abs(m.start_radius-m.end_radius)<1.e-8;
+        case SupportMemberKind::TaperedBridge:return true;
+        case SupportMemberKind::Bridge:case SupportMemberKind::Crossbridge:case SupportMemberKind::ManualCrossbridge:
+            return std::abs(m.start_radius-m.end_radius)<1.e-8;
+        }
+        return false;
+    };
+    if(!valid(first)||!valid(second))return report;
+    const auto a=native_member_mesh(first,mesh_steps),b=native_member_mesh(second,mesh_steps);
+    if(a.indices.empty()||b.indices.empty()||a.vertices.empty()||b.vertices.empty())return report;
+    if(a.indices.size()>250000||b.indices.size()>250000-a.indices.size()||
+       a.vertices.size()>500000||b.vertices.size()>500000){report.limited=true;return report;}
+    const auto exact=MeshBoolean::sla_validated_boolean(TriangleMesh(a),TriangleMesh(b),MeshBoolean::SLABooleanOperation::Intersection);
+    report.valid=exact.valid;report.empty=exact.empty;report.first_volume_mm3=exact.first_volume;
+    report.second_volume_mm3=exact.second_volume;report.overlap_volume_mm3=exact.result_volume;
+    return report;
+}
+
+SupportMemberExactOverlap SupportTreeBuilder::exact_component_overlap(size_t first,size_t second) const
+{
+    SupportMemberExactOverlap report;
+    if(!m_member_metadata_ready||first==second)return report;
+    const size_t total=m_completed_members.size()+m_completed_heads.size()+m_completed_junctions.size()+
+        m_completed_pedestals.size()+m_completed_anchors.size();
+    if(first>=total||second>=total)return report;
+    if(total>10000||m_meshcache_steps<3||m_meshcache_steps>90){report.limited=true;return report;}
+    if(first<m_completed_members.size()&&second<m_completed_members.size())
+        return exact_support_member_overlap(m_completed_members[first],m_completed_members[second],m_meshcache_steps);
+    auto point_valid=[](const Vec3d& v){return v.allFinite()&&v.cwiseAbs().maxCoeff()<=1.e6;};
+    auto radius_valid=[](double r){return std::isfinite(r)&&r>EPSILON&&r<=1.e5;};
+    auto head_valid=[&](const Head& h){
+        return point_valid(h.pos)&&h.dir.allFinite()&&std::abs(h.dir.norm()-1.)<1.e-3&&
+            radius_valid(h.r_pin_mm)&&radius_valid(h.r_back_mm)&&std::isfinite(h.width_mm)&&h.width_mm>=0.&&h.width_mm<=1.e6&&
+            std::isfinite(h.penetration_mm)&&std::abs(h.penetration_mm)<=1.e6;
+    };
+    auto generate=[&](size_t id)->indexed_triangle_set{
+        const size_t steps=m_meshcache_steps;
+        if(id<m_completed_members.size()){
+            const auto& m=m_completed_members[id];const double len=(m.end-m.start).norm();
+            if(!point_valid(m.start)||!point_valid(m.end)||!radius_valid(m.start_radius)||!radius_valid(m.end_radius)||
+               !std::isfinite(len)||len<=EPSILON)return {};
+            return native_member_mesh(m,steps);
+        }
+        id-=m_completed_members.size();
+        if(id<m_completed_heads.size()){const auto& h=m_completed_heads[id];return head_valid(h)?get_mesh(h,steps):indexed_triangle_set{};}
+        id-=m_completed_heads.size();
+        if(id<m_completed_junctions.size()){
+            const auto& j=m_completed_junctions[id];return point_valid(j.pos)&&radius_valid(j.r)?get_mesh(j,steps):indexed_triangle_set{};
+        }
+        id-=m_completed_junctions.size();
+        if(id<m_completed_pedestals.size()){
+            const auto& p=m_completed_pedestals[id];
+            return point_valid(p.pos)&&radius_valid(p.height)&&radius_valid(p.r_top)&&radius_valid(p.r_bottom)?get_mesh(p,steps):indexed_triangle_set{};
+        }
+        id-=m_completed_pedestals.size();
+        const auto& a=m_completed_anchors[id];return head_valid(a)?get_mesh(a,steps):indexed_triangle_set{};
+    };
+    auto a=generate(first),b=generate(second);
+    auto valid=[](const indexed_triangle_set& mesh){
+        return !mesh.vertices.empty()&&!mesh.indices.empty()&&
+            std::none_of(mesh.vertices.begin(),mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite()||v.cwiseAbs().maxCoeff()>1.e7f;})&&
+            std::none_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();});
+    };
+    if(!valid(a)||!valid(b))return report;
+    if(a.indices.size()>250000||b.indices.size()>250000-a.indices.size()||a.vertices.size()>500000||b.vertices.size()>500000){report.limited=true;return report;}
+    // Match the actual merged mesh's exact coordinate welding, and remove
+    // only index-degenerate triangles after welding. No hole filling,
+    // approximate vertex relocation, orientation repair or source mutation.
+    its_merge_vertices(a);its_merge_vertices(b);
+    its_remove_degenerate_faces(a);its_remove_degenerate_faces(b);
+    if(!valid(a)||!valid(b))return report;
+    const TriangleMesh first_mesh(std::move(a)),second_mesh(std::move(b));
+    auto exact=MeshBoolean::sla_validated_boolean(first_mesh,second_mesh,MeshBoolean::SLABooleanOperation::Intersection);
+    if(!exact.valid)exact=MeshBoolean::sla_exact_construction_intersection_volume(first_mesh,second_mesh);
+    report.valid=exact.valid;report.empty=exact.empty;report.first_volume_mm3=exact.first_volume;
+    report.second_volume_mm3=exact.second_volume;report.overlap_volume_mm3=exact.result_volume;return report;
+}
+
+CrossbraceModelRepairReport propose_crossbrace_model_repairs(const TriangleMesh& model,const std::vector<SupportMember>& members,
+    size_t mesh_steps,const std::vector<ManualCrossbraceLink>& manual,const std::vector<CrossbraceAxisKey>& existing,size_t pair_budget)
+{
+    CrossbraceModelRepairReport report;
+    if(mesh_steps<3||mesh_steps>90||members.size()>500||manual.size()>32||existing.size()>64||
+       model.its.indices.size()>250000||model.its.vertices.size()>500000){report.limited=true;return report;}
+    if(model.empty()||std::any_of(model.its.vertices.begin(),model.its.vertices.end(),[](const Vec3f& v){return !v.allFinite()||v.cwiseAbs().maxCoeff()>1.e6f;})||
+       std::any_of(model.its.indices.begin(),model.its.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=model.its.vertices.size();})){
+        report.limited=true;return report;
+    }
+    const auto model_box=model.bounding_box();
+    pair_budget=std::min(pair_budget,size_t(32));
+    using PillarPair=std::array<int,4>;
+    struct Candidate{CrossbraceAxisKey key;PillarPair pair;size_t index;double volume=0.;bool clear=false,positive=false,protected_member=false;};
+    std::vector<Candidate> candidates;
+    size_t spent=0;
+    for(size_t i=0;i<members.size();++i){
+        const auto& m=members[i];
+        if(m.kind!=SupportMemberKind::Crossbridge||!m.start.allFinite()||!m.end.allFinite()||
+           !std::isfinite(m.start_radius)||m.start_radius<=0.||m.start_radius>1e5||!std::isfinite(m.end_radius)||std::abs(m.start_radius-m.end_radius)>1.e-8)continue;
+        const auto key=crossbrace_axis_key(m.start,m.end);
+        if(!key||std::find(existing.begin(),existing.end(),*key)!=existing.end()||
+           plan_crossbrace_suppressions(members,{*key}).empty())continue;
+        ++report.eligible;
+        Candidate c{*key,{(*key)[0],(*key)[1],(*key)[3],(*key)[4]},i};
+        c.protected_member=std::any_of(manual.begin(),manual.end(),[&](const auto& link){return link.first==*key||link.second==*key;});
+        const auto raw=native_member_mesh(m,mesh_steps);
+        if(raw.vertices.empty()||raw.indices.empty()){++report.unverified;candidates.push_back(c);continue;}
+        const TriangleMesh brace(raw);const auto box=brace.bounding_box();
+        if((box.max.array()+1e-4<model_box.min.array()).any()||(model_box.max.array()+1e-4<box.min.array()).any()){
+            c.clear=true;++report.separated;
+        }else{
+            const size_t faces=model.its.indices.size()+raw.indices.size();
+            if(report.exact_attempts>=pair_budget||faces>1000000-spent){
+                report.limited=true;++report.unverified;candidates.push_back(c);continue;
+            }
+            ++report.exact_attempts;spent+=faces;
+            auto exact=MeshBoolean::sla_validated_boolean(model,brace,MeshBoolean::SLABooleanOperation::Intersection);
+            if(!exact.valid)exact=MeshBoolean::sla_exact_construction_intersection_volume(model,brace);
+            if(exact.valid&&std::isfinite(exact.result_volume)){
+                if(exact.result_volume>1.e-6){c.positive=true;c.volume=exact.result_volume;++report.positive;}
+                else if(exact.empty||exact.result_volume==0.){c.clear=true;++report.verified_zero;}
+                else ++report.unverified;
+            }else ++report.unverified;
+        }
+        candidates.push_back(c);
+    }
+    std::vector<CrossbraceAxisKey> planned;
+    for(const auto& c:candidates){
+        if(!c.positive)continue;
+        if(c.protected_member){++report.protected_branches;continue;}
+        // Keep a separately checked model-clear automatic link; the old
+        // redundancy guard is also applied to the whole proposed set.
+        const bool clear_alternative=std::any_of(candidates.begin(),candidates.end(),[&](const auto& other){
+            return other.index!=c.index&&other.pair==c.pair&&other.clear;
+        });
+        if(!clear_alternative)continue;
+        if(existing.size()+planned.size()>=64){report.limited=true;continue;}
+        auto next=planned;next.push_back(c.key);
+        if(plan_crossbrace_suppressions(members,next).size()!=next.size())continue;
+        planned.swap(next);report.recommended.push_back({c.key,c.index,c.volume});
+    }
+    return report;
+}
+
+SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
+{
+    if (!m_member_metadata_ready) return {};
+    auto report=assess_support_member_clearance(m_completed_members);
+    report.mesh_steps=m_meshcache_steps;
+    report.mesh_review=review_member_mesh_pairs(m_completed_members,m_meshcache_steps);
+    report.auxiliary_mesh_review=review_auxiliary_mesh_pairs(m_completed_members,m_completed_heads,
+        m_completed_junctions,m_completed_pedestals,m_completed_anchors,m_meshcache_steps);
+    report.manual_links_requested=m_manual_links_requested;
+    report.manual_links_applied=m_manual_links_applied;
+    report.crossbrace_suppressions_requested=m_suppressions_requested;
+    report.crossbrace_suppressions_applied=m_suppressions_applied;
+    report.pillar_width_overrides_requested=m_pillar_width_requested;
+    report.pillar_width_overrides_applied=m_pillar_width_applied;
+    return report;
 }
 
 const indexed_triangle_set &SupportTreeBuilder::retrieve_mesh(MeshType meshtype) const

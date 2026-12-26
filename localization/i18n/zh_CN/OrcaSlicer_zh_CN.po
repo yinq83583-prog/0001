@@ -42144,3 +42144,36 @@ msgstr "第二构件沿轴 A–B 位置（%）"
 
 msgid "Choose two distinct pillars or one pillar and an automatic crossbrace, with valid axis positions and diameter. Branches require a clear path and a single link; obstructed or out-of-range requests are not saved."
 msgstr "请选择两根不同的支撑柱，或一根支撑柱和一根自动加强杆，并设置有效轴线位置及直径。分支须有净空路径且仅添加单根连接；阻挡或越界请求不会保存。"
+
+msgid "Review model/support overlap"
+msgstr "查看模型与支撑重叠"
+
+msgid "Go to peak model/support overlap"
+msgstr "跳转模型与支撑峰值重叠层"
+
+msgid "Model and support/pad overlap within each instance"
+msgstr "单个实例内部模型与支撑/底筏重叠"
+
+msgid "Same-instance overlap layers checked"
+msgstr "同实例重叠已检查层数"
+
+msgid "Instance-layer comparisons"
+msgstr "实例层对比次数"
+
+msgid "Positive model/support pairs"
+msgstr "模型与支撑正面积重叠对"
+
+msgid "Model/support overlap layers"
+msgstr "模型与支撑有重叠层数"
+
+msgid "Model/support layer-integrated overlap"
+msgstr "模型与支撑逐层积分重叠体积"
+
+msgid "Peak model/support overlap area"
+msgstr "模型与支撑峰值重叠面积"
+
+msgid "Peak model/support overlap layer"
+msgstr "模型与支撑峰值重叠层"
+
+msgid "This sums actual positive intersection area per physical instance, integrated over layer thickness. Intentional support-tip penetration and pad contact may be included. It is not a collision verdict or exact CAD Boolean volume."
+msgstr "分别计算每个实际实例的真实正面积交集，并按实际层厚积分。包含可能的正常支撑尖端嵌入和底筏接触，不是碰撞结论或精确 CAD 布尔体积。"

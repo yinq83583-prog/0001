@@ -1969,6 +1969,61 @@ SLAPlateOverlapReport SLAPrint::plate_overlap_report(size_t vertex_budget,size_t
     return report;
 }
 
+SLASupportOverlapReport SLAPrint::support_overlap_report(size_t vertex_budget,size_t pair_budget) const
+{
+    if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));
+    SLASupportOverlapReport report;report.total_layers=m_printer_input.size();
+    if(report.total_layers>20000){report.limited=true;return report;}
+    const double area_scale=SCALING_FACTOR*SCALING_FACTOR;
+    size_t vertices=0;
+    auto spend=[&](const ExPolygons& polygons){
+        for(const auto& poly:polygons){
+            if(poly.contour.size()>vertex_budget-vertices)return false;vertices+=poly.contour.size();
+            for(const auto& hole:poly.holes){
+                if(hole.size()>vertex_budget-vertices)return false;vertices+=hole.size();
+            }
+        }
+        return true;
+    };
+    for(size_t li=0;li<m_printer_input.size();++li){
+        const auto& layer=m_printer_input[li];
+        if(layer.slices().empty()){report.invalid=true;return report;}
+        const double thickness=layer.slices().front().get().layer_height(),z=unscaled<double>(layer.level())-.5*thickness;
+        if(!(thickness>0.)||!std::isfinite(thickness)||!std::isfinite(z)){report.invalid=true;return report;}
+        double layer_area=0.;size_t positive=0,instances=0;
+        for(const auto& wrapper:layer.slices()){
+            const auto& record=wrapper.get();const auto* object=record.print_obj();
+            if(!object||std::abs(double(record.layer_height())-thickness)>1e-6){report.invalid=true;return report;}
+            const auto& model=record.get_slice(soModel);const auto& supports=record.get_slice(soSupport);
+            if(model.empty()||supports.empty())continue;
+            const size_t count=object->instances().size();
+            if(count>64-instances||count>pair_budget-report.instance_layer_pairs||!spend(model)||!spend(supports)){
+                report.limited=true;return report;
+            }
+            instances+=count;report.instance_layer_pairs+=count;
+            // Both sets share the same transformed object's local physical
+            // coordinates. Subsequent instance XY rotation, translation and
+            // reflection are area preserving. Measure each instance once.
+            const auto model_union=union_ex(model),support_union=union_ex(supports);
+            if(!spend(model_union)||!spend(support_union)){report.limited=true;return report;}
+            const auto overlap=intersection_ex(model_union,support_union);
+            if(!spend(overlap)){report.limited=true;return report;}
+            double area=0.;for(const auto& p:overlap)area+=p.area()*area_scale;
+            if(!std::isfinite(area)||area<0.){report.invalid=true;return report;}
+            if(area<=1.e-10||!count)continue;
+            positive+=count;layer_area+=area*double(count);
+        }
+        if(positive){
+            report.positive_pairs+=positive;++report.affected_layers;
+            report.overlap_volume_mm3+=layer_area*thickness;
+            report.findings.push_back({li,positive,z,layer_area});
+            if(layer_area>report.peak_area_mm2){report.peak_area_mm2=layer_area;report.peak_layer=li+1;}
+        }
+        ++report.checked_layers;
+    }
+    return report;
+}
+
 void SLAPrint::export_geometry_components(Zipper &zipper) const
 {
     const auto components = geometry_components();

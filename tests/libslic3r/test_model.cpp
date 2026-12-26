@@ -1953,6 +1953,33 @@ TEST_CASE("Native SLA island repair proposes real contacts and preserves manual 
     process();
     const auto before = print.island_report();
     REQUIRE(before.disconnected_regions > 0);
+    const auto inside=print.support_overlap_report();
+    CHECK_FALSE(inside.invalid);CHECK_FALSE(inside.limited);CHECK(inside.checked_layers==print.print_layers().size());
+    double independent_volume=0.,independent_peak=0.;size_t positive_layers=0,positive_pairs=0;
+    for(const auto& layer:print.print_layers()){
+        double layer_area=0.;size_t count=0;
+        for(const auto& wrapper:layer.slices()){
+            const auto& record=wrapper.get();const auto& model=record.get_slice(soModel);const auto& supports=record.get_slice(soSupport);
+            if(model.empty()||supports.empty())continue;
+            // Independently measure A minus A\B, not the implementation's
+            // direct intersection, on actual native integer sections.
+            const auto a=union_ex(model),b=union_ex(supports);
+            double model_area=0.,uncovered=0.;
+            for(const auto& p:a)model_area+=p.area()*SCALING_FACTOR*SCALING_FACTOR;
+            for(const auto& p:diff_ex(a,b))uncovered+=p.area()*SCALING_FACTOR*SCALING_FACTOR;
+            const double overlap=std::max(0.,model_area-uncovered);
+            if(overlap>1e-10){const size_t n=record.print_obj()->instances().size();count+=n;layer_area+=overlap*double(n);}
+        }
+        if(count){++positive_layers;positive_pairs+=count;independent_peak=std::max(independent_peak,layer_area);
+            independent_volume+=layer_area*layer.slices().front().get().layer_height();}
+    }
+    CHECK(inside.positive_pairs==positive_pairs);
+    CHECK(inside.affected_layers==positive_layers);
+    CHECK(inside.overlap_volume_mm3==Catch::Approx(independent_volume).margin(1e-5));
+    CHECK(inside.peak_area_mm2==Catch::Approx(independent_peak).margin(1e-5));
+    CHECK(inside.instance_layer_pairs>0);
+    CHECK(inside.positive_pairs>0);
+    CHECK(print.support_overlap_report(0,10).limited);
     const auto coverage=print.layer_contact_report(1.);
     CHECK(coverage.checked_layers==before.checked_layers);
     CHECK(coverage.disconnected_regions==before.disconnected_regions);

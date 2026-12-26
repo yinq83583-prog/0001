@@ -112,6 +112,15 @@ struct SLAPlateOverlapReport {
     bool limited=false,invalid=false;
     std::vector<SLAPlateOverlapLayer> findings;
 };
+// Within each native physical instance, intersections between actual model
+// and actual support/pad slices are measured separately from cross-instance
+// overlap. Intended head penetration may be included.
+struct SLASupportOverlapReport {
+    size_t total_layers=0,checked_layers=0,affected_layers=0,instance_layer_pairs=0,positive_pairs=0,peak_layer=0;
+    double overlap_volume_mm3=0.,peak_area_mm2=0.;
+    bool limited=false,invalid=false;
+    std::vector<SLAPlateOverlapLayer> findings;
+};
 struct SLAIslandReport {
     size_t checked_layers = 0;
     size_t affected_layers = 0;
@@ -797,6 +806,7 @@ public:
     SLAGeometryComponents geometry_components() const;
     SLAPlateCollisionReport plate_collision_report() const;
     SLAPlateOverlapReport plate_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
+    SLASupportOverlapReport support_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
     void export_geometry_components(Zipper &zipper) const;
 
     void set_printer(SLAArchive *archiver);

@@ -3401,10 +3401,50 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* contact_worst=new wxButton(&dialog,wxID_ANY,_L("Go to weakest contact layer"));
             contact_worst->SetName("entropy-sla-contact-worst");contact_worst->Enable(false);contact_row->Add(contact_worst,0,wxALL,FromDIP(4));
             layout->Add(contact_row,0,wxEXPAND|wxALL,FromDIP(4));
-            std::optional<size_t> focus_layer,peak_layer,worst_layer;
+            auto* inner_row=new wxBoxSizer(wxHORIZONTAL);
+            auto* inner_overlap=new wxButton(&dialog,wxID_ANY,_L("Review model/support overlap"));
+            inner_overlap->SetName("entropy-sla-inner-overlap");
+            auto* inner_peak=new wxButton(&dialog,wxID_ANY,_L("Go to peak model/support overlap"));
+            inner_peak->SetName("entropy-sla-inner-overlap-peak");inner_peak->Enable(false);
+            inner_row->Add(inner_overlap,0,wxALL,FromDIP(4));inner_row->Add(inner_peak,0,wxALL,FromDIP(4));
+            layout->Add(inner_row,0,wxEXPAND|wxALL,FromDIP(4));
+            std::optional<size_t> focus_layer,peak_layer,worst_layer,inner_peak_layer;
             std::vector<size_t> weak_layers;double weak_ratio=0.;bool focus_weak=false;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
             const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
+            inner_overlap->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,inner_peak,&message,&inner_peak_layer](wxCommandEvent&){
+                inner_peak_layer.reset();inner_peak->Enable(false);
+                if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
+                   m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp){
+                    detail->SetValue(message+"\n"+_L("Plate geometry changed. Reopen the print report."));return;
+                }
+                try{
+                    wxBusyCursor busy;
+                    const auto result=m_plater->sla_print().support_overlap_report();
+                    wxString text="\n\n"+_L("Model and support/pad overlap within each instance")+"\n";
+                    auto row=[&](const wxString& label,size_t count){text+=label+wxString::Format(": %llu\n",static_cast<unsigned long long>(count));};
+                    row(_L("Same-instance overlap layers checked"),result.checked_layers);
+                    row(_L("Instance-layer comparisons"),result.instance_layer_pairs);
+                    row(_L("Positive model/support pairs"),result.positive_pairs);
+                    row(_L("Model/support overlap layers"),result.affected_layers);
+                    text+=_L("Model/support layer-integrated overlap")+wxString::Format(": %.3f mm³\n",result.overlap_volume_mm3);
+                    text+=_L("Peak model/support overlap area")+wxString::Format(": %.3f mm²\n",result.peak_area_mm2);
+                    if(result.peak_layer){
+                        row(_L("Peak model/support overlap layer"),result.peak_layer);
+                        inner_peak_layer=result.peak_layer-1;inner_peak->Enable(true);
+                    }
+                    if(result.limited||result.invalid)text+=_L("Overlap analysis incomplete. Unchecked layers are not classified.")+"\n";
+                    for(size_t i=0;i<std::min<size_t>(200,result.findings.size());++i){
+                        const auto& f=result.findings[i];
+                        text+=wxString::Format("%llu | Z %.3f mm | %.3f mm² | %llu\n",static_cast<unsigned long long>(f.layer+1),f.z_mm,f.area_mm2,
+                            static_cast<unsigned long long>(f.pairs));
+                    }
+                    if(result.findings.size()>200)text+=_L("Showing the first 200 affected layers.")+"\n";
+                    text+=_L("This sums actual positive intersection area per physical instance, integrated over layer thickness. Intentional support-tip penetration and pad contact may be included. It is not a collision verdict or exact CAD Boolean volume.");
+                    detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+            });
+            inner_peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(inner_peak_layer){focus_layer=inner_peak_layer;focus_weak=false;dialog.EndModal(wxID_OK);}});
             contact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,contact_ratio,contact_worst,&message,&worst_layer,&weak_layers,&weak_ratio](wxCommandEvent&){
                 worst_layer.reset();weak_layers.clear();weak_ratio=0.;contact_worst->Enable(false);
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||

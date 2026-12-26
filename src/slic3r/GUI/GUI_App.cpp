@@ -1541,6 +1541,9 @@ void GUI_App::post_init()
                                collision.instances!=1||collision.model_components!=1||collision.support_components!=1||
                                collision.pad_components!=1||collision.component_pairs||collision.checked_pairs)
                                 throw std::runtime_error("Actual native print geometry component screening failed to exclude same-instance connections");
+                            const auto internal=print.support_overlap_report();
+                            if(internal.checked_layers!=layers||internal.invalid||internal.limited||internal.instance_layer_pairs==0)
+                                throw std::runtime_error("Actual model/support overlap report unavailable");
                             const auto connections=print.layer_contact_report(1.);
                             if(connections.checked_layers!=layers||connections.weak_regions==0||!connections.worst_layer)
                                 throw std::runtime_error("Actual native layer contact fixture did not expose a weak connection");
@@ -1549,7 +1552,7 @@ void GUI_App::post_init()
                             if(!report_button||!report_button->IsEnabled())throw std::runtime_error("Plate collision review entry unavailable");
                             timer->Stop();
                             auto checked=std::make_shared<bool>(false);
-                            CallAfter([checked,connections]{
+                            CallAfter([checked,connections,internal]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));
                                 if(!dialog)return;
                                 auto* action=wxWindow::FindWindowByName("entropy-sla-plate-collision",dialog);
@@ -1570,6 +1573,16 @@ void GUI_App::post_init()
                                         const auto result=detail->GetValue();
                                         *checked=result.Contains(_L("Layers with positive overlap")+": 0") &&
                                             result.Contains(_L("Layer-integrated overlap volume")+": 0.000 mm³") &&!peak->IsEnabled();
+                                    }else *checked=false;
+                                    auto* own=wxWindow::FindWindowByName("entropy-sla-inner-overlap",dialog);
+                                    auto* own_peak=wxWindow::FindWindowByName("entropy-sla-inner-overlap-peak",dialog);
+                                    if(*checked&&own&&own_peak){
+                                        wxCommandEvent press(wxEVT_BUTTON,own->GetId());press.SetEventObject(own);own->GetEventHandler()->ProcessEvent(press);
+                                        const auto text=detail->GetValue();
+                                        *checked=text.Contains(_L("Same-instance overlap layers checked")+wxString::Format(": %llu",static_cast<unsigned long long>(internal.checked_layers)))&&
+                                            text.Contains(_L("Positive model/support pairs")+wxString::Format(": %llu",static_cast<unsigned long long>(internal.positive_pairs)))&&
+                                            text.Contains(_L("Model/support layer-integrated overlap")+wxString::Format(": %.3f mm³",internal.overlap_volume_mm3))&&
+                                            own_peak->IsEnabled()==(internal.peak_layer>0);
                                     }else *checked=false;
                                     auto* coverage=wxWindow::FindWindowByName("entropy-sla-layer-contact-check",dialog);
                                     auto* ratio=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-contact-ratio",dialog));
@@ -1592,6 +1605,7 @@ void GUI_App::post_init()
                             if(!*checked)throw std::runtime_error("Actual plate collision review UI did not report real model/support/pad components");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA plate geometry review presented model, support and pad, excluded own contacts";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native layer overlap dialog excluded same-instance model and supports";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real same-instance model support overlap review, pairs="<<internal.instance_layer_pairs<<", positive="<<internal.positive_pairs;
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual weak layer contacts classified real merged regions, weak="<<connections.weak_regions;
                             if(!plater_->render_sla_weak_contact_preview())throw std::runtime_error("Actual weak contact overlay not rendered after report jump");
                             auto* show_weak=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-show-islands",mainframe));

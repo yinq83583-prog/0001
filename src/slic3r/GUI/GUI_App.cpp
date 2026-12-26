@@ -2312,9 +2312,14 @@ void GUI_App::post_init()
                             initial_source.close();
                             auto* button=wxWindow::FindWindowByName("entropy-sla-goo-check",mainframe);
                             if(button)button->UpdateWindowUI();
+                            const auto goo_original_png=file.parent_path()/"workspace-goo-original.png";
+                            const auto goo_original_zip=file.parent_path()/"workspace-goo-original.zip";
+                            boost::filesystem::remove(goo_original_png);boost::filesystem::remove(goo_original_zip);
                             if(!button || !button->IsEnabled() || !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_INSPECT",from_path(file)) ||
                                 !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_SOURCE",from_path(sl1_source)) ||
-                                !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_OUTPUT",from_path(goo_output)))
+                                !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_OUTPUT",from_path(goo_output)) ||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_PNG",from_path(goo_original_png)) ||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_GOO_ZIP",from_path(goo_original_zip)))
                                 throw std::runtime_error("Actual GOO inspection button unavailable");
                             timer->Stop();
                             auto checked=std::make_shared<bool>(false);
@@ -2349,6 +2354,18 @@ void GUI_App::post_init()
                                     convert->GetEventHandler()->ProcessEvent(action);
                                     *checked=status->GetLabel().Contains(_L("GOO saved and verified with template settings. Verify on the intended printer before use."));
                                 } else *checked=false;
+                                auto* save_png=wxWindow::FindWindowByName("entropy-sla-goo-original-png",dialog);
+                                auto* save_zip=wxWindow::FindWindowByName("entropy-sla-goo-original-zip",dialog);
+                                if(*checked&&save_png&&save_zip&&status&&spin&&show){
+                                    spin->SetValue(1);
+                                    wxCommandEvent refresh(wxEVT_BUTTON,show->GetId());refresh.SetEventObject(show);show->GetEventHandler()->ProcessEvent(refresh);
+                                    wxCommandEvent png_action(wxEVT_BUTTON,save_png->GetId());png_action.SetEventObject(save_png);save_png->GetEventHandler()->ProcessEvent(png_action);
+                                    *checked=status->GetLabel().Contains(_L("Original exposure PNG saved and pixel-verified."));
+                                    if(*checked){
+                                        wxCommandEvent zip_action(wxEVT_BUTTON,save_zip->GetId());zip_action.SetEventObject(save_zip);save_zip->GetEventHandler()->ProcessEvent(zip_action);
+                                        *checked=status->GetLabel().Contains(_L("Original exposure ZIP saved and all planes verified. Not a printer job."));
+                                    }
+                                }else *checked=false;
                                 dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
                             });
                             const auto count_before=plater_->model().objects.size();
@@ -2374,6 +2391,15 @@ void GUI_App::post_init()
                             const std::vector<uint8_t> original_after((std::istreambuf_iterator<char>(source_after)),std::istreambuf_iterator<char>());
                             if(original_after!=original_sl1)throw std::runtime_error("GOO template export changed its source SL1 archive");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real GOO template export matched two original SL1 exposure layers";
+                            {
+                                std::ifstream input(std::filesystem::u8path(goo_original_png.string()),std::ios::binary);
+                                const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
+                                png::ImageGreyscale image{};
+                                if(!png::decode_png(png::ReadBuf{bytes.data(),bytes.size()},image)||image.cols!=4||image.rows!=2||
+                                   image.buf!=std::vector<uint8_t>{0,0,128,128,129,128,255,255}||!boost::filesystem::exists(goo_original_zip))
+                                    throw std::runtime_error("Actual GOO original grayscale export verification failed");
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real GOO original grayscale PNG and full ZIP exported pixel-exact";
                             auto ctb_fixture=[] {
         std::vector<uint8_t> bytes(230,0);
         auto put16=[](std::vector<uint8_t>& b,size_t o,unsigned v){b[o]=uint8_t(v);b[o+1]=uint8_t(v>>8);};
@@ -2702,10 +2728,15 @@ void GUI_App::post_init()
                             phz_initial.close();
                             auto* phz_button=wxWindow::FindWindowByName("entropy-sla-phz-check",mainframe);
                             if(phz_button)phz_button->UpdateWindowUI();
+                            const auto phz_original_png=phz_file.parent_path()/"workspace-phz-original.png";
+                            const auto phz_original_zip=phz_file.parent_path()/"workspace-phz-original.zip";
+                            boost::filesystem::remove(phz_original_png);boost::filesystem::remove(phz_original_zip);
                             if(!phz_button || !phz_button->IsEnabled() ||
                                !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_PHZ_INSPECT",from_path(phz_file)) ||
                                !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_PHZ_SOURCE",from_path(phz_sl1)) ||
-                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_PHZ_OUTPUT",from_path(phz_output)))
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_PHZ_OUTPUT",from_path(phz_output)) ||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_PHZ_PNG",from_path(phz_original_png)) ||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_PHZ_ZIP",from_path(phz_original_zip)))
                                 throw std::runtime_error("Actual PHZ inspection button unavailable");
                             auto phz_checked=std::make_shared<bool>(false);
                             CallAfter([phz_checked] {
@@ -2736,6 +2767,18 @@ void GUI_App::post_init()
                                     convert->GetEventHandler()->ProcessEvent(action);
                                     *phz_checked=status->GetLabel().Contains(_L("PHZ saved and verified with template settings. Verify on the intended printer before use."));
                                 }else *phz_checked=false;
+                                auto* save_png=wxWindow::FindWindowByName("entropy-sla-phz-original-png",dialog);
+                                auto* save_zip=wxWindow::FindWindowByName("entropy-sla-phz-original-zip",dialog);
+                                if(*phz_checked&&save_png&&save_zip&&status&&spin&&show){
+                                    spin->SetValue(1);
+                                    wxCommandEvent refresh(wxEVT_BUTTON,show->GetId());refresh.SetEventObject(show);show->GetEventHandler()->ProcessEvent(refresh);
+                                    wxCommandEvent png_action(wxEVT_BUTTON,save_png->GetId());png_action.SetEventObject(save_png);save_png->GetEventHandler()->ProcessEvent(png_action);
+                                    *phz_checked=status->GetLabel().Contains(_L("Original exposure PNG saved and pixel-verified."));
+                                    if(*phz_checked){
+                                        wxCommandEvent zip_action(wxEVT_BUTTON,save_zip->GetId());zip_action.SetEventObject(save_zip);save_zip->GetEventHandler()->ProcessEvent(zip_action);
+                                        *phz_checked=status->GetLabel().Contains(_L("Original exposure ZIP saved and all planes verified. Not a printer job."));
+                                    }
+                                }else *phz_checked=false;
                                 dialog->EndModal(*phz_checked?wxID_OK:wxID_CANCEL);
                             });
                             wxCommandEvent phz_click(wxEVT_BUTTON,phz_button->GetId());phz_click.SetEventObject(phz_button);
@@ -2758,6 +2801,15 @@ void GUI_App::post_init()
                             const std::vector<uint8_t> phz_after_sl1((std::istreambuf_iterator<char>(phz_source_after)),std::istreambuf_iterator<char>());
                             if(phz_after_sl1!=phz_original_sl1)throw std::runtime_error("PHZ conversion changed original SL1");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real PHZ v2 template export matched two original SL1 exposure layers";
+                            {
+                                std::ifstream input(std::filesystem::u8path(phz_original_png.string()),std::ios::binary);
+                                const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
+                                png::ImageGreyscale image{};
+                                if(!png::decode_png(png::ReadBuf{bytes.data(),bytes.size()},image)||image.cols!=4||image.rows!=2||
+                                   image.buf!=std::vector<uint8_t>{0,0,4,7,255,255,255,248}||!boost::filesystem::exists(phz_original_zip))
+                                    throw std::runtime_error("Actual PHZ original grayscale export verification failed");
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real PHZ original grayscale PNG and full ZIP exported pixel-exact";
                             const auto arc_file=file.parent_path()/"workspace-arc-smoke.gcode";
                             const std::string legacy="G5 L2\nG21\n;LAYER:1\nG29 F1\n"
                                 ";TYPE:WALL-INNER\nG0 X1 Y2\nG1 X3 Y4\n;TYPE:FILL\nG0 X5 Y6\nG1 X7 Y8\n"

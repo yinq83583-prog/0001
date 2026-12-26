@@ -305,6 +305,51 @@ TEST_CASE("GOO V3.0 inspection checks real binary runs and retains original gray
     CHECK(canceled.canceled);
     CHECK_THROWS(read_goo_layer(good.string(),canceled,0));
     CHECK_THROWS(read_goo_layer(good.string(),report,2));
+    {
+        ScopedTemporaryFile png_file(".png"),archive_file(".zip"),cancel_file(".zip");
+        REQUIRE_NOTHROW(save_goo_layer_png(good.string(),report,0,png_file.string()));
+        std::ifstream input(std::filesystem::u8path(png_file.string()),std::ios::binary);
+        const std::vector<uint8_t> png_bytes((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
+        png::ImageGreyscale decoded{};
+        REQUIRE(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},decoded));
+        CHECK(decoded.cols==4);CHECK(decoded.rows==2);
+        CHECK((decoded.buf==std::vector<uint8_t>{0,0,128,128,129,128,255,255}));
+        CHECK_THROWS(save_goo_layer_png(good.string(),report,0,png_file.string()));
+        REQUIRE(export_goo_exposure_zip(good.string(),report,archive_file.string()));
+        struct ArchiveReader{mz_zip_archive zip{};~ArchiveReader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+        REQUIRE(open_zip_reader(&reader.zip,archive_file.string()));
+        CHECK(mz_zip_reader_get_num_files(&reader.zip)==4);
+        size_t csv_size=0;auto* csv_data=mz_zip_reader_extract_file_to_heap(&reader.zip,"layers.csv",&csv_size,0);
+        REQUIRE(csv_data);const std::string csv(static_cast<const char*>(csv_data),csv_size);mz_free(csv_data);
+        CHECK(csv.find("physical_layer,original_plane")==0);
+        CHECK(csv.find("layers/000002-plane-01.png")!=std::string::npos);
+        for(size_t l=0;l<2;++l){
+            char name[64];std::snprintf(name,sizeof(name),"layers/%06u-plane-01.png",unsigned(l+1));
+            size_t size=0;auto* data=mz_zip_reader_extract_file_to_heap(&reader.zip,name,&size,0);
+            REQUIRE(data);png::ImageGreyscale image{};
+            const bool ok=png::decode_png(png::ReadBuf{static_cast<const uint8_t*>(data),size},image);mz_free(data);
+            REQUIRE(ok);CHECK(image.buf==read_goo_layer(good.string(),report,l).pixels);
+        }
+        CHECK_FALSE(export_goo_exposure_zip(good.string(),report,cancel_file.string(),[](int n){return n<50;}));
+        CHECK_FALSE(boost::filesystem::exists(cancel_file.path()));
+        CHECK_THROWS(export_goo_exposure_zip(good.string(),report,archive_file.string()));
+    }
+    // Same length, timestamp, manufacturer checksum and gray counts, but a
+    // different order of actual differential grayscale values.
+    {
+        auto changed=bytes;std::swap(changed[195477+70+4],changed[195477+70+5]);
+        const auto stamp=std::filesystem::last_write_time(std::filesystem::u8path(good.string()));
+        write(good.string(),changed);std::filesystem::last_write_time(std::filesystem::u8path(good.string()),stamp);
+        const auto different=inspect_goo_file(good.string());
+        CHECK(different.layers[0].checksum==report.layers[0].checksum);
+        CHECK(different.layers[0].gray==report.layers[0].gray);
+        CHECK(different.layers[0].fingerprint!=report.layers[0].fingerprint);
+        CHECK_THROWS(read_goo_layer(good.string(),report,0));
+        ScopedTemporaryFile rejected(".png");CHECK_THROWS(save_goo_layer_png(good.string(),report,0,rejected.string()));
+        CHECK_FALSE(boost::filesystem::exists(rejected.path()));
+        write(good.string(),bytes);std::filesystem::last_write_time(std::filesystem::u8path(good.string()),stamp);
+    }
+
 
     auto corrupt=bytes;corrupt[195477+70+2]^=1;
     ScopedTemporaryFile bad(".goo");write(bad.string(),corrupt);
@@ -423,6 +468,36 @@ TEST_CASE("Unencrypted PHZ v2 native exposure inspection verifies literal colors
     const auto canceled=inspect_phz_v2(good.string(),[](size_t i,size_t){return i<1;});
     CHECK(canceled.canceled);CHECK_THROWS(read_phz_v2_layer(good.string(),canceled,0));
     CHECK_THROWS(read_phz_v2_layer(good.string(),report,2));
+    {
+        ScopedTemporaryFile png_file(".png"),archive_file(".zip"),cancel_file(".zip");
+        REQUIRE_NOTHROW(save_phz_v2_layer_png(good.string(),report,0,png_file.string()));
+        std::ifstream input(std::filesystem::u8path(png_file.string()),std::ios::binary);
+        const std::vector<uint8_t> png_bytes((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
+        png::ImageGreyscale decoded{};
+        REQUIRE(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},decoded));
+        CHECK(decoded.cols==4);CHECK(decoded.rows==2);
+        CHECK((decoded.buf==std::vector<uint8_t>{0,0,4,7,255,255,255,248}));
+        CHECK_THROWS(save_phz_v2_layer_png(good.string(),report,0,png_file.string()));
+        REQUIRE(export_phz_v2_exposure_zip(good.string(),report,archive_file.string()));
+        struct ArchiveReader{mz_zip_archive zip{};~ArchiveReader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+        REQUIRE(open_zip_reader(&reader.zip,archive_file.string()));
+        CHECK(mz_zip_reader_get_num_files(&reader.zip)==4);
+        size_t csv_size=0;auto* csv_data=mz_zip_reader_extract_file_to_heap(&reader.zip,"layers.csv",&csv_size,0);
+        REQUIRE(csv_data);const std::string csv(static_cast<const char*>(csv_data),csv_size);mz_free(csv_data);
+        CHECK(csv.find("physical_layer,original_plane")==0);
+        CHECK(csv.find("layers/000002-plane-01.png")!=std::string::npos);
+        for(size_t l=0;l<2;++l){
+            char name[64];std::snprintf(name,sizeof(name),"layers/%06u-plane-01.png",unsigned(l+1));
+            size_t size=0;auto* data=mz_zip_reader_extract_file_to_heap(&reader.zip,name,&size,0);
+            REQUIRE(data);png::ImageGreyscale image{};
+            const bool ok=png::decode_png(png::ReadBuf{static_cast<const uint8_t*>(data),size},image);mz_free(data);
+            REQUIRE(ok);CHECK(image.buf==read_phz_v2_layer(good.string(),report,l).pixels);
+        }
+        CHECK_FALSE(export_phz_v2_exposure_zip(good.string(),report,cancel_file.string(),[](int n){return n<50;}));
+        CHECK_FALSE(boost::filesystem::exists(cancel_file.path()));
+        CHECK_THROWS(export_phz_v2_exposure_zip(good.string(),report,archive_file.string()));
+    }
+
     auto corrupt=bytes;corrupt[88]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
     corrupt=bytes;corrupt[4]=3;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
     corrupt=bytes;corrupt[236]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));

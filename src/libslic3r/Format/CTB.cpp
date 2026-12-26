@@ -1,4 +1,7 @@
 #include "CTB.hpp"
+#include "GOO.hpp"
+#include "PHZ.hpp"
+#include <limits>
 #include "SL1.hpp"
 #include "libslic3r/PNGReadWrite.hpp"
 #include "libslic3r/miniz_extension.hpp"
@@ -495,31 +498,40 @@ std::string original_plane_name(size_t layer,size_t plane){
     out<<"layers/"<<std::setw(6)<<std::setfill('0')<<layer+1<<"-plane-"<<std::setw(2)<<plane+1<<".png";
     return out.str();
 }
-void verify_original_png(const uint8_t* bytes,size_t size,const CtbLayerImage& image){
+template<class Image>
+void verify_original_png(const uint8_t* bytes,size_t size,const Image& image){
     png::ImageGreyscale checked{};
     require(png::decode_png(png::ReadBuf{bytes,size},checked)&&checked.cols==image.width&&checked.rows==image.height&&checked.buf==image.pixels,
         "Original exposure PNG changed pixel values.");
 }
-}
-void save_ctb_family_layer_png(const std::string& source,const CtbInspection& inspected,size_t layer,size_t plane,const std::string& destination)
+template<class ReadLayer>
+void save_original_layer_png(const std::string& source,const CtbInspection& inspected,size_t layer,size_t plane,const std::string& destination,ReadLayer read_layer)
 {
     const auto dest=std::filesystem::u8path(destination);auto ext=dest.extension().string();
     std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return char(std::tolower(c));});
     require(ext==".png"&&!std::filesystem::exists(dest),"Choose a new PNG output filename.");
-    const auto image=read_ctb_family_v2_layer(source,inspected,layer,plane);
+    const auto image=read_layer(layer,plane);
     const auto encoded=sla::PNGRasterEncoder{}(image.pixels.data(),image.width,image.height,1);
     require(encoded.size()>0&&encoded.size()<=max_payload,"Cannot encode original exposure PNG.");
     verify_original_png(static_cast<const uint8_t*>(encoded.data()),encoded.size(),image);
     CtbTemporary temp(dest);
     std::ofstream out(temp.path,std::ios::binary);require(bool(out),"Cannot open temporary exposure PNG.");
     out.write(reinterpret_cast<const char*>(encoded.data()),std::streamsize(encoded.size()));out.close();require(bool(out),"Cannot save exposure PNG.");
+    // Reopen the actual staged file and compare with a fresh, validated source read.
+    std::ifstream staged(temp.path,std::ios::binary);require(bool(staged),"Cannot reopen original exposure PNG.");
+    std::vector<uint8_t> bytes(encoded.size());
+    staged.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()));
+    require(bool(staged)&&staged.peek()==std::char_traits<char>::eof(),"Original exposure PNG size mismatch.");
+    staged.close();
+    verify_original_png(bytes.data(),bytes.size(),read_layer(layer,plane));
     const auto path=std::filesystem::u8path(source);
     require(std::filesystem::file_size(path)==inspected.file_size&&std::filesystem::last_write_time(path)==inspected.modified,
         "Exposure source changed during export.");
     commit_ctb_new_file(temp.path,dest);
 }
-bool export_ctb_family_exposure_zip(const std::string& source,const CtbInspection& inspected,const std::string& destination,
-    const std::function<bool(int)>& progress)
+template<class ReadLayer>
+bool export_original_exposure_zip(const std::string& source,const CtbInspection& inspected,const std::string& destination,
+    const std::function<bool(int)>& progress,ReadLayer read_layer,const char* format)
 {
     const auto dest=std::filesystem::u8path(destination);auto ext=dest.extension().string();
     std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return char(std::tolower(c));});
@@ -538,17 +550,19 @@ bool export_ctb_family_exposure_zip(const std::string& source,const CtbInspectio
         for(size_t plane=0;plane<inspected.plane_count;++plane)for(size_t layer=0;layer<inspected.layer_count;++layer){
             const size_t index=layer+plane*size_t(inspected.layer_count);
             if(!proceed(int(49*index/records)))return false;
-            const auto image=read_ctb_family_v2_layer(source,inspected,layer,plane);
+            const auto image=read_layer(layer,plane);
             const auto encoded=sla::PNGRasterEncoder{}(image.pixels.data(),image.width,image.height,1);
             require(encoded.size()>0&&encoded.size()<=max_payload&&uint64_t(encoded.size())<=max_file-payload,"Original exposure ZIP exceeds output limit.");
             payload+=encoded.size();verify_original_png(static_cast<const uint8_t*>(encoded.data()),encoded.size(),image);
             const auto name=original_plane_name(layer,plane);
             zip.add_entry(name,encoded.data(),encoded.size());
             const auto& rec=inspected.layers[index];
-            manifest<<layer+1<<','<<plane+1<<','<<rec.z<<','<<rec.exposure<<','<<rec.light_off<<','<<rec.black<<','<<rec.gray<<','<<rec.white<<','<<name<<'\n';
+            manifest<<layer+1<<','<<plane+1<<','<<rec.z<<','<<rec.exposure<<',';
+            if(std::isfinite(rec.light_off))manifest<<rec.light_off;
+            manifest<<','<<rec.black<<','<<rec.gray<<','<<rec.white<<','<<name<<'\n';
         }
         manifest_text=manifest.str();zip.add_entry("layers.csv");zip<<manifest_text;
-        zip.add_entry("README.txt");zip<<"Original decoded CTB/CBDDLP pixel values; each original plane is independent. Not a printer job. No combined grayscale, motion profile or exposure calibration is inferred.\n";
+        zip.add_entry("README.txt");zip<<std::string("Original decoded ")+format+" pixel values; each original plane is independent. Blank metadata means not reported. Not a printer job. No combined grayscale, motion profile or exposure calibration is inferred.\n";
         zip.finalize();
     }
     if(!proceed(50))return false;
@@ -562,7 +576,7 @@ bool export_ctb_family_exposure_zip(const std::string& source,const CtbInspectio
     for(size_t plane=0;plane<inspected.plane_count;++plane)for(size_t layer=0;layer<inspected.layer_count;++layer){
         const size_t index=layer+plane*size_t(inspected.layer_count);
         if(!proceed(50+int(49*index/records)))return false;
-        const auto image=read_ctb_family_v2_layer(source,inspected,layer,plane);
+        const auto image=read_layer(layer,plane);
         const auto name=original_plane_name(layer,plane);
         const int entry=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);
         require(entry>=0,"Missing original exposure ZIP image.");
@@ -576,6 +590,43 @@ bool export_ctb_family_exposure_zip(const std::string& source,const CtbInspectio
     const auto path=std::filesystem::u8path(source);
     require(std::filesystem::file_size(path)==inspected.file_size&&std::filesystem::last_write_time(path)==inspected.modified,"Exposure source changed during ZIP export.");
     close_zip_reader(&reader.zip);commit_ctb_new_file(temp.path,dest);return true;
+}
+// The metadata adapter is only for an image archive; each format keeps its own
+// strict original payload decoder. GOO's light-off field is deliberately left blank.
+template<class Inspection>
+CtbInspection single_plane_metadata(const Inspection& original){
+    CtbInspection result;result.width=original.width;result.height=original.height;
+    result.layer_count=uint32_t(original.layers.size());result.canceled=original.canceled;
+    result.file_size=original.file_size;result.modified=original.modified;
+    result.layers.reserve(original.layers.size());
+    for(const auto& layer:original.layers){
+        CtbLayerInfo rec;rec.z=layer.z;rec.exposure=layer.exposure;
+        rec.black=layer.black;rec.gray=layer.gray;rec.white=layer.white;
+        rec.light_off=std::numeric_limits<float>::quiet_NaN();result.layers.push_back(rec);
+    }
+    return result;
+}
+} // namespace
+void save_ctb_family_layer_png(const std::string& source,const CtbInspection& inspected,size_t layer,size_t plane,const std::string& destination){
+    save_original_layer_png(source,inspected,layer,plane,destination,[&](size_t l,size_t p){return read_ctb_family_v2_layer(source,inspected,l,p);});
+}
+bool export_ctb_family_exposure_zip(const std::string& source,const CtbInspection& inspected,const std::string& destination,const std::function<bool(int)>& progress){
+    return export_original_exposure_zip(source,inspected,destination,progress,[&](size_t l,size_t p){return read_ctb_family_v2_layer(source,inspected,l,p);},"CTB/CBDDLP");
+}
+void save_goo_layer_png(const std::string& source,const GooInspection& inspected,size_t layer,const std::string& destination){
+    save_original_layer_png(source,single_plane_metadata(inspected),layer,0,destination,[&](size_t l,size_t){return read_goo_layer(source,inspected,l);});
+}
+bool export_goo_exposure_zip(const std::string& source,const GooInspection& inspected,const std::string& destination,const std::function<bool(int)>& progress){
+    const auto meta=single_plane_metadata(inspected);
+    return export_original_exposure_zip(source,meta,destination,progress,[&](size_t l,size_t){return read_goo_layer(source,inspected,l);},"GOO V3.0");
+}
+void save_phz_v2_layer_png(const std::string& source,const PhzInspection& inspected,size_t layer,const std::string& destination){
+    save_original_layer_png(source,single_plane_metadata(inspected),layer,0,destination,[&](size_t l,size_t){return read_phz_v2_layer(source,inspected,l);});
+}
+bool export_phz_v2_exposure_zip(const std::string& source,const PhzInspection& inspected,const std::string& destination,const std::function<bool(int)>& progress){
+    auto meta=single_plane_metadata(inspected);
+    for(size_t i=0;i<meta.layers.size();++i)meta.layers[i].light_off=inspected.layers[i].light_off;
+    return export_original_exposure_zip(source,meta,destination,progress,[&](size_t l,size_t){return read_phz_v2_layer(source,inspected,l);},"PHZ v2");
 }
 bool export_ctb_v2_with_template(const std::string& source,const std::string& templ,const std::string& destination,const std::function<bool(int)>& progress){
     return export_ctb_family_impl(source,templ,destination,progress,false);

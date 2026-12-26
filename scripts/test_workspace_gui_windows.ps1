@@ -176,6 +176,7 @@ try {
                 $log -notmatch 'Workspace smoke: one undo removed SLA Boolean result plate and preserved inputs' -or
                 $log -notmatch 'Workspace smoke: real GOO V3.0 read-only archive layer preview checked, layers=2' -or
                 $log -notmatch 'Workspace smoke: real GOO template export matched two original SL1 exposure layers' -or
+                $log -notmatch 'Workspace smoke: real GOO original grayscale PNG and full ZIP exported pixel-exact' -or
                 $log -notmatch 'Workspace smoke: real unencrypted CTB v2 read-only archive layer preview checked, layers=2' -or
                 $log -notmatch 'Workspace smoke: real CTB v2 template export matched two original SL1 exposure layers' -or
                 $log -notmatch 'Workspace smoke: real CBDDLP v2 single-level read-only preview checked, layers=2' -or
@@ -184,6 +185,7 @@ try {
                 $log -notmatch 'Workspace smoke: real selected original exposure PNG and four-plane ZIP exported pixel-exact' -or
                 $log -notmatch 'Workspace smoke: real unencrypted PHZ v2 archive layer preview checked, layers=2' -or
                 $log -notmatch 'Workspace smoke: real PHZ v2 template export matched two original SL1 exposure layers' -or
+                $log -notmatch 'Workspace smoke: real PHZ original grayscale PNG and full ZIP exported pixel-exact' -or
                 $log -notmatch 'Workspace smoke: real legacy ARC SLA job inspection checked layer order and distinct first-layer repeats' -or
                 $log -notmatch 'Workspace smoke: real original ARC SLA layer preview drew two record colors and switched layers and groups' -or
                 $log -notmatch 'Workspace smoke: real ARC raw configuration inspection preserved enum and distinct source mismatch' -or

@@ -7,7 +7,7 @@
 
 namespace Slic3r {
 struct GooLayerInfo {
-    uint64_t offset=0,black=0,gray=0,white=0;
+    uint64_t offset=0,black=0,gray=0,white=0,fingerprint=0;
     uint32_t encoded_size=0;
     float z=0.f,exposure=0.f;
     uint8_t checksum=0;
@@ -41,4 +41,8 @@ std::vector<uint8_t> encode_goo_exposure(const std::vector<uint8_t>& pixels);
 // count. Never overwrites; cancellation leaves no destination.
 bool export_goo_with_template(const std::string& sl1_source,const std::string& goo_template,
     const std::string& destination,const std::function<bool(int)>& progress={});
+// Original source image export only; not a printer job.
+void save_goo_layer_png(const std::string& source,const GooInspection& inspected,size_t layer,const std::string& destination);
+bool export_goo_exposure_zip(const std::string& source,const GooInspection& inspected,const std::string& destination,
+    const std::function<bool(int)>& progress={});
 } // namespace Slic3r

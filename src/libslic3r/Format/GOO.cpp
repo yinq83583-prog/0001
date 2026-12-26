@@ -42,6 +42,10 @@ void inspect_rle(const std::vector<uint8_t>& payload,uint64_t expected,GooLayerI
     for(size_t i=1;i<end;++i)sum=(sum+payload[i])&255;
     require(payload.back()==uint8_t(255-sum),"GOO layer checksum mismatch.");
     info.checksum=payload.back();info.black=info.gray=info.white=0;
+    // The manufacturer checksum is weak; use a separate change fingerprint,
+    // not a cryptographic authentication or a replacement for that checksum.
+    info.fingerprint=14695981039346656037ULL;
+    for(uint8_t v:payload){info.fingerprint^=v;info.fingerprint*=1099511628211ULL;}
     size_t i=1;uint64_t written=0;int color=0;
     if(pixels){pixels->clear();pixels->reserve(size_t(expected));}
     auto byte=[&](){require(i<end,"Truncated GOO RLE chunk.");return unsigned(payload[i++]);};
@@ -162,7 +166,7 @@ GooLayerImage read_goo_layer(const std::string& path,const GooInspection& result
     std::array<uint8_t,2> separator{};read_exact(in,separator.data(),2);require(delimiter(separator.data()),"Invalid GOO layer delimiter.");
     GooLayerImage image;image.width=result.width;image.height=result.height;
     inspect_rle(data,uint64_t(image.width)*image.height,info,&image.pixels);
-    require(info.checksum==old.checksum && info.black==old.black && info.gray==old.gray && info.white==old.white,
+    require(info.checksum==old.checksum && info.fingerprint==old.fingerprint && info.black==old.black && info.gray==old.gray && info.white==old.white,
         "GOO layer changed after inspection.");
     return image;
 }

@@ -34,4 +34,8 @@ PhzLayerImage read_phz_v2_layer(const std::string& filename,const PhzInspection&
 std::vector<uint8_t> encode_phz_v2_exposure(const std::vector<uint8_t>& pixels,uint32_t width,uint32_t height);
 bool export_phz_v2_with_template(const std::string& sl1_source,const std::string& phz_template,
     const std::string& destination,const std::function<bool(int)>& progress={});
+// Original source image export only; not a printer job.
+void save_phz_v2_layer_png(const std::string& source,const PhzInspection& inspected,size_t layer,const std::string& destination);
+bool export_phz_v2_exposure_zip(const std::string& source,const PhzInspection& inspected,const std::string& destination,
+    const std::function<bool(int)>& progress={});
 } // namespace Slic3r

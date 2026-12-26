@@ -255,6 +255,12 @@ std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& 
     const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z);
 bool crossbrace_envelope_clear(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
     double radius,double safety_mm);
+// Whole-request atomic metadata addition for a row of parallel/staggered
+// links on two real pillars. Positive or negative step is a percentage of
+// each pillar's own height. All new axes must be physically separated.
+bool add_manual_crossbrace_series(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink base,
+    const SupportMember& first,const SupportMember& second,const IndexedMesh& model,
+    int count,int step,double slope_rad,double max_length,double minimum_z,double safety_mm);
 // Actual native polygonal straight-member surface/containment findings.
 // Intentional tree joints can be reported too; this is not a Boolean overlap volume.
 struct SupportMemberMeshPairFinding {

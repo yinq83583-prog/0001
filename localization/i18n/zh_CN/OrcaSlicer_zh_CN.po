@@ -41592,3 +41592,15 @@ msgstr "在上方选择竖直支撑柱或自动交叉杆。0 恢复默认；100�
 
 msgid "Individual support-member diameter overrides"
 msgstr "单个支撑构件直径设置"
+
+msgid "Number of repeated links (1–5)"
+msgstr "重复连杆数量（1–5）"
+
+msgid "Height step per link (%)"
+msgstr "每根连杆高度步进（%）"
+
+msgid "New links can repeat up or down along both pillars. All planned links must fit, clear the model and stay separated before saving. Actual generation still verifies each link."
+msgstr "新连杆可沿两柱向上或向下连续排列。保存前检查实际模型净距、有效高度和新连杆间距；原生重建仍逐根验证。"
+
+msgid "Choose distinct pillars and valid heights, diameter and repeat settings. Obstructed, overlapping or out-of-range series are not saved."
+msgstr "请选择不同支撑柱和有效高度、直径、阵列参数。受阻、重叠或越界的阵列不会保存。"

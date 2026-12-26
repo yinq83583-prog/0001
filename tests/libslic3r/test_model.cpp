@@ -2476,6 +2476,54 @@ TEST_CASE("SLA individual crossbrace override metadata is bounded and axis keyed
     CHECK(sla::plan_crossbrace_suppressions({a,b,x,outside},{*kx}).empty());
 }
 
+TEST_CASE("SLA repeated pillar connections are atomic and regenerate real separated links", "[Model][SLA]")
+{
+    using sla::SupportMember;using sla::SupportMemberKind;
+    const auto cube=make_cube(20,20,4);
+    sla::IndexedMesh mesh(cube.its);
+    const SupportMember first{Vec3d(4,10,-22),Vec3d(4,10,-2),.5,.5,SupportMemberKind::Pillar};
+    const SupportMember second{Vec3d(12,10,-22),Vec3d(12,10,-2),.5,.5,SupportMemberKind::Pillar};
+    const auto k1=sla::crossbrace_axis_key(first.start,first.end),k2=sla::crossbrace_axis_key(second.start,second.end);
+    REQUIRE(k1);REQUIRE(k2);
+    const sla::ManualCrossbraceLink base{*k1,*k2,20,70,80};
+    std::vector<sla::ManualCrossbraceLink> stored;
+    REQUIRE(sla::add_manual_crossbrace_series(stored,base,first,second,mesh,2,15,PI/4,20.,-19.,.5));
+    REQUIRE(stored.size()==2);
+    CHECK(stored[0].first_height==20);CHECK(stored[1].first_height==35);
+    CHECK(stored[0].second_height==70);CHECK(stored[1].second_height==85);
+    const auto encoded=sla::serialize_manual_crossbrace_links(stored);
+    CHECK_FALSE(sla::add_manual_crossbrace_series(stored,base,first,second,mesh,2,15,PI/4,20.,-19.,.5));
+    CHECK(sla::serialize_manual_crossbrace_links(stored)==encoded);
+    std::vector<sla::ManualCrossbraceLink> bad;
+    CHECK_FALSE(sla::add_manual_crossbrace_series(bad,base,first,second,mesh,3,15,PI/4,20.,-19.,.5));
+    CHECK(bad.empty());
+    CHECK_FALSE(sla::add_manual_crossbrace_series(bad,base,first,second,mesh,2,2,PI/4,20.,-19.,.5));
+    CHECK(bad.empty());
+    auto near=second;near.start.z()+=20.;near.end.z()+=20.;
+    auto obstructed=base;obstructed.second=*sla::crossbrace_axis_key(near.start,near.end);
+    CHECK_FALSE(sla::add_manual_crossbrace_series(bad,obstructed,first,near,mesh,2,10,PI/4,40.,-19.,.5));
+    CHECK(bad.empty());
+    sla::SupportTreeConfig cfg;
+    cfg.object_elevation_mm=18.;cfg.head_front_radius_mm=.4;cfg.head_back_radius_mm=.5;
+    cfg.head_width_mm=2.5;cfg.head_penetration_mm=.25;cfg.ground_facing_only=true;
+    cfg.pillar_connection_mode=sla::PillarConnectionMode::cross;cfg.max_pillar_link_distance_mm=10.;cfg.max_bridge_length_mm=20.;
+    sla::SupportPoints contacts{sla::SupportPoint(Vec3f(6,10,0),.4f,false),sla::SupportPoint(Vec3f(12,10,0),.4f,false)};
+    auto original=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(original);
+    const auto baseline=original->member_clearance_report();
+    std::vector<SupportMember> pillars;
+    for(const auto& row:baseline.inspections)if(row.member.kind==SupportMemberKind::Pillar)pillars.push_back(row.member);
+    REQUIRE(pillars.size()>=2);
+    const auto p1=sla::crossbrace_axis_key(pillars[0].start,pillars[0].end),p2=sla::crossbrace_axis_key(pillars[1].start,pillars[1].end);
+    REQUIRE(p1);REQUIRE(p2);
+    REQUIRE(sla::add_manual_crossbrace_series(cfg.manual_crossbrace_links,{*p1,*p2,24,74,70},
+        pillars[0],pillars[1],mesh,2,14,cfg.bridge_slope,cfg.max_bridge_length_mm,-18.+cfg.base_height_mm,.5));
+    auto generated=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(generated);
+    const auto report=generated->member_clearance_report();
+    CHECK(report.manual_links_requested==2);CHECK(report.manual_links_applied==2);
+    CHECK(report.manual_crossbridges==2);CHECK(report.crossbridges==baseline.crossbridges);
+    CHECK(its_volume(generated->retrieve_mesh(sla::MeshType::Support))>its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
+}
+
 TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated support mesh", "[Model][SLA]")
 {
     using sla::SupportMember;

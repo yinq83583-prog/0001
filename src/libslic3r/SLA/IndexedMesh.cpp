@@ -964,6 +964,41 @@ std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& 
     return SupportMember{a,b,radius,radius,SupportMemberKind::ManualCrossbridge};
 }
 
+bool add_manual_crossbrace_series(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink base,
+    const SupportMember& first,const SupportMember& second,const IndexedMesh& model,
+    int count,int step,double slope_rad,double max_length,double minimum_z,double safety_mm)
+{
+    if(count<2 || count>5 || step < -40 || step > 40 || std::abs(step)<2 ||
+       base.first_height<10 || base.first_height>90 || base.second_height<10 || base.second_height>90 ||
+       entries.size()>32 || entries.size()+size_t(count)>32 || !std::isfinite(safety_mm) || safety_mm<0.)return false;
+    auto next=entries;
+    std::vector<SupportMember> actual;
+    actual.reserve(size_t(count)+entries.size());
+    // Existing manual connections on this same pillar pair must not be
+    // duplicated or overlapped by a new series.
+    for(const auto& existing:entries) {
+        std::optional<SupportMember> link;
+        if(existing.first==base.first && existing.second==base.second)
+            link=make_manual_crossbrace(existing,first,second,slope_rad,max_length,minimum_z);
+        else if(existing.first==base.second && existing.second==base.first)
+            link=make_manual_crossbrace(existing,second,first,slope_rad,max_length,minimum_z);
+        if(link)actual.push_back(*link);
+    }
+    for(int n=0;n<count;++n) {
+        auto spec=base;
+        spec.first_height+=n*step;spec.second_height+=n*step;
+        if(!add_manual_crossbrace_link(next,spec))return false;
+        auto link=make_manual_crossbrace(spec,first,second,slope_rad,max_length,minimum_z);
+        if(!link || !crossbrace_envelope_clear(model,link->start,link->end,link->start_radius,safety_mm))return false;
+        for(const auto& other:actual) {
+            const double distance=std::sqrt(member_segment_distance_sq(link->start,link->end,other.start,other.end));
+            if(!std::isfinite(distance) || distance<=link->start_radius+other.start_radius+.05)return false;
+        }
+        actual.push_back(*link);
+    }
+    entries.swap(next);return true;
+}
+
 // Two physical endpoint rings, four generators and the actual axis.
 // Wire geometry is an inspection aid, not a substitute for the merged mesh.
 std::vector<Vec3d> support_member_outline(const SupportMember& member)

@@ -240,6 +240,10 @@ protected:
     struct SLAPlanePick { Vec3d position,normal; };
     std::vector<SLAPlanePick> m_sla_plane_picks;
     bool m_sla_plane_dimension_rendered=false;
+    bool m_sla_edge_attempted=false,m_sla_edge_dimension_rendered=false;
+    std::optional<Measure::SLACircularEdge> m_sla_edge;
+    bool select_sla_circular_edge(const Vec2d& screen);
+    void render_sla_circular_edge();
     bool select_sla_plane(const Vec2d& screen);
     void render_sla_planes();
     bool select_sla_angle_point(const Vec2d& screen);
@@ -283,6 +287,8 @@ public:
     bool sla_circle_dimension_rendered() const { return m_sla_circle_dimension_rendered; }
     std::optional<Measure::SLAPlanePair> sla_plane_measurement() const;
     bool sla_plane_dimension_rendered() const { return m_sla_plane_dimension_rendered; }
+    const std::optional<Measure::SLACircularEdge>& sla_circular_edge() const { return m_sla_edge; }
+    bool sla_edge_dimension_rendered() const { return m_sla_edge_dimension_rendered; }
 
     virtual bool gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_position, bool shift_down, bool alt_down, bool control_down);
 

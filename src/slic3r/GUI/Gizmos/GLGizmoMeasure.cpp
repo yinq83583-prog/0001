@@ -472,6 +472,66 @@ void GLGizmoMeasure::render_sla_planes()
     draw->AddText(p,colors[0],label.c_str());m_sla_plane_dimension_rendered=true;
 }
 
+bool GLGizmoMeasure::select_sla_circular_edge(const Vec2d& screen)
+{
+    if(m_measure_mode!=EMeasureMode::ONLY_MEASURE || !m_parent.is_sla_face_alignment_mode())return false;
+    const auto hit=m_parent.pick_sla_visible_face(screen);
+    if(!hit)return true;
+    reset_all_feature();m_sla_edge_attempted=true;
+    const auto* v=m_parent.get_volumes().volumes[size_t(hit->raycaster_id)];
+    const auto* model=m_parent.get_selection().get_model();
+    if(!model || !v || v->object_idx()<0 || v->volume_idx()<0 ||
+       size_t(v->object_idx())>=model->objects.size())return true;
+    const auto* obj=model->objects[size_t(v->object_idx())];
+    if(!obj || size_t(v->volume_idx())>=obj->volumes.size())return true;
+    const auto* volume=obj->volumes[size_t(v->volume_idx())];
+    const auto picked=m_mesh_raycaster_map.find(const_cast<GLVolume*>(v));
+    if(volume && volume->is_model_part() && picked!=m_mesh_raycaster_map.end() && picked->second) {
+        const auto mesh=volume->mesh_ptr();
+        if(mesh) {
+            wxBusyCursor busy;
+            m_sla_edge=Measure::sla_circular_boundary(mesh->its,picked->second->get_transform(),
+                hit->position.cast<double>(),hit->normal.cast<double>());
+        }
+    }
+    m_sla_edge_dimension_rendered=false;
+    m_hover_id=-1;m_curr_feature.reset();m_curr_point_on_feature_position.reset();
+    m_mouse_left_down=true;m_mouse_left_down_mesh_deal=false;
+    m_imgui->set_requires_extra_frame();m_parent.request_extra_frame();
+    return true;
+}
+void GLGizmoMeasure::render_sla_circular_edge()
+{
+    m_sla_edge_dimension_rendered=false;
+    if(!m_sla_edge || !m_parent.is_sla_face_alignment_mode())return;
+    const Camera& camera=wxGetApp().plater()->get_camera();
+    const Matrix4d pv=camera.get_projection_matrix().matrix()*camera.get_view_matrix().matrix();
+    const auto viewport=camera.get_viewport();
+    auto project=[&](const Vec3d& p) {
+        const Vec2d ss=TransformHelper::world_to_ss(p,pv,viewport);
+        return ImVec2(float(ss.x()),float(viewport[3]-ss.y()));
+    };
+    auto finite=[](const ImVec2& p){return std::isfinite(p.x)&&std::isfinite(p.y);};
+    auto* draw=ImGui::GetForegroundDrawList();if(!draw)return;
+    const ImU32 color=IM_COL32(65,229,205,255),shadow=IM_COL32(20,25,34,225);
+    const auto& edge=*m_sla_edge;const auto& ring=edge.boundary;
+    if(ring.size()<16)return;
+    std::vector<ImVec2> points;points.reserve(ring.size());
+    for(const auto& point:ring){const auto p=project(point);if(!finite(p))return;points.push_back(p);}
+    for(size_t i=0;i<points.size();++i) {
+        draw->AddLine(points[i],points[(i+1)%points.size()],shadow,4.f);
+        draw->AddLine(points[i],points[(i+1)%points.size()],color,2.f);
+    }
+    const auto center=project(edge.center);if(!finite(center))return;
+    draw->AddLine(ImVec2(center.x-5.f,center.y),ImVec2(center.x+5.f,center.y),color,2.f);
+    draw->AddLine(ImVec2(center.x,center.y-5.f),ImVec2(center.x,center.y+5.f),color,2.f);
+    draw->AddLine(center,points.front(),color,1.5f);
+    const std::string label="R "+format_double(edge.radius)+" mm";
+    const ImVec2 p(center.x+8.f,center.y+8.f);const auto size=ImGui::CalcTextSize(label.c_str());
+    draw->AddRectFilled(ImVec2(p.x-4.f,p.y-3.f),ImVec2(p.x+size.x+4.f,p.y+size.y+3.f),shadow,4.f);
+    draw->AddText(p,color,label.c_str());m_sla_edge_dimension_rendered=true;
+}
+
 bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
 {
     if (mouse_event.Moving()) {
@@ -488,6 +548,8 @@ bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
         return !unlock_dragging;
     }
     else if (mouse_event.LeftDown()) {
+        if(mouse_event.ControlDown() && mouse_event.AltDown() && mouse_event.ShiftDown() &&
+           select_sla_circular_edge(Vec2d(mouse_event.GetX(),mouse_event.GetY())))return true;
         if(mouse_event.ControlDown() && mouse_event.AltDown() && !mouse_event.ShiftDown() &&
            select_sla_plane(Vec2d(mouse_event.GetX(),mouse_event.GetY())))return true;
         // let the event pass through to allow panning/rotating the 3D scene
@@ -500,7 +562,7 @@ bool GLGizmoMeasure::on_mouse(const wxMouseEvent &mouse_event)
             m_mouse_left_down=true;
             return true;
         }
-        if(m_sla_direct_measurement || !m_sla_angle_points.empty() || !m_sla_plane_picks.empty()) {
+        if(m_sla_direct_measurement || !m_sla_angle_points.empty() || !m_sla_plane_picks.empty() || m_sla_edge_attempted) {
             // A normal click leaves direct mode; do not dereference the old
             // sphere hover after clearing its selected feature.
             reset_all_feature();m_hover_id=-1;
@@ -729,7 +791,7 @@ bool GLGizmoMeasure::gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_po
         m_parent.request_extra_frame();
     }
     else if (action == SLAGizmoEventType::Escape) {
-        if(!m_sla_angle_points.empty() || !m_sla_plane_picks.empty()){reset_all_feature();m_parent.request_extra_frame();return true;}
+        if(!m_sla_angle_points.empty() || !m_sla_plane_picks.empty() || m_sla_edge_attempted){reset_all_feature();m_parent.request_extra_frame();return true;}
         if (!m_selected_features.first.feature.has_value()) {
             update_measurement_result();
             return false;
@@ -773,6 +835,7 @@ void GLGizmoMeasure::on_set_state()
         m_sla_direct_dimension_rendered=false;
         m_sla_angle_points.clear();m_sla_angle_dimension_rendered=false;m_sla_circle_dimension_rendered=false;
         m_sla_plane_picks.clear();m_sla_plane_dimension_rendered=false;
+        m_sla_edge.reset();m_sla_edge_attempted=false;m_sla_edge_dimension_rendered=false;
         restore_scene_raycasters_state();
         m_editing_distance = false;
         m_is_editing_distance_first_frame = true;
@@ -802,7 +865,7 @@ std::string GLGizmoMeasure::on_get_name() const
     } else {
         std::string name=_u8L("Measure");
         if(m_parent.is_sla_face_alignment_mode() && m_measure_mode==EMeasureMode::ONLY_MEASURE)
-            name+="\n"+_u8L("SLA: Alt-click two visible model points for direct distance and XYZ dimensions. A third Alt-click starts a new measurement.")+"\n"+_u8L("SLA: Alt+Shift-click three visible model points for an angle. The second point is the vertex.")+"\n"+_u8L("SLA: Ctrl+Alt-click two visible facets for plane angle and parallel gap.");
+            name+="\n"+_u8L("SLA: Alt-click two visible model points for direct distance and XYZ dimensions. A third Alt-click starts a new measurement.")+"\n"+_u8L("SLA: Alt+Shift-click three visible model points for an angle. The second point is the vertex.")+"\n"+_u8L("SLA: Ctrl+Alt-click two visible facets for plane angle and parallel gap.")+"\n"+_u8L("SLA: Ctrl+Alt+Shift-click near a circular model edge to verify its actual boundary.");
         return name;
     }
 }
@@ -2488,6 +2551,7 @@ void GLGizmoMeasure::on_render_input_window(float x, float y, float bottom_limit
     render_dimensioning_if_scene_reused();
     render_sla_three_point_angle();
     render_sla_planes();
+    render_sla_circular_edge();
     static std::optional<Measure::SurfaceFeature> last_feature;
     static EMode last_mode = EMode::FeatureSelection;
     static SelectedFeatures last_selected_features;
@@ -2514,7 +2578,17 @@ void GLGizmoMeasure::on_render_input_window(float x, float y, float bottom_limit
     GizmoImguiBegin(get_name(), ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
 
     init_render_input_window();
-    if(!m_sla_plane_picks.empty()) {
+    if(m_sla_edge_attempted) {
+        m_imgui->text(_u8L("Verified circular mesh boundary"));
+        if(m_sla_edge) {
+            m_imgui->text(_u8L("Radius")+": "+format_double(m_sla_edge->radius)+" mm");
+            m_imgui->text(_u8L("Diameter")+": "+format_double(2.*m_sla_edge->radius)+" mm");
+            m_imgui->text(_u8L("Center")+": "+format_vec3(m_sla_edge->center));
+            m_imgui->text(_u8L("Boundary vertices")+": "+std::to_string(m_sla_edge->boundary.size()));
+            m_imgui->text(_u8L("Maximum radial residual")+": "+format_double(m_sla_edge->max_radial_error)+" mm");
+        } else m_imgui->text(_u8L("No verified circular boundary near the picked facet."));
+        if(m_imgui->button(_L("Restart selection")))reset_all_feature();
+    } else if(!m_sla_plane_picks.empty()) {
         m_imgui->text(_u8L("Two picked facet planes"));
         m_imgui->text(std::to_string(m_sla_plane_picks.size())+" / 2");
         if(const auto result=sla_plane_measurement()) {
@@ -2543,7 +2617,8 @@ void GLGizmoMeasure::on_render_input_window(float x, float y, float bottom_limit
         show_distance_xyz_ui();
         if(m_parent.is_sla_face_alignment_mode() && m_measure_mode==EMeasureMode::ONLY_MEASURE)
             { m_imgui->text(_u8L("Angle: Alt+Shift-click A, vertex B, C."));
-              m_imgui->text(_u8L("Planes: Ctrl+Alt-click two visible model facets.")); }
+              m_imgui->text(_u8L("Planes: Ctrl+Alt-click two visible model facets."));
+              m_imgui->text(_u8L("Circle edge: Ctrl+Alt+Shift-click nearby facet.")); }
     }
 
     ImGui::Separator();
@@ -2681,6 +2756,7 @@ void GLGizmoMeasure::register_single_mesh_pick()
      m_sla_direct_dimension_rendered=false;
      m_sla_angle_points.clear();m_sla_angle_dimension_rendered=false;m_sla_circle_dimension_rendered=false;
      m_sla_plane_picks.clear();m_sla_plane_dimension_rendered=false;
+     m_sla_edge.reset();m_sla_edge_attempted=false;m_sla_edge_dimension_rendered=false;
      reset_feature2();
      reset_feature1();
      m_show_reset_first_tip = false;

@@ -2476,6 +2476,89 @@ void GUI_App::post_init()
                             const std::vector<uint8_t> phz_after_sl1((std::istreambuf_iterator<char>(phz_source_after)),std::istreambuf_iterator<char>());
                             if(phz_after_sl1!=phz_original_sl1)throw std::runtime_error("PHZ conversion changed original SL1");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real PHZ v2 template export matched two original SL1 exposure layers";
+                            // All preceding project checks are complete. Install
+                            // a real closed, tessellated cylinder on the first
+                            // volume, away from the other existing model part.
+                            indexed_triangle_set cylinder;
+                            constexpr int facets=64;
+                            for(double z:{0.,10.})for(int i=0;i<facets;++i) {
+                                const double theta=2.*std::acos(-1.)*i/facets;
+                                cylinder.vertices.emplace_back(float(30.+5.*std::cos(theta)),float(5.+5.*std::sin(theta)),float(z));
+                            }
+                            cylinder.vertices.emplace_back(30.f,5.f,0.f);cylinder.vertices.emplace_back(30.f,5.f,10.f);
+                            for(int i=0;i<facets;++i) {
+                                const int j=(i+1)%facets;
+                                cylinder.indices.emplace_back(i,j,facets+j);cylinder.indices.emplace_back(i,facets+j,facets+i);
+                                cylinder.indices.emplace_back(2*facets,j,i);cylinder.indices.emplace_back(2*facets+1,facets+i,facets+j);
+                            }
+                            auto* volume=object->volumes.front();volume->set_mesh(TriangleMesh(cylinder));
+                            volume->set_new_unique_id();volume->calculate_convex_hull();volume->invalidate_convex_hull_2d();
+                            object->invalidate_bounding_box();object->sla_support_points.clear();object->sla_points_status=sla::PointsStatus::NoPoints;
+                            object->sla_drain_holes.clear();
+                            object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+                            plater_->changed_mesh(0);mainframe->select_tab(TAB_ID_PREPARE);plater_->select_view_3D("3D");
+                            plater_->select_all();*repair_stage=228;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==228) {
+                            auto* object=find_object();auto* view=plater_->get_view3D_canvas3D();
+                            if(!object||!view||!plater_->is_view3D_shown())return;
+                            if(object->volumes.size()!=2||object->volumes.front()->mesh().its.vertices.size()!=130)
+                                throw std::runtime_error("Real circular edge fixture geometry missing");
+                            plater_->select_all();view->select_view("top");view->zoom_to_selection();
+                            view->enable_render(true);view->render(false);
+                            auto& gizmos=view->get_gizmos_manager();
+                            if(gizmos.get_current_type()!=GLGizmosManager::Measure&&!gizmos.open_gizmo(GLGizmosManager::Measure))
+                                throw std::runtime_error("Actual circular edge measure gizmo unavailable");
+                            view->render(false);
+                            auto* measure=dynamic_cast<GLGizmoMeasure*>(gizmos.get_current());
+                            const GLVolume* displayed=nullptr;
+                            for(const auto* vol:view->get_volumes().volumes)
+                                if(vol&&vol->object_idx()==0&&vol->instance_idx()==0&&vol->volume_idx()==0&&vol->is_active&&!vol->disabled&&!vol->is_modifier){displayed=vol;break;}
+                            if(!measure||!displayed)throw std::runtime_error("Actual circular edge viewport mesh unavailable");
+                            Transform3d scene=(displayed->get_instance_transformation()*displayed->get_volume_transformation()).get_matrix();
+                            scene.translation().z()+=displayed->get_sla_shift_z();
+                            const Vec3d expected_center=scene*Vec3d(30.,5.,10.);
+                            const double expected_radius=(scene.linear()*Vec3d(5.,0.,0.)).norm();
+                            const std::array<Vec3d,2> positions={Vec3d(34.8,5.1,10.),Vec3d(30.,5.,10.)};
+                            const auto projection=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{scene*positions[0],scene*positions[1]});
+                            if(projection.size()!=2)throw std::runtime_error("Actual ring projection unavailable");
+                            std::array<Vec2d,2> pixels;
+                            for(size_t i=0;i<2;++i) {
+                                pixels[i]=Vec2d(std::round(projection[i].x()),std::round(projection[i].y()));
+                                const auto hit=view->pick_sla_visible_face(pixels[i]);
+                                if(!hit||(scene.inverse()*hit->position.cast<double>()-positions[i]).norm()>.3)
+                                    throw std::runtime_error("Actual circular edge click did not hit real cylinder planar cap");
+                            }
+                            const auto mesh_before=object->volumes.front()->mesh().its;
+                            const auto pose=object->instances.front()->get_matrix();
+                            auto click=[&](const Vec2d& pixel) {
+                                auto mouse=[&](wxEventType type,bool down) {
+                                    wxMouseEvent event(type);event.SetEventObject(view->get_wxglcanvas());
+                                    event.SetX(int(pixel.x()));event.SetY(int(pixel.y()));
+                                    event.SetAltDown(true);event.SetControlDown(true);event.SetShiftDown(true);event.SetLeftDown(down);
+                                    view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(event);
+                                };
+                                mouse(wxEVT_MOTION,false);view->render(false);
+                                mouse(wxEVT_LEFT_DOWN,true);mouse(wxEVT_LEFT_UP,false);view->render(false);
+                            };
+                            click(pixels[0]);const auto edge=measure->sla_circular_edge();
+                            if(!edge||!measure->sla_edge_dimension_rendered()||edge->boundary.size()!=64||
+                                (edge->center-expected_center).norm()>.001||std::abs(edge->radius-expected_radius)>.001||edge->max_radial_error>.001)
+                                throw std::runtime_error("Actual circular edge did not match all 64 mesh boundary vertices and physical radius");
+                            for(const auto& p:edge->boundary)if(std::abs((p-expected_center).norm()-expected_radius)>.001)
+                                throw std::runtime_error("Actual ring overlay included non-circular mesh vertex");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA circular mesh edge radius="<<edge->radius<<", vertices=64";
+                            click(pixels[1]);
+                            if(measure->sla_circular_edge()||measure->sla_edge_dimension_rendered())
+                                throw std::runtime_error("Actual circular edge retained stale geometry when picked away from edge");
+                            gizmos.open_gizmo(GLGizmosManager::Measure);
+                            if(!object->instances.front()->get_matrix().matrix().isApprox(pose.matrix(),1e-6)||
+                               object->volumes.front()->mesh().its.vertices!=mesh_before.vertices||
+                               object->volumes.front()->mesh().its.indices!=mesh_before.indices)
+                                throw std::runtime_error("Circular mesh measurement changed source geometry");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual circular edge miss cleared result and preserved geometry";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

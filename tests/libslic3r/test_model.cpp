@@ -4722,3 +4722,39 @@ TEST_CASE("SLA facet-plane measurement reports angle and only true parallel sepa
     CHECK_FALSE(sla_plane_pair(a,Vec3d::Zero(),b,Vec3d::UnitZ()));
     CHECK_FALSE(sla_plane_pair(a,Vec3d::UnitZ(),Vec3d(std::numeric_limits<double>::quiet_NaN(),0,0),Vec3d::UnitX()));
 }
+
+
+TEST_CASE("SLA circular boundary is measured from the full connected real mesh loop", "[Model][SLA]")
+{
+    indexed_triangle_set annulus;
+    constexpr int count=64;
+    for(double r:{5.,2.})for(int i=0;i<count;++i) {
+        const double theta=2.*std::acos(-1.)*i/count;
+        annulus.vertices.emplace_back(float(r*std::cos(theta)),float(r*std::sin(theta)),0.f);
+    }
+    for(int i=0;i<count;++i) {
+        const int j=(i+1)%count;
+        annulus.indices.emplace_back(i,j,count+j);annulus.indices.emplace_back(i,count+j,count+i);
+    }
+    Transform3d world=Transform3d::Identity();
+    world.linear()=Eigen::AngleAxisd(.6,Vec3d(1,2,3).normalized()).toRotationMatrix()*2.;
+    world.translation()=Vec3d(20,30,5);
+    const Vec3d normal=(world.linear()*Vec3d::UnitZ()).normalized();
+    const auto outer=Measure::sla_circular_boundary(annulus,world,world*Vec3d(4.8,.1,0),normal);
+    REQUIRE(outer);CHECK(outer->radius==Catch::Approx(10.).margin(.0001));
+    CHECK(outer->center.isApprox(world.translation(),1e-7));
+    CHECK(outer->boundary.size()==count);CHECK(outer->max_radial_error<.0001);
+    for(const auto& p:outer->boundary)CHECK((p-outer->center).norm()==Catch::Approx(10.).margin(.0001));
+    const auto inner=Measure::sla_circular_boundary(annulus,world,world*Vec3d(2.15,.1,0),normal);
+    REQUIRE(inner);CHECK(inner->radius==Catch::Approx(4.).margin(.0001));CHECK(inner->boundary.size()==count);
+    CHECK_FALSE(Measure::sla_circular_boundary(annulus,world,world*Vec3d(3.5,0,0),normal));
+    CHECK_FALSE(Measure::sla_circular_boundary(annulus,world,world*Vec3d(0,0,0),normal));
+    CHECK_FALSE(Measure::sla_circular_boundary(annulus,world,world*Vec3d(4.8,0,1),normal));
+    Transform3d nonuniform=Transform3d::Identity();nonuniform.linear()=Vec3d(2,1,1).asDiagonal();
+    CHECK_FALSE(Measure::sla_circular_boundary(annulus,nonuniform,nonuniform*Vec3d(4.8,.1,0),Vec3d::UnitZ()));
+    auto open=annulus;open.indices.erase(open.indices.begin(),open.indices.begin()+4);
+    CHECK_FALSE(Measure::sla_circular_boundary(open,world,world*Vec3d(-4.8,.1,0),normal));
+    indexed_triangle_set square;square.vertices={Vec3f(0,0,0),Vec3f(10,0,0),Vec3f(10,10,0),Vec3f(0,10,0)};
+    square.indices={Vec3i32(0,1,2),Vec3i32(0,2,3)};
+    CHECK_FALSE(Measure::sla_circular_boundary(square,Transform3d::Identity(),Vec3d(9.9,5,0),Vec3d::UnitZ()));
+}

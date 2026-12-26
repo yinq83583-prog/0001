@@ -26,6 +26,7 @@
 #include <numeric>
 #include <optional>
 #include <set>
+#include <map>
 #include <tbb/parallel_for.h>
 #include <tuple>
 #include <vector>
@@ -89,6 +90,113 @@ std::optional<SLAPlanePair> sla_plane_pair(const Vec3d& p0,const Vec3d& n0,const
         result.parallel_gap_mm=gap;
     }
     return result;
+}
+std::optional<SLACircularEdge> sla_circular_boundary(const indexed_triangle_set& mesh,
+    const Transform3d& world,const Vec3d& picked_point,const Vec3d& picked_normal)
+{
+    constexpr double plane_tol=.02;
+    if(mesh.indices.empty()||mesh.indices.size()>200000||mesh.vertices.empty()||mesh.vertices.size()>400000||
+       !world.matrix().allFinite()||std::abs(world.linear().determinant())<1e-12||
+       !picked_point.allFinite()||!picked_normal.allFinite())return {};
+    const double normal_length=picked_normal.stableNorm();
+    if(!std::isfinite(normal_length)||normal_length<1e-10)return {};
+    const Vec3d normal=picked_normal/normal_length;
+    std::vector<Vec3d> vertices;vertices.reserve(mesh.vertices.size());
+    for(const auto& v:mesh.vertices) {
+        const Vec3d p=world*v.cast<double>();
+        if(!p.allFinite())return {};vertices.push_back(p);
+    }
+    using Edge=std::pair<int,int>;
+    auto edge=[](int a,int b){return Edge(std::min(a,b),std::max(a,b));};
+    std::map<Edge,std::vector<size_t>> adjacency;
+    size_t seed=mesh.indices.size();
+    for(size_t i=0;i<mesh.indices.size();++i) {
+        const auto& f=mesh.indices[i];
+        if(f.minCoeff()<0||size_t(f.maxCoeff())>=vertices.size())return {};
+        const Vec3d& a=vertices[size_t(f[0])];const Vec3d& b=vertices[size_t(f[1])];const Vec3d& c=vertices[size_t(f[2])];
+        if(std::abs(normal.dot(a-picked_point))>plane_tol||std::abs(normal.dot(b-picked_point))>plane_tol||
+           std::abs(normal.dot(c-picked_point))>plane_tol)continue;
+        const Vec3d u=b-a,v=c-a,w=picked_point-a;
+        const Vec3d n=u.cross(v);const double area=n.norm();
+        if(!std::isfinite(area)||area<1e-10||std::abs(n.dot(normal))/area<.9999)continue;
+        for(int j=0;j<3;++j)adjacency[edge(f[j],f[(j+1)%3])].push_back(i);
+        if(seed==mesh.indices.size()) {
+            const double uu=u.dot(u),vv=v.dot(v),uv=u.dot(v),uw=u.dot(w),vw=v.dot(w);
+            const double determinant=uu*vv-uv*uv;
+            if(determinant>1e-16) {
+                const double s=(uw*vv-vw*uv)/determinant,t=(vw*uu-uw*uv)/determinant;
+                if(s>=-1e-4&&t>=-1e-4&&s+t<=1.0001)seed=i;
+            }
+        }
+    }
+    if(seed==mesh.indices.size())return {};
+    // Shared-edge flood from the picked facet; do not join another coplanar
+    // island or use a convex hull / inferred planar outline.
+    std::vector<bool> visited(mesh.indices.size(),false);
+    std::vector<size_t> queue{seed};visited[seed]=true;
+    std::map<int,std::vector<int>> boundary;
+    for(size_t k=0;k<queue.size();++k) {
+        const auto face=queue[k];const auto& f=mesh.indices[face];
+        for(int j=0;j<3;++j) {
+            const auto e=edge(f[j],f[(j+1)%3]);const auto it=adjacency.find(e);
+            if(it==adjacency.end()||it->second.empty()||it->second.size()>2)return {};
+            if(it->second.size()==1) {
+                boundary[e.first].push_back(e.second);boundary[e.second].push_back(e.first);
+            } else {
+                const size_t neighbor=it->second[0]==face?it->second[1]:it->second[0];
+                if(!visited[neighbor]){visited[neighbor]=true;queue.push_back(neighbor);}
+            }
+        }
+    }
+    if(boundary.empty()||boundary.size()>20000)return {};
+    for(const auto& item:boundary)if(item.second.size()!=2||item.second[0]==item.second[1])return {};
+    std::set<int> used;
+    std::optional<SLACircularEdge> best;
+    double best_distance=std::numeric_limits<double>::infinity(),second_distance=best_distance;
+    for(const auto& item:boundary) {
+        const int start=item.first;if(used.count(start))continue;
+        std::vector<Vec3d> ring;int current=start,previous=-1;
+        do {
+            if(!used.insert(current).second)return {};
+            ring.push_back(vertices[size_t(current)]);
+            const auto& neighbors=boundary.at(current);
+            const int next=neighbors[0]==previous?neighbors[1]:neighbors[0];
+            previous=current;current=next;
+        }while(current!=start);
+        if(ring.size()<16)continue;
+        const Vec3d a=ring.front();
+        size_t b=0,c=0;double longest=0.,off_axis=0.;
+        for(size_t i=1;i<ring.size();++i){const double d=(ring[i]-a).squaredNorm();if(d>longest){longest=d;b=i;}}
+        if(longest<1e-6)continue;
+        const Vec3d axis=(ring[b]-a)/std::sqrt(longest);
+        for(size_t i=1;i<ring.size();++i){const double d=(ring[i]-a).cross(axis).squaredNorm();if(d>off_axis){off_axis=d;c=i;}}
+        const auto fit=sla_three_point_circle(a,ring[b],ring[c]);
+        if(!fit||fit->radius<.05||std::abs(fit->normal.dot(normal))<.9999)continue;
+        const double tolerance=std::max(.005,std::min(.05,fit->radius*.002));
+        double max_error=0.,arc=0.,direction=0.,distance=std::numeric_limits<double>::infinity();bool valid=true;
+        for(size_t i=0;i<ring.size();++i) {
+            const Vec3d p=ring[i]-fit->center,q=ring[(i+1)%ring.size()]-fit->center;
+            const double radial=std::abs(p.stableNorm()-fit->radius);
+            if(!std::isfinite(radial)||radial>tolerance||std::abs(p.dot(normal))>plane_tol){valid=false;break;}
+            max_error=std::max(max_error,radial);
+            const double angle=std::atan2(normal.dot(p.cross(q)),p.dot(q));
+            if(!std::isfinite(angle)||std::abs(angle)<1e-5||std::abs(angle)>std::acos(-1.)/4.){valid=false;break;}
+            if(direction==0.)direction=angle>0.?1.:-1.;
+            if(direction*angle<=0.){valid=false;break;}arc+=std::abs(angle);
+            const Vec3d d=ring[(i+1)%ring.size()]-ring[i];
+            if(d.squaredNorm()<1e-12){valid=false;break;}
+            const double t=std::clamp((picked_point-ring[i]).dot(d)/d.squaredNorm(),0.,1.);
+            distance=std::min(distance,(picked_point-(ring[i]+t*d)).norm());
+        }
+        if(!valid||std::abs(arc-2.*std::acos(-1.))>.01||
+           distance>std::max(.3,std::min(2.,fit->radius*.20)))continue;
+        if(distance<best_distance){
+            second_distance=best_distance;best_distance=distance;
+            best=SLACircularEdge{fit->center,normal,fit->radius,max_error,std::move(ring)};
+        } else second_distance=std::min(second_distance,distance);
+    }
+    if(best && second_distance-best_distance<.05)return {};
+    return best;
 }
 bool get_point_projection_to_plane(const Vec3d &pt, const Vec3d &plane_origin, const Vec3d &plane_normal, Vec3d &intersection_pt)
 {

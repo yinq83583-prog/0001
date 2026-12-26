@@ -38,6 +38,16 @@ struct SLAPlanePair {
 };
 std::optional<SLAPlanePair> sla_plane_pair(const Vec3d& p0,const Vec3d& n0,const Vec3d& p1,const Vec3d& n1);
 
+// A closed circular boundary of the actual connected coplanar mesh patch.
+// The tessellated loop and its measured fit are both retained in world mm.
+struct SLACircularEdge {
+    Vec3d center=Vec3d::Zero(),normal=Vec3d::UnitZ();
+    double radius=0.,max_radial_error=0.;
+    std::vector<Vec3d> boundary;
+};
+std::optional<SLACircularEdge> sla_circular_boundary(const indexed_triangle_set& mesh,
+    const Transform3d& world,const Vec3d& picked_point,const Vec3d& picked_normal);
+
 enum class SurfaceFeatureType : int {
     Undef  = 0,
     Point  = 1 << 0,

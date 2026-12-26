@@ -41751,3 +41751,21 @@ msgstr "SLA：Ctrl+Alt 单击两个可见模型三角面，测量平面夹角与
 
 msgid "Planes: Ctrl+Alt-click two visible model facets."
 msgstr "双平面：Ctrl+Alt 单击两个可见模型三角面。"
+
+msgid "SLA: Ctrl+Alt+Shift-click near a circular model edge to verify its actual boundary."
+msgstr "SLA：Ctrl+Alt+Shift 单击圆边附近的模型面，验证真实网格圆形边界。"
+
+msgid "Verified circular mesh boundary"
+msgstr "真实网格圆形边界验证"
+
+msgid "Boundary vertices"
+msgstr "边界顶点数"
+
+msgid "Maximum radial residual"
+msgstr "最大径向拟合残差"
+
+msgid "No verified circular boundary near the picked facet."
+msgstr "所选三角面附近没有可验证的圆形边界。"
+
+msgid "Circle edge: Ctrl+Alt+Shift-click nearby facet."
+msgstr "圆边：Ctrl+Alt+Shift 单击边缘附近的模型面。"

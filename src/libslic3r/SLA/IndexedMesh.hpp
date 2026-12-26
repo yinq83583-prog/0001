@@ -279,6 +279,16 @@ std::optional<std::array<SupportMember,2>> make_split_manual_crossbrace(const Ma
     const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z);
 bool crossbrace_envelope_clear(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
     double radius,double safety_mm);
+// Read-only actual candidate geometry. The envelope check does not replace
+// the final tree rebuild's bridge-distance or duplicate/member checks.
+struct ManualCrossbracePreview {
+    std::vector<SupportMember> sections;
+    std::vector<bool> model_clear_by_section;
+    double total_length_mm=0.;
+    bool geometry_valid=false,model_clear=false;
+};
+ManualCrossbracePreview preview_manual_crossbrace(const ManualCrossbraceLink& spec,const SupportMember& first,
+    const SupportMember& second,const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm);
 // A branch may touch only its two uniquely matched generated target axes.
 bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,
     const CrossbraceAxisKey& first,const CrossbraceAxisKey& second);

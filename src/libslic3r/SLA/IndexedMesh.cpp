@@ -1033,6 +1033,30 @@ std::optional<std::array<SupportMember,2>> make_split_manual_crossbrace(const Ma
         SupportMember{joint,direct->end,radius,radius,SupportMemberKind::ManualCrossbridge}};
 }
 
+ManualCrossbracePreview preview_manual_crossbrace(const ManualCrossbraceLink& spec,const SupportMember& first,
+    const SupportMember& second,const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm)
+{
+    ManualCrossbracePreview report;
+    if(!std::isfinite(safety_mm)||safety_mm<0.)return report;
+    if(spec.joint_percent){
+        const auto route=make_split_manual_crossbrace(spec,first,second,slope_rad,max_length,minimum_z);
+        if(!route)return report;
+        report.sections.assign(route->begin(),route->end());
+    }else{
+        const auto route=make_manual_crossbrace(spec,first,second,slope_rad,max_length,minimum_z);
+        if(!route)return report;
+        report.sections.push_back(*route);
+    }
+    report.geometry_valid=true;report.model_clear=true;
+    for(const auto& leg:report.sections){
+        report.total_length_mm+=(leg.end-leg.start).norm();
+        const bool clear=crossbrace_envelope_clear(model,leg.start,leg.end,leg.start_radius,safety_mm);
+        report.model_clear_by_section.push_back(clear);
+        report.model_clear=report.model_clear&&clear;
+    }
+    return report;
+}
+
 bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,
     const CrossbraceAxisKey& first,const CrossbraceAxisKey& second)
 {

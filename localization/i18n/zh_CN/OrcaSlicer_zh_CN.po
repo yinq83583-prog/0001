@@ -42519,3 +42519,33 @@ msgstr "所选通气受限层、Z 高度及面积"
 
 msgid "The entire restricted vent outline was omitted by the display budget; counts and area are unchanged."
 msgstr "受显示预算限制，已省略该层完整通气受限轮廓；数量和面积统计不变。"
+
+msgid "Preview actual connection geometry"
+msgstr "预览真实连接几何"
+
+msgid "Enter valid single-link parameters. Repeated links are validated when saved."
+msgstr "请输入有效的单连接参数；多段重复连接在保存时验证。"
+
+msgid "Proposed link is outside the native slope, length, diameter or joint limits."
+msgstr "拟建连接超出原生长度、坡度、直径或节点限制。"
+
+msgid "Proposed physical sections"
+msgstr "拟建实际杆段数"
+
+msgid "Total proposed rod length"
+msgstr "拟建杆段总长度"
+
+msgid "Model envelope screening"
+msgstr "模型包络净空筛查"
+
+msgid "Envelope clear"
+msgstr "包络净空"
+
+msgid "Envelope obstructed"
+msgstr "包络受阻"
+
+msgid "Proposed joint XYZ"
+msgstr "拟建节点 XYZ"
+
+msgid "Profile projection and model-envelope check only; the final native rebuild still checks other members and bridge clearance."
+msgstr "此为轴向平面投影和模型包络筛查；最终原生重建仍检查其他支撑构件及实际桥接净空。"

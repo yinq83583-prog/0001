@@ -5585,7 +5585,31 @@ void GUI_App::post_init()
                                     if(first&&second&&h1&&h2&&d&&jp&&jx&&jy&&jz&&size_t(fi)<first->GetCount()&&size_t(si)<second->GetCount()){
                                         first->SetSelection(fi);second->SetSelection(si);h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));d->SetValue("50");
                                         jp->SetValue("50");jx->SetValue(wxString::Format("%.3f",double(selected_offset[0])*.001));
-                                        jy->SetValue(wxString::Format("%.3f",double(selected_offset[1])*.001));jz->SetValue(wxString::Format("%.3f",double(selected_offset[2])*.001));*checked=true;
+                                        jy->SetValue(wxString::Format("%.3f",double(selected_offset[1])*.001));jz->SetValue(wxString::Format("%.3f",double(selected_offset[2])*.001));
+                                        auto* preview=wxWindow::FindWindowByName("entropy-sla-manual-preview",edit);
+                                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-preview-detail",edit));
+                                        auto* bitmap=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-manual-preview-bitmap",edit));
+                                        if(preview&&detail&&bitmap&&preview->IsEnabled()){
+                                            wxCommandEvent draw(wxEVT_BUTTON,preview->GetId());draw.SetEventObject(preview);preview->GetEventHandler()->ProcessEvent(draw);
+                                            *checked=detail->GetValue().Contains(_L("Proposed physical sections")+": 2")&&
+                                                detail->GetValue().Contains(_L("Model envelope screening")+": "+_L("Envelope clear"))&&
+                                                detail->GetValue().Contains(_L("Proposed joint XYZ"))&&bitmap->GetBitmap().IsOk();
+                                            if(*checked){
+                                                const wxImage img=bitmap->GetBitmap().ConvertToImage();
+                                                size_t cyan=0;
+                                                for(int y=0;y<img.GetHeight();++y)for(int x=0;x<img.GetWidth();++x)
+                                                    if(img.GetRed(x,y)==56&&img.GetGreen(x,y)==216&&img.GetBlue(x,y)==237)++cyan;
+                                                *checked=cyan>0;
+                                            }
+                                            jx->SetValue("4");*checked=*checked&&detail->GetValue().empty()&&!bitmap->GetBitmap().IsOk();
+                                            preview->GetEventHandler()->ProcessEvent(draw);
+                                            *checked=*checked&&detail->GetValue().Contains(_L("Enter valid single-link parameters. Repeated links are validated when saved."))&&!bitmap->GetBitmap().IsOk();
+                                            jx->SetValue(wxString::Format("%.3f",double(selected_offset[0])*.001));
+                                            preview->GetEventHandler()->ProcessEvent(draw);
+                                            *checked=*checked&&detail->GetValue().Contains(_L("Proposed physical sections")+": 2")&&bitmap->GetBitmap().IsOk();
+                                            if(*checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual support joint preview drew native legs, rejected invalid input and restored valid route";
+                                        }
+
                                     }
                                     edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
                                 });

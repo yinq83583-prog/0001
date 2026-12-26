@@ -3128,6 +3128,23 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     invalid_split=split_spec;invalid_split.joint_offset_um={0,0,3000};invalid_split.joint_percent=20;
     CHECK_FALSE(sla::make_split_manual_crossbrace(invalid_split,pa,pb,PI/4,20.,1.).has_value());
     CHECK_FALSE(sla::make_split_manual_crossbrace(split_spec,pa,brace,PI/4,20.,1.).has_value());
+    auto far_preview=make_cube(1,1,1);far_preview.translate(100,100,100);
+    const sla::IndexedMesh safe_preview_mesh(far_preview.its);
+    const auto good_preview=sla::preview_manual_crossbrace(split_spec,pa,pb,safe_preview_mesh,PI/4,20.,1.,.5);
+    REQUIRE(good_preview.geometry_valid);CHECK(good_preview.model_clear);REQUIRE(good_preview.sections.size()==2);
+    REQUIRE(good_preview.model_clear_by_section.size()==2);CHECK(good_preview.model_clear_by_section[0]);CHECK(good_preview.model_clear_by_section[1]);
+    CHECK(good_preview.total_length_mm==Catch::Approx(((*split_path)[0].end-(*split_path)[0].start).norm()+((*split_path)[1].end-(*split_path)[1].start).norm()));
+    CHECK((good_preview.sections[0].end-good_preview.sections[1].start).norm()<1.e-8);
+    const auto straight_preview=sla::preview_manual_crossbrace(decoded[0],pa,pb,safe_preview_mesh,PI/4,20.,1.,.5);
+    REQUIRE(straight_preview.geometry_valid);REQUIRE(straight_preview.sections.size()==1);CHECK(straight_preview.model_clear);
+    CHECK(straight_preview.total_length_mm==Catch::Approx((rod->end-rod->start).norm()));
+    auto obstruction=make_cube(2,2,2);obstruction.translate(2,0,9);
+    const sla::IndexedMesh preview_blocker(obstruction.its);
+    const auto blocked_preview=sla::preview_manual_crossbrace(split_spec,pa,pb,preview_blocker,PI/4,20.,1.,.5);
+    REQUIRE(blocked_preview.geometry_valid);CHECK_FALSE(blocked_preview.model_clear);
+    CHECK_FALSE(sla::preview_manual_crossbrace(invalid_split,pa,pb,safe_preview_mesh,PI/4,20.,1.,.5).geometry_valid);
+    CHECK_FALSE(sla::preview_manual_crossbrace(decoded[0],pa,pb,safe_preview_mesh,PI/4,20.,1.,-1.).geometry_valid);
+
     CHECK_FALSE(sla::make_manual_crossbrace(decoded[0],pa,pb,PI/4,5.,1.).has_value());
     CHECK_FALSE(sla::make_manual_crossbrace(decoded[0],pa,pb,PI/4,20.,5.).has_value());
     auto level=decoded[0];level.second_height=level.first_height;

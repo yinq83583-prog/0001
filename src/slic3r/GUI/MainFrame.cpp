@@ -2281,7 +2281,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     return;
                 }
                 wxDialog edit(&dialog,wxID_ANY,_L("Manual pillar connections"),wxDefaultPosition,
-                    FromDIP(wxSize(650,550)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                    FromDIP(wxSize(790,710)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 edit.SetName("entropy-sla-manual-brace-dialog");
                 auto* box=new wxBoxSizer(wxVERTICAL);
                 auto* operation=new wxChoice(&edit,wxID_ANY);
@@ -2342,11 +2342,95 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 series_hint->Wrap(FromDIP(550));box->Add(series_hint,0,wxEXPAND|wxALL,FromDIP(8));
                 auto* hint=new wxStaticText(&edit,wxID_ANY,_L("Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."));
                 hint->Wrap(FromDIP(550));box->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* preview_link=new wxButton(&edit,wxID_ANY,_L("Preview actual connection geometry"));
+                preview_link->SetName("entropy-sla-manual-preview");box->Add(preview_link,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
+                auto* preview_row=new wxBoxSizer(wxHORIZONTAL);
+                auto* preview_details=new wxTextCtrl(&edit,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(410,112)),wxTE_MULTILINE|wxTE_READONLY);
+                preview_details->SetName("entropy-sla-manual-preview-detail");preview_row->Add(preview_details,1,wxEXPAND|wxALL,FromDIP(4));
+                auto* preview_bitmap=new wxStaticBitmap(&edit,wxID_ANY,wxNullBitmap,wxDefaultPosition,FromDIP(wxSize(300,112)));
+                preview_bitmap->SetName("entropy-sla-manual-preview-bitmap");preview_row->Add(preview_bitmap,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+                box->Add(preview_row,0,wxEXPAND|wxALL,FromDIP(4));
+                auto clear_preview=[&]{preview_details->ChangeValue("");preview_bitmap->SetBitmap(wxNullBitmap);};
+                auto read_preview_spec=[&]()->std::optional<sla::ManualCrossbraceLink>{
+                    const int a=first->GetSelection(),b=second->GetSelection();
+                    long ha=0,hb=0,d=0,jp=0,n=0;double jx=0.,jy=0.,jz=0.;
+                    if(a<0||b<0||a==b||size_t(a)>=available_pillars.size()||size_t(b)>=available_pillars.size()||
+                       !first_height->GetValue().ToLong(&ha)||!second_height->GetValue().ToLong(&hb)||!diameter->GetValue().ToLong(&d)||
+                       !joint_percent->GetValue().ToLong(&jp)||!repeat->GetValue().ToLong(&n)||n!=1||
+                       ha<10||ha>90||hb<10||hb>90||d<50||d>100||(jp!=0&&(jp<20||jp>80))||
+                       !joint_x->GetValue().ToDouble(&jx)||!joint_y->GetValue().ToDouble(&jy)||!joint_z->GetValue().ToDouble(&jz)||
+                       !std::isfinite(jx)||!std::isfinite(jy)||!std::isfinite(jz)||std::abs(jx)>3.||std::abs(jy)>3.||std::abs(jz)>3.)return {};
+                    sla::ManualCrossbraceLink spec{available_pillars[size_t(a)].key,available_pillars[size_t(b)].key,int(ha),int(hb),int(d)};
+                    spec.joint_percent=int(jp);spec.joint_offset_um={int(std::llround(jx*1000.)),int(std::llround(jy*1000.)),int(std::llround(jz*1000.))};
+                    return spec;
+                };
+                preview_link->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    clear_preview();
+                    const auto spec=read_preview_spec();
+                    if(!spec){preview_details->ChangeValue(_L("Enter valid single-link parameters. Repeated links are validated when saved."));return;}
+                    const auto* latest=m_plater?m_plater->sla_print().get_print_object_by_model_object_id(object_id):nullptr;
+                    if(!latest||!latest->is_step_done(slaposSupportTree)||latest->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp){
+                        preview_details->ChangeValue(_L("Support tree changed. Reopen the support quality report."));return;
+                    }
+                    try{
+                        const auto config=make_support_cfg(latest->config());double ground=std::numeric_limits<double>::infinity();
+                        for(const auto& item:available_pillars)ground=std::min({ground,item.member.start.z(),item.member.end.z()});
+                        const sla::IndexedMesh indexed(latest->get_mesh_to_print().its);
+                        const auto report=sla::preview_manual_crossbrace(*spec,available_pillars[size_t(first->GetSelection())].member,
+                            available_pillars[size_t(second->GetSelection())].member,indexed,config.bridge_slope,config.max_bridge_length_mm,
+                            ground+config.base_height_mm,config.safety_distance_mm);
+                        if(!report.geometry_valid){preview_details->ChangeValue(_L("Proposed link is outside the native slope, length, diameter or joint limits."));return;}
+                        wxString detail=_L("Proposed physical sections")+wxString::Format(": %llu\n",static_cast<unsigned long long>(report.sections.size()))+
+                            _L("Total proposed rod length")+wxString::Format(": %.3f mm\n",report.total_length_mm);
+                        detail+=_L("Model envelope screening")+": "+(report.model_clear?_L("Envelope clear"):_L("Envelope obstructed"))+"\n";
+                        for(size_t i=0;i<report.sections.size();++i){
+                            const auto& leg=report.sections[i];const Vec3d delta=leg.end-leg.start;
+                            detail+=wxString::Format("#%llu | %.3f mm | %.2f° | Ø %.3f mm | ",static_cast<unsigned long long>(i+1),
+                                delta.norm(),std::atan2(std::abs(delta.z()),delta.head<2>().norm())*180./std::acos(-1.),2.*leg.start_radius)+
+                                (report.model_clear_by_section[i]?_L("Envelope clear"):_L("Envelope obstructed"))+"\n";
+                        }
+                        if(report.sections.size()==2){
+                            const auto& joint=report.sections.front().end;
+                            detail+=_L("Proposed joint XYZ")+wxString::Format(": %.3f, %.3f, %.3f mm\n",joint.x(),joint.y(),joint.z());
+                        }
+                        detail+=_L("Profile projection and model-envelope check only; the final native rebuild still checks other members and bridge clearance.");
+                        preview_details->ChangeValue(detail);
+                        constexpr int w=300,h=112;
+                        wxBitmap bmp(w,h,24);
+                        if(bmp.IsOk()){
+                            const Vec3d origin=report.sections.front().start;
+                            Vec2d axis=(report.sections.back().end-origin).head<2>();axis.normalize();
+                            auto project=[&](const Vec3d& point){return Vec2d((point-origin).head<2>().dot(axis),point.z());};
+                            double xmin=std::numeric_limits<double>::infinity(),xmax=-xmin,zmin=xmin,zmax=-xmin;
+                            for(const auto& leg:report.sections)for(const auto& pos:{leg.start,leg.end}){
+                                const Vec2d q=project(pos);xmin=std::min(xmin,q.x());xmax=std::max(xmax,q.x());zmin=std::min(zmin,q.y());zmax=std::max(zmax,q.y());
+                            }
+                            const double scale=std::min((w-28.)/std::max(1.e-6,xmax-xmin),(h-24.)/std::max(1.e-6,zmax-zmin));
+                            auto screen=[&](const Vec3d& pos){const Vec2d q=project(pos);return wxPoint(int(std::lround(w*.5+(q.x()-(xmin+xmax)*.5)*scale)),
+                                int(std::lround(h*.5-(q.y()-(zmin+zmax)*.5)*scale)));};
+                            {
+                                wxMemoryDC dc(bmp);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
+                                for(size_t i=0;i<report.sections.size();++i){
+                                    const auto& leg=report.sections[i];
+                                    const wxColour color=report.model_clear_by_section[i]?wxColour(56,216,237):wxColour(255,75,70);
+                                    dc.SetPen(wxPen(color,3));dc.SetBrush(wxBrush(color));
+                                    const auto a=screen(leg.start),b=screen(leg.end);dc.DrawLine(a,b);dc.DrawCircle(a,3);dc.DrawCircle(b,3);
+                                }
+                                dc.SelectObject(wxNullBitmap);
+                            }
+                            preview_bitmap->SetBitmap(bmp);edit.Layout();
+                        }
+                    }catch(const std::exception& ex){preview_details->ChangeValue(from_u8(ex.what()));}
+                });
+                for(auto* field:{first_height,second_height,diameter,repeat,repeat_step,joint_percent,joint_x,joint_y,joint_z})
+                    field->Bind(wxEVT_TEXT,[&](wxCommandEvent& event){clear_preview();event.Skip();});
+                for(auto* choice:{first,second})choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent& event){clear_preview();event.Skip();});
                 auto show_operation=[&]() {
                     const int op=operation->GetSelection();
                     const int count=int(manual_links.size());
                     const bool modifying=op>count && op<=2*count;
                     const bool editable=(op==0 || modifying) && available_pillars.size()>=2;
+                    preview_link->Enable(editable);clear_preview();
                     if(modifying) {
                         const auto& link=manual_links[size_t(op-count-1)];
                         auto find_pillar=[&](const sla::CrossbraceAxisKey& key)->int {
@@ -2396,7 +2480,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         spec.joint_percent=int(jp);spec.joint_offset_um={int(std::llround(jx*1000.)),int(std::llround(jy*1000.)),int(std::llround(jz*1000.))};
                         const auto& first_member=available_pillars[size_t(a)].member;const auto& second_member=available_pillars[size_t(b)].member;
                         const bool branch=first_member.kind!=sla::SupportMemberKind::Pillar||second_member.kind!=sla::SupportMemberKind::Pillar;
-                        if(op!=0)valid=sla::replace_manual_crossbrace_link(next,size_t(op-count-1),spec);
+                        if(op!=0){
+                            const auto* latest=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
+                            if(!latest||!latest->is_step_done(slaposSupportTree)||latest->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
+                            const auto config=make_support_cfg(latest->config());double ground=std::numeric_limits<double>::infinity();
+                            for(const auto& item:available_pillars)ground=std::min({ground,item.member.start.z(),item.member.end.z()});
+                            const sla::IndexedMesh indexed(latest->get_mesh_to_print().its);
+                            const auto preview=sla::preview_manual_crossbrace(spec,first_member,second_member,indexed,config.bridge_slope,
+                                config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
+                            if(preview.geometry_valid&&preview.model_clear)valid=sla::replace_manual_crossbrace_link(next,size_t(op-count-1),spec);
+                        }
                         else {
                             long n=0,step=0;
                             if(repeat->GetValue().ToLong(&n) && repeat_step->GetValue().ToLong(&step) &&

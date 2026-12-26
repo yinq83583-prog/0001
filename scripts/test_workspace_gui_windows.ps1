@@ -223,6 +223,7 @@ try {
                 $log -notmatch 'Workspace smoke: stale SLA cavity volumes cleared after geometry reslice' -or
                 $log -notmatch 'Workspace smoke: real SLA open cup suction screening, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA open cup restricted vent area analysis, sections=[1-9]' -or
+                $log -notmatch 'Workspace smoke: real SLA restricted vent chart and peak layer matched native area, stale chart cleared' -or
                 $log -notmatch 'Workspace smoke: SLA temporary pocket risk cleared on real solid reslice' -or
                 $log -notmatch 'Workspace smoke: real SLA peak suction pocket outlines rendered, sections=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA suction risk layer navigation rendered alternate layer=[1-9]' -or

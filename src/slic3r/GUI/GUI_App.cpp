@@ -3899,6 +3899,24 @@ void GUI_App::post_init()
                                         message.Contains(_L("Restricted but geometrically open sections")+wxString::Format(": %llu",static_cast<unsigned long long>(restricted.restricted_vent_sections)))&&
                                         message.Contains(_L("Restricted passage groups")+wxString::Format(": %llu",static_cast<unsigned long long>(restricted.restricted_vent_components)))&&
                                         message.Contains(_L("Restricted interior volume")+wxString::Format(": %.3f mm³",restricted.restricted_vent_volume_mm3));
+                                    auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-vent-chart",dialog));
+                                    *checked=*checked&&chart&&chart->IsShown()&&chart->GetBitmap().IsOk()&&
+                                        message.Contains(_L("Affected restricted vent layers")+wxString::Format(": %llu",static_cast<unsigned long long>(restricted.restricted_vent_layers)))&&
+                                        message.Contains(_L("Peak restricted vent layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²",
+                                            static_cast<unsigned long long>(restricted.restricted_vent_peak_layer),restricted.restricted_vent_peak_z_mm,restricted.restricted_vent_peak_area_mm2));
+                                    if(*checked){
+                                        const wxImage pixels=chart->GetBitmap().ConvertToImage();
+                                        size_t orange=0;
+                                        for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x)
+                                            if(pixels.GetRed(x,y)==244&&pixels.GetGreen(x,y)==123&&pixels.GetBlue(x,y)==61)++orange;
+                                        *checked=orange>0;
+                                    }
+                                    vent->SetValue("0");
+                                    *checked=*checked&&chart&&!chart->IsShown();
+                                    vent->SetValue("40");
+                                    scan->GetEventHandler()->ProcessEvent(event);
+                                    *checked=*checked&&chart&&chart->IsShown()&&chart->GetBitmap().IsOk();
+
                                     auto* toggle=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-pocket-outlines",dialog));
                                     if (!toggle || !toggle->IsEnabled()) *checked=false;
                                     else {
@@ -3918,6 +3936,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA open cup suction screening, layers=" << cup.temporary_pocket_layers
                                 << ", peak area=" << cup.temporary_pocket_peak_area_mm2;
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA open cup restricted vent area analysis, sections="<<restricted.restricted_vent_sections;
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA restricted vent chart and peak layer matched native area, stale chart cleared";
                             auto* view=plater_->get_view3D_canvas3D();
                             if (!view || !view->has_sla_pocket_outlines(object->id().id,object->instances.front()->id().id))
                                 throw std::runtime_error("Real SLA suction outline checkbox did not create the peak overlay");

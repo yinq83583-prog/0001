@@ -3806,6 +3806,12 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     REQUIRE(restricted.evaluated);CHECK(restricted.enclosed_components==0);
     CHECK(restricted.restricted_vent_sections==15);CHECK(restricted.restricted_vent_components==15);
     CHECK(restricted.restricted_vent_volume_mm3==Catch::Approx(270.).margin(.2));
+    CHECK(restricted.restricted_vent_layers==15);
+    CHECK(restricted.restricted_vent_peak_area_mm2==Catch::Approx(36.).margin(.02));
+    REQUIRE(restricted.restricted_vent_area_by_layer.size()==restricted.layers);
+    CHECK(restricted.restricted_vent_peak_layer>0);
+    CHECK(restricted.restricted_vent_area_by_layer[restricted.restricted_vent_peak_layer-1]==Catch::Approx(36.).margin(.02));
+    CHECK(wide.restricted_vent_layers==0);CHECK(wide.restricted_vent_peak_layer==0);
     CHECK(restricted.temporary_pocket_sections==opened.temporary_pocket_sections);
 }
 
@@ -3846,8 +3852,19 @@ TEST_CASE("SLA enclosed cavity peak outlines preserve islands and display limits
     const auto narrow=analyze_sla_cavities(neck,500000,false,0,2.);
     REQUIRE(narrow.evaluated);CHECK(narrow.enclosed_components==0);CHECK(narrow.restricted_vent_sections==2);
     CHECK(narrow.restricted_vent_components==2);CHECK(narrow.restricted_vent_volume_mm3==Catch::Approx(37.));
+    REQUIRE(narrow.restricted_vent_area_by_layer.size()==4);
+    CHECK(narrow.restricted_vent_area_by_layer[0]==0.);
+    CHECK(narrow.restricted_vent_area_by_layer[1]==Catch::Approx(36.));
+    CHECK(narrow.restricted_vent_area_by_layer[2]==Catch::Approx(1.));
+    CHECK(narrow.restricted_vent_area_by_layer[3]==0.);
+    CHECK(narrow.restricted_vent_layers==2);CHECK(narrow.restricted_vent_peak_layer==2);
+    CHECK(narrow.restricted_vent_peak_z_mm==Catch::Approx(1.5));CHECK(narrow.restricted_vent_peak_area_mm2==Catch::Approx(36.));
+    CHECK(open.restricted_vent_area_by_layer.empty());
     const auto allowed=analyze_sla_cavities(neck,500000,false,0,1.);
     REQUIRE(allowed.evaluated);CHECK(allowed.restricted_vent_sections==0);CHECK(allowed.restricted_vent_volume_mm3==0.);
+    REQUIRE(allowed.restricted_vent_area_by_layer.size()==4);
+    CHECK(std::all_of(allowed.restricted_vent_area_by_layer.begin(),allowed.restricted_vent_area_by_layer.end(),[](double area){return area==0.;}));
+    CHECK(allowed.restricted_vent_peak_layer==0);
     CHECK(analyze_sla_cavities(neck,500000,false,0,-1.).invalid_layers);
     // 101 disconnected voids: classify all, show whole contours for the largest 100.
     ExPolygon board=rect(0,0,40,40),perforated=board;

@@ -42498,3 +42498,12 @@ msgstr "原厂和控制器配置来源"
 
 msgid "Compare the original configuration files without applying, rewriting or transmitting settings."
 msgstr "只读对照原厂配置文件，不应用、改写或传输设置。"
+
+msgid "Restricted section area by model layer (mm²)"
+msgstr "逐层通气受限截面积（mm²）"
+
+msgid "Affected restricted vent layers"
+msgstr "通气受限影响层数"
+
+msgid "Peak restricted vent layer, Z and area"
+msgstr "通气受限峰值层、Z 高度及面积"

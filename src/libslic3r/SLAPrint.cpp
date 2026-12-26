@@ -1379,12 +1379,24 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
     }
     if(vent_area_threshold_mm2>0.){
         std::vector<bool> counted(nodes.size(),false);
+        report.restricted_vent_area_by_layer.assign(layers.size(),0.);
         for(size_t i=0;i<nodes.size();++i){
             const auto& node=nodes[i];if(!node.inner||!groups[root(i)].exterior)continue;
             const size_t restricted=vent_root(i);
             if(nodes[restricted].vent_exterior)continue;
             ++report.restricted_vent_sections;report.restricted_vent_volume_mm3+=node.section.volume_mm3;
+            report.restricted_vent_area_by_layer[node.layer_id]+=node.section.peak_area_mm2;
             if(!counted[restricted]){counted[restricted]=true;++report.restricted_vent_components;}
+        }
+        for(size_t i=0;i<layers.size();++i){
+            const double area=report.restricted_vent_area_by_layer[i];
+            if(area<=0.)continue;
+            ++report.restricted_vent_layers;
+            if(area>report.restricted_vent_peak_area_mm2){
+                report.restricted_vent_peak_area_mm2=area;
+                report.restricted_vent_peak_layer=i+1;
+                report.restricted_vent_peak_z_mm=layers[i].z_mm;
+            }
         }
     }
     // Only eventually exterior-connected components are counted here;

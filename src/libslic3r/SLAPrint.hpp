@@ -237,6 +237,9 @@ struct SLACavityReport {
     // Side-connected planar regions are not width/flow validated.
     double vent_area_threshold_mm2=0.,restricted_vent_volume_mm3=0.;
     size_t restricted_vent_sections=0,restricted_vent_components=0;
+    size_t restricted_vent_layers=0,restricted_vent_peak_layer=0;
+    double restricted_vent_peak_area_mm2=0.,restricted_vent_peak_z_mm=0.;
+    std::vector<double> restricted_vent_area_by_layer; // true disjoint inner section areas, zero-based
     // For components eventually open to exterior, count interior sections
     // without a positive-area path to exterior in the already-built prefix.
     // Not a fluid or pressure simulation; sealed components remain separate.

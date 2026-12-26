@@ -3367,6 +3367,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             pocket_next->SetName("entropy-sla-pocket-layer-next"); pocket_next->Enable(false);
             browse->Add(pocket_next,0,wxALL,FromDIP(4));
             layout->Add(browse,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
+            auto* vent_chart=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);
+            vent_chart->SetName("entropy-sla-vent-chart");
+            auto* vent_chart_label=new wxStaticText(&dialog,wxID_ANY,_L("Restricted section area by model layer (mm²)"));
+            layout->Add(vent_chart_label,0,wxLEFT|wxRIGHT,FromDIP(8));
+            layout->Add(vent_chart,0,wxALIGN_CENTER|wxALL,FromDIP(4));
+            vent_chart->Hide();vent_chart_label->Hide();
+            auto clear_vent_chart=[vent_chart,vent_chart_label,&dialog]{
+                vent_chart->SetBitmap(wxNullBitmap);vent_chart->Hide();vent_chart_label->Hide();dialog.Layout();
+            };
             auto affected=std::make_shared<std::vector<size_t>>();
             auto peak_layer=std::make_shared<size_t>(0);
             auto* detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,wxDefaultSize,
@@ -3440,13 +3449,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 message+="\n"+_L("Normal-direction reciprocal ray samples are a screening tool, not a global minimum thickness or strength proof. Open and inconsistent geometry may be uncertain.");
                 detail->SetValue(message);
             };
-            scan->Bind(wxEVT_BUTTON,[run](wxCommandEvent&){run();});
-            show->Bind(wxEVT_CHECKBOX,[this,run,show](wxCommandEvent&) {
-                if (show->GetValue()) run();
+            scan->Bind(wxEVT_BUTTON,[run,clear_vent_chart](wxCommandEvent&){clear_vent_chart();run();});
+            vent_threshold->Bind(wxEVT_TEXT,[clear_vent_chart](wxCommandEvent& event){clear_vent_chart();event.Skip();});
+            show->Bind(wxEVT_CHECKBOX,[this,run,show,clear_vent_chart](wxCommandEvent&) {
+                if (show->GetValue()) {clear_vent_chart();run();}
                 else if (m_plater) if (auto* canvas=m_plater->get_view3D_canvas3D()) canvas->clear_sla_wall_risk_points();
             });
             auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,show_pocket,pocket_layer,
-                                pocket_prev,pocket_next,affected,peak_layer,detail,vent_threshold]() {
+                                pocket_prev,pocket_next,affected,peak_layer,detail,vent_threshold,vent_chart,vent_chart_label,clear_vent_chart,&dialog]() {
+                clear_vent_chart();
                 affected->clear(); *peak_layer=0;
                 pocket_prev->Enable(false); pocket_next->Enable(false);
                 const size_t requested_layer=size_t(pocket_layer->GetValue());
@@ -3494,6 +3505,37 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         count(_L("Restricted but geometrically open sections"),report.restricted_vent_sections);
                         count(_L("Restricted passage groups"),report.restricted_vent_components);
                         message+=_L("Restricted interior volume")+wxString::Format(": %.3f mm³\n",report.restricted_vent_volume_mm3);
+                        count(_L("Affected restricted vent layers"),report.restricted_vent_layers);
+                        if(report.restricted_vent_peak_layer)
+                            message+=_L("Peak restricted vent layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²\n",
+                                static_cast<unsigned long long>(report.restricted_vent_peak_layer),report.restricted_vent_peak_z_mm,report.restricted_vent_peak_area_mm2);
+                        if(!report.restricted_vent_area_by_layer.empty()){
+                            constexpr int w=600,h=90,margin=8,baseline=h-12,columns=w-2*margin;
+                            wxBitmap bitmap(w,h,24);
+                            if(bitmap.IsOk()){
+                                std::vector<double> bars(columns,0.);
+                                const auto& areas=report.restricted_vent_area_by_layer;
+                                // Preserve the maximum true section in each pixel
+                                // column so isolated thin layers cannot disappear.
+                                for(size_t i=0;i<areas.size();++i){
+                                    const size_t col=std::min(size_t(columns-1),i*size_t(columns)/areas.size());
+                                    bars[col]=std::max(bars[col],areas[i]);
+                                }
+                                {
+                                    wxMemoryDC dc(bitmap);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
+                                    dc.SetPen(wxPen(wxColour(95,111,128),1));dc.DrawLine(margin,baseline,w-margin,baseline);
+                                    dc.SetPen(wxPen(wxColour(244,123,61),1));
+                                    if(report.restricted_vent_peak_area_mm2>0.)
+                                        for(size_t i=0;i<bars.size();++i)if(bars[i]>0.){
+                                            const int height=std::max(1,int(std::lround((baseline-6)*bars[i]/report.restricted_vent_peak_area_mm2)));
+                                            dc.DrawLine(margin+int(i),baseline-1,margin+int(i),baseline-1-height);
+                                        }
+                                    dc.SelectObject(wxNullBitmap);
+                                }
+                                vent_chart->SetBitmap(bitmap);vent_chart->Show();vent_chart_label->Show();dialog.Layout();
+                            }
+                        }
+
                         message+=_L("Counts geometrically open interior sections without a path through individual inter-layer openings meeting the threshold. Planar side-opening width, resin flow, pad and support obstruction are not assessed.")+"\n";
                     }
                     message+="\n"+_L("Layer-order suction pocket screening")+"\n";

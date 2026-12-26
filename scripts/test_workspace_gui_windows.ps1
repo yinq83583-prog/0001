@@ -258,6 +258,9 @@ try {
                 $log -notmatch 'Workspace smoke: real support member closed-mesh exact overlap inspected, valid=[01]' -or
                 $log -notmatch 'Workspace smoke: real native auxiliary component exact overlap inspected, valid=[01]' -or
                 $log -notmatch 'Workspace smoke: one undo restored dual crossbrace connection' -or
+                $log -notmatch 'Workspace smoke: real split support path regenerated two native rods with a shared joint' -or
+                $log -notmatch 'Workspace smoke: real split joint merged back to a single native rod' -or
+                $log -notmatch 'Workspace smoke: two distinct undos restored split then original support geometry' -or
                 $log -notmatch 'Workspace smoke: real SLA precise translation moved two surface contacts' -or
                 $log -notmatch 'Workspace smoke: one undo restored precise SLA contact translation' -or
                 $log -notmatch 'Workspace smoke: real SLA contact rotation and scale regenerated two surface contacts' -or

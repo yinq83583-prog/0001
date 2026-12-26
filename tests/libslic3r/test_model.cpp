@@ -3110,6 +3110,24 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     CHECK_FALSE(sla::manual_branch_clear(*dual,{brace,lower_brace,lower_brace},*kc,*kd));
     auto manual_target=lower_brace;manual_target.kind=SupportMemberKind::ManualCrossbridge;
     CHECK_FALSE(sla::make_manual_crossbrace(dual_spec,brace,manual_target,PI/4,20.,1.).has_value());
+    auto split_spec=decoded[0];split_spec.joint_percent=50;split_spec.joint_offset_um={0,1000,0};
+    std::vector<sla::ManualCrossbraceLink> split_rows;REQUIRE(sla::add_manual_crossbrace_link(split_rows,split_spec));
+    const auto v4=sla::serialize_manual_crossbrace_links(split_rows);CHECK(v4.rfind("v4 ",0)==0);
+    std::vector<sla::ManualCrossbraceLink> split_roundtrip;REQUIRE(sla::parse_manual_crossbrace_links(v4,split_roundtrip));
+    REQUIRE(split_roundtrip.size()==1);CHECK(split_roundtrip[0].joint_percent==50);
+    CHECK((split_roundtrip[0].joint_offset_um==std::array<int,3>{0,1000,0}));
+    CHECK_FALSE(sla::parse_manual_crossbrace_links("v3"+v4.substr(2),split_roundtrip));
+    CHECK_FALSE(sla::make_manual_crossbrace(split_spec,pa,pb,PI/4,20.,1.).has_value());
+    const auto split_path=sla::make_split_manual_crossbrace(split_spec,pa,pb,PI/4,20.,1.);
+    REQUIRE(split_path);CHECK(((*split_path)[0].start-rod->start).norm()<1.e-8);
+    CHECK(((*split_path)[1].end-rod->end).norm()<1.e-8);
+    CHECK(((*split_path)[0].end-(*split_path)[1].start).norm()<1.e-8);
+    CHECK(((*split_path)[0].end-(rod->start+rod->end)*.5-Vec3d(0,1,0)).norm()<1.e-8);
+    auto invalid_split=split_spec;invalid_split.joint_offset_um={0,3500,0};
+    CHECK_FALSE(sla::make_split_manual_crossbrace(invalid_split,pa,pb,PI/4,20.,1.).has_value());
+    invalid_split=split_spec;invalid_split.joint_offset_um={0,0,3000};invalid_split.joint_percent=20;
+    CHECK_FALSE(sla::make_split_manual_crossbrace(invalid_split,pa,pb,PI/4,20.,1.).has_value());
+    CHECK_FALSE(sla::make_split_manual_crossbrace(split_spec,pa,brace,PI/4,20.,1.).has_value());
     CHECK_FALSE(sla::make_manual_crossbrace(decoded[0],pa,pb,PI/4,5.,1.).has_value());
     CHECK_FALSE(sla::make_manual_crossbrace(decoded[0],pa,pb,PI/4,20.,5.).has_value());
     auto level=decoded[0];level.second_height=level.first_height;
@@ -3269,6 +3287,46 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     REQUIRE(actual_dual!=dual_report.inspections.end());
     CHECK((actual_dual->member.start-dual_geometry->start).norm()<1.e-6);CHECK((actual_dual->member.end-dual_geometry->end).norm()<1.e-6);
     CHECK(its_volume(joined->retrieve_mesh(sla::MeshType::Support))>its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
+    // Find a two-leg downward route between actual generated pillars, with
+    // a nonzero transverse control-joint offset and clearance against all
+    // previously generated straight members and the actual model.
+    std::optional<sla::ManualCrossbraceLink> split_request;
+    std::optional<std::array<SupportMember,2>> split_geometry;
+    const std::array<std::array<int,3>,4> offsets={{{0,1500,0},{0,-1500,0},{1500,0,0},{-1500,0,0}}};
+    for(const auto& a:original_members)for(const auto& b:original_members){
+        if(split_request||a.kind!=SupportMemberKind::Pillar||b.kind!=SupportMemberKind::Pillar)continue;
+        const auto akey=sla::crossbrace_axis_key(a.start,a.end),bkey=sla::crossbrace_axis_key(b.start,b.end);
+        if(!akey||!bkey||!(*akey<*bkey))continue;
+        for(int h1=10;h1<=90&&!split_request;h1+=5)for(int h2=10;h2<=90&&!split_request;h2+=5)for(const auto& off:offsets){
+            sla::ManualCrossbraceLink spec{*akey,*bkey,h1,h2,50};spec.joint_percent=50;spec.joint_offset_um=off;
+            const auto path=sla::make_split_manual_crossbrace(spec,a,b,PI/4,20.,-17.);
+            bool clear=path.has_value();
+            if(path)for(const auto& leg:*path)clear=clear&&sla::manual_branch_clear(leg,original_members,*akey,*bkey)&&
+                sla::crossbrace_envelope_clear(mesh,leg.start,leg.end,leg.start_radius,.5);
+            if(clear){split_request=spec;split_geometry=path;break;}
+        }
+    }
+    REQUIRE(split_request);REQUIRE(split_geometry);
+    cfg.manual_crossbrace_links.clear();REQUIRE(sla::add_manual_crossbrace_link(cfg.manual_crossbrace_links,*split_request));
+    const auto split_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(split_tree);
+    const auto split_report=split_tree->member_clearance_report();
+    REQUIRE(split_report.manual_links_applied==1);CHECK(split_report.manual_crossbridges==2);
+    CHECK(split_report.crossbridges==baseline.crossbridges);
+    CHECK(split_report.auxiliary_mesh_review.junctions==baseline.auxiliary_mesh_review.junctions+1);
+    for(const auto& leg:*split_geometry){
+        const auto key=sla::crossbrace_axis_key(leg.start,leg.end);
+        CHECK(std::count_if(split_report.inspections.begin(),split_report.inspections.end(),[&](const auto& row){
+            return row.member.kind==SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==key;})==1);
+    }
+    CHECK(its_volume(split_tree->retrieve_mesh(sla::MeshType::Support))>its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
+    auto merged_spec=*split_request;merged_spec.joint_percent=0;merged_spec.joint_offset_um={0,0,0};
+    REQUIRE(sla::replace_manual_crossbrace_link(cfg.manual_crossbrace_links,0,merged_spec));
+    CHECK(sla::serialize_manual_crossbrace_links(cfg.manual_crossbrace_links).rfind("v1 ",0)==0);
+    const auto merged_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(merged_tree);
+    const auto merged_report=merged_tree->member_clearance_report();
+    REQUIRE(merged_report.manual_links_applied==1);CHECK(merged_report.manual_crossbridges==1);
+    CHECK(merged_report.auxiliary_mesh_review.junctions==baseline.auxiliary_mesh_review.junctions);
+
 
 }
 

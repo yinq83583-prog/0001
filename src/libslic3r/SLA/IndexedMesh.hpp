@@ -247,6 +247,10 @@ std::vector<size_t> plan_crossbrace_suppressions(const std::vector<SupportMember
 struct ManualCrossbraceLink {
     CrossbraceAxisKey first{},second{};
     int first_height=20,second_height=80,diameter_percent=80;
+    // v4: optional two-segment pillar connection, joint location is measured
+    // downward from the higher attachment in physical print coordinates.
+    int joint_percent=0;
+    std::array<int,3> joint_offset_um{0,0,0};
 };
 bool parse_manual_crossbrace_links(const std::string& value,std::vector<ManualCrossbraceLink>& out);
 std::string serialize_manual_crossbrace_links(const std::vector<ManualCrossbraceLink>& entries);
@@ -254,6 +258,8 @@ bool add_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,Manua
 // Atomic replacement: preserve the original on invalid/duplicate requests and list order.
 bool replace_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,size_t index,ManualCrossbraceLink spec);
 std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& spec,
+    const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z);
+std::optional<std::array<SupportMember,2>> make_split_manual_crossbrace(const ManualCrossbraceLink& spec,
     const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z);
 bool crossbrace_envelope_clear(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
     double radius,double safety_mm);

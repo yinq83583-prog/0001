@@ -5372,6 +5372,169 @@ void GUI_App::post_init()
                                std::abs(std::abs(double(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
                                 throw std::runtime_error("Actual manual branch survived undo");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored dual crossbrace connection";
+                            *repair_stage=280;return;
+                        }
+                        if(*repair_stage==280) {
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree))return;
+                            const auto report=printed->support_quality().member_clearance;
+                            // Split a real connection between two generated pillars with a physical free joint.
+                            std::vector<sla::SupportMember> all,choices;
+                            for(const auto& row:report.inspections)all.push_back(row.member);
+                            for(const auto& m:all)if(m.kind==sla::SupportMemberKind::Pillar){
+                                const auto key=sla::crossbrace_axis_key(m.start,m.end);
+                                if(key&&(*key)[0]==(*key)[3]&&(*key)[1]==(*key)[4]&&std::count_if(all.begin(),all.end(),[&](const auto& n){return n.kind==m.kind&&sla::crossbrace_axis_key(n.start,n.end)==key;})==1)choices.push_back(m);
+                            }
+                            for(const auto& m:all)if(m.kind==sla::SupportMemberKind::Crossbridge){
+                                const auto key=sla::crossbrace_axis_key(m.start,m.end);
+                                if(key&&((*key)[0]!=(*key)[3]||(*key)[1]!=(*key)[4])&&std::count_if(all.begin(),all.end(),[&](const auto& n){return sla::crossbrace_axis_key(n.start,n.end)==key;})==1)choices.push_back(m);
+                            }
+                            const auto config=make_support_cfg(printed->config());
+                            double ground=std::numeric_limits<double>::infinity();
+                            for(const auto& m:choices)ground=std::min({ground,m.start.z(),m.end.z()});
+                            const sla::IndexedMesh indexed(printed->get_mesh_to_print().its);
+                            int fi=-1,si=-1,ha=0,hb=0;std::array<int,3> selected_offset{};
+                            const std::array<std::array<int,3>,4> offsets={{{0,1500,0},{0,-1500,0},{1500,0,0},{-1500,0,0}}};
+                            for(size_t a=0;a<choices.size()&&fi<0;++a)for(size_t b=0;b<choices.size()&&fi<0;++b){
+                                if(a==b||choices[a].kind!=sla::SupportMemberKind::Pillar||choices[b].kind!=sla::SupportMemberKind::Pillar)continue;
+                                const auto first=sla::crossbrace_axis_key(choices[a].start,choices[a].end),second=sla::crossbrace_axis_key(choices[b].start,choices[b].end);
+                                if(!first||!second)continue;
+                                for(int x=10;x<=90&&fi<0;x+=5)for(int y=10;y<=90&&fi<0;y+=5)for(const auto& off:offsets){
+                                    sla::ManualCrossbraceLink spec{*first,*second,x,y,50};spec.joint_percent=50;spec.joint_offset_um=off;
+                                    const auto path=sla::make_split_manual_crossbrace(spec,choices[a],choices[b],config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm);
+                                    bool clear=path.has_value();
+                                    if(path)for(const auto& leg:*path)clear=clear&&sla::manual_branch_clear(leg,all,*first,*second)&&
+                                        sla::crossbrace_envelope_clear(indexed,leg.start,leg.end,leg.start_radius,config.safety_distance_mm);
+                                    if(clear){fi=int(a);si=int(b);ha=x;hb=y;selected_offset=off;break;}
+                                }
+                            }
+                            if(fi<0)throw std::runtime_error("Actual tree fixture has no clear two-leg split connection");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            plater_->select_all();
+                            auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                            if(quality)quality->UpdateWindowUI();
+                            if(!quality||!quality->IsEnabled())throw std::runtime_error("Manual branch quality action unavailable");
+                            timer->Stop();auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked,fi,si,ha,hb,selected_offset]{
+                                auto* quality_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                if(!quality_dialog)return;
+                                auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",quality_dialog);
+                                if(!button||!button->IsEnabled()){quality_dialog->EndModal(wxID_CANCEL);return;}
+                                wxGetApp().CallAfter([checked,fi,si,ha,hb,selected_offset]{
+                                    auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
+                                    if(!edit)return;
+                                    auto* first=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-first",edit));
+                                    auto* second=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-second",edit));
+                                    auto* h1=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-first-height",edit));
+                                    auto* h2=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-second-height",edit));
+                                    auto* d=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-diameter",edit));
+                                    auto* jp=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-joint-percent",edit));
+                                    auto* jx=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-joint-x",edit));
+                                    auto* jy=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-joint-y",edit));
+                                    auto* jz=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-joint-z",edit));
+                                    if(first&&second&&h1&&h2&&d&&jp&&jx&&jy&&jz&&size_t(fi)<first->GetCount()&&size_t(si)<second->GetCount()){
+                                        first->SetSelection(fi);second->SetSelection(si);h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));d->SetValue("50");
+                                        jp->SetValue("50");jx->SetValue(wxString::Format("%.3f",double(selected_offset[0])*.001));
+                                        jy->SetValue(wxString::Format("%.3f",double(selected_offset[1])*.001));jz->SetValue(wxString::Format("%.3f",double(selected_offset[2])*.001));*checked=true;
+                                    }
+                                    edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent open(wxEVT_BUTTON,button->GetId());open.SetEventObject(button);button->GetEventHandler()->ProcessEvent(open);
+                                if(!*checked&&quality_dialog->IsModal())quality_dialog->EndModal(wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);quality->GetEventHandler()->ProcessEvent(click);
+                            if(!*checked)throw std::runtime_error("Actual branch editor was not exercised");
+                            *repair_stage=281;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==281) {
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            const auto* local=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            std::vector<sla::ManualCrossbraceLink> parsed;
+                            if(!local||local->value.rfind("v4 ",0)!=0||!sla::parse_manual_crossbrace_links(local->value,parsed)||parsed.size()!=1||parsed[0].joint_percent!=50||
+                               report.manual_links_requested!=1||report.manual_links_applied!=1||report.manual_crossbridges!=2||
+                               report.crossbridges!=*repair_before||object->sla_support_points!=*repair_points||
+                               std::abs(double(its_volume(printed->support_mesh().its)))<=*lattice_volume_before+.01)
+                                throw std::runtime_error("Actual split connection failed to generate two physical legs");
+                            std::vector<sla::SupportMember> legs;
+                            for(const auto& row:report.inspections)if(row.member.kind==sla::SupportMemberKind::ManualCrossbridge)legs.push_back(row.member);
+                            if(legs.size()!=2||std::min((legs[0].end-legs[1].start).norm(),(legs[1].end-legs[0].start).norm())>1.e-6)
+                                throw std::runtime_error("Actual split legs do not meet at the same physical joint");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real split support path regenerated two native rods with a shared joint";
+                            // Edit that same saved connection back to a single straight rod.
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                            if(quality)quality->UpdateWindowUI();
+                            if(!quality||!quality->IsEnabled())throw std::runtime_error("Split merge quality action unavailable");
+                            timer->Stop();auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked]{
+                                auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                if(!dlg)return;
+                                auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",dlg);
+                                if(!button||!button->IsEnabled()){dlg->EndModal(wxID_CANCEL);return;}
+                                wxGetApp().CallAfter([checked]{
+                                    auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
+                                    if(!edit)return;
+                                    auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
+                                    auto* jp=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-joint-percent",edit));
+                                    auto* jx=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-joint-x",edit));
+                                    auto* jy=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-joint-y",edit));
+                                    auto* jz=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-joint-z",edit));
+                                    if(op&&op->GetCount()==3&&jp&&jx&&jy&&jz){
+                                        op->SetSelection(2);wxCommandEvent choose(wxEVT_CHOICE,op->GetId());choose.SetEventObject(op);choose.SetInt(2);op->GetEventHandler()->ProcessEvent(choose);
+                                        if(jp->GetValue()=="50"){
+                                            jp->SetValue("0");jx->SetValue("0");jy->SetValue("0");jz->SetValue("0");*checked=true;
+                                        }
+                                    }
+                                    edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent open(wxEVT_BUTTON,button->GetId());open.SetEventObject(button);button->GetEventHandler()->ProcessEvent(open);
+                                if(!*checked&&dlg->IsModal())dlg->EndModal(wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);quality->GetEventHandler()->ProcessEvent(click);
+                            if(!*checked)throw std::runtime_error("Actual split-to-straight edit did not restore joint settings");
+                            *repair_stage=282;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==282) {
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            const auto* local=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if(!local||local->value.rfind("v1 ",0)!=0||report.manual_links_applied!=1||report.manual_crossbridges!=1||object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Actual split edit did not merge to one real straight rod");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real split joint merged back to a single native rod";
+                            if(!plater_->can_undo())throw std::runtime_error("Split merge not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=283;plater_->undo();return;
+                        }
+                        if(*repair_stage==283) {
+                            auto* object=find_object();if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("Split merge undo changed original contacts");
+                            const auto* local=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if(!local||local->value.rfind("v4 ",0)!=0)throw std::runtime_error("Split merge undo missed v4 metadata");
+                            *repair_stage=284;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==284) {
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            if(report.manual_links_applied!=1||report.manual_crossbridges!=2)throw std::runtime_error("One undo did not restore the actual two-leg split");
+                            if(!plater_->can_undo())throw std::runtime_error("Original split not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=285;plater_->undo();return;
+                        }
+                        if(*repair_stage==285) {
+                            auto* object=find_object();if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("Split undo changed original contacts");
+                            const auto* local=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if(local&&!local->value.empty())throw std::runtime_error("Split undo retained link metadata");
+                            *repair_stage=286;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==286) {
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            if(report.manual_links_requested||report.manual_links_applied||report.manual_crossbridges||
+                               std::abs(std::abs(double(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
+                                throw std::runtime_error("Actual split/merge undo failed to restore original support geometry");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: two distinct undos restored split then original support geometry";
                             if(!object || object->sla_support_points.size()!=2 || object->sla_support_points!=*repair_points)
                                 throw std::runtime_error("Precise support edit fixture missing two real contacts");
                             const Vec3d tangent=printed->trafo().linear()*Vec3d(0.,1.,0.);

@@ -2246,7 +2246,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     return;
                 }
                 wxDialog edit(&dialog,wxID_ANY,_L("Manual pillar connections"),wxDefaultPosition,
-                    FromDIP(wxSize(600,430)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                    FromDIP(wxSize(650,550)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 edit.SetName("entropy-sla-manual-brace-dialog");
                 auto* box=new wxBoxSizer(wxVERTICAL);
                 auto* operation=new wxChoice(&edit,wxID_ANY);
@@ -2290,7 +2290,19 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* repeat_step=new wxTextCtrl(&edit,wxID_ANY,"15");repeat_step->SetName("entropy-sla-manual-repeat-step");
                 grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Height step per link (%)")),0,wxALIGN_CENTER_VERTICAL);
                 grid->Add(repeat_step,1,wxEXPAND);
+                auto* joint_percent=new wxTextCtrl(&edit,wxID_ANY,"0");joint_percent->SetName("entropy-sla-manual-joint-percent");
+                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Split joint position (0 = straight, 20–80%)")),0,wxALIGN_CENTER_VERTICAL);
+                grid->Add(joint_percent,1,wxEXPAND);
+                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Joint X / Y / Z offset (mm, ±3)")),0,wxALIGN_CENTER_VERTICAL);
+                auto* offsets=new wxBoxSizer(wxHORIZONTAL);
+                auto* joint_x=new wxTextCtrl(&edit,wxID_ANY,"0");joint_x->SetName("entropy-sla-manual-joint-x");
+                auto* joint_y=new wxTextCtrl(&edit,wxID_ANY,"0");joint_y->SetName("entropy-sla-manual-joint-y");
+                auto* joint_z=new wxTextCtrl(&edit,wxID_ANY,"0");joint_z->SetName("entropy-sla-manual-joint-z");
+                for(auto* field:{joint_x,joint_y,joint_z})offsets->Add(field,1,wxEXPAND|wxRIGHT,FromDIP(4));
+                grid->Add(offsets,1,wxEXPAND);
                 box->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* joint_hint=new wxStaticText(&edit,wxID_ANY,_L("A split uses two actual pillars, one intermediate native junction and two downward rods. Joint offsets are in print coordinates. Set position and offsets to zero to merge back to a straight connection. Every section must pass clearance; review the generated count."));
+                joint_hint->Wrap(FromDIP(600));box->Add(joint_hint,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* series_hint=new wxStaticText(&edit,wxID_ANY,_L("New links can repeat up or down along both pillars. All planned links must fit, clear the model and stay separated before saving. Actual generation still verifies each link."));
                 series_hint->Wrap(FromDIP(550));box->Add(series_hint,0,wxEXPAND|wxALL,FromDIP(8));
                 auto* hint=new wxStaticText(&edit,wxID_ANY,_L("Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."));
@@ -2311,12 +2323,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         first_height->ChangeValue(wxString::Format("%d",link.first_height));
                         second_height->ChangeValue(wxString::Format("%d",link.second_height));
                         diameter->ChangeValue(wxString::Format("%d",link.diameter_percent));
+                        joint_percent->ChangeValue(wxString::Format("%d",link.joint_percent));
+                        joint_x->ChangeValue(wxString::Format("%.3f",double(link.joint_offset_um[0])*.001));
+                        joint_y->ChangeValue(wxString::Format("%.3f",double(link.joint_offset_um[1])*.001));
+                        joint_z->ChangeValue(wxString::Format("%.3f",double(link.joint_offset_um[2])*.001));
                     } else if(op==0) {
                         first->SetSelection(available_pillars.size()>=2?0:wxNOT_FOUND);
                         second->SetSelection(available_pillars.size()>=2?1:wxNOT_FOUND);
                         first_height->ChangeValue("23");second_height->ChangeValue("79");diameter->ChangeValue("80");
+                        joint_percent->ChangeValue("0");joint_x->ChangeValue("0");joint_y->ChangeValue("0");joint_z->ChangeValue("0");
                     }
                     first->Enable(editable);second->Enable(editable);first_height->Enable(editable);second_height->Enable(editable);diameter->Enable(editable);
+                    joint_percent->Enable(editable);joint_x->Enable(editable);joint_y->Enable(editable);joint_z->Enable(editable);
                     repeat->Enable(op==0 && editable);repeat_step->Enable(op==0 && editable);
                     repeat->ChangeValue("1");repeat_step->ChangeValue("15");
                 };
@@ -2331,12 +2349,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(op>0 && op<=count){next.erase(next.begin()+op-1);valid=true;}
                 else if(op==0 || (op>count && op<=2*count)) {
                     const int a=first->GetSelection(),b=second->GetSelection();
-                    long ha=0,hb=0,d=0;
+                    long ha=0,hb=0,d=0,jp=0;double jx=0.,jy=0.,jz=0.;
                     if(a>=0 && b>=0 && a!=b && size_t(a)<available_pillars.size() && size_t(b)<available_pillars.size() &&
                         first_height->GetValue().ToLong(&ha) && second_height->GetValue().ToLong(&hb) &&
-                        diameter->GetValue().ToLong(&d) && ha>=10 && ha<=90 && hb>=10 && hb<=90 && d>=50 && d<=100)
+                        diameter->GetValue().ToLong(&d) && ha>=10 && ha<=90 && hb>=10 && hb<=90 && d>=50 && d<=100 &&
+                        joint_percent->GetValue().ToLong(&jp)&&(jp==0||(jp>=20&&jp<=80))&&
+                        joint_x->GetValue().ToDouble(&jx)&&joint_y->GetValue().ToDouble(&jy)&&joint_z->GetValue().ToDouble(&jz)&&
+                        std::isfinite(jx)&&std::isfinite(jy)&&std::isfinite(jz)&&std::abs(jx)<=3.&&std::abs(jy)<=3.&&std::abs(jz)<=3.)
                     {
-                        const sla::ManualCrossbraceLink spec{available_pillars[size_t(a)].key,available_pillars[size_t(b)].key,int(ha),int(hb),int(d)};
+                        sla::ManualCrossbraceLink spec{available_pillars[size_t(a)].key,available_pillars[size_t(b)].key,int(ha),int(hb),int(d)};
+                        spec.joint_percent=int(jp);spec.joint_offset_um={int(std::llround(jx*1000.)),int(std::llround(jy*1000.)),int(std::llround(jz*1000.))};
                         const auto& first_member=available_pillars[size_t(a)].member;const auto& second_member=available_pillars[size_t(b)].member;
                         const bool branch=first_member.kind!=sla::SupportMemberKind::Pillar||second_member.kind!=sla::SupportMemberKind::Pillar;
                         if(op!=0)valid=sla::replace_manual_crossbrace_link(next,size_t(op-count-1),spec);
@@ -2345,8 +2367,19 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             if(repeat->GetValue().ToLong(&n) && repeat_step->GetValue().ToLong(&step) &&
                                n>=1 && n<=5 && step>=-40 && step<=40) {
                                 if(n==1){
-                                    if(!branch)valid=sla::add_manual_crossbrace_link(next,spec);
-                                    else if(members.invalid_members==0&&members.valid_members==inspected_members.size()){
+                                    if(spec.joint_percent!=0&&!branch&&members.invalid_members==0&&members.valid_members==inspected_members.size()){
+                                        const auto* latest=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
+                                        if(!latest||!latest->is_step_done(slaposSupportTree)||latest->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
+                                        const auto config=make_support_cfg(latest->config());double ground=std::numeric_limits<double>::infinity();
+                                        for(const auto& item:available_pillars)ground=std::min({ground,item.member.start.z(),item.member.end.z()});
+                                        const auto path=sla::make_split_manual_crossbrace(spec,first_member,second_member,config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm);
+                                        const sla::IndexedMesh indexed(latest->get_mesh_to_print().its);
+                                        bool clear=path.has_value();
+                                        if(path)for(const auto& leg:*path)clear=clear&&sla::manual_branch_clear(leg,inspected_members,spec.first,spec.second)&&
+                                            sla::crossbrace_envelope_clear(indexed,leg.start,leg.end,leg.start_radius,config.safety_distance_mm);
+                                        if(clear)valid=sla::add_manual_crossbrace_link(next,spec);
+                                    }else if(!branch&&spec.joint_percent==0)valid=sla::add_manual_crossbrace_link(next,spec);
+                                    else if(spec.joint_percent==0&&members.invalid_members==0&&members.valid_members==inspected_members.size()){
                                         const auto* latest=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
                                         if(!latest||!latest->is_step_done(slaposSupportTree)||latest->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
                                         const auto config=make_support_cfg(latest->config());double ground=std::numeric_limits<double>::infinity();
@@ -2358,7 +2391,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                             valid=sla::add_manual_crossbrace_link(next,spec);
                                     }
                                 }
-                                else if(!branch) {
+                                else if(!branch&&spec.joint_percent==0) {
                                     const auto* latest=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
                                     if(!latest || !latest->is_step_done(slaposSupportTree) ||
                                         latest->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;

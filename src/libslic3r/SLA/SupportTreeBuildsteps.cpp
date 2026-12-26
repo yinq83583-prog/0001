@@ -1347,10 +1347,40 @@ void SupportTreeBuildsteps::append_manual_crossbraces()
         }
         return found;
     };
-    for(const auto& request:requests) {
+    // Preserve the previous straight-link route order, then add optional
+    // split paths only after all original requests, so each split screens
+    // straight links and earlier split rods against its actual geometry.
+    for(int pass=0;pass<2;++pass)for(const auto& request:requests) {
+        if((request.joint_percent!=0)!=(pass==1))continue;
         m_thr();
         const auto first=find(request.first),second=find(request.second);
         if(!first || !second)continue;
+        if(request.joint_percent){
+            const auto path=make_split_manual_crossbrace(request,*first,*second,m_cfg.bridge_slope,
+                m_cfg.max_bridge_length_mm,m_builder.ground_level+m_cfg.base_height_mm);
+            if(!path)continue;
+            const size_t total=pillars.size()+m_builder.bridges().size()+m_builder.crossbridges().size()+m_builder.diffbridges().size();
+            if(total>50000||m_builder.crossbridges().size()>249998)continue;
+            std::vector<SupportMember> actual;actual.reserve(total);
+            for(const auto& p:pillars)actual.push_back({p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar});
+            for(const auto& b:m_builder.bridges())actual.push_back({b.startp,b.endp,b.r,b.r,SupportMemberKind::Bridge});
+            for(const auto& b:m_builder.crossbridges())actual.push_back({b.startp,b.endp,b.r,b.r,b.manual_crossbrace?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge});
+            for(const auto& b:m_builder.diffbridges())actual.push_back({b.startp,b.endp,b.r,b.end_r,SupportMemberKind::TaperedBridge});
+            bool clear=true;
+            for(const auto& segment:*path){
+                if(!manual_branch_clear(segment,actual,request.first,request.second)||
+                   !crossbrace_envelope_clear(m_mesh,segment.start,segment.end,segment.start_radius,m_cfg.safety_distance_mm)||
+                   !(bridge_mesh_distance(segment.start,dirv(segment.start,segment.end),segment.start_radius)>=(segment.end-segment.start).norm())){
+                    clear=false;break;
+                }
+            }
+            if(!clear)continue;
+            // No partially generated branch: verify both sections first,
+            // then join their common physical endpoint with a native sphere.
+            for(const auto& segment:*path)m_builder.add_crossbridge(segment.start,segment.end,segment.start_radius,true);
+            m_builder.add_junction((*path)[0].end,(*path)[0].start_radius);
+            ++applied;continue;
+        }
         const bool branch=first->kind!=SupportMemberKind::Pillar||second->kind!=SupportMemberKind::Pillar;
         if(branch&&(std::find(m_cfg.crossbrace_suppressions.begin(),m_cfg.crossbrace_suppressions.end(),request.first)!=m_cfg.crossbrace_suppressions.end()||
                     std::find(m_cfg.crossbrace_suppressions.begin(),m_cfg.crossbrace_suppressions.end(),request.second)!=m_cfg.crossbrace_suppressions.end()))continue;

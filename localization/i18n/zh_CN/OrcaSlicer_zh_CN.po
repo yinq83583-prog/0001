@@ -42390,3 +42390,12 @@ msgstr "精确原生构件重叠"
 
 msgid "Exact intersection of selected native support components"
 msgstr "所选真实支撑构件实体精确交集"
+
+msgid "Split joint position (0 = straight, 20–80%)"
+msgstr "分段连接节点位置（0＝直连，20–80%）"
+
+msgid "Joint X / Y / Z offset (mm, ±3)"
+msgstr "节点 X / Y / Z 偏移（毫米，±3）"
+
+msgid "A split uses two actual pillars, one intermediate native junction and two downward rods. Joint offsets are in print coordinates. Set position and offsets to zero to merge back to a straight connection. Every section must pass clearance; review the generated count."
+msgstr "分段连接仅适用两根实际支撑柱，由原生中间连接球及两根下倾杆组成。偏移采用打印坐标，节点位置与偏移归零合并回直连。每段均须通过净空检查，请查看实际生成数量。"

@@ -714,7 +714,7 @@ SupportMemberExactOverlap SupportTreeBuilder::exact_component_overlap(size_t fir
     if(!valid(a)||!valid(b))return report;
     const TriangleMesh first_mesh(std::move(a)),second_mesh(std::move(b));
     auto exact=MeshBoolean::sla_validated_boolean(first_mesh,second_mesh,MeshBoolean::SLABooleanOperation::Intersection);
-    if(!exact.valid)exact=MeshBoolean::sla_exact_construction_intersection(first_mesh,second_mesh);
+    if(!exact.valid)exact=MeshBoolean::sla_exact_construction_intersection_volume(first_mesh,second_mesh);
     report.valid=exact.valid;report.empty=exact.empty;report.first_volume_mm3=exact.first_volume;
     report.second_volume_mm3=exact.second_volume;report.overlap_volume_mm3=exact.result_volume;return report;
 }

@@ -1171,7 +1171,7 @@ SLABooleanResult sla_validated_boolean(const TriangleMesh& first,const TriangleM
     return result;
 }
 
-SLABooleanResult sla_exact_construction_intersection(const TriangleMesh& first,const TriangleMesh& second)
+SLABooleanResult sla_exact_construction_intersection_volume(const TriangleMesh& first,const TriangleMesh& second)
 {
     SLABooleanResult result;
     constexpr size_t input_faces=10000,input_vertices=20000,output_faces=40000,output_vertices=80000;
@@ -1196,7 +1196,7 @@ SLABooleanResult sla_exact_construction_intersection(const TriangleMesh& first,c
             return !out.is_empty()&&CGAL::is_closed(out)&&!cgal::CGALProc::does_self_intersect(out)&&cgal::CGALProc::does_bound_a_volume(out);
         };
         ExactMesh a,b,c;
-        if(!construct(first.its,a)||!construct(second.its,b))return result;
+        if(!construct(first.its,a)||!construct(second.its,b)){BOOST_LOG_TRIVIAL(error)<<"SLA exact volume retry: input closed-solid validation failed";return result;}
         result.first_volume=std::abs(CGAL::to_double(cgal::CGALProc::volume(a)));
         result.second_volume=std::abs(CGAL::to_double(cgal::CGALProc::volume(b)));
         if(!std::isfinite(result.first_volume)||!std::isfinite(result.second_volume)||result.first_volume<=1.e-6||result.second_volume<=1.e-6)return result;
@@ -1205,26 +1205,21 @@ SLABooleanResult sla_exact_construction_intersection(const TriangleMesh& first,c
             const auto params=cgal::CGALParams::throw_on_self_intersection(true);
             success=cgal::CGALProc::corefine_and_compute_intersection(a,b,c,params,params);
         },[&]{hw_fail=true;});
-        if(!success||hw_fail)return result;
+        if(!success||hw_fail){BOOST_LOG_TRIVIAL(error)<<"SLA exact volume retry: exact corefinement failed";return result;}
         if(c.number_of_faces()==0){result.valid=true;result.empty=true;return result;}
         if(cgal::CGALProc::remove_isolated_vertices(c)!=0)c.collect_garbage();
         if(c.num_faces()>output_faces||c.num_vertices()>output_vertices||!CGAL::is_closed(c)||
-           cgal::CGALProc::does_self_intersect(c)||!cgal::CGALProc::does_bound_a_volume(c))return result;
+           cgal::CGALProc::does_self_intersect(c)||!cgal::CGALProc::does_bound_a_volume(c)){BOOST_LOG_TRIVIAL(error)<<"SLA exact volume retry: exact result closed-solid validation failed";return result;}
         const double exact_volume=std::abs(CGAL::to_double(cgal::CGALProc::volume(c)));
         if(!std::isfinite(exact_volume)||exact_volume<=1.e-6||exact_volume>std::min(result.first_volume,result.second_volume)+1.e-6)return result;
-        auto mesh=cgal::cgal_to_indexed_triangle_set(c);
-        if(!valid_mesh(mesh,output_faces,output_vertices)){
-            if(mesh.vertices.empty()||mesh.indices.empty()||mesh.vertices.size()>output_vertices||mesh.indices.size()>output_faces||
-               std::any_of(mesh.vertices.begin(),mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite()||v.cwiseAbs().maxCoeff()>1.e6;})||
-               std::any_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();}))return result;
-            its_merge_vertices(mesh);its_remove_degenerate_faces(mesh);its_compactify_vertices(mesh);
-            if(!valid_mesh(mesh,output_faces,output_vertices))return result;
-        }
-        ExactMesh verified;
-        if(!construct(mesh,verified))return result;
-        const double float_volume=std::abs(CGAL::to_double(cgal::CGALProc::volume(verified)));
-        if(!std::isfinite(float_volume)||std::abs(float_volume-exact_volume)>std::max(1.e-6,exact_volume*1.e-5))return result;
-        result.mesh=std::move(mesh);result.result_volume=exact_volume;result.valid=true;
+        // This API is strictly a read-only scalar analysis; it never returns
+        // tessellated output geometry. The exact EPEC solid already passed
+        // closedness, self-intersection, volume bounds and manifold checks.
+        // Converting newly constructed exact vertices to float could collapse
+        // nearly coincident edges and destroy a valid solid. Do not use that
+        // lossy export conversion when no result mesh is requested.
+        result.result_volume=exact_volume;result.valid=true;
+        BOOST_LOG_TRIVIAL(info)<<"SLA exact volume retry: verified exact intersection volume="<<exact_volume;
     }catch(...){ /* Unverified is not a zero or a valid solid. */ }
     return result;
 }

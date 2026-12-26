@@ -437,6 +437,59 @@ TEST_CASE("Unencrypted PHZ v2 native exposure inspection verifies literal colors
     ScopedTemporaryFile long_run(".phz");write(long_run.string(),large);
     const auto lr=inspect_phz_v2(long_run.string());CHECK(lr.white==260);
     CHECK((read_phz_v2_layer(long_run.string(),lr,0).pixels==std::vector<uint8_t>(260,255)));
+    auto complete=bytes;
+    auto putfloat=[&](std::vector<uint8_t>& b,size_t o,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(b,o,v);};
+    putfloat(complete,108,5.f);putfloat(complete,112,60.f);putfloat(complete,116,4.f);
+    putfloat(complete,120,80.f);putfloat(complete,124,100.f);putfloat(complete,128,10.f);
+    putfloat(complete,132,11.f);putfloat(complete,136,12.f);
+    ScopedTemporaryFile templ(".phz");write(templ.string(),complete);
+    const auto tp=inspect_phz_v2(templ.string());CHECK(tp.machine=="PHZ test");
+    const std::array<std::array<uint8_t,8>,2> masks={{{255,255,32,32,32,0,0,0},{4,7,200,203,255,0,128,127}}};
+    auto write_source=[&](const std::string& file,bool lossy,bool mirror=true){
+        Zipper zip(file,Zipper::NO_COMPRESSION);
+        zip.add_entry("config.ini");zip<<"jobDir = phz_source\nnumFast = 1\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 3\nexpTimeFirst = 20\n";
+        zip.add_entry("prusaslicer.ini");zip<<"display_pixels_x = 4\ndisplay_pixels_y = 2\ndisplay_width = 4\ndisplay_height = 2\ndisplay_orientation = landscape\ndisplay_mirror_x = "<<(mirror?1:0)<<"\ndisplay_mirror_y = 0\nlayer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 3\ninitial_exposure_time = 20\n";
+        for(size_t i=0;i<masks.size();++i){
+            auto pixels=masks[i];if(lossy&&i==0)pixels[2]=33;
+            const auto png=sla::PNGRasterEncoder{}(pixels.data(),4,2,1);REQUIRE(png.size()>0);
+            zip.add_entry("phz_source0000"+std::to_string(i)+".png",png.data(),png.size());
+        }zip.finalize();
+    };
+    ScopedTemporaryFile sl1(".sl1"),output(".phz");write_source(sl1.string(),false);
+    REQUIRE(export_phz_v2_with_template(sl1.string(),templ.string(),output.string()));
+    const auto converted=inspect_phz_v2(output.string());REQUIRE(converted.layers.size()==2);
+    CHECK(converted.machine==tp.machine);CHECK(converted.previews==1);
+    for(size_t i=0;i<masks.size();++i){
+        const auto image=read_phz_v2_layer(output.string(),converted,i);
+        CHECK(std::equal(image.pixels.begin(),image.pixels.end(),masks[i].begin(),masks[i].end()));
+        CHECK(converted.layers[i].z==tp.layers[i].z);CHECK(converted.layers[i].exposure==tp.layers[i].exposure);
+        CHECK(converted.layers[i].light_off==tp.layers[i].light_off);
+    }
+    std::ifstream raw(std::filesystem::u8path(output.string()),std::ios::binary);
+    const std::vector<uint8_t> result_bytes((std::istreambuf_iterator<char>(raw)),std::istreambuf_iterator<char>());
+    REQUIRE(result_bytes.size()>=216);
+    CHECK(std::all_of(result_bytes.begin()+128,result_bytes.begin()+140,[](uint8_t x){return x==0;}));
+    CHECK(std::equal(complete.begin()+108,complete.begin()+128,result_bytes.begin()+108));
+    auto read32=[&](size_t p){REQUIRE(p+4<=result_bytes.size());return uint32_t(result_bytes[p])|(uint32_t(result_bytes[p+1])<<8)|(uint32_t(result_bytes[p+2])<<16)|(uint32_t(result_bytes[p+3])<<24);};
+    const uint32_t thumbnail=read32(44),thumbnail_data=read32(thumbnail+8),thumbnail_size=read32(thumbnail+12);
+    REQUIRE(uint64_t(thumbnail_data)+thumbnail_size<=result_bytes.size());
+    CHECK((std::vector<uint8_t>(result_bytes.begin()+thumbnail_data,result_bytes.begin()+thumbnail_data+thumbnail_size)==
+        std::vector<uint8_t>{0,0,0xcf,0x7b,0x20,0,1,0x30}));
+    std::ifstream original_template(std::filesystem::u8path(templ.string()),std::ios::binary);
+    CHECK((std::vector<uint8_t>((std::istreambuf_iterator<char>(original_template)),std::istreambuf_iterator<char>())==complete));
+    CHECK_THROWS(export_phz_v2_with_template(sl1.string(),templ.string(),output.string()));
+    ScopedTemporaryFile cancel_output(".phz");
+    CHECK_FALSE(export_phz_v2_with_template(sl1.string(),templ.string(),cancel_output.string(),[](int n){return n<65;}));
+    CHECK_FALSE(boost::filesystem::exists(cancel_output.path()));
+    ScopedTemporaryFile lossy(".sl1"),refused(".phz");write_source(lossy.string(),true);
+    CHECK_THROWS(export_phz_v2_with_template(lossy.string(),templ.string(),refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(refused.path()));
+    ScopedTemporaryFile mismatch(".sl1");write_source(mismatch.string(),false,false);
+    CHECK_THROWS(export_phz_v2_with_template(mismatch.string(),templ.string(),refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(refused.path()));
+    CHECK((encode_phz_v2_exposure(std::vector<uint8_t>{255,255,255,255},4,1)==std::vector<uint8_t>{0xff,1,0xff,1}));
+    CHECK_THROWS(encode_phz_v2_exposure(std::vector<uint8_t>{33,2},2,1));
+
 }
 TEST_CASE("Unencrypted CTB v2 verifies offsets and exact seven-bit exposure runs", "[Model][SLA]")
 {

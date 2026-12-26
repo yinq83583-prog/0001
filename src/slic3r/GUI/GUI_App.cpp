@@ -12,6 +12,7 @@
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
 #include "libslic3r/Format/CTB.hpp"
+#include "libslic3r/Format/PHZ.hpp"
 #include <cstring>
 #include "libslic3r/Zipper.hpp"
 #include <stdexcept>
@@ -2362,17 +2363,39 @@ void GUI_App::post_init()
         std::copy(rle.begin(),rle.end(),bytes.begin()+332);
         return bytes;
     };
-                            const auto phz_bytes=phz_fixture();
+                            auto phz_bytes=phz_fixture();
+                            auto phz_putfloat=[](std::vector<uint8_t>& b,size_t o,float f){uint32_t v=0;std::memcpy(&v,&f,4);for(size_t i=0;i<4;++i)b[o+i]=uint8_t(v>>(8*i));};
+                            phz_putfloat(phz_bytes,108,5.f);phz_putfloat(phz_bytes,112,60.f);phz_putfloat(phz_bytes,116,4.f);
+                            phz_putfloat(phz_bytes,120,80.f);phz_putfloat(phz_bytes,124,100.f);phz_putfloat(phz_bytes,128,10.f);
+                            phz_putfloat(phz_bytes,132,11.f);phz_putfloat(phz_bytes,136,12.f);
                             const auto phz_file=file.parent_path()/"workspace-phz-smoke.phz";
                             {
                                 std::ofstream out(std::filesystem::u8path(phz_file.string()),std::ios::binary);
                                 out.write(reinterpret_cast<const char*>(phz_bytes.data()),std::streamsize(phz_bytes.size()));
                                 if(!out)throw std::runtime_error("PHZ smoke fixture could not be written");
                             }
+                            const auto phz_sl1=file.parent_path()/"workspace-phz-source.sl1";
+                            const auto phz_output=file.parent_path()/"workspace-phz-converted.phz";
+                            const std::array<std::array<uint8_t,8>,2> phz_masks={{{255,255,32,32,32,0,0,0},{4,7,200,203,255,0,128,127}}};
+                            {
+                                Zipper zip(phz_sl1.string(),Zipper::NO_COMPRESSION);
+                                zip.add_entry("config.ini");zip<<"jobDir = phz_source\nnumFast = 1\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 3\nexpTimeFirst = 20\n";
+                                zip.add_entry("prusaslicer.ini");zip<<"display_pixels_x = 4\ndisplay_pixels_y = 2\ndisplay_width = 4\ndisplay_height = 2\ndisplay_orientation = landscape\ndisplay_mirror_x = 1\ndisplay_mirror_y = 0\nlayer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 3\ninitial_exposure_time = 20\n";
+                                for(size_t i=0;i<phz_masks.size();++i){
+                                    const auto png=sla::PNGRasterEncoder{}(phz_masks[i].data(),4,2,1);
+                                    if(!png.size())throw std::runtime_error("Actual PHZ source encode failed");
+                                    zip.add_entry("phz_source0000"+std::to_string(i)+".png",png.data(),png.size());
+                                }zip.finalize();
+                            }
+                            std::ifstream phz_initial(std::filesystem::u8path(phz_sl1.string()),std::ios::binary);
+                            const std::vector<uint8_t> phz_original_sl1((std::istreambuf_iterator<char>(phz_initial)),std::istreambuf_iterator<char>());
+                            phz_initial.close();
                             auto* phz_button=wxWindow::FindWindowByName("entropy-sla-phz-check",mainframe);
                             if(phz_button)phz_button->UpdateWindowUI();
                             if(!phz_button || !phz_button->IsEnabled() ||
-                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_PHZ_INSPECT",from_path(phz_file)))
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_PHZ_INSPECT",from_path(phz_file)) ||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_PHZ_SOURCE",from_path(phz_sl1)) ||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_PHZ_OUTPUT",from_path(phz_output)))
                                 throw std::runtime_error("Actual PHZ inspection button unavailable");
                             auto phz_checked=std::make_shared<bool>(false);
                             CallAfter([phz_checked] {
@@ -2396,6 +2419,13 @@ void GUI_App::post_init()
                                     show->GetEventHandler()->ProcessEvent(event);
                                     *phz_checked=matches({0,0,0,0,0,0,0,0});
                                 }
+                                auto* convert=wxWindow::FindWindowByName("entropy-sla-phz-convert",dialog);
+                                auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-phz-conversion-status",dialog));
+                                if(*phz_checked&&convert&&convert->IsEnabled()&&status){
+                                    wxCommandEvent action(wxEVT_BUTTON,convert->GetId());action.SetEventObject(convert);
+                                    convert->GetEventHandler()->ProcessEvent(action);
+                                    *phz_checked=status->GetLabel().Contains(_L("PHZ saved and verified with template settings. Verify on the intended printer before use."));
+                                }else *phz_checked=false;
                                 dialog->EndModal(*phz_checked?wxID_OK:wxID_CANCEL);
                             });
                             wxCommandEvent phz_click(wxEVT_BUTTON,phz_button->GetId());phz_click.SetEventObject(phz_button);
@@ -2407,6 +2437,17 @@ void GUI_App::post_init()
                                plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
                                 throw std::runtime_error("Actual PHZ preview did not match original pixels or changed file/project");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real unencrypted PHZ v2 archive layer preview checked, layers=2";
+                            const auto phz_converted=inspect_phz_v2(phz_output.string());
+                            if(phz_converted.layers.size()!=2||phz_converted.machine!="PHZ test")throw std::runtime_error("Actual PHZ template metadata mismatch");
+                            for(size_t i=0;i<phz_masks.size();++i){
+                                const auto actual=read_phz_v2_layer(phz_output.string(),phz_converted,i);
+                                if(!std::equal(phz_masks[i].begin(),phz_masks[i].end(),actual.pixels.begin(),actual.pixels.end()))
+                                    throw std::runtime_error("Actual PHZ output did not preserve original SL1 exposures");
+                            }
+                            std::ifstream phz_source_after(std::filesystem::u8path(phz_sl1.string()),std::ios::binary);
+                            const std::vector<uint8_t> phz_after_sl1((std::istreambuf_iterator<char>(phz_source_after)),std::istreambuf_iterator<char>());
+                            if(phz_after_sl1!=phz_original_sl1)throw std::runtime_error("PHZ conversion changed original SL1");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real PHZ v2 template export matched two original SL1 exposure layers";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

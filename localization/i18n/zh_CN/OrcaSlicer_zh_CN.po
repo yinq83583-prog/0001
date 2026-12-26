@@ -41688,3 +41688,21 @@ msgstr "已验证区段边界与完整 PHZ 曝光数据。仅格式检查，不�
 
 msgid "PHZ archive validation failed"
 msgstr "PHZ 文件验证失败"
+
+msgid "Unencrypted PHZ v2 exposure preview and exact template export. Encrypted files and other versions are not supported."
+msgstr "未加密 PHZ v2 曝光预览与精确模板导出。暂不支持加密文件及其他版本。"
+
+msgid "Convert SL1 using this PHZ v2 template"
+msgstr "使用此 PHZ v2 模板转换 SL1"
+
+msgid "Save PHZ with template settings"
+msgstr "按模板设置保存 PHZ"
+
+msgid "PHZ saved and verified with template settings. Verify on the intended printer before use."
+msgstr "已按 PHZ 模板设置保存并验证，使用前请在目标打印机验证。"
+
+msgid "PHZ conversion canceled. No output created."
+msgstr "PHZ 转换已取消，未创建输出。"
+
+msgid "The SL1 contains gray values not exactly representable in PHZ v2. No lossy conversion was performed."
+msgstr "SL1 含 PHZ v2 无法精确表示的灰度值，未进行有损转换。"

@@ -114,6 +114,7 @@
 #include <wx/chartype.h>
 #include <utility>
 #include <wx/app.h>
+#include <wx/treectrl.h>
 #include <wx/busycursor.h>
 #include <wx/debug.h>
 #include <wx/anybutton.h>
@@ -5964,8 +5965,44 @@ void GUI_App::post_init()
                                         auto* summary=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-manual-dependency-summary",edit));
                                         if(op&&op->GetCount()==9&&summary&&summary->GetLabel().Contains(_L("Verified support dependencies")+": 2 | 3 / 3")&&
                                            op->GetString(8).Contains(_L("Remove branch and descendants (one undo)"))){
-                                            op->SetSelection(8);wxCommandEvent choose(wxEVT_CHOICE,op->GetId());choose.SetEventObject(op);choose.SetInt(8);op->GetEventHandler()->ProcessEvent(choose);
-                                            *checked=true;
+                                            auto* open_tree=wxWindow::FindWindowByName("entropy-sla-manual-dependency-tree-open",edit);
+                                            if(open_tree&&open_tree->IsEnabled()){
+                                                auto tree_checked=std::make_shared<bool>(false);
+                                                wxGetApp().CallAfter([tree_checked]{
+                                                    auto* graph=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-dependency-tree-dialog"));
+                                                    if(!graph)return;
+                                                    auto* tree=dynamic_cast<wxTreeCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-dependency-tree",graph));
+                                                    auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-dependency-tree-detail",graph));
+                                                    auto* remove=wxWindow::FindWindowByName("entropy-sla-manual-dependency-remove",graph);
+                                                    auto* edit_node=wxWindow::FindWindowByName("entropy-sla-manual-dependency-edit",graph);
+                                                    if(tree&&detail&&remove&&edit_node){
+                                                        wxTreeItemIdValue cookie1{},cookie2{},cookie3{};
+                                                        const auto root=tree->GetFirstChild(tree->GetRootItem(),cookie1);
+                                                        const auto child=root.IsOk()?tree->GetFirstChild(root,cookie2):wxTreeItemId{};
+                                                        const auto chain=child.IsOk()?tree->GetFirstChild(child,cookie3):wxTreeItemId{};
+                                                        if(root.IsOk()&&child.IsOk()&&chain.IsOk()&&tree->GetItemText(root).StartsWith("#1 ")&&
+                                                           tree->GetItemText(child).StartsWith("#2 ")&&tree->GetItemText(chain).StartsWith("#3 ")){
+                                                            tree->SelectItem(child);
+                                                            wxTreeEvent selected(wxEVT_TREE_SEL_CHANGED,tree,child);selected.SetEventObject(tree);
+                                                            tree->GetEventHandler()->ProcessEvent(selected);
+                                                            *tree_checked=detail->GetValue().Contains(_L("Actual parent request")+": #1")&&
+                                                                detail->GetValue().Contains(_L("Verified output axes")+": 1")&&
+                                                                detail->GetValue().Contains(_L("Requests in removable subtree")+": 2")&&
+                                                                remove->IsEnabled()&&!edit_node->IsEnabled();
+                                                            if(*tree_checked){
+                                                                wxCommandEvent click_remove(wxEVT_BUTTON,remove->GetId());click_remove.SetEventObject(remove);
+                                                                remove->GetEventHandler()->ProcessEvent(click_remove);return;
+                                                            }
+                                                        }
+                                                    }
+                                                    graph->EndModal(wxID_CANCEL);
+                                                });
+                                                wxCommandEvent view_graph(wxEVT_BUTTON,open_tree->GetId());view_graph.SetEventObject(open_tree);
+                                                open_tree->GetEventHandler()->ProcessEvent(view_graph);
+                                                *checked=*tree_checked&&op->GetSelection()==8;
+                                                if(*checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual dependency tree showed native parent axes and selected real subtree action";
+                                            }
+
                                         }
                                         edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
                                     });

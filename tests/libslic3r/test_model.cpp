@@ -3426,6 +3426,10 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     const auto graph=sla::analyze_manual_support_dependencies(chain_cfg.manual_crossbrace_links,chain_members,PI/4,20.,-17.);
     REQUIRE(graph.complete);CHECK(graph.verified_outputs==3);CHECK(graph.verified_edges==2);REQUIRE(graph.parent.size()==3);
     CHECK_FALSE(graph.parent[0].has_value());CHECK(graph.parent[1]==std::optional<size_t>{0});CHECK(graph.parent[2]==std::optional<size_t>{1});
+    REQUIRE(graph.output_axes.size()==3);
+    REQUIRE(graph.output_axes[0]);REQUIRE(graph.output_axes[1]);REQUIRE(graph.output_axes[2]);
+    CHECK(graph.output_axes[0]->size()==2);CHECK(graph.output_axes[1]->size()==1);CHECK(graph.output_axes[2]->size()==1);
+    CHECK(graph.output_axes[0].value()==root_keys.value());CHECK(graph.output_axes[1]->front()==*child_key);CHECK(graph.output_axes[2]->front()==*chain_key);
     auto subtree=chain_cfg.manual_crossbrace_links;size_t subtree_removed=0;
     REQUIRE(sla::remove_manual_subtree(subtree,1,graph,subtree_removed));CHECK(subtree_removed==2);REQUIRE(subtree.size()==1);
     CHECK(sla::serialize_manual_crossbrace_links(subtree)==sla::serialize_manual_crossbrace_links(cfg.manual_crossbrace_links));

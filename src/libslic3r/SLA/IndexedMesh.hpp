@@ -309,6 +309,7 @@ std::optional<std::vector<CrossbraceAxisKey>> actual_manual_root_axes(const Manu
 struct ManualSupportDependencyGraph {
     std::string source_metadata;
     std::vector<std::optional<size_t>> parent;
+    std::vector<std::optional<std::vector<CrossbraceAxisKey>>> output_axes;
     size_t verified_outputs=0,verified_edges=0;
     bool complete=false;
 };

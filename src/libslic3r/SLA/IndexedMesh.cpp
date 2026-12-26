@@ -1150,7 +1150,8 @@ ManualSupportDependencyGraph analyze_manual_support_dependencies(const std::vect
     if(entries.size()>32||members.size()>50000)return graph;
     graph.source_metadata=serialize_manual_crossbrace_links(entries);
     graph.parent.resize(entries.size());
-    std::vector<std::optional<std::vector<CrossbraceAxisKey>>> outputs(entries.size());
+    graph.output_axes.resize(entries.size());
+    auto& outputs=graph.output_axes;
     bool good=true;
     for(size_t i=0;i<entries.size();++i){
         outputs[i]=actual_manual_connection_axes(entries[i],members,slope_rad,max_length,minimum_z);

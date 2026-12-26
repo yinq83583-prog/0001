@@ -6,6 +6,7 @@
 #include <wx/textctrl.h>
 #include <wx/stattext.h>
 #include <wx/statbox.h>
+#include <wx/treectrl.h>
 #include <wx/choicdlg.h>
 #include <wx/choice.h>
 #include <wx/checklst.h>
@@ -2359,6 +2360,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     static_cast<unsigned long long>(dependency_graph.verified_edges),static_cast<unsigned long long>(dependency_graph.verified_outputs),static_cast<unsigned long long>(manual_links.size()))+
                     (dependency_graph.complete?wxString{}:" | "+_L("Incomplete graph; subtree removal disabled")));
                 dependency_summary->SetName("entropy-sla-manual-dependency-summary");box->Add(dependency_summary,0,wxLEFT|wxRIGHT,FromDIP(8));
+                auto* dependency_view=new wxButton(&edit,wxID_ANY,_L("View actual support dependency tree"));
+                dependency_view->SetName("entropy-sla-manual-dependency-tree-open");dependency_view->Enable(!manual_links.empty());
+                box->Add(dependency_view,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
                 auto* grid=new wxFlexGridSizer(2,FromDIP(6),FromDIP(6));grid->AddGrowableCol(1,1);
                 auto* first=new wxChoice(&edit,wxID_ANY);first->SetName("entropy-sla-manual-first");
                 auto* second=new wxChoice(&edit,wxID_ANY);second->SetName("entropy-sla-manual-second");
@@ -2532,6 +2536,87 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     repeat->ChangeValue("1");repeat_step->ChangeValue("15");
                 };
                 operation->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){show_operation();});show_operation();
+                dependency_view->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    wxDialog hierarchy(&edit,wxID_ANY,_L("Actual support dependency tree"),wxDefaultPosition,FromDIP(wxSize(780,470)),
+                        wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                    hierarchy.SetName("entropy-sla-manual-dependency-tree-dialog");
+                    auto* pane=new wxBoxSizer(wxVERTICAL);
+                    auto* body=new wxBoxSizer(wxHORIZONTAL);
+                    auto* tree=new wxTreeCtrl(&hierarchy,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(330,335)),wxTR_HAS_BUTTONS|wxTR_LINES_AT_ROOT|wxTR_SINGLE);
+                    tree->SetName("entropy-sla-manual-dependency-tree");body->Add(tree,1,wxALL|wxEXPAND,FromDIP(6));
+                    auto* actual_detail=new wxTextCtrl(&hierarchy,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(400,335)),wxTE_MULTILINE|wxTE_READONLY);
+                    actual_detail->SetName("entropy-sla-manual-dependency-tree-detail");body->Add(actual_detail,1,wxALL|wxEXPAND,FromDIP(6));
+                    pane->Add(body,1,wxEXPAND);
+                    const auto root=tree->AddRoot(_L("Generated manual support requests"));
+                    std::vector<wxTreeItemId> nodes(manual_links.size());
+                    auto node_label=[&](size_t i){
+                        const auto& row=manual_links[i];
+                        const auto kind=(!row.first_manual&&!row.second_manual)?_L("Root manual support rod"):
+                            row.chain_anchor?_L("Chained dependent branch"):_L("Dependent manual support rod");
+                        const auto count=i<dependency_graph.output_axes.size()&&dependency_graph.output_axes[i]?
+                            dependency_graph.output_axes[i]->size():0;
+                        return wxString::Format("#%llu ",static_cast<unsigned long long>(i+1))+kind+
+                            wxString::Format(" | %llu",static_cast<unsigned long long>(count));
+                    };
+                    if(dependency_graph.complete){
+                        std::function<void(size_t,const wxTreeItemId&)> append=[&](size_t i,const wxTreeItemId& parent){
+                            nodes[i]=tree->AppendItem(parent,node_label(i));
+                            for(size_t j=0;j<manual_links.size();++j)
+                                if(dependency_graph.parent[j]&&*dependency_graph.parent[j]==i)append(j,nodes[i]);
+                        };
+                        for(size_t i=0;i<manual_links.size();++i)if(!dependency_graph.parent[i])append(i,root);
+                    }else{
+                        // Show the actual request list but do not infer any
+                        // parent hierarchy from a partially resolved graph.
+                        for(size_t i=0;i<manual_links.size();++i)nodes[i]=tree->AppendItem(root,node_label(i));
+                    }
+                    auto* buttons=new wxBoxSizer(wxHORIZONTAL);
+                    auto* edit_node=new wxButton(&hierarchy,wxID_ANY,_L("Select edit action"));edit_node->SetName("entropy-sla-manual-dependency-edit");
+                    auto* remove_node=new wxButton(&hierarchy,wxID_ANY,_L("Select removal action"));remove_node->SetName("entropy-sla-manual-dependency-remove");
+                    edit_node->Enable(false);remove_node->Enable(false);buttons->Add(edit_node,0,wxALL,FromDIP(4));buttons->Add(remove_node,0,wxALL,FromDIP(4));
+                    buttons->AddStretchSpacer();buttons->Add(new wxButton(&hierarchy,wxID_CANCEL,_L("Cancel")),0,wxALL,FromDIP(4));
+                    pane->Add(buttons,0,wxEXPAND|wxALL,FromDIP(4));
+                    std::optional<size_t> selected;
+                    int removal_action=wxNOT_FOUND;
+                    auto update_node=[&](wxTreeEvent& event){
+                        selected.reset();removal_action=wxNOT_FOUND;edit_node->Enable(false);remove_node->Enable(false);
+                        const auto item=event.GetItem();
+                        for(size_t i=0;i<nodes.size();++i)if(nodes[i]==item){selected=i;break;}
+                        if(!selected){
+                            actual_detail->ChangeValue(dependency_graph.complete?_L("Select a generated request to view its exact axes."):_L("Incomplete graph; subtree removal disabled"));
+                            return;
+                        }
+                        const size_t i=*selected;
+                        wxString description=node_label(i)+"\n";
+                        if(dependency_graph.complete&&dependency_graph.parent[i])
+                            description+=_L("Actual parent request")+wxString::Format(": #%llu\n",static_cast<unsigned long long>(*dependency_graph.parent[i]+1));
+                        if(i<dependency_graph.output_axes.size()&&dependency_graph.output_axes[i]){
+                            const auto& axes=*dependency_graph.output_axes[i];
+                            description+=_L("Verified output axes")+wxString::Format(": %llu\n",static_cast<unsigned long long>(axes.size()));
+                            for(const auto& key:axes)description+=wxString::Format("A(%.3f, %.3f, %.3f) B(%.3f, %.3f, %.3f) mm\n",
+                                key[0]*.001,key[1]*.001,key[2]*.001,key[3]*.001,key[4]*.001,key[5]*.001);
+                        }else description+=_L("Actual output missing or ambiguous")+"\n";
+                        if(dependency_graph.complete){
+                            if(!protects_dependent(i))removal_action=int(i+1);
+                            for(size_t j=0;j<cascades.size();++j)if(cascades[j].root==i){
+                                removal_action=int(2*manual_links.size()+1+j);
+                                description+=_L("Requests in removable subtree")+wxString::Format(": %llu\n",static_cast<unsigned long long>(cascades[j].removed));break;
+                            }
+                            edit_node->Enable(!protects_dependent(i));
+                            remove_node->Enable(removal_action!=wxNOT_FOUND);
+                        }else description+=_L("Incomplete graph; subtree removal disabled")+"\n";
+                        actual_detail->ChangeValue(description);
+                    };
+                    tree->Bind(wxEVT_TREE_SEL_CHANGED,update_node);
+                    auto apply_action=[&](int index){
+                        if(index==wxNOT_FOUND)return;
+                        operation->SetSelection(index);show_operation();hierarchy.EndModal(wxID_OK);
+                    };
+                    edit_node->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(selected&&edit_node->IsEnabled())apply_action(int(manual_links.size()+1+*selected));});
+                    remove_node->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(remove_node->IsEnabled())apply_action(removal_action);});
+                    hierarchy.SetSizer(pane);tree->ExpandAll();tree->SelectItem(root);hierarchy.CentreOnParent();hierarchy.ShowModal();
+                });
+
                 box->Add(edit.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
                 edit.SetSizer(box);edit.CentreOnParent();
                 if(edit.ShowModal()!=wxID_OK)return;

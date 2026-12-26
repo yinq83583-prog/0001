@@ -269,6 +269,7 @@ try {
                 $log -notmatch 'Workspace smoke: one undo restored exact original dependent rod request' -or
                 $log -notmatch 'Workspace smoke: actual v6 chained branch generated fourth manual rod on existing child' -or
                 $log -notmatch 'Workspace smoke: actual v6 intermediate subtree removed child and descendant but preserved root' -or
+                $log -notmatch 'Workspace smoke: actual dependency tree showed native parent axes and selected real subtree action' -or
                 $log -notmatch 'Workspace smoke: one undo restored complete v6 dependency subtree' -or
                 $log -notmatch 'Workspace smoke: one undo restored v5 after native chained branch' -or
                 $log -notmatch 'Workspace smoke: dependent branch undo restored root split metadata' -or

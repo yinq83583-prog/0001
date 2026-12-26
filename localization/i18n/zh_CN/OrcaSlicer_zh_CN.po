@@ -42591,3 +42591,36 @@ msgstr "已验证支撑依赖关系"
 
 msgid "Incomplete graph; subtree removal disabled"
 msgstr "依赖图不完整；禁用子树移除"
+
+msgid "View actual support dependency tree"
+msgstr "查看真实支撑依赖树"
+
+msgid "Actual support dependency tree"
+msgstr "真实支撑依赖树"
+
+msgid "Generated manual support requests"
+msgstr "已生成手动支撑请求"
+
+msgid "Chained dependent branch"
+msgstr "多级依附分支"
+
+msgid "Select edit action"
+msgstr "选择编辑操作"
+
+msgid "Select removal action"
+msgstr "选择移除操作"
+
+msgid "Select a generated request to view its exact axes."
+msgstr "选择一个真实生成请求，查看精确支撑轴。"
+
+msgid "Actual parent request"
+msgstr "真实父级请求"
+
+msgid "Verified output axes"
+msgstr "已验证输出杆轴"
+
+msgid "Actual output missing or ambiguous"
+msgstr "实际输出缺失或匹配不唯一"
+
+msgid "Requests in removable subtree"
+msgstr "可移除子树中的请求数"

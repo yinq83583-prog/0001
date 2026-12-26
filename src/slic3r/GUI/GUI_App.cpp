@@ -4917,6 +4917,59 @@ void GUI_App::post_init()
                     if (!boost::filesystem::exists(report_path) || boost::filesystem::file_size(report_path)==0)
                         throw std::runtime_error("Native print report export did not write ZIP");
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA print report dialog and ZIP completed, layers=" << report.layers.size();
+                    size_t vector_layer=0;
+                    while(vector_layer<report.layers.size() && report.layers[vector_layer].area_mm2<=0.)++vector_layer;
+                    if(vector_layer>=report.layers.size())throw std::runtime_error("No actual merged layer for laser vector test");
+                    const auto vectors=plater_->sla_print().laser_vector_layer(vector_layer,.5,30.);
+                    if(vectors.contours.empty() || vectors.hatches.empty() ||
+                       std::abs(vectors.area_mm2-report.layers[vector_layer].area_mm2)>1.e-5)
+                        throw std::runtime_error("Laser vector analysis does not match actual merged layer");
+                    const auto vector_output=into_path(model_path).parent_path()/"workspace-laser-vector-analysis.csv";
+                    auto* vector_button=wxWindow::FindWindowByName("entropy-sla-laser-vectors",mainframe);
+                    if(vector_button)vector_button->UpdateWindowUI();
+                    if(!vector_button||!vector_button->IsEnabled()||
+                       !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT",from_path(vector_output)))
+                        throw std::runtime_error("Actual laser vector analysis button unavailable");
+                    auto vector_checked=std::make_shared<bool>(false);
+                    CallAfter([vector_checked,vector_layer,contours=vectors.contours.size(),hatches=vectors.hatches.size()]{
+                        auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-laser-dialog"));
+                        if(!dialog)return;
+                        auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-layer",dialog));
+                        auto* angle=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-angle",dialog));
+                        auto* calculate=wxWindow::FindWindowByName("entropy-sla-laser-calculate",dialog);
+                        auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-laser-preview",dialog));
+                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-detail",dialog));
+                        auto* save=wxWindow::FindWindowByName("entropy-sla-laser-save",dialog);
+                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-laser-status",dialog));
+                        if(layer&&angle&&calculate&&preview&&detail&&save&&status){
+                            layer->SetValue(int(vector_layer+1));angle->SetValue("30");
+                            wxCommandEvent refresh(wxEVT_BUTTON,calculate->GetId());refresh.SetEventObject(calculate);
+                            calculate->GetEventHandler()->ProcessEvent(refresh);
+                            if(preview->GetBitmap().IsOk() && save->IsEnabled() &&
+                               detail->GetValue().Contains(_L("Contour segments")+wxString::Format(": %llu",static_cast<unsigned long long>(contours))) &&
+                               detail->GetValue().Contains(_L("Hatch segments")+wxString::Format(": %llu",static_cast<unsigned long long>(hatches)))) {
+                                const auto img=preview->GetBitmap().ConvertToImage();
+                                bool yellow=false,cyan=false;
+                                for(int y=0;y<img.GetHeight() && !(yellow&&cyan);++y)for(int x=0;x<img.GetWidth();++x){
+                                    const auto r=img.GetRed(x,y),g=img.GetGreen(x,y),b=img.GetBlue(x,y);
+                                    yellow|=r>200&&g>150&&b<100;cyan|=r<100&&g>175&&b>175;
+                                }
+                                if(yellow&&cyan){
+                                    wxCommandEvent click(wxEVT_BUTTON,save->GetId());click.SetEventObject(save);
+                                    save->GetEventHandler()->ProcessEvent(click);
+                                    *vector_checked=status->GetLabel().Contains(_L("Vector analysis CSV saved. Not a printer job."));
+                                }
+                            }
+                        }
+                        dialog->EndModal(*vector_checked?wxID_OK:wxID_CANCEL);
+                    });
+                    wxCommandEvent vector_click(wxEVT_BUTTON,vector_button->GetId());vector_click.SetEventObject(vector_button);
+                    vector_button->GetEventHandler()->ProcessEvent(vector_click);
+                    std::ifstream vector_file(std::filesystem::u8path(vector_output.string()),std::ios::binary);
+                    const std::string vector_bytes((std::istreambuf_iterator<char>(vector_file)),std::istreambuf_iterator<char>());
+                    if(!*vector_checked || vector_bytes!=vectors.csv())
+                        throw std::runtime_error("Actual laser vector GUI preview/export did not match the merged layer analysis");
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA laser vector geometry preview and CSV matched merged layer";
                     timer->Start(1800);
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: LCD exposure ZIP completed, layers=" <<
                         plater_->sla_print().print_layers().size();

@@ -840,6 +840,106 @@ SLAIslandReport SLAPrint::island_report(double min_area_mm2) const
     return report;
 }
 
+SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spacing_mm,double angle_degrees)
+{
+    if(!std::isfinite(spacing_mm)||spacing_mm<.05||spacing_mm>5.||
+       !std::isfinite(angle_degrees)||angle_degrees<0.||angle_degrees>=180.)
+        throw SlicingError("Invalid laser vector spacing or angle.");
+    constexpr size_t max_vertices=2000000,max_segments=200000,max_rows=20000;
+    SLALaserVectorPlan result;result.spacing_mm=spacing_mm;result.angle_degrees=angle_degrees;
+    if(section.empty())return result;
+    const double angle=angle_degrees*std::acos(-1.)/180.;
+    const Vec2d tangent(std::cos(angle),std::sin(angle)),normal(-std::sin(angle),std::cos(angle));
+    double lo=std::numeric_limits<double>::infinity(),hi=-lo,xlo=lo,xhi=-lo;
+    size_t vertices=0;
+    auto ring=[&](const Polygon& p){
+        if(p.points.size()<3 || p.points.size()>max_vertices-vertices)
+            throw SlicingError("Invalid or oversized laser vector contour.");
+        vertices+=p.points.size();
+        for(size_t i=0;i<p.points.size();++i){
+            const auto& x=p.points[i];const auto& y=p.points[(i+1)%p.points.size()];
+            const Vec2d u(unscaled<double>(x.x()),unscaled<double>(x.y()));
+            const Vec2d v(unscaled<double>(y.x()),unscaled<double>(y.y()));
+            if(!u.allFinite()||!v.allFinite()||u.cwiseAbs().maxCoeff()>1.e5||v.cwiseAbs().maxCoeff()>1.e5)
+                throw SlicingError("Laser vector coordinates exceed analysis range.");
+            lo=std::min(lo,normal.dot(u));hi=std::max(hi,normal.dot(u));
+            xlo=std::min(xlo,tangent.dot(u));xhi=std::max(xhi,tangent.dot(u));
+            const double len=(v-u).norm();
+            if(len<=1.e-9)continue;
+            if(result.contours.size()>=max_segments)throw SlicingError("Laser vector contour analysis exceeds segment limit.");
+            result.contours.push_back({u,v});result.contour_length_mm+=len;
+        }
+    };
+    for(const auto& p:section){
+        const double area=p.area()*SCALING_FACTOR*SCALING_FACTOR;
+        if(!std::isfinite(area)||area<=0.)throw SlicingError("Invalid merged SLA section for laser vector analysis.");
+        result.area_mm2+=area;
+        ring(p.contour);for(const auto& hole:p.holes)ring(hole);
+    }
+    if(!std::isfinite(lo)||!std::isfinite(hi)||hi<=lo||xhi<=xlo)return result;
+    const int64_t first=int64_t(std::ceil(lo/spacing_mm-.5)),last=int64_t(std::floor(hi/spacing_mm-.5));
+    if(last<first)return result; // too narrow for this sampling pitch; contours remain
+    if(uint64_t(last-first+1)>max_rows || uint64_t(last-first+1)*vertices>20000000ULL)
+        throw SlicingError("Laser vector layer exceeds analysis work limit. Increase spacing.");
+    Polylines scan;
+    scan.reserve(size_t(last-first+1));
+    auto point=[](const Vec2d& v){return Point(scaled(v.x()),scaled(v.y()));};
+    for(int64_t k=first;k<=last;++k) {
+        const double y=(double(k)+.5)*spacing_mm;
+        Polyline line;
+        line.points={point(tangent*(xlo-1.)+normal*y),point(tangent*(xhi+1.)+normal*y)};
+        scan.push_back(std::move(line));
+    }
+    // Exact native integer open-line clipping against actual merged
+    // polygons, including holes/disconnected islands. Never connect gaps.
+    const Polylines clipped=intersection_pl(scan,section);
+    struct Hatch{int64_t row;double left;SLALaserVectorSegment segment;};
+    std::vector<Hatch> ordered;
+    for(const auto& line:clipped)for(size_t i=1;i<line.points.size();++i){
+        const auto& p=line.points[i-1];const auto& q=line.points[i];
+        Vec2d u(unscaled<double>(p.x()),unscaled<double>(p.y())),v(unscaled<double>(q.x()),unscaled<double>(q.y()));
+        const double len=(v-u).norm();if(len<=1.e-9)continue;
+        if(ordered.size()+result.contours.size()>=max_segments)throw SlicingError("Laser vector hatch exceeds segment limit.");
+        const int64_t row=int64_t(std::llround(normal.dot((u+v)*.5)/spacing_mm-.5));
+        if(row<first || row>last)throw SlicingError("Invalid clipped laser hatch row.");
+        if(tangent.dot(u)>tangent.dot(v))std::swap(u,v);
+        const double left=tangent.dot(u);
+        if(row%2!=0)std::swap(u,v);
+        ordered.push_back({row,left,{u,v}});result.hatch_length_mm+=len;
+    }
+    std::sort(ordered.begin(),ordered.end(),[](const auto& x,const auto& y){
+        if(x.row!=y.row)return x.row<y.row;
+        return x.row%2==0?x.left<y.left:x.left>y.left;
+    });
+    result.hatches.reserve(ordered.size());
+    for(const auto& h:ordered)result.hatches.push_back(h.segment);
+    return result;
+}
+
+SLALaserVectorPlan SLAPrint::laser_vector_layer(size_t index,double spacing_mm,double angle_degrees) const
+{
+    if(!exposure_stack_ready() || index>=m_printer_input.size())
+        throw SlicingError(L("SLA layer images are incomplete. Slice the entire plate before exporting."));
+    const auto& layer=m_printer_input[index];
+    if(layer.slices().empty())throw SlicingError("Invalid merged SLA laser vector layer.");
+    auto result=plan_sla_laser_section(layer.transformed_slices(),spacing_mm,angle_degrees);
+    result.layer_index=index;
+    result.z_mm=unscaled<double>(layer.level())-.5*layer.slices().front().get().layer_height();
+    return result;
+}
+std::string SLALaserVectorPlan::csv() const
+{
+    std::ostringstream out;out.imbue(std::locale::classic());out<<std::fixed<<std::setprecision(6);
+    out<<"# Geometry analysis only; not a printer job. No laser power, hardware timing or travel commands.\n";
+    out<<"# Coordinates: native merged scene millimeters. No target-device transformation.\n";
+    out<<"layer,z_mm,spacing_mm,angle_degrees,kind,x0_mm,y0_mm,x1_mm,y1_mm\n";
+    auto emit=[&](const std::vector<SLALaserVectorSegment>& segments,const char* kind){
+        for(const auto& segment:segments)out<<layer_index+1<<','<<z_mm<<','<<spacing_mm<<','<<angle_degrees<<','<<kind<<','
+            <<segment.start.x()<<','<<segment.start.y()<<','<<segment.end.x()<<','<<segment.end.y()<<'\n';
+    };
+    emit(contours,"contour");emit(hatches,"hatch");return out.str();
+}
+
 SLAPrintReport SLAPrint::print_report(double min_area_mm2) const
 {
     if (!std::isfinite(min_area_mm2) || min_area_mm2 < 0.)

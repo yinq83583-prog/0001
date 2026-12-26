@@ -16,6 +16,8 @@
 #include "slic3r/GUI/Event.hpp"
 #include <wx/gdicmn.h>
 #include <wx/dcclient.h>
+#include <wx/dcmemory.h>
+#include <fstream>
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <wx/filehistory.h>
@@ -3149,6 +3151,133 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             dialog.SetSizer(layout);
             dialog.CentreOnParent();
             dialog.ShowModal();
+        });
+
+        // Independent geometric laser vector analysis from the exact
+        // native merged exposure layer. Never emit printer commands here.
+        auto* laser_vectors=new wxButton(workspace,wxID_ANY,_L("Laser SLA vector analysis"));
+        laser_vectors->SetName("entropy-sla-laser-vectors");
+        laser_vectors->SetToolTip(_L("Preview contour and clipped hatch geometry. This is not a laser printer job."));
+        workspace_sizer->Add(laser_vectors,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        laser_vectors->Bind(wxEVT_UPDATE_UI,[this,laser_vectors,workspace,exposure_ready](wxUpdateUIEvent& evt) {
+            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
+            if(laser_vectors->IsShown()!=visible){laser_vectors->Show(visible);workspace->Layout();}
+            evt.Enable(exposure_ready());
+        });
+        laser_vectors->Bind(wxEVT_BUTTON,[this,exposure_ready](wxCommandEvent&) {
+            if(!exposure_ready())return;
+            const int plate=m_plater->get_partplate_list().get_curr_plate_index();
+            const auto stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
+            const auto layers=m_plater->sla_print().exposure_layer_heights();
+            if(layers.empty()||layers.size()>size_t(std::numeric_limits<int>::max()))return;
+            wxDialog dialog(this,wxID_ANY,_L("Laser SLA vector analysis"),wxDefaultPosition,FromDIP(wxSize(790,680)),
+                wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-laser-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* help=new wxStaticText(&dialog,wxID_ANY,_L("Native merged model/support/pad geometry in scene coordinates. Yellow contours and cyan hatch lines respect holes and separate regions. Geometric analysis only: no laser power, speed, beam compensation or device commands."));
+            help->Wrap(FromDIP(735));layout->Add(help,0,wxALL|wxEXPAND,FromDIP(8));
+            auto* row=new wxBoxSizer(wxHORIZONTAL);
+            row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Layer")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            auto* layer=new wxSpinCtrl(&dialog,wxID_ANY,"1",wxDefaultPosition,FromDIP(wxSize(95,-1)),wxSP_ARROW_KEYS,1,int(layers.size()),1);
+            layer->SetName("entropy-sla-laser-layer");row->Add(layer,0,wxALL,FromDIP(4));
+            row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Hatch spacing (mm)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            auto* spacing=new wxTextCtrl(&dialog,wxID_ANY,"0.5",wxDefaultPosition,FromDIP(wxSize(70,-1)));
+            spacing->SetName("entropy-sla-laser-spacing");row->Add(spacing,0,wxALL,FromDIP(4));
+            row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Hatch angle (degrees)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            auto* angle=new wxTextCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(65,-1)));
+            angle->SetName("entropy-sla-laser-angle");row->Add(angle,0,wxALL,FromDIP(4));
+            auto* calculate=new wxButton(&dialog,wxID_ANY,_L("Calculate vector geometry"));calculate->SetName("entropy-sla-laser-calculate");
+            row->Add(calculate,0,wxALL,FromDIP(4));layout->Add(row,0,wxALL|wxEXPAND,FromDIP(4));
+            auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-laser-preview");
+            layout->Add(preview,0,wxALIGN_CENTER|wxALL,FromDIP(6));
+            auto* detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(720,105)),wxTE_MULTILINE|wxTE_READONLY);
+            detail->SetName("entropy-sla-laser-detail");layout->Add(detail,1,wxALL|wxEXPAND,FromDIP(8));
+            auto* actions=new wxBoxSizer(wxHORIZONTAL);
+            auto* save=new wxButton(&dialog,wxID_ANY,_L("Export vector analysis CSV"));save->SetName("entropy-sla-laser-save");save->Enable(false);
+            actions->Add(save,0,wxALL,FromDIP(4));actions->AddStretchSpacer();actions->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(4));
+            layout->Add(actions,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-laser-status");
+            layout->Add(status,0,wxALL|wxEXPAND,FromDIP(4));dialog.SetSizer(layout);dialog.CentreOnParent();
+            std::optional<SLALaserVectorPlan> plan;
+            auto refresh=[&] {
+                plan.reset();save->Enable(false);status->SetLabel("");
+                try {
+                    double pitch=0.,degrees=0.;
+                    if(!spacing->GetValue().ToDouble(&pitch)||!angle->GetValue().ToDouble(&degrees))
+                        throw std::runtime_error("Invalid laser vector settings.");
+                    if(!exposure_ready() || plate!=m_plater->get_partplate_list().get_curr_plate_index() ||
+                       stamp!=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp)
+                        throw std::runtime_error("SLA layer geometry changed. Reopen this analysis after slicing.");
+                    wxBusyCursor busy;
+                    auto calculated=m_plater->sla_print().laser_vector_layer(size_t(layer->GetValue()-1),pitch,degrees);
+                    double lo_x=std::numeric_limits<double>::infinity(),hi_x=-lo_x,lo_y=lo_x,hi_y=-lo_x;
+                    for(const auto& seg:calculated.contours)for(const auto& p:{seg.start,seg.end}) {
+                        lo_x=std::min(lo_x,p.x());hi_x=std::max(hi_x,p.x());lo_y=std::min(lo_y,p.y());hi_y=std::max(hi_y,p.y());
+                    }
+                    constexpr int w=680,h=380;
+                    wxBitmap bmp(w,h,24);
+                    if(!bmp.IsOk())throw std::runtime_error("Cannot allocate vector preview.");
+                    {
+                        wxMemoryDC dc(bmp);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
+                        if(!calculated.contours.empty() && hi_x>lo_x && hi_y>lo_y) {
+                            const double scale=std::min((w-32.)/(hi_x-lo_x),(h-32.)/(hi_y-lo_y));
+                            auto draw=[&](const std::vector<SLALaserVectorSegment>& segments,const wxColour& color){
+                                dc.SetPen(wxPen(color,1));
+                                for(const auto& q:segments) {
+                                    dc.DrawLine(int(std::lround(w*.5+(q.start.x()-(lo_x+hi_x)*.5)*scale)),
+                                        int(std::lround(h*.5-(q.start.y()-(lo_y+hi_y)*.5)*scale)),
+                                        int(std::lround(w*.5+(q.end.x()-(lo_x+hi_x)*.5)*scale)),
+                                        int(std::lround(h*.5-(q.end.y()-(lo_y+hi_y)*.5)*scale)));
+                                }
+                            };
+                            draw(calculated.hatches,wxColour(56,216,237));
+                            draw(calculated.contours,wxColour(255,205,65));
+                        }
+                        dc.SelectObject(wxNullBitmap);
+                    }
+                    preview->SetBitmap(bmp);
+                    detail->SetValue(_L("Analyzed layer")+wxString::Format(": %llu, Z %.4f mm\n",static_cast<unsigned long long>(calculated.layer_index+1),calculated.z_mm)+
+                        _L("Merged section area")+wxString::Format(": %.4f mm²\n",calculated.area_mm2)+
+                        _L("Contour segments")+wxString::Format(": %llu, %.4f mm\n",static_cast<unsigned long long>(calculated.contours.size()),calculated.contour_length_mm)+
+                        _L("Hatch segments")+wxString::Format(": %llu, %.4f mm",static_cast<unsigned long long>(calculated.hatches.size()),calculated.hatch_length_mm));
+                    plan=std::move(calculated);save->Enable(true);dialog.Layout();
+                }catch(const std::exception& e){detail->SetValue(from_u8(e.what()));preview->SetBitmap(wxNullBitmap);dialog.Layout();}
+            };
+            auto stale=[&](wxCommandEvent&){plan.reset();save->Enable(false);status->SetLabel(_L("Recalculate vector geometry after changing settings."));};
+            spacing->Bind(wxEVT_TEXT,stale);angle->Bind(wxEVT_TEXT,stale);layer->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){plan.reset();save->Enable(false);status->SetLabel(_L("Recalculate vector geometry after changing settings."));});
+            calculate->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){refresh();});
+            save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(!plan)return;
+                wxString requested,smoke,model;
+                std::string destination;
+                if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&
+                   wxGetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT",&requested)&&
+                   wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)) {
+                    wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT");
+                    const auto path=into_path(requested);
+                    if(path.parent_path()==into_path(model).parent_path()&&path.filename()=="workspace-laser-vector-analysis.csv")
+                        destination=into_u8(requested);
+                }
+                if(destination.empty()){
+                    wxFileDialog file(&dialog,_L("Export vector analysis CSV"),"","sla-vector-analysis.csv","CSV (*.csv)|*.csv",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                    if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());
+                }
+                const auto target=into_path(from_u8(destination));
+                const auto temp=target.parent_path()/boost::filesystem::unique_path("sla-vector-%%%%-%%%%-%%%%.tmp");
+                try {
+                    const std::string bytes=plan->csv();
+                    std::ofstream out(std::filesystem::u8path(temp.string()),std::ios::binary|std::ios::trunc);
+                    out.write(bytes.data(),std::streamsize(bytes.size()));out.close();
+                    if(!out)throw std::runtime_error("Cannot write vector analysis CSV.");
+                    const auto error=Slic3r::rename_file(temp.string(),destination);
+                    if(error)throw std::runtime_error(error.message());
+                    status->SetLabel(_L("Vector analysis CSV saved. Not a printer job."));
+                }catch(const std::exception& e){
+                    boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));
+                }
+                dialog.Layout();
+            });
+            refresh();dialog.ShowModal();
         });
 
         // The original desktop software checks detached regions against the

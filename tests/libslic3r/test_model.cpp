@@ -1647,6 +1647,45 @@ TEST_CASE("SLA support quality detects detached, deep and overlapping contacts",
 }
 
 
+TEST_CASE("SLA neutral laser vector hatch clips real contours holes and separate regions", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+            Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    auto ring=rect(0,0,10,10);Polygon hole=rect(3,3,4,4).contour;hole.reverse();ring.holes.push_back(hole);
+    const ExPolygons section{ring,rect(12,2,2,2)};
+    const auto plan=plan_sla_laser_section(section,1.,0.);
+    CHECK(plan.area_mm2==Catch::Approx(88.));CHECK(plan.contour_length_mm==Catch::Approx(64.));
+    CHECK(plan.hatch_length_mm==Catch::Approx(88.));CHECK(plan.contours.size()==12);
+    CHECK(plan.hatches.size()==16);
+    for(const auto& seg:plan.hatches) {
+        CHECK(std::abs(seg.start.y()-seg.end.y())<1.e-5);
+        for(double t:{.2,.5,.8}) {
+            const Vec2d p=seg.start+t*(seg.end-seg.start);
+            CHECK_FALSE(p.x()>3.&&p.x()<7.&&p.y()>3.&&p.y()<7.);
+            CHECK_FALSE(p.x()>10.&&p.x()<12.);
+        }
+    }
+    const auto angled=plan_sla_laser_section(section,.75,45.);
+    REQUIRE_FALSE(angled.hatches.empty());CHECK(angled.area_mm2==Catch::Approx(88.));
+    for(const auto& seg:angled.hatches) {
+        const auto d=seg.end-seg.start;
+        CHECK(std::abs(std::abs(d.x())-std::abs(d.y()))<1.e-5);
+        for(double t:{.2,.5,.8}) {
+            const Vec2d p=seg.start+t*d;const Point point(scaled(p.x()),scaled(p.y()));
+            CHECK(std::any_of(section.begin(),section.end(),[&](const auto& poly){return poly.contains(point,true);}));
+        }
+    }
+    const auto csv=plan.csv();
+    CHECK(csv.find("Geometry analysis only; not a printer job")!=std::string::npos);
+    CHECK(csv.find(",contour,")!=std::string::npos);CHECK(csv.find(",hatch,")!=std::string::npos);
+    CHECK(plan_sla_laser_section({},1.,0.).hatches.empty());
+    CHECK_THROWS_AS(plan_sla_laser_section(section,.01,0.),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section(section,1.,180.),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section({rect(0,0,2000,2000)},.05,0.),SlicingError);
+}
+
 TEST_CASE("Native SLA islands distinguish positive overlap, holes, touch and unsupported layers", "[Model][SLA]")
 {
     auto rect = [](double x, double y, double w, double h) {

@@ -106,6 +106,20 @@ struct SLAPrintReport {
     void export_zip(Zipper& zipper) const;
 };
 
+// Geometric vector analysis of one actual merged layer. No laser power,
+// speed, device commands, beam compensation or printer compatibility claim.
+struct SLALaserVectorSegment {
+    Vec2d start=Vec2d::Zero(),end=Vec2d::Zero();
+};
+struct SLALaserVectorPlan {
+    size_t layer_index=0;
+    double z_mm=0.,spacing_mm=0.,angle_degrees=0.,area_mm2=0.;
+    double contour_length_mm=0.,hatch_length_mm=0.;
+    std::vector<SLALaserVectorSegment> contours,hatches;
+    std::string csv() const;
+};
+SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spacing_mm,double angle_degrees);
+
 // Void connectivity on actual model-only SLA cross sections. Positive
 // area connectivity in adjacent printed layers is a discretized risk
 // check, not a guarantee of resin flow or pressure relief.
@@ -709,6 +723,7 @@ public:
     void export_exposure_stack(Zipper &zipper) const;
     SLAIslandReport island_report(double min_area_mm2 = 0.01) const;
     SLAPrintReport print_report(double min_area_mm2 = 0.01) const;
+    SLALaserVectorPlan laser_vector_layer(size_t index,double spacing_mm,double angle_degrees) const;
     // Exact disconnected polygons for a completed exposure layer, in merged scene XY.
     ExPolygons island_layer_polygons(size_t layer, double min_area_mm2 = 0.01) const;
     // Idle, completed stack only. Propose at most one contact per disconnected region.

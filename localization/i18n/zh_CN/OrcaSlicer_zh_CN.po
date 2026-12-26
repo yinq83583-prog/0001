@@ -41604,3 +41604,42 @@ msgstr "新连杆可沿两柱向上或向下连续排列。保存前检查实际
 
 msgid "Choose distinct pillars and valid heights, diameter and repeat settings. Obstructed, overlapping or out-of-range series are not saved."
 msgstr "请选择不同支撑柱和有效高度、直径、阵列参数。受阻、重叠或越界的阵列不会保存。"
+
+msgid "Laser SLA vector analysis"
+msgstr "激光 SLA 矢量分析"
+
+msgid "Preview contour and clipped hatch geometry. This is not a laser printer job."
+msgstr "预览轮廓和裁切后的填充矢量几何，不是激光打印任务文件。"
+
+msgid "Native merged model/support/pad geometry in scene coordinates. Yellow contours and cyan hatch lines respect holes and separate regions. Geometric analysis only: no laser power, speed, beam compensation or device commands."
+msgstr "原生合并模型、支撑和底筏层几何，采用场景坐标。黄色轮廓及青色填充线保留孔洞和独立区域。仅几何分析，不含激光功率、速度、光斑补偿或设备指令。"
+
+msgid "Hatch spacing (mm)"
+msgstr "扫描填充间距（mm）"
+
+msgid "Hatch angle (degrees)"
+msgstr "扫描填充角度（°）"
+
+msgid "Calculate vector geometry"
+msgstr "计算矢量几何"
+
+msgid "Export vector analysis CSV"
+msgstr "导出矢量分析 CSV"
+
+msgid "Analyzed layer"
+msgstr "分析层"
+
+msgid "Merged section area"
+msgstr "合并截面面积"
+
+msgid "Contour segments"
+msgstr "轮廓线段"
+
+msgid "Hatch segments"
+msgstr "填充扫描线段"
+
+msgid "Recalculate vector geometry after changing settings."
+msgstr "参数改变后请重新计算矢量几何。"
+
+msgid "Vector analysis CSV saved. Not a printer job."
+msgstr "矢量分析 CSV 已保存，不是打印机任务文件。"

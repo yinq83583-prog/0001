@@ -1,6 +1,9 @@
 #include "ArcSlaJob.hpp"
 #include <algorithm>
 #include <charconv>
+#include <cctype>
+#include <cstdio>
+#include <iterator>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -9,6 +12,9 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <iomanip>
+#include <locale>
+#include <random>
 
 namespace Slic3r {
 namespace {
@@ -39,6 +45,20 @@ void increment(std::map<std::string,uint64_t>& counts,std::string_view name){
     if(it==counts.end()){require(counts.size()<max_tags,"Too many distinct legacy SLA record labels.");counts.emplace(std::string(name),1);}
     else ++it->second;
 }
+void record_statistics(ArcSlaLayerInfo& layer,bool g1,double x,double y,bool previous,double px,double py){
+    if(g1)++layer.g1_records;else ++layer.g0_records;
+    if(!layer.has_xy){layer.has_xy=true;layer.min_x=layer.max_x=x;layer.min_y=layer.max_y=y;}
+    else{layer.min_x=std::min(layer.min_x,x);layer.max_x=std::max(layer.max_x,x);layer.min_y=std::min(layer.min_y,y);layer.max_y=std::max(layer.max_y,y);}
+    if(previous){
+        const double distance=std::hypot(x-px,y-py);
+        ++layer.connected_segments;layer.raw_trace_length+=distance;layer.max_raw_step=std::max(layer.max_raw_step,distance);
+    }else ++layer.trace_runs;
+}
+bool same_statistics(const ArcSlaLayerInfo& a,const ArcSlaLayerInfo& b){
+    return a.g0_records==b.g0_records&&a.g1_records==b.g1_records&&a.connected_segments==b.connected_segments&&a.trace_runs==b.trace_runs&&
+        a.has_xy==b.has_xy&&a.min_x==b.min_x&&a.min_y==b.min_y&&a.max_x==b.max_x&&a.max_y==b.max_y&&
+        a.raw_trace_length==b.raw_trace_length&&a.max_raw_step==b.max_raw_step;
+}
 struct XY {
     bool g1=false;
     double x=0.,y=0.;
@@ -55,7 +75,7 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
     std::ifstream in(path,std::ios::binary);require(bool(in),"Cannot open legacy SLA job.");
     std::string line;uint64_t consumed=0,first_count=0;
     std::vector<std::vector<XY>> first_paths;
-    size_t first_index=size_t(-1);
+    size_t first_index=size_t(-1);bool previous_xy=false;double previous_x=0.,previous_y=0.;
     auto canceled=[&]{return progress&&!progress(std::min(consumed,report.file_size),report.file_size);};
     if(canceled()){report.canceled=true;return report;}
     while(std::getline(in,line)) {
@@ -71,7 +91,7 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
             require(report.declared_layers&&num==report.layers.size()+1&&num<=report.declared_layers,"Legacy SLA layer markers are missing, duplicated or out of order.");
             require(report.layers.size()<max_layers,"Legacy SLA layer count exceeds limit.");
             if(!report.layers.empty())report.layers.back().end_offset=start;
-            report.layers.push_back({num,0,0,0});report.layers.back().start_offset=start;first_index=size_t(-1);
+            report.layers.push_back({num,0,0,0});report.layers.back().start_offset=start;first_index=size_t(-1);previous_xy=false;
         }else if(v.substr(0,6)==";TYPE:"){
             require(!report.layers.empty(),"Legacy SLA path type precedes the first layer.");
             const auto type=trim(v.substr(6));
@@ -86,6 +106,7 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
             auto code=next_token(v);
             require(code.size()>=2&&code.size()<=8&&(code.front()=='G'||code.front()=='M')&&digits(code.substr(1)),"Unsupported legacy SLA command framing.");
             increment(report.command_counts,code);++report.commands;
+            if(code!="G0"&&code!="G1")previous_xy=false;
             if(code=="G5") {
                 while(!v.empty()){
                     const auto token=next_token(v);if(token.empty())break;
@@ -106,6 +127,8 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
                     if(report.layers.empty())++report.unlayered_xy_records;
                     else{
                         ++report.layer_xy_records;++report.layers.back().xy_records;
+                        record_statistics(report.layers.back(),code=="G1",x,y,previous_xy,previous_x,previous_y);
+                        previous_xy=true;previous_x=x;previous_y=y;
                         if(!report.has_xy){report.min_x=report.max_x=x;report.min_y=report.max_y=y;report.has_xy=true;}
                         else{report.min_x=std::min(report.min_x,x);report.max_x=std::max(report.max_x,x);report.min_y=std::min(report.min_y,y);report.max_y=std::max(report.max_y,y);}
                         if(report.layers.size()==1&&first_index!=size_t(-1)){
@@ -113,11 +136,13 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
                             first_paths[first_index].push_back({code=="G1",x,y});++report.first_groups[first_index].xy_records;
                         }
                     }
-                }else if(has_x||has_y){
-                    ++report.partial_xy_records;if(!report.layers.empty())++report.layers.back().partial_xy_records;
+                }else{
+                    previous_xy=false;
+                    if(has_x||has_y){++report.partial_xy_records;if(!report.layers.empty())++report.layers.back().partial_xy_records;}
                 }
             }
         }
+        for(unsigned char ch:line)hash_byte(report.file_fingerprint,ch);if(newline)hash_byte(report.file_fingerprint,'\n');
         if(!report.layers.empty()){
             auto& hash=report.layers.back().fingerprint;
             for(unsigned char c:line)hash_byte(hash,c);if(newline)hash_byte(hash,'\n');
@@ -128,6 +153,11 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
     require(!in.bad()&&consumed==report.file_size&&std::filesystem::file_size(path)==report.file_size&&
         std::filesystem::last_write_time(path)==stamp,"Legacy SLA job changed or could not be fully read.");
     require(report.declared_layers&&report.layers.size()==report.declared_layers&&report.has_xy,"Incomplete legacy SLA layer framing or no explicit layer XY records.");
+    double longest=0.;
+    for(const auto& l:report.layers){
+        report.total_connected_segments+=l.connected_segments;report.total_raw_trace_length+=l.raw_trace_length;
+        if(l.raw_trace_length>longest){longest=l.raw_trace_length;report.longest_trace_layer=l.layer;}
+    }
     std::map<std::string,size_t> previous;
     for(size_t i=0;i<report.first_groups.size();++i){
         auto& group=report.first_groups[i];const auto it=previous.find(group.type);
@@ -190,9 +220,60 @@ ArcSlaLayerPath read_arc_sla_layer(const std::string& filename,const ArcSlaJobIn
             previous=false; // do not reconstruct missing coordinates or unknown motion
         }
     }
+    ArcSlaLayerInfo statistics;double px=0.,py=0.;
+    for(const auto& record:result.records){record_statistics(statistics,record.g1,record.x,record.y,record.connected_to_previous,px,py);px=record.x;py=record.y;}
     require(!first&&!input.bad()&&result.records.size()==expected.xy_records&&
-        result.partial_xy_records==expected.partial_xy_records&&result.groups.size()==expected.type_groups,
+        result.partial_xy_records==expected.partial_xy_records&&result.groups.size()==expected.type_groups&&same_statistics(statistics,expected),
         "Legacy SLA original layer records disagree with inspection.");
     return result;
+}
+std::string arc_sla_layer_statistics_csv(const ArcSlaJobInspection& inspected)
+{
+    require(!inspected.canceled&&inspected.declared_layers&&inspected.layers.size()==inspected.declared_layers,"Inspect the complete legacy SLA job first.");
+    std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
+    out<<"layer,explicit_xy,g0_xy,g1_xy,partial_xy,type_groups,trace_runs,connected_segments,raw_trace_length,raw_max_step,raw_min_x,raw_min_y,raw_max_x,raw_max_y\n";
+    for(const auto& l:inspected.layers){
+        out<<l.layer<<','<<l.xy_records<<','<<l.g0_records<<','<<l.g1_records<<','<<l.partial_xy_records<<','<<l.type_groups<<','<<
+            l.trace_runs<<','<<l.connected_segments<<','<<l.raw_trace_length<<','<<l.max_raw_step<<',';
+        if(l.has_xy)out<<l.min_x<<','<<l.min_y<<','<<l.max_x<<','<<l.max_y;
+        else out<<",,,";
+        out<<'\n';
+    }
+    return out.str();
+}
+bool save_arc_sla_layer_statistics_csv(const std::string& source,const ArcSlaJobInspection& inspected,const std::string& destination,
+    const std::function<bool(uint64_t,uint64_t)>& progress)
+{
+    const auto target=std::filesystem::u8path(destination);auto ext=target.extension().string();
+    std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return char(std::tolower(c));});
+    require(ext==".csv"&&!std::filesystem::exists(target),"Choose a new offline statistics CSV filename.");
+    const auto current=inspect_arc_sla_job(source,progress);
+    if(current.canceled)return false;
+    require(!inspected.canceled&&current.file_size==inspected.file_size&&current.modified==inspected.modified&&
+        current.file_fingerprint==inspected.file_fingerprint&&current.layers.size()==inspected.layers.size(),"Legacy SLA source changed. Inspect again.");
+    const auto bytes=arc_sla_layer_statistics_csv(current);
+    struct Temporary {
+        std::filesystem::path file;
+        ~Temporary(){std::error_code ec;std::filesystem::remove(file,ec);}
+    };
+    std::random_device random;
+    std::ostringstream name;name<<".arc-stats-"<<std::hex<<random()<<"-"<<random()<<"-"<<random()<<".tmp";
+    Temporary temp{target.parent_path()/std::filesystem::u8path(name.str())};
+    require(!std::filesystem::exists(temp.file),"Cannot create a new statistics temporary file.");
+    std::ofstream out(temp.file,std::ios::binary);require(bool(out),"Cannot write original layer statistics.");
+    out.write(bytes.data(),std::streamsize(bytes.size()));out.close();require(bool(out),"Cannot finish original layer statistics.");
+    std::ifstream check(temp.file,std::ios::binary);std::string actual((std::istreambuf_iterator<char>(check)),std::istreambuf_iterator<char>());
+    require(check.eof()||!check.bad(),"Cannot verify statistics CSV.");check.close();
+    require(actual==bytes,"Original layer statistics CSV mismatch.");
+    const auto path=std::filesystem::u8path(source);
+    require(std::filesystem::file_size(path)==current.file_size&&std::filesystem::last_write_time(path)==current.modified,
+        "Legacy SLA source changed. Inspect again.");
+    require(!std::filesystem::exists(target),"Choose a new offline statistics CSV filename.");
+#ifdef _WIN32
+    require(::_wrename(temp.file.c_str(),target.c_str())==0,"Cannot safely create statistics CSV. Existing files are not overwritten.");
+#else
+    std::filesystem::create_hard_link(temp.file,target);
+#endif
+    return true;
 }
 } // namespace Slic3r

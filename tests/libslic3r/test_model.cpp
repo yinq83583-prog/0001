@@ -5617,6 +5617,27 @@ TEST_CASE("Legacy ARC SLA job inspection preserves actual layer framing and type
     CHECK(inspected.first_groups[3].previous_group==2);CHECK_FALSE(inspected.first_groups[3].same_ordered_xy);
     for(const auto& g:inspected.first_groups)CHECK(g.xy_records==2);
     CHECK(inspected.command_counts.at("G6")==1);CHECK(inspected.type_counts.at("FILL")==2);
+    CHECK(inspected.total_connected_segments==8);CHECK(inspected.longest_trace_layer==1);
+    const double first_length=5.*std::sqrt(8.)+std::sqrt(72.)+std::sqrt(13.);
+    CHECK(inspected.layers[0].raw_trace_length==Catch::Approx(first_length));
+    CHECK(inspected.layers[1].raw_trace_length==Catch::Approx(std::sqrt(200.)));
+    CHECK(inspected.total_raw_trace_length==Catch::Approx(first_length+std::sqrt(200.)));
+    CHECK(inspected.layers[0].connected_segments==7);CHECK(inspected.layers[0].trace_runs==1);
+    CHECK(inspected.layers[0].g0_records==4);CHECK(inspected.layers[0].g1_records==4);
+    CHECK(inspected.layers[1].connected_segments==1);CHECK(inspected.layers[1].trace_runs==1);
+    CHECK(inspected.layers[1].max_raw_step==Catch::Approx(std::sqrt(200.)));
+    CHECK(inspected.layers[0].min_x==Catch::Approx(1.));CHECK(inspected.layers[0].max_y==Catch::Approx(9.));
+    ScopedTemporaryFile csv(".csv"),canceled_csv(".csv"),changed_csv(".csv");
+    const auto expected_csv=arc_sla_layer_statistics_csv(inspected);
+    CHECK(expected_csv.find("layer,explicit_xy,g0_xy,g1_xy,partial_xy,type_groups,trace_runs,connected_segments,raw_trace_length")==0);
+    CHECK(expected_csv.find("\n1,8,4,4,0,4,1,7,")!=std::string::npos);
+    CHECK(expected_csv.find("\n2,2,1,1,1,1,1,1,")!=std::string::npos);
+    REQUIRE(save_arc_sla_layer_statistics_csv(path.string(),inspected,csv.string()));
+    std::ifstream csv_input(std::filesystem::u8path(csv.string()),std::ios::binary);
+    CHECK(std::string((std::istreambuf_iterator<char>(csv_input)),std::istreambuf_iterator<char>())==expected_csv);csv_input.close();
+    CHECK_THROWS(save_arc_sla_layer_statistics_csv(path.string(),inspected,csv.string()));
+    CHECK_FALSE(save_arc_sla_layer_statistics_csv(path.string(),inspected,canceled_csv.string(),[](uint64_t,uint64_t){return false;}));
+    CHECK_FALSE(boost::filesystem::exists(canceled_csv.path()));
     const auto first=read_arc_sla_layer(path.string(),inspected,0);
     REQUIRE(first.groups.size()==4);REQUIRE(first.records.size()==8);
     CHECK(first.layer==1);CHECK(first.records[0].g1==false);CHECK_FALSE(first.records[0].connected_to_previous);
@@ -5637,6 +5658,8 @@ TEST_CASE("Legacy ARC SLA job inspection preserves actual layer framing and type
     write(changed);
     std::filesystem::last_write_time(std::filesystem::u8path(path.string()),inspected.modified);
     CHECK_THROWS(read_arc_sla_layer(path.string(),inspected,1)); // exact-length and timestamp change fingerprint
+    CHECK_THROWS(save_arc_sla_layer_statistics_csv(path.string(),inspected,changed_csv.string()));
+    CHECK_FALSE(boost::filesystem::exists(changed_csv.path()));
     write(job);
     auto omit=job;omit.replace(omit.find(";LAYER:2"),8,";LAYER:3");
     write(omit);CHECK_THROWS(inspect_arc_sla_job(path.string()));

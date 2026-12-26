@@ -2838,9 +2838,14 @@ void GUI_App::post_init()
                                 out.write(legacy.data(),std::streamsize(legacy.size()));
                                 if(!out)throw std::runtime_error("Legacy laser job smoke fixture could not be written");
                             }
+                            const auto arc_csv=arc_file.parent_path()/"workspace-arc-statistics.csv";boost::filesystem::remove(arc_csv);
+                            const auto arc_summary=inspect_arc_sla_job(arc_file.string());
+                            if(arc_summary.total_connected_segments!=8||arc_summary.longest_trace_layer!=1)
+                                throw std::runtime_error("Actual ARC raw trace summary mismatch");
                             auto* arc=wxWindow::FindWindowByName("entropy-sla-arc-inspect",mainframe);
                             if(arc)arc->UpdateWindowUI();
-                            if(!arc||!arc->IsEnabled()||!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_INSPECT",from_path(arc_file)))
+                            if(!arc||!arc->IsEnabled()||!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_INSPECT",from_path(arc_file))||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_STATISTICS",from_path(arc_csv)))
                                 throw std::runtime_error("Actual legacy laser job inspection unavailable");
                             auto arc_checked=std::make_shared<bool>(false);
                             CallAfter([arc_checked] {
@@ -2882,6 +2887,19 @@ void GUI_App::post_init()
                                         layer_detail->GetValue().Contains(_L("Partial XY records (not reconstructed)")+": 1")&&
                                         layer_detail->GetValue().Contains(_L("Connected XY trace segments")+": 1");
                                 }else *arc_checked=false;
+                                auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-arc-statistics-chart",dialog));
+                                auto* longest=wxWindow::FindWindowByName("entropy-sla-arc-longest",dialog);
+                                auto* export_stats=wxWindow::FindWindowByName("entropy-sla-arc-statistics-save",dialog);
+                                if(*arc_checked&&chart&&chart->GetBitmap().IsOk()&&longest&&longest->IsEnabled()&&export_stats&&layer_detail){
+                                    const auto image=chart->GetBitmap().ConvertToImage();size_t cyan=0;
+                                    for(int y=0;y<image.GetHeight();++y)for(int x=0;x<image.GetWidth();++x)
+                                        if(image.GetRed(x,y)==56&&image.GetGreen(x,y)==216&&image.GetBlue(x,y)==237)++cyan;
+                                    *arc_checked=cyan>0&&layer_detail->GetValue().Contains(_L("Whole layer raw trace length / longest step")+": 14.142 / 14.142");
+                                    wxCommandEvent jump(wxEVT_BUTTON,longest->GetId());jump.SetEventObject(longest);longest->GetEventHandler()->ProcessEvent(jump);
+                                    *arc_checked=*arc_checked&&layer->GetValue()==1&&layer_detail->GetValue().Contains(_L("Whole layer raw trace length / longest step")+wxString::Format(": %.3f / %.3f",5.*std::sqrt(8.)+std::sqrt(72.)+std::sqrt(13.),std::sqrt(72.)));
+                                    wxCommandEvent save(wxEVT_BUTTON,export_stats->GetId());save.SetEventObject(export_stats);export_stats->GetEventHandler()->ProcessEvent(save);
+                                    *arc_checked=*arc_checked&&layer_detail->GetValue().Contains(_L("Original layer statistics CSV saved. Raw XY units, not a printer job."));
+                                }else *arc_checked=false;
                                 dialog->EndModal(*arc_checked?wxID_OK:wxID_CANCEL);
                             });
                             wxCommandEvent arc_click(wxEVT_BUTTON,arc->GetId());arc_click.SetEventObject(arc);
@@ -2893,6 +2911,12 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual legacy laser inspection did not preserve source/project or compare first-layer path groups");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real legacy ARC SLA job inspection checked layer order and distinct first-layer repeats";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real original ARC SLA layer preview drew two record colors and switched layers and groups";
+                            std::ifstream stats_file(std::filesystem::u8path(arc_csv.string()),std::ios::binary);
+                            const std::string stats_csv((std::istreambuf_iterator<char>(stats_file)),std::istreambuf_iterator<char>());
+                            if(stats_csv!=arc_sla_layer_statistics_csv(arc_summary)||stats_csv.find("\n1,8,4,4,0,4,1,7,")==std::string::npos||
+                                stats_csv.find("\n2,2,1,1,1,1,1,1,")==std::string::npos)
+                                throw std::runtime_error("Actual ARC original layer CSV statistics mismatch");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real ARC whole-job raw trace chart, longest layer and verified CSV exported";
                             const auto factory_file=file.parent_path()/"workspace-arc-factory.cfg";
                             const auto controller_file=file.parent_path()/"workspace-arc-controller.gcode";
                             const std::string factory="[default]\nbuildareax=100\nbuildareay=101\nbuildareaz=200\nPumpingenable=2\nresintemperature=17\n";

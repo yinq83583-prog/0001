@@ -4034,6 +4034,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 detail+=_L("Explicit XY records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.layer_xy_records));
                 detail+=_L("Partial XY records (not reconstructed)")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.partial_xy_records));
                 detail+=_L("XY coordinate extent")+wxString::Format(": X %.3f .. %.3f | Y %.3f .. %.3f\n",result.min_x,result.max_x,result.min_y,result.max_y);
+                detail+=_L("Connected XY trace segments")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.total_connected_segments));
+                detail+=_L("Total raw coordinate trace length")+wxString::Format(": %.3f\n",result.total_raw_trace_length);
+                detail+=_L("Longest raw trace layer")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.longest_trace_layer));
                 detail+=_L("First-layer type groups")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.first_groups.size()));
                 for(size_t i=0;i<result.first_groups.size();++i){
                     const auto& group=result.first_groups[i];
@@ -4052,7 +4055,28 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* layout=new wxBoxSizer(wxVERTICAL);
                 auto* columns=new wxBoxSizer(wxHORIZONTAL);
                 auto* box=new wxTextCtrl(&dialog,wxID_ANY,detail,wxDefaultPosition,FromDIP(wxSize(345,-1)),wxTE_MULTILINE|wxTE_READONLY);
-                box->SetName("entropy-sla-arc-detail");columns->Add(box,1,wxEXPAND|wxALL,FromDIP(8));
+                box->SetName("entropy-sla-arc-detail");
+                auto* left=new wxBoxSizer(wxVERTICAL);
+                auto* chart_label=new wxStaticText(&dialog,wxID_ANY,_L("Original layer trace length (raw XY units)"));
+                left->Add(chart_label,0,wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
+                wxBitmap chart(345,105,24);
+                if(chart.IsOk()){
+                    wxMemoryDC dc(chart);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
+                    dc.SetPen(wxPen(wxColour(75,91,110),1));dc.DrawLine(10,97,335,97);dc.DrawLine(10,7,10,97);
+                    double peak_value=0.;for(const auto& l:result.layers)peak_value=std::max(peak_value,l.raw_trace_length);
+                    dc.SetPen(wxPen(wxColour(56,216,237),2));
+                    for(size_t b=0;b<325&&peak_value>0.;++b){
+                        size_t start=b*result.layers.size()/325,end=std::max(start+1,(b+1)*result.layers.size()/325);
+                        start=std::min(start,result.layers.size()-1);end=std::min(end,result.layers.size());
+                        double length=0.;for(size_t i=start;i<end;++i)length=std::max(length,result.layers[i].raw_trace_length);
+                        const int height=int(std::lround(85.*length/peak_value));
+                        dc.DrawLine(11+int(b),96,11+int(b),96-height);
+                    }
+                    dc.SelectObject(wxNullBitmap);
+                }
+                auto* summary_chart=new wxStaticBitmap(&dialog,wxID_ANY,chart);summary_chart->SetName("entropy-sla-arc-statistics-chart");
+                left->Add(summary_chart,0,wxALIGN_CENTER|wxALL,FromDIP(5));
+                left->Add(box,1,wxEXPAND|wxALL,FromDIP(8));columns->Add(left,1,wxEXPAND);
                 auto* right=new wxBoxSizer(wxVERTICAL);
                 auto* controls=new wxBoxSizer(wxHORIZONTAL);
                 auto* prev=new wxButton(&dialog,wxID_ANY,_L("Previous layer"));prev->SetName("entropy-sla-arc-prev");
@@ -4062,13 +4086,19 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* load_layer=new wxButton(&dialog,wxID_ANY,_L("Load original layer"));load_layer->SetName("entropy-sla-arc-load");
                 for(auto* control:std::array<wxWindow*,4>{prev,layer,next,load_layer})controls->Add(control,0,wxALL,FromDIP(3));
                 right->Add(controls,0,wxEXPAND|wxALL,FromDIP(4));
+                auto* stats_actions=new wxBoxSizer(wxHORIZONTAL);
+                auto* longest=new wxButton(&dialog,wxID_ANY,_L("View longest raw trace layer"));longest->SetName("entropy-sla-arc-longest");
+                longest->Enable(result.longest_trace_layer>0);
+                auto* save_stats=new wxButton(&dialog,wxID_ANY,_L("Export original layer statistics CSV"));save_stats->SetName("entropy-sla-arc-statistics-save");
+                stats_actions->Add(longest,0,wxALL,FromDIP(3));stats_actions->Add(save_stats,0,wxALL,FromDIP(3));
+                right->Add(stats_actions,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
                 auto* group=new wxChoice(&dialog,wxID_ANY);group->SetName("entropy-sla-arc-group");
                 right->Add(group,0,wxEXPAND|wxALL,FromDIP(5));
                 auto* leg=new wxStaticText(&dialog,wxID_ANY,_L("Orange: G0 XY records; cyan: G1 XY records. Missing coordinates and intervening commands break the trace. Colors do not indicate laser state."));
                 leg->Wrap(FromDIP(575));right->Add(leg,0,wxEXPAND|wxALL,FromDIP(6));
                 auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);
                 preview->SetName("entropy-sla-arc-preview");right->Add(preview,0,wxALIGN_CENTER|wxALL,FromDIP(6));
-                auto* status=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(590,75)),wxTE_MULTILINE|wxTE_READONLY);
+                auto* status=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(590,100)),wxTE_MULTILINE|wxTE_READONLY);
                 status->SetName("entropy-sla-arc-layer-detail");right->Add(status,1,wxEXPAND|wxALL,FromDIP(5));
                 columns->Add(right,0,wxEXPAND|wxALL,FromDIP(4));layout->Add(columns,1,wxEXPAND);
                 layout->Add(dialog.CreateSeparatedButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
@@ -4104,7 +4134,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         status->SetValue(_L("Original layer")+wxString::Format(": %u\n",current->layer)+
                             _L("Visible explicit XY records")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(visible),static_cast<unsigned long long>(current->records.size()))+
                             _L("Connected XY trace segments")+wxString::Format(": %llu\n",static_cast<unsigned long long>(segments))+
-                            _L("Partial XY records (not reconstructed)")+wxString::Format(": %llu",static_cast<unsigned long long>(current->partial_xy_records)));
+                            _L("Partial XY records (not reconstructed)")+wxString::Format(": %llu\n",static_cast<unsigned long long>(current->partial_xy_records))+
+                            _L("Whole layer raw trace length / longest step")+wxString::Format(": %.3f / %.3f",result.layers[current->layer-1].raw_trace_length,result.layers[current->layer-1].max_raw_step));
                     }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);status->SetValue(from_u8(e.what()));}
                     dialog.Layout();
                 };
@@ -4123,6 +4154,28 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 prev->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(layer->GetValue()>1){layer->SetValue(layer->GetValue()-1);refresh();}});
                 next->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(layer->GetValue()<int(result.layers.size())){layer->SetValue(layer->GetValue()+1);refresh();}});
                 load_layer->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){refresh();});
+                longest->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(result.longest_trace_layer){layer->SetValue(int(result.longest_trace_layer));refresh();}});
+                save_stats->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    try{
+                        std::string destination;wxString fixture;
+                        if(smoke_mode&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_STATISTICS",&fixture)){
+                            wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_STATISTICS");
+                            const auto output=into_path(fixture);const auto source=into_path(from_u8(path));
+                            if(output.parent_path()==source.parent_path()&&output.filename()=="workspace-arc-statistics.csv")destination=into_u8(fixture);
+                        }
+                        if(destination.empty()){
+                            wxFileDialog file(&dialog,_L("Export original layer statistics CSV"),"","arc-layer-statistics.csv","CSV (*.csv)|*.csv",wxFD_SAVE);
+                            if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());
+                        }
+                        bool saved=false;
+                        if(smoke_mode)saved=save_arc_sla_layer_statistics_csv(path,result,destination);
+                        else{
+                            wxProgressDialog progress(_L("Export original layer statistics CSV"),_L("Reviewing original layer framing and XY records..."),100,&dialog,wxPD_AUTO_HIDE|wxPD_CAN_ABORT|wxPD_APP_MODAL);
+                            saved=save_arc_sla_layer_statistics_csv(path,result,destination,[&](uint64_t done,uint64_t total){return progress.Update(total?int(done*100/total):0);});
+                        }
+                        status->SetValue(saved?_L("Original layer statistics CSV saved. Raw XY units, not a printer job."):_L("Original exposure export canceled. No output created."));
+                    }catch(const std::exception& e){status->SetValue(from_u8(e.what()));}
+                });
                 group->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){render();});
                 auto invalidate=[&]{if(current&&current->layer==uint32_t(layer->GetValue()))return;current.reset();preview->SetBitmap(wxNullBitmap);group->Enable(false);status->SetValue(_L("Load the selected original layer to refresh the preview."));prev->Enable(layer->GetValue()>1);next->Enable(layer->GetValue()<int(result.layers.size()));};
                 layer->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){invalidate();});

@@ -42444,3 +42444,24 @@ msgstr "通气受限内部体积"
 
 msgid "Counts geometrically open interior sections without a path through individual inter-layer openings meeting the threshold. Planar side-opening width, resin flow, pad and support obstruction are not assessed."
 msgstr "统计几何上已连通外部、但无法沿每个满足面积阈值的独立层间开口到达外部的截面；不验证同层侧向开口宽度、树脂流动、底筏或支撑阻塞。"
+
+msgid "Total raw coordinate trace length"
+msgstr "原始坐标轨迹累计长度"
+
+msgid "Longest raw trace layer"
+msgstr "原始轨迹最长层"
+
+msgid "Original layer trace length (raw XY units)"
+msgstr "原始层轨迹长度（原始 XY 坐标单位）"
+
+msgid "View longest raw trace layer"
+msgstr "查看原始轨迹最长层"
+
+msgid "Export original layer statistics CSV"
+msgstr "导出原始逐层统计 CSV"
+
+msgid "Whole layer raw trace length / longest step"
+msgstr "整层原始轨迹长度 / 最长单段"
+
+msgid "Original layer statistics CSV saved. Raw XY units, not a printer job."
+msgstr "原始逐层统计 CSV 已保存。原始 XY 坐标单位，不是打印机作业。"

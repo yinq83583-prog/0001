@@ -188,6 +188,7 @@ try {
                 $log -notmatch 'Workspace smoke: real PHZ original grayscale PNG and full ZIP exported pixel-exact' -or
                 $log -notmatch 'Workspace smoke: real legacy ARC SLA job inspection checked layer order and distinct first-layer repeats' -or
                 $log -notmatch 'Workspace smoke: real original ARC SLA layer preview drew two record colors and switched layers and groups' -or
+                $log -notmatch 'Workspace smoke: real ARC whole-job raw trace chart, longest layer and verified CSV exported' -or
                 $log -notmatch 'Workspace smoke: real ARC raw configuration inspection preserved enum and distinct source mismatch' -or
                 $log -notmatch 'Workspace smoke: real SLA circular mesh edge radius=[0-9].*, vertices=64' -or
                 $log -notmatch 'Workspace smoke: actual circular edge miss cleared result and preserved geometry' -or

@@ -14,6 +14,9 @@ struct ArcSlaLayerInfo {
     uint32_t layer=0;
     uint64_t xy_records=0,partial_xy_records=0,type_groups=0;
     uint64_t start_offset=0,end_offset=0,fingerprint=14695981039346656037ULL;
+    uint64_t g0_records=0,g1_records=0,connected_segments=0,trace_runs=0;
+    bool has_xy=false;
+    double min_x=0.,min_y=0.,max_x=0.,max_y=0.,raw_trace_length=0.,max_raw_step=0.;
 };
 struct ArcSlaFirstGroup {
     std::string type;
@@ -27,6 +30,9 @@ struct ArcSlaJobInspection {
     bool canceled=false,has_xy=false;
     std::filesystem::file_time_type modified;
     double min_x=0.,min_y=0.,max_x=0.,max_y=0.;
+    uint64_t file_fingerprint=14695981039346656037ULL,total_connected_segments=0;
+    double total_raw_trace_length=0.;
+    size_t longest_trace_layer=0; // one-based; zero if no connected trace
     std::vector<ArcSlaLayerInfo> layers;
     std::vector<ArcSlaFirstGroup> first_groups;
     std::map<std::string,uint64_t> command_counts,type_counts;
@@ -48,4 +54,8 @@ struct ArcSlaLayerPath {
     uint64_t partial_xy_records=0;
 };
 ArcSlaLayerPath read_arc_sla_layer(const std::string& filename,const ArcSlaJobInspection& inspected,size_t layer);
+// Offline original record statistics only; coordinates have raw source units.
+std::string arc_sla_layer_statistics_csv(const ArcSlaJobInspection& inspected);
+bool save_arc_sla_layer_statistics_csv(const std::string& source,const ArcSlaJobInspection& inspected,const std::string& destination,
+    const std::function<bool(uint64_t,uint64_t)>& progress={});
 } // namespace Slic3r

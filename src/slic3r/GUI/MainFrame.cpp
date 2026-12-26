@@ -2271,6 +2271,35 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(matches==1)available_pillars.push_back({*key,_L("Automatic crossbrace")+wxString::Format(" #%llu  A(%.2f, %.2f, %.2f) B(%.2f, %.2f, %.2f)",
                     static_cast<unsigned long long>(row.index+1),(*key)[0]/1000.,(*key)[1]/1000.,(*key)[2]/1000.,(*key)[3]/1000.,(*key)[4]/1000.,(*key)[5]/1000.),row.member});
             }
+            // Only uniquely matched rods of a root manual request can be
+            // selected as explicit dependent anchors. Do not expose arbitrary
+            // manual rods or chain dependencies to unresolved geometry.
+            std::vector<std::optional<std::vector<sla::CrossbraceAxisKey>>> root_axes(manual_links.size());
+            if(const auto* latest=m_plater->sla_print().get_print_object_by_model_object_id(object_id)){
+                if(latest->is_step_done(slaposSupportTree)&&latest->step_state_with_timestamp(slaposSupportTree).timestamp==stamp){
+                    const auto cfg=make_support_cfg(latest->config());double ground=std::numeric_limits<double>::infinity();
+                    for(const auto& entry:available_pillars)if(entry.member.kind==sla::SupportMemberKind::Pillar)
+                        ground=std::min({ground,entry.member.start.z(),entry.member.end.z()});
+                    for(size_t i=0;i<manual_links.size();++i)
+                        root_axes[i]=sla::actual_manual_root_axes(manual_links[i],inspected_members,cfg.bridge_slope,cfg.max_bridge_length_mm,ground+cfg.base_height_mm);
+                    for(const auto& row:members.inspections)if(row.member.kind==sla::SupportMemberKind::ManualCrossbridge){
+                        const auto key=sla::crossbrace_axis_key(row.member.start,row.member.end);
+                        if(!key)continue;
+                        size_t owner=0;for(const auto& axes:root_axes)if(axes&&std::find(axes->begin(),axes->end(),*key)!=axes->end())++owner;
+                        if(owner==1)available_pillars.push_back({*key,_L("Root manual support rod")+wxString::Format(" #%llu  A(%.2f, %.2f, %.2f) B(%.2f, %.2f, %.2f)",
+                            static_cast<unsigned long long>(row.index+1),(*key)[0]/1000.,(*key)[1]/1000.,(*key)[2]/1000.,(*key)[3]/1000.,(*key)[4]/1000.,(*key)[5]/1000.),row.member});
+                    }
+                }
+            }
+            auto protects_dependent=[&](size_t index){
+                if(index>=manual_links.size()||manual_links[index].first_manual||manual_links[index].second_manual)return false;
+                for(const auto& link:manual_links)if(link.first_manual||link.second_manual){
+                    if(!root_axes[index])return true;
+                    const auto& key=link.first_manual?link.first:link.second;
+                    if(std::find(root_axes[index]->begin(),root_axes[index]->end(),key)!=root_axes[index]->end())return true;
+                }
+                return false;
+            };
             auto* manual_edit=new wxButton(&dialog,wxID_ANY,_L("Manual pillar and branch connections..."));
             manual_edit->SetName("entropy-sla-manual-brace-editor");
             manual_edit->Enable(can_overlay && view && links_valid && (available_pillars.size()>=2 || !manual_links.empty()));
@@ -2286,7 +2315,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* box=new wxBoxSizer(wxVERTICAL);
                 auto* operation=new wxChoice(&edit,wxID_ANY);
                 operation->SetName("entropy-sla-manual-operation");
-                operation->Append(_L("Add connection between generated pillars or automatic crossbraces"));
+                operation->Append(_L("Add connection between pillars, automatic braces or one root manual rod"));
                 for(size_t i=0;i<manual_links.size();++i) {
                     const auto& row=manual_links[i];
                     operation->Append(_L("Remove stored link")+wxString::Format(" #%llu  (%.2f, %.2f) %d%% / (%.2f, %.2f) %d%%",
@@ -2362,6 +2391,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                        !std::isfinite(jx)||!std::isfinite(jy)||!std::isfinite(jz)||std::abs(jx)>3.||std::abs(jy)>3.||std::abs(jz)>3.)return {};
                     sla::ManualCrossbraceLink spec{available_pillars[size_t(a)].key,available_pillars[size_t(b)].key,int(ha),int(hb),int(d)};
                     spec.joint_percent=int(jp);spec.joint_offset_um={int(std::llround(jx*1000.)),int(std::llround(jy*1000.)),int(std::llround(jz*1000.))};
+                    spec.first_manual=available_pillars[size_t(a)].member.kind==sla::SupportMemberKind::ManualCrossbridge;
+                    spec.second_manual=available_pillars[size_t(b)].member.kind==sla::SupportMemberKind::ManualCrossbridge;
                     return spec;
                 };
                 preview_link->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
@@ -2433,12 +2464,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     preview_link->Enable(editable);clear_preview();
                     if(modifying) {
                         const auto& link=manual_links[size_t(op-count-1)];
-                        auto find_pillar=[&](const sla::CrossbraceAxisKey& key)->int {
+                        auto find_pillar=[&](const sla::CrossbraceAxisKey& key,bool manual)->int {
                             for(size_t i=0;i<available_pillars.size();++i)
-                                if(available_pillars[i].key==key)return int(i);
+                                if(available_pillars[i].key==key&&(available_pillars[i].member.kind==sla::SupportMemberKind::ManualCrossbridge)==manual)return int(i);
                             return wxNOT_FOUND;
                         };
-                        first->SetSelection(find_pillar(link.first));second->SetSelection(find_pillar(link.second));
+                        first->SetSelection(find_pillar(link.first,link.first_manual));second->SetSelection(find_pillar(link.second,link.second_manual));
                         first_height->ChangeValue(wxString::Format("%d",link.first_height));
                         second_height->ChangeValue(wxString::Format("%d",link.second_height));
                         diameter->ChangeValue(wxString::Format("%d",link.diameter_percent));
@@ -2465,6 +2496,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const int op=operation->GetSelection();
                 bool valid=false;
                 const int count=int(next.size());
+                if(op>0&&op<=2*count){
+                    const size_t target=size_t(op<=count?op-1:op-count-1);
+                    if(protects_dependent(target)){
+                        wxMessageBox(_L("Remove the dependent branch before editing or removing its root manual rod."),_L("Manual pillar connections"),wxOK|wxICON_WARNING,&dialog);
+                        return;
+                    }
+                }
                 if(op>0 && op<=count){next.erase(next.begin()+op-1);valid=true;}
                 else if(op==0 || (op>count && op<=2*count)) {
                     const int a=first->GetSelection(),b=second->GetSelection();
@@ -2478,6 +2516,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     {
                         sla::ManualCrossbraceLink spec{available_pillars[size_t(a)].key,available_pillars[size_t(b)].key,int(ha),int(hb),int(d)};
                         spec.joint_percent=int(jp);spec.joint_offset_um={int(std::llround(jx*1000.)),int(std::llround(jy*1000.)),int(std::llround(jz*1000.))};
+                    spec.first_manual=available_pillars[size_t(a)].member.kind==sla::SupportMemberKind::ManualCrossbridge;
+                    spec.second_manual=available_pillars[size_t(b)].member.kind==sla::SupportMemberKind::ManualCrossbridge;
                         const auto& first_member=available_pillars[size_t(a)].member;const auto& second_member=available_pillars[size_t(b)].member;
                         const bool branch=first_member.kind!=sla::SupportMemberKind::Pillar||second_member.kind!=sla::SupportMemberKind::Pillar;
                         if(op!=0){

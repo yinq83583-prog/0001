@@ -1332,28 +1332,36 @@ void SupportTreeBuildsteps::append_manual_crossbraces()
     // stored keys. Automatic supports remain unchanged.
     const auto& pillars=m_builder.pillars();
     if(requests.size()>32 || pillars.size()>50000||m_builder.crossbridges().size()>250000)return;
-    auto find=[&](const CrossbraceAxisKey& key)->std::optional<SupportMember> {
+    size_t root_manual_limit=0;
+    auto find=[&](const CrossbraceAxisKey& key,bool manual)->std::optional<SupportMember> {
         std::optional<SupportMember> found;
-        for(const auto& p:pillars)if(crossbrace_axis_key(p.startpoint(),p.endpoint())==std::optional<CrossbraceAxisKey>{key}) {
+        if(!manual)for(const auto& p:pillars)if(crossbrace_axis_key(p.startpoint(),p.endpoint())==std::optional<CrossbraceAxisKey>{key}) {
             if(found)return {};
             found=SupportMember{p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar};
         }
-        // A nonvertical target is one real original automatic crossbrace.
-        // Never anchor a new branch on a previously added manual branch.
-        if(key[0]!=key[3]||key[1]!=key[4])for(const auto& bridge:m_builder.crossbridges()){
-            if(bridge.manual_crossbrace||crossbrace_axis_key(bridge.startp,bridge.endp)!=std::optional<CrossbraceAxisKey>{key})continue;
+        // Manual dependencies resolve only against already-generated root
+        // rods from passes 0/1, never another dependent rod. Explicit kind
+        // prevents a missing manual anchor from falling back to an automatic one.
+        if(key[0]!=key[3]||key[1]!=key[4])for(size_t i=0;i<m_builder.crossbridges().size();++i){
+            const auto& bridge=m_builder.crossbridges()[i];
+            if(bridge.manual_crossbrace!=manual||(manual&&i>=root_manual_limit)||
+               crossbrace_axis_key(bridge.startp,bridge.endp)!=std::optional<CrossbraceAxisKey>{key})continue;
             if(found)return {};
-            found=SupportMember{bridge.startp,bridge.endp,bridge.r,bridge.r,SupportMemberKind::Crossbridge};
+            found=SupportMember{bridge.startp,bridge.endp,bridge.r,bridge.r,
+                manual?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge};
         }
         return found;
     };
     // Preserve the previous straight-link route order, then add optional
     // split paths only after all original requests, so each split screens
     // straight links and earlier split rods against its actual geometry.
-    for(int pass=0;pass<2;++pass)for(const auto& request:requests) {
-        if((request.joint_percent!=0)!=(pass==1))continue;
+    for(int pass=0;pass<3;++pass){
+        if(pass==2)root_manual_limit=m_builder.crossbridges().size();
+        for(const auto& request:requests) {
+        const bool dependent=request.first_manual||request.second_manual;
+        if((dependent?2:request.joint_percent?1:0)!=pass)continue;
         m_thr();
-        const auto first=find(request.first),second=find(request.second);
+        const auto first=find(request.first,request.first_manual),second=find(request.second,request.second_manual);
         if(!first || !second)continue;
         if(request.joint_percent){
             const auto path=make_split_manual_crossbrace(request,*first,*second,m_cfg.bridge_slope,
@@ -1411,6 +1419,7 @@ void SupportTreeBuildsteps::append_manual_crossbraces()
             !(bridge_mesh_distance(link->start,dirv(link->start,link->end),link->start_radius)>=(link->end-link->start).norm()))continue;
         m_builder.add_crossbridge(link->start,link->end,link->start_radius,true);
         ++applied;
+        }
     }
     m_builder.set_manual_link_counts(requests.size(),applied);
 }

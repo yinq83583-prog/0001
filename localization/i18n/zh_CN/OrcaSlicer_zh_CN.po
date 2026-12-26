@@ -42549,3 +42549,12 @@ msgstr "拟建节点 XYZ"
 
 msgid "Profile projection and model-envelope check only; the final native rebuild still checks other members and bridge clearance."
 msgstr "此为轴向平面投影和模型包络筛查；最终原生重建仍检查其他支撑构件及实际桥接净空。"
+
+msgid "Root manual support rod"
+msgstr "根部手动支撑杆"
+
+msgid "Add connection between pillars, automatic braces or one root manual rod"
+msgstr "连接立柱、自动斜杆或一根根部手动杆"
+
+msgid "Remove the dependent branch before editing or removing its root manual rod."
+msgstr "请先移除依附的分支，再编辑或删除其根部手动支撑杆。"

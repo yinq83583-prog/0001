@@ -3110,6 +3110,19 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     CHECK_FALSE(sla::manual_branch_clear(*dual,{brace,lower_brace,lower_brace},*kc,*kd));
     auto manual_target=lower_brace;manual_target.kind=SupportMemberKind::ManualCrossbridge;
     CHECK_FALSE(sla::make_manual_crossbrace(dual_spec,brace,manual_target,PI/4,20.,1.).has_value());
+    auto explicit_dependent=dual_spec;explicit_dependent.second_manual=true;
+    const auto dependent_geometry=sla::make_manual_crossbrace(explicit_dependent,brace,manual_target,PI/4,20.,1.);
+    REQUIRE(dependent_geometry);CHECK((dependent_geometry->start-dual->start).norm()<1.e-8);
+    CHECK_FALSE(sla::make_manual_crossbrace(explicit_dependent,brace,lower_brace,PI/4,20.,1.).has_value());
+    std::vector<sla::ManualCrossbraceLink> dependents;REQUIRE(sla::add_manual_crossbrace_link(dependents,explicit_dependent));
+    const auto dependent_v5=sla::serialize_manual_crossbrace_links(dependents);CHECK(dependent_v5.rfind("v5 ",0)==0);
+    std::vector<sla::ManualCrossbraceLink> dependent_roundtrip;REQUIRE(sla::parse_manual_crossbrace_links(dependent_v5,dependent_roundtrip));
+    REQUIRE(dependent_roundtrip.size()==1);
+    CHECK((dependent_roundtrip[0].first_manual&&dependent_roundtrip[0].first==*kd)||(dependent_roundtrip[0].second_manual&&dependent_roundtrip[0].second==*kd));
+    CHECK_FALSE(sla::parse_manual_crossbrace_links("v4"+dependent_v5.substr(2),dependent_roundtrip));
+    auto invalid_dependency=explicit_dependent;invalid_dependency.first_manual=true;
+    std::vector<sla::ManualCrossbraceLink> rejected_dependencies;CHECK_FALSE(sla::add_manual_crossbrace_link(rejected_dependencies,invalid_dependency));
+
     auto split_spec=decoded[0];split_spec.joint_percent=50;split_spec.joint_offset_um={0,1000,0};
     std::vector<sla::ManualCrossbraceLink> split_rows;REQUIRE(sla::add_manual_crossbrace_link(split_rows,split_spec));
     const auto v4=sla::serialize_manual_crossbrace_links(split_rows);CHECK(v4.rfind("v4 ",0)==0);
@@ -3336,6 +3349,44 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
             return row.member.kind==SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==key;})==1);
     }
     CHECK(its_volume(split_tree->retrieve_mesh(sla::MeshType::Support))>its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
+    std::vector<SupportMember> split_members;
+    for(const auto& row:split_report.inspections)split_members.push_back(row.member);
+    const auto root_keys=sla::actual_manual_root_axes(*split_request,split_members,PI/4,20.,-17.);
+    REQUIRE(root_keys);REQUIRE(root_keys->size()==2);
+    std::optional<sla::ManualCrossbraceLink> child_request;
+    std::optional<SupportMember> child_geometry;
+    for(const auto& a:split_members)for(const auto& b:split_members){
+        if(child_request||a.kind!=SupportMemberKind::ManualCrossbridge||
+           (b.kind!=SupportMemberKind::Pillar&&b.kind!=SupportMemberKind::Crossbridge))continue;
+        const auto ak=sla::crossbrace_axis_key(a.start,a.end),bk=sla::crossbrace_axis_key(b.start,b.end);
+        if(!ak||!bk||*ak==*bk)continue;
+        for(int h1=10;h1<=90&&!child_request;h1+=5)for(int h2=10;h2<=90&&!child_request;h2+=5){
+            sla::ManualCrossbraceLink child{*ak,*bk,h1,h2,50};child.first_manual=true;
+            const auto route=sla::make_manual_crossbrace(child,a,b,PI/4,20.,-17.);
+            if(route&&sla::manual_branch_clear(*route,split_members,*ak,*bk)&&
+               sla::crossbrace_envelope_clear(mesh,route->start,route->end,route->start_radius,.5)){
+                child_request=child;child_geometry=route;
+            }
+        }
+    }
+    REQUIRE(child_request);REQUIRE(child_geometry);
+    auto dependency_cfg=cfg;REQUIRE(sla::add_manual_crossbrace_link(dependency_cfg.manual_crossbrace_links,*child_request));
+    const auto dependency_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,dependency_cfg));REQUIRE(dependency_tree);
+    const auto dependency_report=dependency_tree->member_clearance_report();
+    REQUIRE(dependency_report.manual_links_applied==2);CHECK(dependency_report.manual_crossbridges==3);
+    const auto child_key=sla::crossbrace_axis_key(child_geometry->start,child_geometry->end);
+    REQUIRE(child_key);CHECK(std::count_if(dependency_report.inspections.begin(),dependency_report.inspections.end(),[&](const auto& row){
+        return row.member.kind==SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==child_key;})==1);
+    CHECK(its_volume(dependency_tree->retrieve_mesh(sla::MeshType::Support))>its_volume(split_tree->retrieve_mesh(sla::MeshType::Support))+.001);
+    std::vector<SupportMember> depended_members;for(const auto& row:dependency_report.inspections)depended_members.push_back(row.member);
+    const auto roots_after=sla::actual_manual_root_axes(*split_request,depended_members,PI/4,20.,-17.);
+    REQUIRE(roots_after);CHECK(*roots_after==*root_keys);
+    CHECK_FALSE(sla::actual_manual_root_axes(*child_request,depended_members,PI/4,20.,-17.).has_value());
+    dependency_cfg.manual_crossbrace_links.erase(dependency_cfg.manual_crossbrace_links.begin());
+    const auto orphan=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,dependency_cfg));REQUIRE(orphan);
+    const auto orphan_report=orphan->member_clearance_report();
+    CHECK(orphan_report.manual_links_requested==1);CHECK(orphan_report.manual_links_applied==0);CHECK(orphan_report.manual_crossbridges==0);
+
     auto merged_spec=*split_request;merged_spec.joint_percent=0;merged_spec.joint_offset_um={0,0,0};
     REQUIRE(sla::replace_manual_crossbrace_link(cfg.manual_crossbrace_links,0,merged_spec));
     CHECK(sla::serialize_manual_crossbrace_links(cfg.manual_crossbrace_links).rfind("v1 ",0)==0);

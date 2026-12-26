@@ -4758,3 +4758,69 @@ TEST_CASE("SLA circular boundary is measured from the full connected real mesh l
     square.indices={Vec3i32(0,1,2),Vec3i32(0,2,3)};
     CHECK_FALSE(Measure::sla_circular_boundary(square,Transform3d::Identity(),Vec3d(9.9,5,0),Vec3d::UnitZ()));
 }
+
+
+TEST_CASE("SLA cross-instance component screening checks exact model support and pad geometry", "[Model][SLA]")
+{
+    std::vector<SLAGeometryComponents> instances(3);
+    instances[0].model=make_cube(10,10,10);
+    instances[0].supports=make_cube(2,2,2); // overlap with own model is expected/excluded
+    instances[0].pad=make_cube(2,2,1);
+    instances[1].model=make_cube(5,5,5);instances[1].model.translate(30.f,0.f,0.f);
+    instances[1].pad=make_cube(5,5,5);instances[1].pad.translate(8.f,2.f,2.f);
+    instances[2].model=make_cube(3,3,3);instances[2].model.translate(60.f,0.f,0.f);
+    const auto result=review_sla_component_collisions(instances);
+    CHECK_FALSE(result.limited);CHECK(result.instances==3);CHECK(result.model_components==3);
+    CHECK(result.support_components==1);CHECK(result.pad_components==2);
+    CHECK(result.component_pairs==11); // 3*2 + 3*1 + 2*1
+    CHECK(result.checked_pairs==1);CHECK(result.broadphase_rejected==10);
+    REQUIRE(result.findings.size()==1);
+    CHECK(result.findings[0].first_instance==0);CHECK(result.findings[0].second_instance==1);
+    CHECK(result.findings[0].first_component==0);CHECK(result.findings[0].second_component==2);
+    CHECK(result.surface_pairs>0);CHECK(result.inside_vertices>0);
+    CHECK(result.suspect_component_pairs==1);
+    const auto limited=review_sla_component_collisions(instances,0,0);
+    CHECK(limited.limited);CHECK(limited.checked_pairs==0);
+    instances[1].pad.translate(80.f,0.f,0.f);
+    const auto clear=review_sla_component_collisions(instances);
+    CHECK_FALSE(clear.limited);CHECK(clear.checked_pairs==0);CHECK(clear.broadphase_rejected==11);
+    CHECK(clear.findings.empty());
+}
+
+TEST_CASE("SLA completed native plate reports actual aligned overlapping instances and excludes other plates", "[Model][SLA]")
+{
+    Model model;
+    auto* first=model.add_object();first->name="First model";
+    first->add_volume(make_cube(10,10,4),ModelVolumeType::MODEL_PART,false);
+    auto* ia=first->add_instance();ia->set_offset(Vec3d(25,25,0));
+    auto* second=model.add_object();second->name="Second model";
+    second->add_volume(make_cube(10,10,4),ModelVolumeType::MODEL_PART,false);
+    auto* ib=second->add_instance();ib->set_offset(Vec3d(30,27,0));
+    auto* other=model.add_object();other->name="Other plate";
+    other->add_volume(make_cube(10,10,4),ModelVolumeType::MODEL_PART,false);
+    auto* ic=other->add_instance();ic->set_offset(Vec3d(175,25,0));
+    SLAFullPrintConfig options;
+    options.printer_technology.value=ptSLA;options.supports_enable.value=false;options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{ia->id(),ib->id()}));
+    auto process=[&]{
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+        REQUIRE(print.exposure_stack_ready());
+    };
+    process();
+    const auto hit=print.plate_collision_report();
+    CHECK_FALSE(hit.limited);CHECK(hit.instances==2);CHECK(hit.model_components==2);
+    CHECK(hit.component_pairs==1);CHECK(hit.checked_pairs==1);CHECK(hit.surface_pairs>0);CHECK(hit.suspect_component_pairs==1);
+    REQUIRE(hit.labels.size()==2);
+    CHECK(std::none_of(hit.labels.begin(),hit.labels.end(),[](const std::string& name){return name.find("Other plate")!=std::string::npos;}));
+    ib->set_offset(Vec3d(65,25,0));process();
+    const auto clear=print.plate_collision_report();
+    CHECK_FALSE(clear.limited);CHECK(clear.instances==2);CHECK(clear.broadphase_rejected==1);
+    CHECK(clear.checked_pairs==0);CHECK(clear.surface_pairs==0);CHECK(clear.suspect_component_pairs==0);
+    CHECK(ic->get_offset().isApprox(Vec3d(175,25,0)));
+}

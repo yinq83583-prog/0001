@@ -1579,45 +1579,151 @@ TriangleMesh SLAGeometryComponents::combined(bool include_model, bool include_su
     return result;
 }
 
+namespace {
+SLAGeometryComponents sla_instance_geometry(const SLAPrintObject& object,const SLAPrintObject::Instance& instance)
+{
+    // Preserve the exact existing geometry export frame: shared XY instance
+    // transform and one common bed-relative Z translation for all components.
+    const auto transform = Geometry::assemble_transform(
+        Vec3d(unscaled<double>(instance.shift.x()), unscaled<double>(instance.shift.y()), 0.),
+        double(instance.rotation) * Vec3d::UnitZ(), Vec3d::Ones(),
+        object.is_left_handed() ? Vec3d(-1., 1., 1.) : Vec3d::Ones());
+    SLAGeometryComponents result{object.get_mesh_to_print(),object.support_mesh(),object.pad_mesh()};
+    result.model.transform(transform,object.is_left_handed());
+    if(!result.supports.empty())result.supports.transform(transform,object.is_left_handed());
+    if(!result.pad.empty())result.pad.transform(transform,object.is_left_handed());
+    double zmin=result.model.bounding_box().min.z();
+    if(!result.supports.empty())zmin=std::min(zmin,double(result.supports.bounding_box().min.z()));
+    if(!result.pad.empty())zmin=std::min(zmin,double(result.pad.bounding_box().min.z()));
+    result.model.translate(0.f,0.f,float(-zmin));
+    if(!result.supports.empty())result.supports.translate(0.f,0.f,float(-zmin));
+    if(!result.pad.empty())result.pad.translate(0.f,0.f,float(-zmin));
+    return result;
+}
+}
+
 SLAGeometryComponents SLAPrint::geometry_components() const
 {
     if (!exposure_stack_ready())
         throw SlicingError(L("Complete SLA slicing before exporting geometry."));
     SLAGeometryComponents result;
-    for (const SLAPrintObject* object : m_objects) {
-        if (!object || object->get_mesh_to_print().empty()) continue;
-        for (const auto& instance : object->instances()) {
-            // Same XY mirror, rotation and shift as merge_slices_and_eval_stats
-            // and the native section caps. The three meshes already share the
-            // transformed slicing frame, including printer/material correction.
-            const auto transform = Geometry::assemble_transform(
-                Vec3d(unscaled<double>(instance.shift.x()), unscaled<double>(instance.shift.y()), 0.),
-                double(instance.rotation) * Vec3d::UnitZ(), Vec3d::Ones(),
-                object->is_left_handed() ? Vec3d(-1., 1., 1.) : Vec3d::Ones());
-            TriangleMesh model = object->get_mesh_to_print();
-            TriangleMesh supports = object->support_mesh();
-            TriangleMesh pad = object->pad_mesh();
-            model.transform(transform, object->is_left_handed());
-            if (!supports.empty()) supports.transform(transform, object->is_left_handed());
-            if (!pad.empty()) pad.transform(transform, object->is_left_handed());
-            // One common translation for all generated pieces of an instance.
-            double zmin = model.bounding_box().min.z();
-            if (!supports.empty()) zmin = std::min(zmin, double(supports.bounding_box().min.z()));
-            if (!pad.empty()) zmin = std::min(zmin, double(pad.bounding_box().min.z()));
-            model.translate(0.f, 0.f, static_cast<float>(-zmin));
-            result.model.merge(model);
-            if (!supports.empty()) {
-                supports.translate(0.f, 0.f, static_cast<float>(-zmin));
-                result.supports.merge(supports);
-            }
-            if (!pad.empty()) {
-                pad.translate(0.f, 0.f, static_cast<float>(-zmin));
-                result.pad.merge(pad);
-            }
+    for(const auto* object:m_objects) {
+        if(!object||object->get_mesh_to_print().empty())continue;
+        for(const auto& instance:object->instances()) {
+            auto parts=sla_instance_geometry(*object,instance);
+            result.model.merge(parts.model);
+            if(!parts.supports.empty())result.supports.merge(parts.supports);
+            if(!parts.pad.empty())result.pad.merge(parts.pad);
         }
     }
-    if (result.model.empty()) throw SlicingError(L("No printable SLA model geometry."));
+    if(result.model.empty())throw SlicingError(L("No printable SLA model geometry."));
     return result;
+}
+
+SLAPlateCollisionReport review_sla_component_collisions(const std::vector<SLAGeometryComponents>& instances,
+    size_t triangle_budget,size_t containment_budget)
+{
+    SLAPlateCollisionReport report;report.instances=instances.size();
+    if(instances.size()>64){report.limited=true;return report;}
+    struct Part {
+        size_t instance;int kind;const TriangleMesh* mesh;BoundingBoxf3 bounds;
+        std::unique_ptr<sla::IndexedMesh> index;
+    };
+    std::vector<Part> parts;
+    size_t faces=0,vertices=0;
+    for(size_t i=0;i<instances.size();++i) {
+        const auto& instance=instances[i];
+        const std::array<const TriangleMesh*,3> components={&instance.model,&instance.supports,&instance.pad};
+        for(int kind=0;kind<3;++kind) {
+            const auto* mesh=components[size_t(kind)];
+            if(mesh->empty())continue;
+            ++report.components;
+            if(kind==0)++report.model_components;else if(kind==1)++report.support_components;else ++report.pad_components;
+            if(mesh->its.indices.size()>1000000-faces||mesh->its.vertices.size()>1000000-vertices) {
+                report.limited=true;return report;
+            }
+            faces+=mesh->its.indices.size();vertices+=mesh->its.vertices.size();
+            if(std::any_of(mesh->its.vertices.begin(),mesh->its.vertices.end(),[](const Vec3f& v){
+                return !v.allFinite()||v.cwiseAbs().maxCoeff()>1e7f;})||
+               std::any_of(mesh->its.indices.begin(),mesh->its.indices.end(),[&](const Vec3i32& f){
+                return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh->its.vertices.size();})) {
+                ++report.invalid_components;continue;
+            }
+            parts.push_back({i,kind,mesh,mesh->bounding_box(),{}});
+        }
+    }
+    constexpr size_t review_cap=2000000,component_cap=4096;
+    for(size_t i=0;i<parts.size();++i)for(size_t j=i+1;j<parts.size();++j) {
+        auto& a=parts[i];auto& b=parts[j];
+        if(a.instance==b.instance)continue; // expected own tip/pad connections
+        if(report.component_pairs>=component_cap){report.limited=true;return report;}
+        ++report.component_pairs;
+        if((a.bounds.max.array()+1e-4 < b.bounds.min.array()).any()||
+           (b.bounds.max.array()+1e-4 < a.bounds.min.array()).any()) {
+            ++report.broadphase_rejected;continue;
+        }
+        const size_t work=a.mesh->its.vertices.size()+b.mesh->its.vertices.size();
+        if(report.triangle_candidates>=triangle_budget||report.containment_queries>=containment_budget||
+           work>review_cap-report.reviewed_vertices){report.limited=true;return report;}
+        if(!a.index)a.index=std::make_unique<sla::IndexedMesh>(a.mesh->its);
+        // No exemption for contacts between separate printable instances.
+        const auto surfaces=sla::assess_support_mesh_intersections(*a.index,{},b.mesh->its,0.,
+            triangle_budget-report.triangle_candidates);
+        const auto containment=sla::assess_support_containment(*a.index,{},b.mesh->its,0.,
+            (containment_budget-report.containment_queries)/2);
+        ++report.checked_pairs;
+        report.triangle_candidates+=surfaces.candidate_pairs;
+        const auto& f=containment.support_in_model;const auto& r=containment.model_in_support;
+        report.containment_queries+=f.geometric_queries+r.geometric_queries;
+        report.reviewed_vertices+=f.reviewed+r.reviewed;
+        const size_t inside=f.outside_tip+r.outside_tip,ambiguous=f.ambiguous+r.ambiguous;
+        report.surface_pairs+=surfaces.intersection_pairs;report.inside_vertices+=inside;report.ambiguous_vertices+=ambiguous;
+        if(surfaces.invalid_faces||f.invalid||r.invalid)++report.invalid_components;
+        if(surfaces.intersection_pairs||inside||ambiguous) {
+            ++report.suspect_component_pairs;
+            if(report.findings.size()<500)report.findings.push_back({a.instance,b.instance,a.kind,b.kind,surfaces.intersection_pairs,inside,ambiguous});
+            else report.limited=true;
+        }
+        if(surfaces.limited||f.limited||r.limited||containment.reverse_unavailable||
+           !surfaces.evaluated||!f.evaluated||!r.evaluated){report.limited=true;return report;}
+    }
+    return report;
+}
+
+SLAPlateCollisionReport SLAPrint::plate_collision_report() const
+{
+    if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));
+    std::vector<SLAGeometryComponents> instances;
+    std::vector<std::string> labels;
+    size_t unavailable=0,faces=0,vertices=0;
+    for(const auto* object:m_objects) {
+        if(!object)continue;
+        // The native preview may fall back to the unmodified solid if the
+        // requested hollowed/drilled mesh is unavailable. Do not certify it.
+        if(object->get_mesh_to_print().empty() ||
+           (object->config().hollowing_enable.value&&(&object->get_mesh_to_print()==&object->transformed_mesh()))) {
+            unavailable+=object->instances().size();continue;
+        }
+        for(const auto& instance:object->instances()) {
+            if(instances.size()>=64) {
+                SLAPlateCollisionReport report;report.limited=true;report.instances=instances.size();
+                report.unavailable_geometry=unavailable;return report;
+            }
+            const auto& model=object->get_mesh_to_print();const auto& support=object->support_mesh();const auto& pad=object->pad_mesh();
+            const auto f=model.its.indices.size()+support.its.indices.size()+pad.its.indices.size();
+            const auto v=model.its.vertices.size()+support.its.vertices.size()+pad.its.vertices.size();
+            if(f>1000000-faces||v>1000000-vertices) {
+                SLAPlateCollisionReport report;report.limited=true;report.instances=instances.size();
+                report.unavailable_geometry=unavailable;return report;
+            }
+            faces+=f;vertices+=v;
+            labels.push_back(object->model_object()->name+" #"+std::to_string(instance.instance_id.id));
+            instances.push_back(sla_instance_geometry(*object,instance));
+        }
+    }
+    auto report=review_sla_component_collisions(instances);report.labels=std::move(labels);
+    report.unavailable_geometry=unavailable;
+    return report;
 }
 
 void SLAPrint::export_geometry_components(Zipper &zipper) const

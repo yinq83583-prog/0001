@@ -41769,3 +41769,63 @@ msgstr "所选三角面附近没有可验证的圆形边界。"
 
 msgid "Circle edge: Ctrl+Alt+Shift-click nearby facet."
 msgstr "圆边：Ctrl+Alt+Shift 单击边缘附近的模型面。"
+
+msgid "Complete SLA slicing before checking plate geometry."
+msgstr "请先完成 SLA 切片，再检查整盘几何。"
+
+msgid "Check plate component collisions"
+msgstr "检查整盘组件碰撞"
+
+msgid "Plate geometry changed. Reopen the print report."
+msgstr "整盘几何已变化，请重新打开打印报告。"
+
+msgid "Cross-instance model, support and pad geometry screening"
+msgstr "不同实例的模型、支撑及底筏几何碰撞筛查"
+
+msgid "Reviewed printable instances"
+msgstr "已检查可打印实例"
+
+msgid "Model components"
+msgstr "模型组件数"
+
+msgid "Support components"
+msgstr "支撑组件数"
+
+msgid "Pad components"
+msgstr "底筏组件数"
+
+msgid "Component pairs considered"
+msgstr "候选组件对数"
+
+msgid "Separated by bounding boxes"
+msgstr "包围盒已分离组件对"
+
+msgid "Geometry pairs checked"
+msgstr "实际几何检查组件对"
+
+msgid "Triangle surface contact or intersection pairs"
+msgstr "三角面接触或相交对数"
+
+msgid "Suspected enclosed vertices"
+msgstr "疑似实体内部顶点"
+
+msgid "Ambiguous containment samples"
+msgstr "不确定包含样本"
+
+msgid "Flagged component pairs"
+msgstr "风险组件对数"
+
+msgid "Invalid mesh components or comparisons"
+msgstr "无效网格组件或比较"
+
+msgid "Unavailable instance geometry"
+msgstr "无法获取几何的实例"
+
+msgid "Incomplete or uncertain geometry screening. Do not treat unreviewed areas as clear."
+msgstr "几何筛查不完整或存在不确定项，未检查区域不能视为无风险。"
+
+msgid "No cross-instance contacts or suspected enclosed vertices were detected by this screening."
+msgstr "本次筛查未发现不同实例之间的表面接触或疑似内部顶点。"
+
+msgid "Same-instance support and pad contacts are excluded. Surface contacts do not prove solid overlap volume; this screening is not a print safety certification."
+msgstr "排除同一实例的支撑与底筏接触。表面接触并不代表实际实体重叠体积；本筛查不构成打印安全认证。"

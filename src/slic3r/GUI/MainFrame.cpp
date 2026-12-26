@@ -3331,9 +3331,56 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* actions=new wxBoxSizer(wxHORIZONTAL);
             auto* save=new wxButton(&dialog,wxID_ANY,_L("Export print report ZIP"));
             actions->Add(save,0,wxALL,FromDIP(4));
+            auto* collisions=new wxButton(&dialog,wxID_ANY,_L("Check plate component collisions"));
+            collisions->SetName("entropy-sla-plate-collision");
+            actions->Add(collisions,0,wxALL,FromDIP(4));
             actions->AddStretchSpacer();
             actions->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(4));
             layout->Add(actions,0,wxEXPAND|wxALL,FromDIP(4));
+            const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
+            const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
+            collisions->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,&message,&dialog](wxCommandEvent&) {
+                if(!exposure_ready() || m_plater->get_partplate_list().get_curr_plate_index()!=report_plate ||
+                   m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp) {
+                    wxMessageBox(_L("Plate geometry changed. Reopen the print report."),_L("Check plate component collisions"),wxOK|wxICON_WARNING,&dialog);
+                    return;
+                }
+                try {
+                    wxBusyCursor busy;
+                    const auto result=m_plater->sla_print().plate_collision_report();
+                    wxString text="\n\n"+_L("Cross-instance model, support and pad geometry screening")+"\n";
+                    auto row=[&](const wxString& label,size_t value){text+=label+wxString::Format(": %llu\n",static_cast<unsigned long long>(value));};
+                    row(_L("Reviewed printable instances"),result.instances);
+                    row(_L("Model components"),result.model_components);
+                    row(_L("Support components"),result.support_components);
+                    row(_L("Pad components"),result.pad_components);
+                    row(_L("Component pairs considered"),result.component_pairs);
+                    row(_L("Separated by bounding boxes"),result.broadphase_rejected);
+                    row(_L("Geometry pairs checked"),result.checked_pairs);
+                    row(_L("Triangle surface contact or intersection pairs"),result.surface_pairs);
+                    row(_L("Suspected enclosed vertices"),result.inside_vertices);
+                    row(_L("Ambiguous containment samples"),result.ambiguous_vertices);
+                    row(_L("Flagged component pairs"),result.suspect_component_pairs);
+                    row(_L("Invalid mesh components or comparisons"),result.invalid_components);
+                    row(_L("Unavailable instance geometry"),result.unavailable_geometry);
+                    if(result.limited||result.invalid_components||result.unavailable_geometry||result.ambiguous_vertices)
+                        text+=_L("Incomplete or uncertain geometry screening. Do not treat unreviewed areas as clear.")+"\n";
+                    else if(!result.suspect_component_pairs)
+                        text+=_L("No cross-instance contacts or suspected enclosed vertices were detected by this screening.")+"\n";
+                    const std::array<wxString,3> parts={_L("Model"),_L("Supports"),_L("Pad")};
+                    for(const auto& f:result.findings) {
+                        if(f.first_instance>=result.labels.size()||f.second_instance>=result.labels.size())continue;
+                        text+=from_u8(result.labels[f.first_instance])+" / "+parts[size_t(f.first_component)]+" - "+
+                            from_u8(result.labels[f.second_instance])+" / "+parts[size_t(f.second_component)]+
+                            wxString::Format(" (%llu / %llu / %llu)\n",static_cast<unsigned long long>(f.surface_pairs),
+                                static_cast<unsigned long long>(f.inside_vertices),static_cast<unsigned long long>(f.ambiguous_vertices));
+                    }
+                    text+=_L("Same-instance support and pad contacts are excluded. Surface contacts do not prove solid overlap volume; this screening is not a print safety certification.");
+                    detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
+                } catch(const std::exception& e) {
+                    wxMessageBox(from_u8(e.what()),_L("Check plate component collisions"),wxOK|wxICON_ERROR,&dialog);
+                }
+            });
             save->Bind(wxEVT_BUTTON,[&dialog,&report](wxCommandEvent&) {
                 wxFileDialog file(&dialog,_L("Export print report ZIP"),"","sla-print-report.zip",
                     _L("ZIP archive (*.zip)")+"|*.zip",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);

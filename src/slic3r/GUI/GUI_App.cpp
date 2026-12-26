@@ -1533,6 +1533,37 @@ void GUI_App::post_init()
                             }
                             if(!plater_->is_preview_shown())
                                 throw std::runtime_error("Native SL1 preview panel did not activate");
+                            const auto collision=print.plate_collision_report();
+                            if(collision.limited||collision.unavailable_geometry||collision.invalid_components||
+                               collision.instances!=1||collision.model_components!=1||collision.support_components!=1||
+                               collision.pad_components!=1||collision.component_pairs||collision.checked_pairs)
+                                throw std::runtime_error("Actual native print geometry component screening failed to exclude same-instance connections");
+                            auto* report_button=wxWindow::FindWindowByName("entropy-sla-print-report",mainframe);
+                            if(report_button)report_button->UpdateWindowUI();
+                            if(!report_button||!report_button->IsEnabled())throw std::runtime_error("Plate collision review entry unavailable");
+                            timer->Stop();
+                            auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));
+                                if(!dialog)return;
+                                auto* action=wxWindow::FindWindowByName("entropy-sla-plate-collision",dialog);
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-print-report-detail",dialog));
+                                if(action&&action->IsEnabled()&&detail) {
+                                    wxCommandEvent press(wxEVT_BUTTON,action->GetId());press.SetEventObject(action);
+                                    action->GetEventHandler()->ProcessEvent(press);
+                                    const auto text=detail->GetValue();
+                                    *checked=text.Contains(_L("Reviewed printable instances")+": 1")&&
+                                        text.Contains(_L("Model components")+": 1")&&text.Contains(_L("Support components")+": 1")&&
+                                        text.Contains(_L("Pad components")+": 1")&&text.Contains(_L("Component pairs considered")+": 0")&&
+                                        text.Contains(_L("Flagged component pairs")+": 0");
+                                }
+                                dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent report_click(wxEVT_BUTTON,report_button->GetId());report_click.SetEventObject(report_button);
+                            report_button->GetEventHandler()->ProcessEvent(report_click);
+                            if(!*checked)throw std::runtime_error("Actual plate collision review UI did not report real model/support/pad components");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA plate geometry review presented model, support and pad, excluded own contacts";
+                            timer->Start(1800);
                             sl1_preview_bytes->clear();
                             uint64_t total_bytes=0;
                             for(size_t i=0;i<layers;++i) {

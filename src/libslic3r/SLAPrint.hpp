@@ -81,6 +81,27 @@ struct SLAGeometryComponents {
     TriangleMesh model, supports, pad;
     TriangleMesh combined(bool include_model, bool include_supports, bool include_pad) const;
 };
+// Cross-instance geometry screening. Triangle contacts include touching
+// surfaces, not a measured Boolean overlap volume. Intentional same-instance
+// model/support/pad connections are excluded.
+struct SLAPlateCollisionPair {
+    size_t first_instance=0, second_instance=0;
+    int first_component=0, second_component=0; // 0 model, 1 supports, 2 pad
+    size_t surface_pairs=0, inside_vertices=0, ambiguous_vertices=0;
+};
+struct SLAPlateCollisionReport {
+    size_t instances=0, components=0, model_components=0, support_components=0, pad_components=0;
+    size_t component_pairs=0, broadphase_rejected=0, checked_pairs=0;
+    size_t triangle_candidates=0, containment_queries=0, reviewed_vertices=0;
+    size_t surface_pairs=0, inside_vertices=0, ambiguous_vertices=0, suspect_component_pairs=0;
+    size_t invalid_components=0, unavailable_geometry=0;
+    bool limited=false;
+    std::vector<std::string> labels;
+    std::vector<SLAPlateCollisionPair> findings;
+};
+SLAPlateCollisionReport review_sla_component_collisions(const std::vector<SLAGeometryComponents>& instances,
+    size_t triangle_budget=2000000,size_t containment_budget=250000);
+
 struct SLAIslandReport {
     size_t checked_layers = 0;
     size_t affected_layers = 0;
@@ -738,6 +759,7 @@ public:
     // Idle, completed stack only. Propose at most one contact per disconnected region.
     SLAIslandSupportPlan island_support_plan(double min_area_mm2 = 0.01) const;
     SLAGeometryComponents geometry_components() const;
+    SLAPlateCollisionReport plate_collision_report() const;
     void export_geometry_components(Zipper &zipper) const;
 
     void set_printer(SLAArchive *archiver);

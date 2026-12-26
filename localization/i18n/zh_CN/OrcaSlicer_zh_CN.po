@@ -41643,3 +41643,24 @@ msgstr "参数改变后请重新计算矢量几何。"
 
 msgid "Vector analysis CSV saved. Not a printer job."
 msgstr "矢量分析 CSV 已保存，不是打印机任务文件。"
+
+msgid "Alternate hatch orientation by 90° each layer"
+msgstr "逐层交替扫描方向 90°"
+
+msgid "Export all layers vector ZIP"
+msgstr "导出全部层矢量 ZIP"
+
+msgid "Effective hatch angle"
+msgstr "实际扫描填充角度"
+
+msgid "Invalid vector analysis settings."
+msgstr "矢量分析参数无效。"
+
+msgid "Clipping real layer polygons and writing vector analysis..."
+msgstr "正在裁切真实层多边形并写入矢量分析…"
+
+msgid "Vector stack export canceled. No output created."
+msgstr "多层矢量导出已取消，未创建输出文件。"
+
+msgid "Complete vector analysis ZIP saved. Not a printer job."
+msgstr "完整矢量分析 ZIP 已保存，不是打印机任务文件。"

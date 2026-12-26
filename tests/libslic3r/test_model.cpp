@@ -1140,6 +1140,45 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
         double volume=0.;
         for (const auto& layer:report.layers) volume+=layer.area_mm2*layer.thickness_mm;
         CHECK(volume==Catch::Approx(report.model_volume_mm3+report.support_pad_volume_mm3).margin(1e-3));
+        ScopedTemporaryFile vectors(".zip");
+        SLALaserVectorStackSummary summary;
+        {
+            Zipper zip(vectors.string(),Zipper::NO_COMPRESSION);
+            summary=print.export_laser_vector_stack(zip,1.,30.,true);
+            REQUIRE(summary.complete);zip.finalize();
+        }
+        REQUIRE(summary.layers==report.layers.size());
+        struct VectorReader {mz_zip_archive zip{};~VectorReader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+        REQUIRE(open_zip_reader(&reader.zip,vectors.string()));
+        REQUIRE(mz_zip_reader_get_num_files(&reader.zip)==summary.layers+2);
+        auto read_text=[&](const std::string& name){
+            const int id=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);REQUIRE(id>=0);
+            mz_zip_archive_file_stat st{};REQUIRE(mz_zip_reader_file_stat(&reader.zip,mz_uint(id),&st));
+            std::string bytes(size_t(st.m_uncomp_size),'\0');
+            REQUIRE(mz_zip_reader_extract_to_mem(&reader.zip,mz_uint(id),bytes.data(),bytes.size(),0));return bytes;
+        };
+        double total_contour=0.,total_hatch=0.;size_t n_contour=0,n_hatch=0;
+        for(size_t i=0;i<summary.layers;++i) {
+            const double angle=i%2?120.:30.;
+            const auto plan=print.laser_vector_layer(i,1.,angle);
+            CHECK(plan.area_mm2==Catch::Approx(report.layers[i].area_mm2).margin(.0001));
+            CHECK(plan.z_mm==Catch::Approx(report.layers[i].z_center_mm).margin(.0001));
+            CHECK(read_text(sla_laser_vector_entry_name(i))==plan.csv());
+            total_contour+=plan.contour_length_mm;total_hatch+=plan.hatch_length_mm;
+            n_contour+=plan.contours.size();n_hatch+=plan.hatches.size();
+        }
+        CHECK(summary.contour_length_mm==Catch::Approx(total_contour));
+        CHECK(summary.hatch_length_mm==Catch::Approx(total_hatch));
+        CHECK(summary.contour_segments==n_contour);CHECK(summary.hatch_segments==n_hatch);
+        CHECK(read_text("manifest.csv").find("contour_segments,hatch_segments")!=std::string::npos);
+        CHECK(read_text("README.txt").find("NOT A PRINTER JOB")!=std::string::npos);
+        ScopedTemporaryFile canceled(".zip");
+        {
+            Zipper zip(canceled.string(),Zipper::NO_COMPRESSION);
+            const auto partial=print.export_laser_vector_stack(zip,1.,30.,true,[](size_t done,size_t){return done<1;});
+            CHECK_FALSE(partial.complete);CHECK(partial.layers==1);
+        }
+
     }
 
     // Separate, native model/support/pad geometry must retain its common
@@ -1683,6 +1722,10 @@ TEST_CASE("SLA neutral laser vector hatch clips real contours holes and separate
     CHECK(plan_sla_laser_section({},1.,0.).hatches.empty());
     CHECK_THROWS_AS(plan_sla_laser_section(section,.01,0.),SlicingError);
     CHECK_THROWS_AS(plan_sla_laser_section(section,1.,180.),SlicingError);
+    CHECK(sla_laser_vector_angle(135.,true,1)==Catch::Approx(45.));
+    CHECK(sla_laser_vector_angle(135.,true,2)==Catch::Approx(135.));
+    CHECK(sla_laser_vector_angle(135.,false,1)==Catch::Approx(135.));
+    CHECK_THROWS_AS(sla_laser_vector_angle(180.,true,1),SlicingError);
     CHECK_THROWS_AS(plan_sla_laser_section({rect(0,0,2000,2000)},.05,0.),SlicingError);
 }
 

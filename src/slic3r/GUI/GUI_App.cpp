@@ -4925,10 +4925,12 @@ void GUI_App::post_init()
                        std::abs(vectors.area_mm2-report.layers[vector_layer].area_mm2)>1.e-5)
                         throw std::runtime_error("Laser vector analysis does not match actual merged layer");
                     const auto vector_output=into_path(model_path).parent_path()/"workspace-laser-vector-analysis.csv";
+                    const auto vector_stack_output=into_path(model_path).parent_path()/"workspace-laser-vector-stack.zip";
                     auto* vector_button=wxWindow::FindWindowByName("entropy-sla-laser-vectors",mainframe);
                     if(vector_button)vector_button->UpdateWindowUI();
                     if(!vector_button||!vector_button->IsEnabled()||
-                       !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT",from_path(vector_output)))
+                       !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT",from_path(vector_output)) ||
+                       !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_STACK_OUTPUT",from_path(vector_stack_output)))
                         throw std::runtime_error("Actual laser vector analysis button unavailable");
                     auto vector_checked=std::make_shared<bool>(false);
                     CallAfter([vector_checked,vector_layer,contours=vectors.contours.size(),hatches=vectors.hatches.size()]{
@@ -4941,6 +4943,8 @@ void GUI_App::post_init()
                         auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-detail",dialog));
                         auto* save=wxWindow::FindWindowByName("entropy-sla-laser-save",dialog);
                         auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-laser-status",dialog));
+                        auto* alternate=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-laser-alternate",dialog));
+                        auto* stack=wxWindow::FindWindowByName("entropy-sla-laser-stack-save",dialog);
                         if(layer&&angle&&calculate&&preview&&detail&&save&&status){
                             layer->SetValue(int(vector_layer+1));angle->SetValue("30");
                             wxCommandEvent refresh(wxEVT_BUTTON,calculate->GetId());refresh.SetEventObject(calculate);
@@ -4958,6 +4962,13 @@ void GUI_App::post_init()
                                     wxCommandEvent click(wxEVT_BUTTON,save->GetId());click.SetEventObject(save);
                                     save->GetEventHandler()->ProcessEvent(click);
                                     *vector_checked=status->GetLabel().Contains(_L("Vector analysis CSV saved. Not a printer job."));
+                                    if(*vector_checked && alternate && stack){
+                                        alternate->SetValue(true);wxCommandEvent toggle(wxEVT_CHECKBOX,alternate->GetId());toggle.SetEventObject(alternate);
+                                        toggle.SetInt(1);alternate->GetEventHandler()->ProcessEvent(toggle);
+                                        wxCommandEvent export_stack(wxEVT_BUTTON,stack->GetId());export_stack.SetEventObject(stack);
+                                        stack->GetEventHandler()->ProcessEvent(export_stack);
+                                        *vector_checked=status->GetLabel().Contains(_L("Complete vector analysis ZIP saved. Not a printer job."));
+                                    }else *vector_checked=false;
                                 }
                             }
                         }
@@ -4970,6 +4981,31 @@ void GUI_App::post_init()
                     if(!*vector_checked || vector_bytes!=vectors.csv())
                         throw std::runtime_error("Actual laser vector GUI preview/export did not match the merged layer analysis");
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA laser vector geometry preview and CSV matched merged layer";
+                    {
+                        struct Reader {mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+                        if(!open_zip_reader(&reader.zip,vector_stack_output.string()) ||
+                            mz_zip_reader_get_num_files(&reader.zip)!=report.layers.size()+2)
+                            throw std::runtime_error("Actual laser vector stack ZIP missing complete layer set");
+                        auto extract=[&](const std::string& name){
+                            const int idx=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);
+                            mz_zip_archive_file_stat st{};
+                            if(idx<0||!mz_zip_reader_file_stat(&reader.zip,mz_uint(idx),&st)||st.m_uncomp_size>50000000)
+                                throw std::runtime_error("Actual laser vector stack ZIP has invalid entry");
+                            std::string out(size_t(st.m_uncomp_size),'\0');
+                            if(!mz_zip_reader_extract_to_mem(&reader.zip,mz_uint(idx),out.data(),out.size(),0))
+                                throw std::runtime_error("Cannot read actual laser vector stack output");
+                            return out;
+                        };
+                        if(extract("README.txt").find("NOT A PRINTER JOB")==std::string::npos ||
+                            extract("manifest.csv").find("angle_degrees")==std::string::npos)
+                            throw std::runtime_error("Actual vector analysis stack labels missing");
+                        for(size_t k=0;k<report.layers.size();++k){
+                            const auto expected=plater_->sla_print().laser_vector_layer(k,.5,k%2?120.:30.);
+                            if(extract(sla_laser_vector_entry_name(k))!=expected.csv())
+                                throw std::runtime_error("Actual laser vector stack differs from true merged layer analysis");
+                        }
+                    }
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA laser vector stack ZIP matched all native layers, alternating=90";
                     timer->Start(1800);
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: LCD exposure ZIP completed, layers=" <<
                         plater_->sla_print().print_layers().size();

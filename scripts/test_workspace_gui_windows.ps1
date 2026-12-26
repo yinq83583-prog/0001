@@ -182,6 +182,7 @@ try {
                 $log -notmatch 'Workspace smoke: stale SLA inspected member cleared after drilling' -or
                 $log -notmatch 'Workspace smoke: real SLA print report dialog and ZIP completed, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA laser vector geometry preview and CSV matched merged layer' -or
+                $log -notmatch 'Workspace smoke: real SLA laser vector stack ZIP matched all native layers, alternating=90' -or
                 $log -notmatch 'Workspace smoke: real SLA wall thickness dialog recalculated samples=[1-9].*, measured=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA wall risk points presented, markers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: stale SLA wall risk points cleared after drilling' -or

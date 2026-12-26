@@ -119,6 +119,13 @@ struct SLALaserVectorPlan {
     std::string csv() const;
 };
 SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spacing_mm,double angle_degrees);
+double sla_laser_vector_angle(double base_angle_degrees,bool alternate,size_t layer_index);
+std::string sla_laser_vector_entry_name(size_t layer_index);
+struct SLALaserVectorStackSummary {
+    size_t layers=0,contour_segments=0,hatch_segments=0;
+    double contour_length_mm=0.,hatch_length_mm=0.,peak_area_mm2=0.;
+    bool complete=false;
+};
 
 // Void connectivity on actual model-only SLA cross sections. Positive
 // area connectivity in adjacent printed layers is a discretized risk
@@ -724,6 +731,8 @@ public:
     SLAIslandReport island_report(double min_area_mm2 = 0.01) const;
     SLAPrintReport print_report(double min_area_mm2 = 0.01) const;
     SLALaserVectorPlan laser_vector_layer(size_t index,double spacing_mm,double angle_degrees) const;
+    SLALaserVectorStackSummary export_laser_vector_stack(Zipper& zip,double spacing_mm,double base_angle_degrees,
+        bool alternate,const std::function<bool(size_t,size_t)>& progress={}) const;
     // Exact disconnected polygons for a completed exposure layer, in merged scene XY.
     ExPolygons island_layer_polygons(size_t layer, double min_area_mm2 = 0.01) const;
     // Idle, completed stack only. Propose at most one contact per disconnected region.

@@ -916,6 +916,18 @@ SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spaci
     return result;
 }
 
+double sla_laser_vector_angle(double base_angle_degrees,bool alternate,size_t layer_index)
+{
+    if(!std::isfinite(base_angle_degrees)||base_angle_degrees<0.||base_angle_degrees>=180.)
+        throw SlicingError("Invalid laser vector base angle.");
+    return std::fmod(base_angle_degrees+(alternate && (layer_index%2)?90.:0.),180.);
+}
+
+std::string sla_laser_vector_entry_name(size_t layer_index)
+{
+    std::ostringstream out;out.imbue(std::locale::classic());
+    out<<"layer_"<<std::setw(6)<<std::setfill('0')<<layer_index+1<<".csv";return out.str();
+}
 SLALaserVectorPlan SLAPrint::laser_vector_layer(size_t index,double spacing_mm,double angle_degrees) const
 {
     if(!exposure_stack_ready() || index>=m_printer_input.size())
@@ -940,6 +952,53 @@ std::string SLALaserVectorPlan::csv() const
     emit(contours,"contour");emit(hatches,"hatch");return out.str();
 }
 
+SLALaserVectorStackSummary SLAPrint::export_laser_vector_stack(Zipper& zip,double spacing_mm,double base_angle_degrees,
+    bool alternate,const std::function<bool(size_t,size_t)>& progress) const
+{
+    if(!exposure_stack_ready() || m_printer_input.empty() || m_printer_input.size()>20000)
+        throw SlicingError("SLA exposure stack is incomplete or exceeds vector analysis layer limit.");
+    if(!std::isfinite(spacing_mm)||spacing_mm<.05||spacing_mm>5.)
+        throw SlicingError("Invalid laser vector spacing.");
+    sla_laser_vector_angle(base_angle_degrees,alternate,0);
+    const auto stamp=step_state_with_timestamp(slapsRasterize).timestamp;
+    const size_t count=m_printer_input.size();
+    auto unchanged=[&]{
+        return exposure_stack_ready() && m_printer_input.size()==count &&
+            step_state_with_timestamp(slapsRasterize).timestamp==stamp;
+    };
+    SLALaserVectorStackSummary summary;
+    std::ostringstream manifest;manifest.imbue(std::locale::classic());manifest<<std::fixed<<std::setprecision(6);
+    manifest<<"layer,z_mm,spacing_mm,angle_degrees,area_mm2,contour_segments,hatch_segments,contour_length_mm,hatch_length_mm,file\n";
+    constexpr size_t segment_limit=2000000;
+    uint64_t output_bytes=0;
+    for(size_t i=0;i<count;++i){
+        if(progress && !progress(i,count))return summary;
+        if(!unchanged())throw SlicingError("SLA geometry changed during laser vector export.");
+        const auto plan=laser_vector_layer(i,spacing_mm,sla_laser_vector_angle(base_angle_degrees,alternate,i));
+        if(plan.contours.size()+plan.hatches.size()>segment_limit-summary.contour_segments-summary.hatch_segments)
+            throw SlicingError("Laser vector stack exceeds total segment limit. Increase spacing or use individual layers.");
+        const std::string name=sla_laser_vector_entry_name(i),bytes=plan.csv();
+        output_bytes+=bytes.size();if(output_bytes>500ULL*1024*1024)throw SlicingError("Laser vector ZIP exceeds analysis output limit.");
+        zip.add_entry(name,bytes.data(),bytes.size());
+        manifest<<i+1<<','<<plan.z_mm<<','<<plan.spacing_mm<<','<<plan.angle_degrees<<','<<plan.area_mm2<<','
+                <<plan.contours.size()<<','<<plan.hatches.size()<<','<<plan.contour_length_mm<<','<<plan.hatch_length_mm<<','<<name<<'\n';
+        ++summary.layers;summary.contour_segments+=plan.contours.size();summary.hatch_segments+=plan.hatches.size();
+        summary.contour_length_mm+=plan.contour_length_mm;summary.hatch_length_mm+=plan.hatch_length_mm;
+        summary.peak_area_mm2=std::max(summary.peak_area_mm2,plan.area_mm2);
+    }
+    if(progress && !progress(count,count))return summary;
+    if(!unchanged())throw SlicingError("SLA geometry changed during laser vector export.");
+    const std::string table=manifest.str();zip.add_entry("manifest.csv",table.data(),table.size());
+    std::ostringstream readme;readme.imbue(std::locale::classic());readme<<std::fixed<<std::setprecision(6)
+        <<"LASER SLA VECTOR GEOMETRY ANALYSIS ONLY - NOT A PRINTER JOB\n"
+        <<"Native merged model/support/pad polygons in scene millimeters; no target-device coordinate transformation.\n"
+        <<"Contour boundaries and clipped hatch segments only; no laser power, beam compensation, travel, speed or hardware commands.\n"
+        <<"Layers: "<<summary.layers<<"\nBase angle (deg): "<<base_angle_degrees<<"\nAlternate 90 degrees: "<<(alternate?"yes":"no")
+        <<"\nHatch spacing (mm): "<<spacing_mm<<"\nContour length (mm): "<<summary.contour_length_mm
+        <<"\nHatch length (mm): "<<summary.hatch_length_mm<<"\nPeak area (mm2): "<<summary.peak_area_mm2<<"\n";
+    const std::string note=readme.str();zip.add_entry("README.txt",note.data(),note.size());
+    summary.complete=true;return summary;
+}
 SLAPrintReport SLAPrint::print_report(double min_area_mm2) const
 {
     if (!std::isfinite(min_area_mm2) || min_area_mm2 < 0.)

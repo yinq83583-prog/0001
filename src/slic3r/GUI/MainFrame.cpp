@@ -3188,13 +3188,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             angle->SetName("entropy-sla-laser-angle");row->Add(angle,0,wxALL,FromDIP(4));
             auto* calculate=new wxButton(&dialog,wxID_ANY,_L("Calculate vector geometry"));calculate->SetName("entropy-sla-laser-calculate");
             row->Add(calculate,0,wxALL,FromDIP(4));layout->Add(row,0,wxALL|wxEXPAND,FromDIP(4));
+            auto* alternate=new wxCheckBox(&dialog,wxID_ANY,_L("Alternate hatch orientation by 90° each layer"));
+            alternate->SetName("entropy-sla-laser-alternate");alternate->SetValue(false);
+            layout->Add(alternate,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-laser-preview");
             layout->Add(preview,0,wxALIGN_CENTER|wxALL,FromDIP(6));
             auto* detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(720,105)),wxTE_MULTILINE|wxTE_READONLY);
             detail->SetName("entropy-sla-laser-detail");layout->Add(detail,1,wxALL|wxEXPAND,FromDIP(8));
             auto* actions=new wxBoxSizer(wxHORIZONTAL);
             auto* save=new wxButton(&dialog,wxID_ANY,_L("Export vector analysis CSV"));save->SetName("entropy-sla-laser-save");save->Enable(false);
-            actions->Add(save,0,wxALL,FromDIP(4));actions->AddStretchSpacer();actions->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(4));
+            actions->Add(save,0,wxALL,FromDIP(4));
+            auto* save_stack=new wxButton(&dialog,wxID_ANY,_L("Export all layers vector ZIP"));
+            save_stack->SetName("entropy-sla-laser-stack-save");actions->Add(save_stack,0,wxALL,FromDIP(4));actions->AddStretchSpacer();actions->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(4));
             layout->Add(actions,0,wxEXPAND|wxALL,FromDIP(4));
             auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-laser-status");
             layout->Add(status,0,wxALL|wxEXPAND,FromDIP(4));dialog.SetSizer(layout);dialog.CentreOnParent();
@@ -3209,7 +3214,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                        stamp!=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp)
                         throw std::runtime_error("SLA layer geometry changed. Reopen this analysis after slicing.");
                     wxBusyCursor busy;
-                    auto calculated=m_plater->sla_print().laser_vector_layer(size_t(layer->GetValue()-1),pitch,degrees);
+                    const size_t selected=size_t(layer->GetValue()-1);
+                    auto calculated=m_plater->sla_print().laser_vector_layer(selected,pitch,
+                        sla_laser_vector_angle(degrees,alternate->GetValue(),selected));
                     double lo_x=std::numeric_limits<double>::infinity(),hi_x=-lo_x,lo_y=lo_x,hi_y=-lo_x;
                     for(const auto& seg:calculated.contours)for(const auto& p:{seg.start,seg.end}) {
                         lo_x=std::min(lo_x,p.x());hi_x=std::max(hi_x,p.x());lo_y=std::min(lo_y,p.y());hi_y=std::max(hi_y,p.y());
@@ -3237,6 +3244,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     preview->SetBitmap(bmp);
                     detail->SetValue(_L("Analyzed layer")+wxString::Format(": %llu, Z %.4f mm\n",static_cast<unsigned long long>(calculated.layer_index+1),calculated.z_mm)+
+                        _L("Effective hatch angle")+wxString::Format(": %.3f°\n",calculated.angle_degrees)+
                         _L("Merged section area")+wxString::Format(": %.4f mm²\n",calculated.area_mm2)+
                         _L("Contour segments")+wxString::Format(": %llu, %.4f mm\n",static_cast<unsigned long long>(calculated.contours.size()),calculated.contour_length_mm)+
                         _L("Hatch segments")+wxString::Format(": %llu, %.4f mm",static_cast<unsigned long long>(calculated.hatches.size()),calculated.hatch_length_mm));
@@ -3244,7 +3252,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }catch(const std::exception& e){detail->SetValue(from_u8(e.what()));preview->SetBitmap(wxNullBitmap);dialog.Layout();}
             };
             auto stale=[&](wxCommandEvent&){plan.reset();save->Enable(false);status->SetLabel(_L("Recalculate vector geometry after changing settings."));};
-            spacing->Bind(wxEVT_TEXT,stale);angle->Bind(wxEVT_TEXT,stale);layer->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){plan.reset();save->Enable(false);status->SetLabel(_L("Recalculate vector geometry after changing settings."));});
+            spacing->Bind(wxEVT_TEXT,stale);angle->Bind(wxEVT_TEXT,stale);alternate->Bind(wxEVT_CHECKBOX,stale);layer->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){plan.reset();save->Enable(false);status->SetLabel(_L("Recalculate vector geometry after changing settings."));});
             calculate->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){refresh();});
             save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                 if(!plan)return;
@@ -3272,6 +3280,63 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     const auto error=Slic3r::rename_file(temp.string(),destination);
                     if(error)throw std::runtime_error(error.message());
                     status->SetLabel(_L("Vector analysis CSV saved. Not a printer job."));
+                }catch(const std::exception& e){
+                    boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));
+                }
+                dialog.Layout();
+            });
+            save_stack->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                std::string destination;bool smoke_mode=false;wxString requested,smoke,model;
+                if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&
+                   wxGetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_STACK_OUTPUT",&requested)&&
+                   wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)) {
+                    wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_STACK_OUTPUT");
+                    const auto path=into_path(requested);
+                    if(path.parent_path()==into_path(model).parent_path()&&path.filename()=="workspace-laser-vector-stack.zip"){
+                        destination=into_u8(requested);smoke_mode=true;
+                    }
+                }
+                double pitch=0.,degrees=0.;
+                if(!spacing->GetValue().ToDouble(&pitch)||!angle->GetValue().ToDouble(&degrees)){
+                    status->SetLabel(_L("Invalid vector analysis settings."));return;
+                }
+                if(destination.empty()){
+                    wxFileDialog file(&dialog,_L("Export all layers vector ZIP"),"","sla-vector-analysis.zip","ZIP (*.zip)|*.zip",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                    if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());
+                }
+                const auto target=into_path(from_u8(destination));
+                const auto temp=target.parent_path()/boost::filesystem::unique_path("sla-vector-stack-%%%%-%%%%-%%%%.tmp");
+                auto unchanged=[&]{
+                    return exposure_ready() && plate==m_plater->get_partplate_list().get_curr_plate_index() &&
+                        stamp==m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
+                };
+                try {
+                    if(!unchanged())throw std::runtime_error("SLA geometry changed. Reopen this vector analysis.");
+                    SLALaserVectorStackSummary report;
+                    {
+                        Zipper zip(temp.string(),Zipper::FAST_COMPRESSION);
+                        if(smoke_mode)report=m_plater->sla_print().export_laser_vector_stack(zip,pitch,degrees,alternate->GetValue());
+                        else {
+                            wxProgressDialog progress(_L("Export all layers vector ZIP"),_L("Clipping real layer polygons and writing vector analysis..."),
+                                100,&dialog,wxPD_APP_MODAL|wxPD_AUTO_HIDE|wxPD_CAN_ABORT);
+                            report=m_plater->sla_print().export_laser_vector_stack(zip,pitch,degrees,alternate->GetValue(),
+                                [&](size_t done,size_t count){
+                                    if(!unchanged())throw std::runtime_error("SLA geometry changed during export.");
+                                    return progress.Update(int(100*done/count));
+                                });
+                        }
+                        if(report.complete)zip.finalize();
+                    }
+                    if(!report.complete){
+                        boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);
+                        status->SetLabel(_L("Vector stack export canceled. No output created."));
+                    }else {
+                        if(!unchanged())throw std::runtime_error("SLA geometry changed during export.");
+                        const auto error=Slic3r::rename_file(temp.string(),destination);if(error)throw std::runtime_error(error.message());
+                        status->SetLabel(_L("Complete vector analysis ZIP saved. Not a printer job.")+
+                            wxString::Format(" %llu / %llu / %llu",static_cast<unsigned long long>(report.layers),
+                                static_cast<unsigned long long>(report.contour_segments),static_cast<unsigned long long>(report.hatch_segments)));
+                    }
                 }catch(const std::exception& e){
                     boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));
                 }

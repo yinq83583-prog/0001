@@ -830,6 +830,43 @@ double clear_crossbrace_radius(const IndexedMesh& model,const Vec3d& start,const
     return crossbrace_envelope_clear(model,start,end,requested,safety_mm)?requested:nominal_radius;
 }
 
+double clear_pillar_override_radius(const IndexedMesh& model,const std::vector<SupportMember>& members,
+    size_t index,int percent,double safety_mm)
+{
+    if(index>=members.size())return 0.;
+    const auto& pillar=members[index];
+    const double nominal=pillar.start_radius;
+    if(members.size()>50000 || pillar.kind!=SupportMemberKind::Pillar ||
+        !pillar.start.allFinite() || !pillar.end.allFinite() ||
+        (pillar.end-pillar.start).head<2>().norm()>1.e-5 ||
+        !std::isfinite(nominal) || nominal<=0. || !std::isfinite(pillar.end_radius) ||
+        std::abs(pillar.end_radius-nominal)>1.e-6 || percent<=100 || percent>150 ||
+        !std::isfinite(safety_mm) || safety_mm<0.)return nominal;
+    const double proposed=clear_crossbrace_radius(model,pillar.start,pillar.end,nominal,percent,safety_mm);
+    if(proposed<=nominal)return nominal;
+    for(size_t i=0;i<members.size();++i) {
+        if(i==index)continue;
+        const auto& other=members[i];
+        const double r=std::max(other.start_radius,other.end_radius);
+        if(!other.start.allFinite() || !other.end.allFinite() || !std::isfinite(r) || r<=0. ||
+           !std::isfinite(other.start_radius)||!std::isfinite(other.end_radius))return nominal;
+        const double bound=proposed+r+safety_mm;
+        // Cheap conservative AABB rejection before exact finite axis distance.
+        const Vec3d lo=(pillar.start.cwiseMin(pillar.end).array()-bound).matrix();
+        const Vec3d hi=(pillar.start.cwiseMax(pillar.end).array()+bound).matrix();
+        if((other.start.cwiseMax(other.end).array()<lo.array()).any() ||
+           (other.start.cwiseMin(other.end).array()>hi.array()).any())continue;
+        const double distance=std::sqrt(member_segment_distance_sq(pillar.start,pillar.end,other.start,other.end));
+        if(!std::isfinite(distance))return nominal;
+        // Independent neighboring pillars must remain separated. Existing
+        // bridge joints are retained; don't create a new proximity pair.
+        if(other.kind==SupportMemberKind::Pillar) {
+            if(distance<=bound)return nominal;
+        }else if(distance>nominal+r+1.e-5 && distance<=bound)return nominal;
+    }
+    return proposed;
+}
+
 static bool valid_manual_pillar_key(const CrossbraceAxisKey& key)
 {
     return key[0]==key[3] && key[1]==key[4] && key[2]<key[5] &&

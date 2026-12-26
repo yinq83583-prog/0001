@@ -91,6 +91,8 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_manual_links_applied{o.m_manual_links_applied}
     , m_suppressions_requested{o.m_suppressions_requested}
     , m_suppressions_applied{o.m_suppressions_applied}
+    , m_pillar_width_requested{o.m_pillar_width_requested}
+    , m_pillar_width_applied{o.m_pillar_width_applied}
     , m_meshcache{std::move(o.m_meshcache)}
     , m_meshcache_valid{o.m_meshcache_valid}
     , m_meshcache_steps{o.m_meshcache_steps}
@@ -115,6 +117,8 @@ SupportTreeBuilder::SupportTreeBuilder(const SupportTreeBuilder &o)
     , m_manual_links_applied{o.m_manual_links_applied}
     , m_suppressions_requested{o.m_suppressions_requested}
     , m_suppressions_applied{o.m_suppressions_applied}
+    , m_pillar_width_requested{o.m_pillar_width_requested}
+    , m_pillar_width_applied{o.m_pillar_width_applied}
     , m_meshcache{o.m_meshcache}
     , m_meshcache_valid{o.m_meshcache_valid}
     , m_meshcache_steps{o.m_meshcache_steps}
@@ -140,6 +144,8 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_manual_links_applied=o.m_manual_links_applied;
     m_suppressions_requested=o.m_suppressions_requested;
     m_suppressions_applied=o.m_suppressions_applied;
+    m_pillar_width_requested=o.m_pillar_width_requested;
+    m_pillar_width_applied=o.m_pillar_width_applied;
     m_meshcache = std::move(o.m_meshcache);
     m_meshcache_valid = o.m_meshcache_valid;
     m_meshcache_steps = o.m_meshcache_steps;
@@ -166,6 +172,8 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_manual_links_applied=o.m_manual_links_applied;
     m_suppressions_requested=o.m_suppressions_requested;
     m_suppressions_applied=o.m_suppressions_applied;
+    m_pillar_width_requested=o.m_pillar_width_requested;
+    m_pillar_width_applied=o.m_pillar_width_applied;
     m_meshcache = o.m_meshcache;
     m_meshcache_valid = o.m_meshcache_valid;
     m_meshcache_steps = o.m_meshcache_steps;
@@ -184,6 +192,37 @@ void SupportTreeBuilder::add_pillar_base(long pid, double baseheight, double rad
 
     m_pedestals.back().id = m_pedestals.size() - 1;
     m_meshcache_valid = false;
+}
+
+void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
+    const std::vector<CrossbraceWidthOverride>& requests,double safety_mm)
+{
+    m_pillar_width_requested=0;m_pillar_width_applied=0;
+    for(const auto& req:requests)if(req.axis[0]==req.axis[3] && req.axis[1]==req.axis[4] && req.axis[2]<req.axis[5])
+        ++m_pillar_width_requested;
+    if(!m_pillar_width_requested || requests.size()>64 ||
+        m_pillars.size()+m_crossbridges.size()+m_bridges.size()+m_diffbridges.size()>50000)return;
+    std::vector<SupportMember> actual;actual.reserve(m_pillars.size()+m_crossbridges.size()+m_bridges.size()+m_diffbridges.size());
+    for(const auto& p:m_pillars)actual.push_back({p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar});
+    for(const auto& p:m_bridges)actual.push_back({p.startp,p.endp,p.r,p.r,SupportMemberKind::Bridge});
+    for(const auto& p:m_crossbridges)actual.push_back({p.startp,p.endp,p.r,p.r,
+        p.manual_crossbrace?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge});
+    for(const auto& p:m_diffbridges)actual.push_back({p.startp,p.endp,p.r,p.end_r,SupportMemberKind::TaperedBridge});
+    for(const auto& req:requests) {
+        if(ctl().cancelfn)ctl().cancelfn();
+        if(req.axis[0]!=req.axis[3] || req.axis[1]!=req.axis[4] || req.axis[2]>=req.axis[5])continue;
+        size_t matched=m_pillars.size(),count=0;
+        for(size_t i=0;i<m_pillars.size();++i)
+            if(crossbrace_axis_key(actual[i].start,actual[i].end)==std::optional<CrossbraceAxisKey>{req.axis}){matched=i;++count;}
+        if(count!=1 || req.percent<100 || req.percent>150)continue;
+        if(req.percent==100){++m_pillar_width_applied;continue;}
+        const double radius=clear_pillar_override_radius(model,actual,matched,req.percent,safety_mm);
+        if(radius>m_pillars[matched].r+1.e-8) {
+            m_pillars[matched].r=radius;
+            actual[matched].start_radius=actual[matched].end_radius=radius;
+            ++m_pillar_width_applied;m_meshcache_valid=false;
+        }
+    }
 }
 
 void SupportTreeBuilder::suppress_redundant_crossbraces(const std::vector<CrossbraceAxisKey>& requests)
@@ -602,6 +641,8 @@ SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
     report.manual_links_applied=m_manual_links_applied;
     report.crossbrace_suppressions_requested=m_suppressions_requested;
     report.crossbrace_suppressions_applied=m_suppressions_applied;
+    report.pillar_width_overrides_requested=m_pillar_width_requested;
+    report.pillar_width_overrides_applied=m_pillar_width_applied;
     return report;
 }
 

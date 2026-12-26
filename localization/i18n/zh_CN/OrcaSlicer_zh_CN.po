@@ -41574,3 +41574,21 @@ msgstr "显示三点拟合圆"
 
 msgid "Fitted circle unavailable: points are nearly collinear or invalid."
 msgstr "无法拟合圆：三点近似共线或无效。"
+
+msgid "Individual pillar diameter requests"
+msgstr "单柱直径请求数"
+
+msgid "Individual pillar diameter applied"
+msgstr "已应用单柱直径数"
+
+msgid "Unmatched or clearance-blocked pillar requests retained nominal diameter."
+msgstr "未匹配或净距不足的支撑柱保持原标称直径。"
+
+msgid "Apply diameter override to the selected pillar or automatic crossbrace"
+msgstr "设置选中支撑柱或自动交叉杆的直径"
+
+msgid "Select a vertical pillar or automatic crossbrace above. Zero removes its override; 100–150% requests its diameter. Unmatched or blocked axes retain their original diameter. Up to 64 per object; inspect the actual regenerated geometry."
+msgstr "在上方选择竖直支撑柱或自动交叉杆。0 恢复默认；100–150% 请求直径比例。未匹配或受阻的轴保持原直径。每对象最多64项，请检查实际重建几何。"
+
+msgid "Individual support-member diameter overrides"
+msgstr "单个支撑构件直径设置"

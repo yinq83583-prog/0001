@@ -2210,6 +2210,73 @@ TEST_CASE("SLA member inspection identifies actual source members and physical w
     for(const auto& row:built.inspections) CHECK(sla::support_member_outline(row.member).size()==74);
 }
 
+TEST_CASE("SLA uniquely matched pillar diameter override enlarges actual shaft without new straight-member contact", "[Model][SLA]")
+{
+    const auto cube=make_cube(20,20,4);
+    sla::IndexedMesh model(cube.its);
+    using sla::SupportMemberKind;
+    std::vector<sla::SupportMember> members {
+        {Vec3d(4,10,-4),Vec3d(4,10,-12),.5,.5,SupportMemberKind::Pillar},
+        {Vec3d(12,10,-4),Vec3d(12,10,-12),.5,.5,SupportMemberKind::Pillar}
+    };
+    CHECK(sla::clear_pillar_override_radius(model,members,0,150,.5)==Catch::Approx(.75));
+    auto blocked=members;
+    blocked[1].start.x()=blocked[1].end.x()=5.3;
+    CHECK(sla::clear_pillar_override_radius(model,blocked,0,150,.5)==Catch::Approx(.5));
+    blocked[1].kind=SupportMemberKind::Bridge;
+    CHECK(sla::clear_pillar_override_radius(model,blocked,0,150,.5)==Catch::Approx(.5));
+    blocked=members;blocked[0].start.z()=-.4;
+    CHECK(sla::clear_pillar_override_radius(model,blocked,0,150,.5)==Catch::Approx(.5));
+    const auto key=sla::crossbrace_axis_key(members[0].start,members[0].end);
+    REQUIRE(key);
+    sla::SupportTreeBuilder original,modified;
+    for(auto* b:{&original,&modified}) {
+        b->add_pillar(Vec3d(4,10,-12),8.,.5);
+        b->add_pillar(Vec3d(12,10,-12),8.,.5);
+    }
+    const auto initial_volume=std::abs(its_volume(original.merge_and_cleanup()));
+    modified.apply_pillar_width_overrides(model,{{*key,150}},.5);
+    const auto actual_volume=std::abs(its_volume(modified.merge_and_cleanup()));
+    CHECK(actual_volume>initial_volume+.01);
+    const auto report=modified.member_clearance_report();
+    CHECK(report.pillar_width_overrides_requested==1);CHECK(report.pillar_width_overrides_applied==1);
+    REQUIRE(report.inspections.size()==2);
+    CHECK(report.inspections[0].member.start_radius==Catch::Approx(.75));
+    CHECK(report.inspections[1].member.start_radius==Catch::Approx(.5));
+    CHECK(sla::crossbrace_axis_key(report.inspections[0].member.start,report.inspections[0].member.end)==key);
+    sla::SupportTreeBuilder copied(modified);CHECK(copied.member_clearance_report().pillar_width_overrides_applied==1);
+    sla::SupportTreeBuilder duplicate;
+    duplicate.add_pillar(Vec3d(4,10,-12),8.,.5);duplicate.add_pillar(Vec3d(4,10,-12),8.,.5);
+    duplicate.apply_pillar_width_overrides(model,{{*key,150}},.5);
+    CHECK(duplicate.pillar(0).r==Catch::Approx(.5));CHECK(duplicate.pillar(1).r==Catch::Approx(.5));
+    sla::SupportTreeConfig config;
+    config.object_elevation_mm=18.;config.head_front_radius_mm=.4;config.head_back_radius_mm=.5;
+    config.head_width_mm=2.5;config.head_penetration_mm=.25;config.pillar_connection_mode=sla::PillarConnectionMode::cross;
+    config.ground_facing_only=true;config.max_pillar_link_distance_mm=10.;
+    sla::SupportPoints contacts{sla::SupportPoint(Vec3f(6,10,0),.4f,false),sla::SupportPoint(Vec3f(12,10,0),.4f,false)};
+    auto tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));REQUIRE(tree);
+    const auto prior=tree->member_clearance_report();
+    std::vector<sla::SupportMember> generated;
+    for(const auto& row:prior.inspections)generated.push_back(row.member);
+    std::optional<sla::CrossbraceAxisKey> chosen;
+    for(size_t i=0;i<generated.size();++i)if(generated[i].kind==SupportMemberKind::Pillar &&
+        sla::clear_pillar_override_radius(model,generated,i,125,.5)>generated[i].start_radius+1.e-6){
+        chosen=sla::crossbrace_axis_key(generated[i].start,generated[i].end);break;
+    }
+    REQUIRE(chosen);
+    config.crossbrace_width_overrides={{*chosen,125}};
+    auto rebuilt=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,config));REQUIRE(rebuilt);
+    const auto after=rebuilt->member_clearance_report();
+    CHECK(after.pillar_width_overrides_requested==1);CHECK(after.pillar_width_overrides_applied==1);
+    CHECK(after.pillars==prior.pillars);CHECK(after.crossbridges==prior.crossbridges);
+    size_t changed=0;
+    for(const auto& row:after.inspections)if(row.member.kind==SupportMemberKind::Pillar && row.member.start_radius>.5+1.e-5){
+        ++changed;CHECK(sla::crossbrace_axis_key(row.member.start,row.member.end)==chosen);
+        CHECK(row.member.start_radius==Catch::Approx(.625));
+    }
+    CHECK(changed==1);
+}
+
 TEST_CASE("SLA generated crossbrace expansion preserves accepted routes and checks actual model envelope", "[Model][SLA]")
 {
     auto cube=make_cube(20,20,4);

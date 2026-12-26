@@ -4262,6 +4262,104 @@ void GUI_App::post_init()
                                 report.crossbridges!=*repair_before || !printed->config().support_manual_crossbrace_links.value.empty())
                                 throw std::runtime_error("Manual pillar link survived native undo regeneration");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo removed manual SLA pillar connection";
+                            // Use a longer head so the real enlarged shaft has
+                            // a genuine model clearance margin at its top.
+                            *lattice_area_before=printed->config().support_head_width.getFloat();
+                            object->config.set_key_value("support_head_width",new ConfigOptionFloat(2.5));
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            *repair_stage=217;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==217) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            std::vector<sla::SupportMember> actual;
+                            for(const auto& row:report.inspections)actual.push_back(row.member);
+                            sla::IndexedMesh indexed(printed->get_mesh_to_print().its);
+                            int selection=-1;
+                            individual_brace_axis->reset();
+                            for(size_t i=0;i<actual.size();++i)if(actual[i].kind==sla::SupportMemberKind::Pillar &&
+                                std::abs(actual[i].start_radius-.5)<1.e-5 &&
+                                sla::clear_pillar_override_radius(indexed,actual,i,125,.5)>actual[i].start_radius+1.e-5) {
+                                *individual_brace_axis=sla::crossbrace_axis_key(actual[i].start,actual[i].end);
+                                if(individual_brace_axis->has_value()){selection=int(i+1);break;}
+                            }
+                            if(selection<1)throw std::runtime_error("No actually clear generated SLA pillar fixture");
+                            *repair_before=report.pillars;
+                            *lattice_volume_before=std::abs(double(its_volume(printed->support_mesh().its)));
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            plater_->select_all();
+                            auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                            if(quality)quality->UpdateWindowUI();
+                            if(!quality || !quality->IsEnabled())throw std::runtime_error("Individual pillar editor unavailable");
+                            timer->Stop();
+                            auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked,selection]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                if(!dialog)return;
+                                auto* members=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-support-member-choice",dialog));
+                                auto* apply=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-one-brace-apply",dialog));
+                                auto* percent=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-one-brace-percent",dialog));
+                                if(members && members->IsEnabled() && size_t(selection)<members->GetCount() && apply && percent){
+                                    members->SetSelection(selection);
+                                    wxCommandEvent choice(wxEVT_CHOICE,members->GetId());choice.SetEventObject(members);choice.SetInt(selection);
+                                    members->GetEventHandler()->ProcessEvent(choice);
+                                    if(apply->IsEnabled() && percent->GetValue()=="0") {
+                                        apply->SetValue(true);wxCommandEvent event(wxEVT_CHECKBOX,apply->GetId());
+                                        event.SetEventObject(apply);event.SetInt(1);apply->GetEventHandler()->ProcessEvent(event);
+                                        if(percent->IsEnabled()){percent->SetValue("125");*checked=true;}
+                                    }
+                                }
+                                dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);
+                            quality->GetEventHandler()->ProcessEvent(click);
+                            if(!*checked)throw std::runtime_error("Actual selected pillar diameter override dialog failed");
+                            *repair_stage=218;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==218) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            size_t widened=0;
+                            for(const auto& row:report.inspections)if(row.member.kind==sla::SupportMemberKind::Pillar && row.member.start_radius>.5+1.e-5) {
+                                ++widened;
+                                if(sla::crossbrace_axis_key(row.member.start,row.member.end)!=*individual_brace_axis ||
+                                    std::abs(row.member.start_radius-.625)>1.e-5 || std::abs(row.member.end_radius-.625)>1.e-5)
+                                    throw std::runtime_error("Wrong generated pillar radius or axis");
+                            }
+                            if(widened!=1 || report.pillar_width_overrides_requested!=1 || report.pillar_width_overrides_applied!=1 ||
+                                report.pillars!=*repair_before || object->sla_support_points!=*repair_points ||
+                                std::abs(double(its_volume(printed->support_mesh().its)))<=*lattice_volume_before+.01)
+                                throw std::runtime_error("Selected pillar override did not affect exactly one true shaft mesh");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA individual pillar diameter regenerated, widened=1";
+                            if(!plater_->can_undo())throw std::runtime_error("Pillar override is not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            *repair_stage=219;plater_->undo();return;
+                        }
+                        if(*repair_stage==219) {
+                            auto* object=find_object();
+                            if(!object || object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Pillar override undo changed contacts");
+                            const auto* local=object->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");
+                            if(local && !local->value.empty())throw std::runtime_error("Pillar override metadata survived undo");
+                            *repair_stage=220;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==220) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            if(report.pillar_width_overrides_requested || report.pillar_width_overrides_applied ||
+                                report.pillars!=*repair_before || std::abs(std::abs(double(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
+                                throw std::runtime_error("Pillar override survived actual undo regeneration");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original SLA pillar diameter";
+                            object->config.set_key_value("support_head_width",new ConfigOptionFloat(*lattice_area_before));
                             // Two distinct closed solids in the same real selected object.
                             // Use unequal size cavities so picking by actual volume is observable.
                             if(object->volumes.size()!=1 || object->instances.size()!=1)

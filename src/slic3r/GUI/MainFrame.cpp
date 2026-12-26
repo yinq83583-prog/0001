@@ -1764,6 +1764,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 row(_L("Manual crossbridges"),members.manual_crossbridges);
                 row(_L("Manual links requested"),members.manual_links_requested);
                 row(_L("Manual links generated"),members.manual_links_applied);
+                row(_L("Individual pillar diameter requests"),members.pillar_width_overrides_requested);
+                row(_L("Individual pillar diameter applied"),members.pillar_width_overrides_applied);
+                if(members.pillar_width_overrides_requested!=members.pillar_width_overrides_applied)
+                    message+=_L("Unmatched or clearance-blocked pillar requests retained nominal diameter.")+"\n";
                 row(_L("Redundant crossbrace removal requests"),members.crossbrace_suppressions_requested);
                 row(_L("Redundant crossbraces removed"),members.crossbrace_suppressions_applied);
                 if (members.crossbrace_suppressions_applied!=members.crossbrace_suppressions_requested)
@@ -1958,7 +1962,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const std::string original_overrides=printed->config().support_crossbrace_width_overrides.value;
             std::vector<sla::CrossbraceWidthOverride> overrides;
             const bool overrides_valid=sla::parse_crossbrace_width_overrides(original_overrides,overrides);
-            auto* one_apply=new wxCheckBox(&dialog,wxID_ANY,_L("Apply diameter override to the selected crossbrace"));
+            auto* one_apply=new wxCheckBox(&dialog,wxID_ANY,_L("Apply diameter override to the selected pillar or automatic crossbrace"));
             one_apply->SetName("entropy-sla-one-brace-apply");
             auto* one_row=new wxBoxSizer(wxHORIZONTAL);
             one_row->Add(one_apply,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(8));
@@ -1966,18 +1970,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             one_percent->SetName("entropy-sla-one-brace-percent");one_row->Add(one_percent,0,wxRIGHT,FromDIP(4));
             one_row->Add(new wxStaticText(&dialog,wxID_ANY,"0 / 100–150 %"),0,wxALIGN_CENTER_VERTICAL);
             layout->Add(one_row,0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
-            auto* one_hint=new wxStaticText(&dialog,wxID_ANY,_L("Select a crossbrace above. Zero removes its override; 100–150% sets its requested diameter. The saved physical axis must match on regeneration; unmatched entries do not affect another brace. Up to 64 overrides per object. Clearance limits still apply."));
+            auto* one_hint=new wxStaticText(&dialog,wxID_ANY,_L("Select a vertical pillar or automatic crossbrace above. Zero removes its override; 100–150% requests its diameter. Unmatched or blocked axes retain their original diameter. Up to 64 per object; inspect the actual regenerated geometry."));
             one_hint->Wrap(FromDIP(630));layout->Add(one_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto selected_axis=[&]()->std::optional<sla::CrossbraceAxisKey> {
                 const int n=member_choice->GetSelection();
                 if(n<=0 || size_t(n-1)>=members.inspections.size())return {};
                 const auto& member=members.inspections[size_t(n-1)].member;
-                if(member.kind!=sla::SupportMemberKind::Crossbridge)return {};
+                if(member.kind!=sla::SupportMemberKind::Crossbridge && member.kind!=sla::SupportMemberKind::Pillar)return {};
                 const auto key=sla::crossbrace_axis_key(member.start,member.end);
                 if(!key)return {};
                 // Do not offer editing for visibly duplicate axes.
                 size_t matches=0;
-                for(const auto& row:members.inspections)if(row.member.kind==sla::SupportMemberKind::Crossbridge &&
+                for(const auto& row:members.inspections)if(row.member.kind==member.kind &&
                     sla::crossbrace_axis_key(row.member.start,row.member.end)==key)++matches;
                 return matches==1?key:std::optional<sla::CrossbraceAxisKey>{};
             };
@@ -2192,7 +2196,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const auto encoded=sla::serialize_crossbrace_width_overrides(overrides);
                 if(encoded!=original_overrides) {
                     auto* target=objects[size_t(index)];
-                    m_plater->take_snapshot("SLA individual crossbrace diameter");
+                    m_plater->take_snapshot("SLA individual support-member diameter");
                     target->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(encoded));
                     view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();
                     m_plater->reslice_SLA_supports(*target);return;

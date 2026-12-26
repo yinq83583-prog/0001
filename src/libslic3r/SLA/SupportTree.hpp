@@ -51,7 +51,8 @@ struct SupportTreeConfig
     // How to connect pillars
     PillarConnectionMode pillar_connection_mode = PillarConnectionMode::dynamic;
     // Opt-in crossbrace diameter. Original routing and pillar dimensions
-    // are unchanged; only independently clear braces may be widened.
+    // are unchanged by the global setting; individual vertical keys can widen
+    // a uniquely matched pillar after all original connections are built.
     int crossbrace_diameter_percent = 100;
     std::vector<CrossbraceWidthOverride> crossbrace_width_overrides;
     std::vector<ManualCrossbraceLink> manual_crossbrace_links;

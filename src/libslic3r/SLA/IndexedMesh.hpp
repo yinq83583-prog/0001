@@ -223,6 +223,11 @@ std::optional<CrossbraceAxisKey> crossbrace_axis_key(const Vec3d& a,const Vec3d&
 bool parse_crossbrace_width_overrides(const std::string& value,std::vector<CrossbraceWidthOverride>& out);
 std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWidthOverride>& entries);
 bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& key,int percent);
+// Enlarges a single generated vertical pillar without moving its endpoint
+// anchors or changing the rest of the tree. Reject possible model contact
+// and newly introduced straight-member proximity, preserving nominal size.
+double clear_pillar_override_radius(const IndexedMesh& model,const std::vector<SupportMember>& members,
+    size_t index,int percent,double safety_mm);
 
 // Explicit suppression of a generated redundant automatic crossbridge.
 // Keys match exactly at the 0.001mm physical-axis resolution. A request is
@@ -280,6 +285,7 @@ struct SupportMemberClearanceReport {
     size_t pillars = 0, bridges = 0, crossbridges = 0, tapered_bridges = 0, manual_crossbridges = 0;
     size_t manual_links_requested=0, manual_links_applied=0;
     size_t crossbrace_suppressions_requested=0,crossbrace_suppressions_applied=0;
+    size_t pillar_width_overrides_requested=0,pillar_width_overrides_applied=0;
     size_t candidate_pairs = 0, body_proximity_pairs = 0, end_region_pairs = 0;
     bool evaluated = false, limited = false;
     std::vector<SupportMemberInspection> inspections; // first 500 valid, actual source order

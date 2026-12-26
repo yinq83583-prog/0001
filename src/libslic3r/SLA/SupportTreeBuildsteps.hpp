@@ -389,7 +389,7 @@ public:
     void interconnect_pillars();
 
     void append_manual_crossbraces();
-    inline void merge_result() { append_manual_crossbraces();m_builder.suppress_redundant_crossbraces(m_cfg.crossbrace_suppressions);m_builder.merged_mesh(); }
+    inline void merge_result() { append_manual_crossbraces();m_builder.suppress_redundant_crossbraces(m_cfg.crossbrace_suppressions);m_builder.apply_pillar_width_overrides(m_mesh,m_cfg.crossbrace_width_overrides,m_cfg.safety_distance_mm);m_builder.merged_mesh(); }
 
     static bool execute(SupportTreeBuilder & builder, const SupportableMesh &sm);
 };

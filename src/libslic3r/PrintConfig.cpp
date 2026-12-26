@@ -9610,7 +9610,7 @@ void PrintConfigDef::init_sla_params()
     def->set_default_value(new ConfigOptionInt(100));
 
     def = this->add("support_crossbrace_width_overrides", coString);
-    def->label = L("Individual crossbrace overrides");
+    def->label = L("Individual support-member diameter overrides");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionString(""));
 

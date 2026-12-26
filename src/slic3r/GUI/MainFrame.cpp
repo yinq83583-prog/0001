@@ -2214,6 +2214,40 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             std::vector<sla::ManualCrossbraceLink> manual_links;
             const bool links_valid=sla::parse_manual_crossbrace_links(original_links,manual_links);
             std::optional<std::string> pending_links;
+            std::optional<sla::CrossbraceModelRepairReport> model_repair_plan;
+            auto* plan_repair=new wxButton(&dialog,wxID_ANY,_L("Find redundant crossbraces intersecting the model"));
+            plan_repair->SetName("entropy-sla-model-brace-repair-plan");
+            auto* apply_repair=new wxCheckBox(&dialog,wxID_ANY,_L("Apply recommended redundant brace removals"));
+            apply_repair->SetName("entropy-sla-model-brace-repair-apply");apply_repair->Enable(false);
+            plan_repair->Enable(can_overlay&&view&&links_valid&&suppressions_valid&&members.invalid_members==0&&
+                members.valid_members==inspected_members.size()&&members.mesh_steps>=3);
+            layout->Add(plan_repair,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            layout->Add(apply_repair,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            plan_repair->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                model_repair_plan.reset();apply_repair->SetValue(false);apply_repair->Enable(false);
+                const auto* latest=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
+                if(!latest||!latest->is_step_done(slaposSupportTree)||latest->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp||
+                   (latest->config().hollowing_enable.value&&(&latest->get_mesh_to_print()==&latest->transformed_mesh()))){
+                    details->SetValue(message+"\n"+_L("Support tree changed. Reopen the support quality report."));return;
+                }
+                try{
+                    wxBusyCursor busy;
+                    model_repair_plan=sla::propose_crossbrace_model_repairs(latest->get_mesh_to_print(),inspected_members,members.mesh_steps,manual_links,suppressions);
+                    const auto& plan=*model_repair_plan;
+                    wxString value="\n\n"+_L("Redundant crossbrace model collision repair plan")+"\n";
+                    auto row=[&](const wxString& label,size_t n){value+=label+wxString::Format(": %llu\n",static_cast<unsigned long long>(n));};
+                    row(_L("Redundant candidates checked"),plan.eligible);row(_L("Spatially separated pairs"),plan.separated);
+                    row(_L("Exact Boolean attempts"),plan.exact_attempts);row(_L("Verified positive-volume pairs"),plan.positive);
+                    row(_L("Verified zero-volume pairs"),plan.verified_zero);row(_L("Unverified component pairs"),plan.unverified);
+                    row(_L("Stored manual branch anchors protected"),plan.protected_branches);
+                    row(_L("Recommended redundant brace removals"),plan.recommended.size());
+                    if(plan.limited||plan.unverified)value+=_L("Exact review incomplete. Unverified and unchecked pairs are not classified as clear.")+"\n";
+                    for(const auto& r:plan.recommended)value+=wxString::Format("#%llu | %.4f mm³\n",static_cast<unsigned long long>(r.source_index+1),r.overlap_volume_mm3);
+                    value+=_L("Only automatic braces with verified positive model overlap and a separate model-clear automatic connection on the same pillars are suggested. This is not a structural strength guarantee.");
+                    details->SetValue(message+value);details->ShowPosition(details->GetLastPosition());
+                    apply_repair->Enable(!plan.recommended.empty());
+                }catch(const std::exception& e){details->SetValue(message+"\n"+from_u8(e.what()));}
+            });
             struct PillarEntry { sla::CrossbraceAxisKey key;wxString label;sla::SupportMember member; };
             std::vector<PillarEntry> available_pillars;
             for(const auto& row:members.inspections)if(row.member.kind==sla::SupportMemberKind::Pillar) {
@@ -2428,6 +2462,20 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto* current=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
             if(!current || !current->is_step_done(slaposSupportTree) ||
                 current->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
+            if(apply_repair->GetValue()){
+                if(!model_repair_plan||model_repair_plan->recommended.empty()||pending_links||apply_braces->GetValue()||one_apply->GetValue()||
+                   remove_brace->GetValue()||restore_braces->GetValue()||!suppressions_valid){
+                    wxMessageBox(_L("Apply one support edit at a time."),_L("Support quality check"),wxOK|wxICON_WARNING,this);return;
+                }
+                std::vector<sla::CrossbraceAxisKey> planned;auto next=suppressions;bool valid=true;
+                for(const auto& r:model_repair_plan->recommended){planned.push_back(r.axis);valid=valid&&sla::add_crossbrace_suppression(next,r.axis);}
+                if(!valid||sla::plan_crossbrace_suppressions(inspected_members,planned).size()!=planned.size()){
+                    wxMessageBox(_L("Support tree changed. Reopen the support quality report."),_L("Support quality check"),wxOK|wxICON_WARNING,this);return;
+                }
+                auto* target=objects[size_t(index)];m_plater->take_snapshot("SLA verified redundant crossbrace collision repair");
+                target->config.set_key_value("support_crossbrace_suppressions",new ConfigOptionString(sla::serialize_crossbrace_suppressions(next)));
+                view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();m_plater->reslice_SLA_supports(*target);return;
+            }
             if (remove_brace->GetValue() || restore_braces->GetValue()) {
                 const auto key=selected_axis();
                 if (pending_links || apply_braces->GetValue() || one_apply->GetValue() || !suppressions_valid ||

@@ -719,6 +719,71 @@ SupportMemberExactOverlap SupportTreeBuilder::exact_component_overlap(size_t fir
     report.second_volume_mm3=exact.second_volume;report.overlap_volume_mm3=exact.result_volume;return report;
 }
 
+CrossbraceModelRepairReport propose_crossbrace_model_repairs(const TriangleMesh& model,const std::vector<SupportMember>& members,
+    size_t mesh_steps,const std::vector<ManualCrossbraceLink>& manual,const std::vector<CrossbraceAxisKey>& existing,size_t pair_budget)
+{
+    CrossbraceModelRepairReport report;
+    if(mesh_steps<3||mesh_steps>90||members.size()>500||manual.size()>32||existing.size()>64||
+       model.its.indices.size()>250000||model.its.vertices.size()>500000){report.limited=true;return report;}
+    if(model.empty()||std::any_of(model.its.vertices.begin(),model.its.vertices.end(),[](const Vec3f& v){return !v.allFinite()||v.cwiseAbs().maxCoeff()>1.e6f;})||
+       std::any_of(model.its.indices.begin(),model.its.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=model.its.vertices.size();})){
+        report.limited=true;return report;
+    }
+    const auto model_box=model.bounding_box();
+    pair_budget=std::min(pair_budget,size_t(32));
+    using PillarPair=std::array<int,4>;
+    struct Candidate{CrossbraceAxisKey key;PillarPair pair;size_t index;double volume=0.;bool clear=false,positive=false,protected_member=false;};
+    std::vector<Candidate> candidates;
+    size_t spent=0;
+    for(size_t i=0;i<members.size();++i){
+        const auto& m=members[i];
+        if(m.kind!=SupportMemberKind::Crossbridge||!m.start.allFinite()||!m.end.allFinite()||
+           !std::isfinite(m.start_radius)||m.start_radius<=0.||m.start_radius>1e5||!std::isfinite(m.end_radius)||std::abs(m.start_radius-m.end_radius)>1.e-8)continue;
+        const auto key=crossbrace_axis_key(m.start,m.end);
+        if(!key||std::find(existing.begin(),existing.end(),*key)!=existing.end()||
+           plan_crossbrace_suppressions(members,{*key}).empty())continue;
+        ++report.eligible;
+        Candidate c{*key,{(*key)[0],(*key)[1],(*key)[3],(*key)[4]},i};
+        c.protected_member=std::any_of(manual.begin(),manual.end(),[&](const auto& link){return link.first==*key||link.second==*key;});
+        const auto raw=native_member_mesh(m,mesh_steps);
+        if(raw.vertices.empty()||raw.indices.empty()){++report.unverified;candidates.push_back(c);continue;}
+        const TriangleMesh brace(raw);const auto box=brace.bounding_box();
+        if((box.max.array()+1e-4<model_box.min.array()).any()||(model_box.max.array()+1e-4<box.min.array()).any()){
+            c.clear=true;++report.separated;
+        }else{
+            const size_t faces=model.its.indices.size()+raw.indices.size();
+            if(report.exact_attempts>=pair_budget||faces>1000000-spent){
+                report.limited=true;++report.unverified;candidates.push_back(c);continue;
+            }
+            ++report.exact_attempts;spent+=faces;
+            auto exact=MeshBoolean::sla_validated_boolean(model,brace,MeshBoolean::SLABooleanOperation::Intersection);
+            if(!exact.valid)exact=MeshBoolean::sla_exact_construction_intersection_volume(model,brace);
+            if(exact.valid&&std::isfinite(exact.overlap_volume_mm3)){
+                if(exact.overlap_volume_mm3>1.e-6){c.positive=true;c.volume=exact.overlap_volume_mm3;++report.positive;}
+                else if(exact.empty||exact.overlap_volume_mm3==0.){c.clear=true;++report.verified_zero;}
+                else ++report.unverified;
+            }else ++report.unverified;
+        }
+        candidates.push_back(c);
+    }
+    std::vector<CrossbraceAxisKey> planned;
+    for(const auto& c:candidates){
+        if(!c.positive)continue;
+        if(c.protected_member){++report.protected_branches;continue;}
+        // Keep a separately checked model-clear automatic link; the old
+        // redundancy guard is also applied to the whole proposed set.
+        const bool clear_alternative=std::any_of(candidates.begin(),candidates.end(),[&](const auto& other){
+            return other.index!=c.index&&other.pair==c.pair&&other.clear;
+        });
+        if(!clear_alternative)continue;
+        if(existing.size()+planned.size()>=64){report.limited=true;continue;}
+        auto next=planned;next.push_back(c.key);
+        if(plan_crossbrace_suppressions(members,next).size()!=next.size())continue;
+        planned.swap(next);report.recommended.push_back({c.key,c.index,c.volume});
+    }
+    return report;
+}
+
 SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
 {
     if (!m_member_metadata_ready) return {};

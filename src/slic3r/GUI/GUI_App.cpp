@@ -5414,10 +5414,25 @@ void GUI_App::post_init()
                             auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
                             if(quality)quality->UpdateWindowUI();
                             if(!quality||!quality->IsEnabled())throw std::runtime_error("Manual branch quality action unavailable");
+                            const auto expected_repair=sla::propose_crossbrace_model_repairs(printed->get_mesh_to_print(),all,report.mesh_steps,
+                                config.manual_crossbrace_links,config.crossbrace_suppressions);
                             timer->Stop();auto checked=std::make_shared<bool>(false);
-                            CallAfter([checked,fi,si,ha,hb,selected_offset]{
+                            CallAfter([checked,fi,si,ha,hb,selected_offset,expected_repair]{
                                 auto* quality_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
                                 if(!quality_dialog)return;
+                                auto* plan=wxWindow::FindWindowByName("entropy-sla-model-brace-repair-plan",quality_dialog);
+                                auto* apply=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-model-brace-repair-apply",quality_dialog));
+                                auto* details=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-support-quality-report",quality_dialog));
+                                if(!plan||!plan->IsEnabled()||!apply||!details){quality_dialog->EndModal(wxID_CANCEL);return;}
+                                wxCommandEvent plan_action(wxEVT_BUTTON,plan->GetId());plan_action.SetEventObject(plan);plan->GetEventHandler()->ProcessEvent(plan_action);
+                                const auto text=details->GetValue();
+                                if(!text.Contains(_L("Redundant crossbrace model collision repair plan"))||
+                                   !text.Contains(_L("Redundant candidates checked")+wxString::Format(": %llu",static_cast<unsigned long long>(expected_repair.eligible)))||
+                                   !text.Contains(_L("Recommended redundant brace removals")+wxString::Format(": %llu",static_cast<unsigned long long>(expected_repair.recommended.size())))||
+                                   apply->IsEnabled()!=(!expected_repair.recommended.empty())||apply->GetValue()){
+                                    quality_dialog->EndModal(wxID_CANCEL);return;
+                                }
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual redundant model collision repair plan reviewed, recommended="<<expected_repair.recommended.size();
                                 auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",quality_dialog);
                                 if(!button||!button->IsEnabled()){quality_dialog->EndModal(wxID_CANCEL);return;}
                                 wxGetApp().CallAfter([checked,fi,si,ha,hb,selected_offset]{

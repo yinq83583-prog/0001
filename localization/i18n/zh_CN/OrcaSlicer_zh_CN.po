@@ -42399,3 +42399,24 @@ msgstr "节点 X / Y / Z 偏移（毫米，±3）"
 
 msgid "A split uses two actual pillars, one intermediate native junction and two downward rods. Joint offsets are in print coordinates. Set position and offsets to zero to merge back to a straight connection. Every section must pass clearance; review the generated count."
 msgstr "分段连接仅适用两根实际支撑柱，由原生中间连接球及两根下倾杆组成。偏移采用打印坐标，节点位置与偏移归零合并回直连。每段均须通过净空检查，请查看实际生成数量。"
+
+msgid "Find redundant crossbraces intersecting the model"
+msgstr "查找穿入模型的冗余自动加强杆"
+
+msgid "Apply recommended redundant brace removals"
+msgstr "应用建议的冗余加强杆移除"
+
+msgid "Redundant crossbrace model collision repair plan"
+msgstr "冗余加强杆模型碰撞修复方案"
+
+msgid "Redundant candidates checked"
+msgstr "检查的冗余候选"
+
+msgid "Stored manual branch anchors protected"
+msgstr "受保护的手动分支锚点"
+
+msgid "Recommended redundant brace removals"
+msgstr "建议移除的冗余自动加强杆"
+
+msgid "Only automatic braces with verified positive model overlap and a separate model-clear automatic connection on the same pillars are suggested. This is not a structural strength guarantee."
+msgstr "只建议移除已验证穿入模型、且同两柱之间另有已检查净空的自动加强杆。此复核不是结构强度保证。"

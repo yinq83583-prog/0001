@@ -3330,6 +3330,44 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
 
 }
 
+TEST_CASE("SLA proposes only redundant automatic crossbraces with verified model penetration", "[Model][SLA]")
+{
+    auto make_tree=[]{
+        sla::SupportTreeBuilder builder;
+        builder.add_pillar(Vec3d(0,0,0),20.,.5);
+        builder.add_pillar(Vec3d(10,0,0),20.,.5);
+        builder.add_crossbridge(Vec3d(0,0,15),Vec3d(10,0,5),.5);
+        builder.add_crossbridge(Vec3d(0,0,5),Vec3d(10,0,1),.5);
+        return builder;
+    };
+    auto original=make_tree();REQUIRE_FALSE(original.merged_mesh(12).indices.empty());
+    REQUIRE_FALSE(original.merge_and_cleanup().indices.empty());
+    const auto review=original.member_clearance_report();
+    REQUIRE(review.inspections.size()==4);REQUIRE(review.mesh_steps>=3);
+    std::vector<sla::SupportMember> members;for(const auto& row:review.inspections)members.push_back(row.member);
+    const auto intersecting=sla::crossbrace_axis_key(Vec3d(0,0,15),Vec3d(10,0,5));
+    const auto clear=sla::crossbrace_axis_key(Vec3d(0,0,5),Vec3d(10,0,1));REQUIRE(intersecting);REQUIRE(clear);
+    TriangleMesh model=make_cube(2,2,2);model.translate(4.f,-1.f,9.f);
+    const auto plan=sla::propose_crossbrace_model_repairs(model,members,review.mesh_steps,{},{});
+    CHECK_FALSE(plan.limited);CHECK(plan.eligible==2);CHECK(plan.separated==1);CHECK(plan.exact_attempts==1);
+    CHECK(plan.positive==1);CHECK(plan.unverified==0);REQUIRE(plan.recommended.size()==1);
+    CHECK(plan.recommended[0].axis==*intersecting);CHECK(plan.recommended[0].overlap_volume_mm3>0.);
+    const auto pillar_key=sla::crossbrace_axis_key(Vec3d(0,0,0),Vec3d(0,0,20));REQUIRE(pillar_key);
+    const std::vector<sla::ManualCrossbraceLink> manual{{*pillar_key,*intersecting,20,50,80}};
+    const auto protected_plan=sla::propose_crossbrace_model_repairs(model,members,review.mesh_steps,manual,{});
+    CHECK(protected_plan.protected_branches==1);CHECK(protected_plan.recommended.empty());
+    const auto limited=sla::propose_crossbrace_model_repairs(model,members,review.mesh_steps,{},{},0);
+    CHECK(limited.limited);CHECK(limited.unverified==1);CHECK(limited.recommended.empty());
+    auto no_alternative=members;no_alternative.erase(no_alternative.begin()+3);
+    CHECK(sla::propose_crossbrace_model_repairs(model,no_alternative,review.mesh_steps,{},{}).recommended.empty());
+    auto repaired=make_tree();repaired.suppress_redundant_crossbraces({*intersecting});REQUIRE_FALSE(repaired.merge_and_cleanup().indices.empty());
+    const auto result=repaired.member_clearance_report();
+    CHECK(result.crossbrace_suppressions_applied==1);CHECK(result.pillars==2);CHECK(result.crossbridges==1);
+    const auto remaining=std::find_if(result.inspections.begin(),result.inspections.end(),[](const auto& m){return m.member.kind==sla::SupportMemberKind::Crossbridge;});
+    REQUIRE(remaining!=result.inspections.end());CHECK(sla::crossbrace_axis_key(remaining->member.start,remaining->member.end)==clear);
+    CHECK(its_volume(repaired.retrieve_mesh(sla::MeshType::Support))<its_volume(original.retrieve_mesh(sla::MeshType::Support)));
+}
+
 TEST_CASE("SLA native print report keeps exposure and tilt times in physical layer order", "[Model][SLA]")
 {
     Model model;

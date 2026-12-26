@@ -257,6 +257,22 @@ std::string serialize_manual_crossbrace_links(const std::vector<ManualCrossbrace
 bool add_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink spec);
 // Atomic replacement: preserve the original on invalid/duplicate requests and list order.
 bool replace_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,size_t index,ManualCrossbraceLink spec);
+struct CrossbraceModelRepairFinding {
+    CrossbraceAxisKey axis{};
+    size_t source_index=0;
+    double overlap_volume_mm3=0.;
+};
+struct CrossbraceModelRepairReport {
+    size_t eligible=0,separated=0,exact_attempts=0,positive=0,verified_zero=0,unverified=0,protected_branches=0;
+    bool limited=false;
+    std::vector<CrossbraceModelRepairFinding> recommended;
+};
+// Conservative proposal only: exact positive model penetration and at least
+// one other model-clear automatic connection on the same unique pillar pair.
+CrossbraceModelRepairReport propose_crossbrace_model_repairs(const TriangleMesh& model,
+    const std::vector<SupportMember>& members,size_t mesh_steps,const std::vector<ManualCrossbraceLink>& manual,
+    const std::vector<CrossbraceAxisKey>& existing,size_t pair_budget=32);
+
 std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& spec,
     const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z);
 std::optional<std::array<SupportMember,2>> make_split_manual_crossbrace(const ManualCrossbraceLink& spec,

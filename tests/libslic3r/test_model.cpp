@@ -3118,7 +3118,7 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     const auto dependent_v5=sla::serialize_manual_crossbrace_links(dependents);CHECK(dependent_v5.rfind("v5 ",0)==0);
     std::vector<sla::ManualCrossbraceLink> dependent_roundtrip;REQUIRE(sla::parse_manual_crossbrace_links(dependent_v5,dependent_roundtrip));
     REQUIRE(dependent_roundtrip.size()==1);
-    CHECK((dependent_roundtrip[0].first_manual&&dependent_roundtrip[0].first==*kd)||(dependent_roundtrip[0].second_manual&&dependent_roundtrip[0].second==*kd));
+    CHECK(((dependent_roundtrip[0].first_manual&&dependent_roundtrip[0].first==*kd)||(dependent_roundtrip[0].second_manual&&dependent_roundtrip[0].second==*kd)));
     CHECK_FALSE(sla::parse_manual_crossbrace_links("v4"+dependent_v5.substr(2),dependent_roundtrip));
     auto invalid_dependency=explicit_dependent;invalid_dependency.first_manual=true;
     std::vector<sla::ManualCrossbraceLink> rejected_dependencies;CHECK_FALSE(sla::add_manual_crossbrace_link(rejected_dependencies,invalid_dependency));

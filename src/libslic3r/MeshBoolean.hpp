@@ -142,6 +142,8 @@ struct SLAUnionShellResult {
 SLAUnionShellResult sla_union_closed_shells_for_analysis(const TriangleMesh& input);
 SLABooleanResult sla_validated_boolean(const TriangleMesh& first,const TriangleMesh& second,
     SLABooleanOperation operation);
+// Bounded exact-construction CGAL retry for small verified closed meshes.
+SLABooleanResult sla_exact_construction_intersection(const TriangleMesh& first,const TriangleMesh& second);
 
 } // namespace MeshBoolean
 } // namespace Slic3r

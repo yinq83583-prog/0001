@@ -1171,5 +1171,63 @@ SLABooleanResult sla_validated_boolean(const TriangleMesh& first,const TriangleM
     return result;
 }
 
+SLABooleanResult sla_exact_construction_intersection(const TriangleMesh& first,const TriangleMesh& second)
+{
+    SLABooleanResult result;
+    constexpr size_t input_faces=10000,input_vertices=20000,output_faces=40000,output_vertices=80000;
+    auto valid_mesh=[](const indexed_triangle_set& mesh,size_t faces,size_t vertices){
+        if(mesh.vertices.empty()||mesh.indices.empty()||mesh.vertices.size()>vertices||mesh.indices.size()>faces)return false;
+        for(const auto& v:mesh.vertices)if(!v.allFinite()||v.cwiseAbs().maxCoeff()>1.e6)return false;
+        for(const auto& f:mesh.indices){
+            if(f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size())return false;
+            const Vec3d a=mesh.vertices[size_t(f[0])].cast<double>(),b=mesh.vertices[size_t(f[1])].cast<double>(),c=mesh.vertices[size_t(f[2])].cast<double>();
+            if((b-a).cross(c-a).squaredNorm()<=1.e-24)return false;
+        }
+        return its_num_open_edges(mesh)==0;
+    };
+    if(!valid_mesh(first.its,input_faces,input_vertices)||!valid_mesh(second.its,input_faces,input_vertices)||
+       first.its.indices.size()+second.its.indices.size()>input_faces)return result;
+    try{
+        using ExactMesh=cgal::_EpecMesh;
+        auto construct=[](const indexed_triangle_set& mesh,ExactMesh& out){
+            cgal::triangle_mesh_to_cgal(mesh.vertices,mesh.indices,out);
+            if(out.num_faces()!=mesh.indices.size())return false;
+            if(cgal::CGALProc::remove_isolated_vertices(out)!=0)out.collect_garbage();
+            return !out.is_empty()&&CGAL::is_closed(out)&&!cgal::CGALProc::does_self_intersect(out)&&cgal::CGALProc::does_bound_a_volume(out);
+        };
+        ExactMesh a,b,c;
+        if(!construct(first.its,a)||!construct(second.its,b))return result;
+        result.first_volume=std::abs(CGAL::to_double(cgal::CGALProc::volume(a)));
+        result.second_volume=std::abs(CGAL::to_double(cgal::CGALProc::volume(b)));
+        if(!std::isfinite(result.first_volume)||!std::isfinite(result.second_volume)||result.first_volume<=1.e-6||result.second_volume<=1.e-6)return result;
+        bool success=false,hw_fail=false;
+        try_catch_signal({SIGSEGV,SIGFPE},[&]{
+            const auto params=cgal::CGALParams::throw_on_self_intersection(true);
+            success=cgal::CGALProc::corefine_and_compute_intersection(a,b,c,params,params);
+        },[&]{hw_fail=true;});
+        if(!success||hw_fail)return result;
+        if(c.number_of_faces()==0){result.valid=true;result.empty=true;return result;}
+        if(cgal::CGALProc::remove_isolated_vertices(c)!=0)c.collect_garbage();
+        if(c.num_faces()>output_faces||c.num_vertices()>output_vertices||!CGAL::is_closed(c)||
+           cgal::CGALProc::does_self_intersect(c)||!cgal::CGALProc::does_bound_a_volume(c))return result;
+        const double exact_volume=std::abs(CGAL::to_double(cgal::CGALProc::volume(c)));
+        if(!std::isfinite(exact_volume)||exact_volume<=1.e-6||exact_volume>std::min(result.first_volume,result.second_volume)+1.e-6)return result;
+        auto mesh=cgal::cgal_to_indexed_triangle_set(c);
+        if(!valid_mesh(mesh,output_faces,output_vertices)){
+            if(mesh.vertices.empty()||mesh.indices.empty()||mesh.vertices.size()>output_vertices||mesh.indices.size()>output_faces||
+               std::any_of(mesh.vertices.begin(),mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite()||v.cwiseAbs().maxCoeff()>1.e6;})||
+               std::any_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();}))return result;
+            its_merge_vertices(mesh);its_remove_degenerate_faces(mesh);its_compactify_vertices(mesh);
+            if(!valid_mesh(mesh,output_faces,output_vertices))return result;
+        }
+        ExactMesh verified;
+        if(!construct(mesh,verified))return result;
+        const double float_volume=std::abs(CGAL::to_double(cgal::CGALProc::volume(verified)));
+        if(!std::isfinite(float_volume)||std::abs(float_volume-exact_volume)>std::max(1.e-6,exact_volume*1.e-5))return result;
+        result.mesh=std::move(mesh);result.result_volume=exact_volume;result.valid=true;
+    }catch(...){ /* Unverified is not a zero or a valid solid. */ }
+    return result;
+}
+
 } // namespace MeshBoolean
 } // namespace Slic3r

@@ -240,6 +240,10 @@ struct SLACavityReport {
     size_t restricted_vent_layers=0,restricted_vent_peak_layer=0;
     double restricted_vent_peak_area_mm2=0.,restricted_vent_peak_z_mm=0.;
     std::vector<double> restricted_vent_area_by_layer; // true disjoint inner section areas, zero-based
+    ExPolygons restricted_vent_peak_outlines,restricted_vent_selected_outlines;
+    bool restricted_vent_peak_limited=false,restricted_vent_selected_limited=false;
+    size_t restricted_vent_selected_layer=0;
+    double restricted_vent_selected_area_mm2=0.,restricted_vent_selected_z_mm=0.;
     // For components eventually open to exterior, count interior sections
     // without a positive-area path to exterior in the already-built prefix.
     // Not a fluid or pressure simulation; sealed components remain separate.

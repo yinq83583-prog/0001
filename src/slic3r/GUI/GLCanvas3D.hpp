@@ -827,6 +827,9 @@ private:
     Pointf3s m_sla_pocket_lines;
     GLModel m_sla_pocket_model;
     size_t m_sla_pocket_sections{0},m_sla_pocket_rendered{0};
+    Pointf3s m_sla_vent_lines;
+    GLModel m_sla_vent_model;
+    size_t m_sla_vent_sections{0},m_sla_vent_rendered{0};
     size_t m_sla_cavity_volume_components{0},m_sla_cavity_volume_rendered{0};
     size_t m_sla_cavity_object_id{0},m_sla_cavity_instance_id{0},m_sla_cavity_stamp{0};
     size_t m_sla_cavity_sections{0},m_sla_cavity_rendered{0};
@@ -1213,8 +1216,14 @@ public:
     size_t sla_member_inspection_rendered_lines() const { return m_sla_member_rendered; }
     void set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines,
         size_t volume_components=0,Pointf3s volume_triangles={},
-        size_t pocket_sections=0,Pointf3s pocket_lines={});
+        size_t pocket_sections=0,Pointf3s pocket_lines={},size_t vent_sections=0,Pointf3s vent_lines={});
     void clear_sla_cavity_outlines();
+    void clear_sla_restricted_vent_outlines();
+    size_t sla_restricted_vent_rendered_count() const { return m_sla_vent_rendered; }
+    double sla_restricted_vent_outline_z() const { return m_sla_vent_lines.empty()?0.:m_sla_vent_lines.front().z(); }
+    bool has_sla_restricted_vent_outlines(size_t object_id,size_t instance_id) const {
+        return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_vent_lines.empty();
+    }
     bool has_sla_cavity_outlines(size_t object_id,size_t instance_id) const {
         return m_sla_cavity_object_id==object_id && m_sla_cavity_instance_id==instance_id && !m_sla_cavity_lines.empty();
     }

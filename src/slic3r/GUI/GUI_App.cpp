@@ -3877,7 +3877,8 @@ void GUI_App::post_init()
                             auto checked=std::make_shared<bool>(false);
                             CallAfter([checked,sections=cup.temporary_pocket_sections,layers=cup.temporary_pocket_layers,
                                        area=cup.temporary_pocket_peak_area_mm2,peak=cup.temporary_pocket_peak_layer,z=cup.temporary_pocket_peak_z_mm,
-                                       outlines=cup.temporary_pocket_peak_outlines.size(),restricted] {
+                                       outlines=cup.temporary_pocket_peak_outlines.size(),restricted,
+                                       canvas=plater_->get_view3D_canvas3D(),oid=object->id().id,iid=object->instances.front()->id().id] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));
                                 if (!dialog) return;
                                 auto* scan=wxWindow::FindWindowByName("entropy-sla-cavity-scan",dialog);
@@ -3927,6 +3928,22 @@ void GUI_App::post_init()
                                         *checked=*checked && detail->GetValue().Contains(_L("Available peak suction pocket outlines")+
                                             wxString::Format(": %llu",static_cast<unsigned long long>(outlines)));
                                     }
+                                    auto* vent_toggle=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-vent-outlines",dialog));
+                                    if(!vent_toggle||!vent_toggle->IsEnabled()||!canvas)*checked=false;
+                                    else{
+                                        vent_toggle->SetValue(true);
+                                        wxCommandEvent show_vent(wxEVT_CHECKBOX,vent_toggle->GetId());show_vent.SetEventObject(vent_toggle);show_vent.SetInt(1);
+                                        vent_toggle->GetEventHandler()->ProcessEvent(show_vent);
+                                        *checked=*checked&&canvas->has_sla_restricted_vent_outlines(oid,iid)&&canvas->has_sla_pocket_outlines(oid,iid)&&
+                                            std::abs(canvas->sla_restricted_vent_outline_z()-restricted.restricted_vent_peak_z_mm)<1.e-5&&
+                                            detail->GetValue().Contains(_L("Available restricted vent section outlines")+
+                                                wxString::Format(": %llu",static_cast<unsigned long long>(restricted.restricted_vent_peak_outlines.size())));
+                                        vent->SetValue("0");
+                                        *checked=*checked&&!canvas->has_sla_restricted_vent_outlines(oid,iid)&&canvas->has_sla_pocket_outlines(oid,iid);
+                                        vent->SetValue("40");
+                                        scan->GetEventHandler()->ProcessEvent(event);
+                                        *checked=*checked&&canvas->has_sla_restricted_vent_outlines(oid,iid)&&canvas->has_sla_pocket_outlines(oid,iid);
+                                    }
                                 }
                                 dialog->EndModal(wxID_OK);
                             });
@@ -3943,6 +3960,13 @@ void GUI_App::post_init()
                             view->enable_render(true);view->render(true);
                             if (view->sla_pocket_rendered_count()!=cup.temporary_pocket_peak_outlines.size())
                                 throw std::runtime_error("Actual GL suction pocket peak overlay did not render");
+                            if(!view->has_sla_restricted_vent_outlines(object->id().id,object->instances.front()->id().id)||
+                                !restricted.restricted_vent_peak_outlines.size()||
+                                view->sla_restricted_vent_rendered_count()!=restricted.restricted_vent_peak_outlines.size()||
+                                std::abs(view->sla_restricted_vent_outline_z()-restricted.restricted_vent_peak_z_mm)>1.e-5)
+                                throw std::runtime_error("Actual GL restricted vent outline did not render at verified peak layer");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA cyan restricted vent 3D overlay rendered at native peak, threshold change cleared only vent";
+
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA peak suction pocket outlines rendered, sections=" << view->sla_pocket_rendered_count();
                             const auto next=std::upper_bound(cup.temporary_pocket_affected_layers.begin(),cup.temporary_pocket_affected_layers.end(),
                                 cup.temporary_pocket_peak_layer);

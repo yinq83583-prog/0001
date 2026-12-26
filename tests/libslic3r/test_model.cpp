@@ -3811,6 +3811,8 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     REQUIRE(restricted.restricted_vent_area_by_layer.size()==restricted.layers);
     CHECK(restricted.restricted_vent_peak_layer>0);
     CHECK(restricted.restricted_vent_area_by_layer[restricted.restricted_vent_peak_layer-1]==Catch::Approx(36.).margin(.02));
+    REQUIRE(restricted.restricted_vent_peak_outlines.size()==1);
+    CHECK(restricted.restricted_vent_peak_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.).margin(.02));
     CHECK(wide.restricted_vent_layers==0);CHECK(wide.restricted_vent_peak_layer==0);
     CHECK(restricted.temporary_pocket_sections==opened.temporary_pocket_sections);
 }
@@ -3859,6 +3861,17 @@ TEST_CASE("SLA enclosed cavity peak outlines preserve islands and display limits
     CHECK(narrow.restricted_vent_area_by_layer[3]==0.);
     CHECK(narrow.restricted_vent_layers==2);CHECK(narrow.restricted_vent_peak_layer==2);
     CHECK(narrow.restricted_vent_peak_z_mm==Catch::Approx(1.5));CHECK(narrow.restricted_vent_peak_area_mm2==Catch::Approx(36.));
+    REQUIRE(narrow.restricted_vent_peak_outlines.size()==1);
+    CHECK(narrow.restricted_vent_peak_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.));
+    const auto selected_neck=analyze_sla_cavities(neck,500000,false,3,2.);
+    REQUIRE(selected_neck.restricted_vent_selected_outlines.size()==1);
+    CHECK(selected_neck.restricted_vent_selected_layer==3);CHECK(selected_neck.restricted_vent_selected_z_mm==Catch::Approx(2.5));
+    CHECK(selected_neck.restricted_vent_selected_area_mm2==Catch::Approx(1.));
+    CHECK(selected_neck.restricted_vent_selected_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(1.));
+    const auto safe_neck=analyze_sla_cavities(neck,500000,false,4,2.);
+    CHECK(safe_neck.restricted_vent_selected_layer==4);CHECK(safe_neck.restricted_vent_selected_area_mm2==0.);CHECK(safe_neck.restricted_vent_selected_outlines.empty());
+    const auto invalid_neck=analyze_sla_cavities(neck,500000,false,5,2.);
+    CHECK(invalid_neck.restricted_vent_selected_layer==0);CHECK(invalid_neck.restricted_vent_selected_outlines.empty());
     CHECK(open.restricted_vent_area_by_layer.empty());
     const auto allowed=analyze_sla_cavities(neck,500000,false,0,1.);
     REQUIRE(allowed.evaluated);CHECK(allowed.restricted_vent_sections==0);CHECK(allowed.restricted_vent_volume_mm3==0.);
@@ -3883,6 +3896,11 @@ TEST_CASE("SLA enclosed cavity peak outlines preserve islands and display limits
     CHECK(open_many.temporary_pocket_peak_area_mm2==Catch::Approx(101.));
     CHECK(open_many.temporary_pocket_outlines_limited);
     CHECK(open_many.temporary_pocket_peak_outlines.empty());
+    const auto small_open_many=analyze_sla_cavities({{&full,.5,1.},{&many,1.5,1.},{&many,2.5,1.}},500000,false,2,2.);
+    REQUIRE(small_open_many.evaluated);CHECK(small_open_many.restricted_vent_sections==101);
+    CHECK(small_open_many.restricted_vent_peak_area_mm2==Catch::Approx(101.));
+    CHECK(small_open_many.restricted_vent_peak_limited);CHECK(small_open_many.restricted_vent_peak_outlines.empty());
+    CHECK(small_open_many.restricted_vent_selected_limited);CHECK(small_open_many.restricted_vent_selected_outlines.empty());
     CHECK(bounded.outlines_limited);
     REQUIRE(bounded.outline_sections==100);
     REQUIRE(bounded.findings.size()==100);

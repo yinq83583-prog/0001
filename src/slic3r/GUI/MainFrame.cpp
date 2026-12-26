@@ -3352,6 +3352,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             show_pocket->Enable(one_instance && view);
             show_pocket->SetValue(one_instance && view && view->has_sla_pocket_outlines(object_id.id,instance_id));
             layout->Add(show_pocket,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto* show_vent=new wxCheckBox(&dialog,wxID_ANY,_L("Show restricted vent sections in 3D (cyan X-ray)"));
+            show_vent->SetName("entropy-sla-vent-outlines");show_vent->Enable(one_instance&&view);
+            // A new dialog starts with a zero threshold. Never reuse an
+            // older threshold's outlines without a new successful scan.
+            if(view)view->clear_sla_restricted_vent_outlines();
+            layout->Add(show_vent,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+
             auto* browse=new wxBoxSizer(wxHORIZONTAL);
             browse->Add(new wxStaticText(&dialog,wxID_ANY,_L("Model layer (0 = peak)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
             auto* pocket_layer=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(90,-1)),wxSP_ARROW_KEYS,0,20000,0);
@@ -3450,12 +3457,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 detail->SetValue(message);
             };
             scan->Bind(wxEVT_BUTTON,[run,clear_vent_chart](wxCommandEvent&){clear_vent_chart();run();});
-            vent_threshold->Bind(wxEVT_TEXT,[clear_vent_chart](wxCommandEvent& event){clear_vent_chart();event.Skip();});
+            vent_threshold->Bind(wxEVT_TEXT,[this,clear_vent_chart](wxCommandEvent& event){
+                clear_vent_chart();if(m_plater)if(auto* canvas=m_plater->get_view3D_canvas3D())canvas->clear_sla_restricted_vent_outlines();event.Skip();
+            });
             show->Bind(wxEVT_CHECKBOX,[this,run,show,clear_vent_chart](wxCommandEvent&) {
                 if (show->GetValue()) {clear_vent_chart();run();}
                 else if (m_plater) if (auto* canvas=m_plater->get_view3D_canvas3D()) canvas->clear_sla_wall_risk_points();
             });
-            auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,show_pocket,pocket_layer,
+            auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,show_pocket,show_vent,pocket_layer,
                                 pocket_prev,pocket_next,affected,peak_layer,detail,vent_threshold,vent_chart,vent_chart_label,clear_vent_chart,&dialog]() {
                 clear_vent_chart();
                 affected->clear(); *peak_layer=0;
@@ -3497,6 +3506,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     pocket_next->Enable(!affected->empty() && affected->back()>displayed);
                     const auto& pocket_outlines=requested_layer?report.temporary_pocket_selected_outlines:report.temporary_pocket_peak_outlines;
                     const double pocket_z=requested_layer?report.temporary_pocket_selected_z_mm:report.temporary_pocket_peak_z_mm;
+                    const auto& vent_outlines=requested_layer?report.restricted_vent_selected_outlines:report.restricted_vent_peak_outlines;
+                    const double vent_z=requested_layer?report.restricted_vent_selected_z_mm:report.restricted_vent_peak_z_mm;
                     count(_L("Interior sections connected to exterior"),report.exterior_connected_inner_sections);
                     count(_L("Enclosed cavity components"),report.enclosed_components);
                     if(report.vent_area_threshold_mm2>0.){
@@ -3506,6 +3517,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         count(_L("Restricted passage groups"),report.restricted_vent_components);
                         message+=_L("Restricted interior volume")+wxString::Format(": %.3f mm³\n",report.restricted_vent_volume_mm3);
                         count(_L("Affected restricted vent layers"),report.restricted_vent_layers);
+                        count(_L("Available restricted vent section outlines"),vent_outlines.size());
+                        if(requested_layer&&report.restricted_vent_selected_layer)
+                            message+=_L("Selected restricted vent layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²\n",
+                                static_cast<unsigned long long>(report.restricted_vent_selected_layer),report.restricted_vent_selected_z_mm,report.restricted_vent_selected_area_mm2);
+                        if(requested_layer?report.restricted_vent_selected_limited:report.restricted_vent_peak_limited)
+                            message+=_L("The entire restricted vent outline was omitted by the display budget; counts and area are unchanged.")+"\n";
+
                         if(report.restricted_vent_peak_layer)
                             message+=_L("Peak restricted vent layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²\n",
                                 static_cast<unsigned long long>(report.restricted_vent_peak_layer),report.restricted_vent_peak_z_mm,report.restricted_vent_peak_area_mm2);
@@ -3571,14 +3589,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     if (canvas && instance_id && ((show_cavity->GetValue() && report.outline_sections) ||
                         (show_volume->GetValue() && report.volume_components) ||
-                        (show_pocket->GetValue() && !pocket_outlines.empty()))) {
+                        (show_pocket->GetValue() && !pocket_outlines.empty()) ||
+                        (show_vent->GetValue() && !vent_outlines.empty()))) {
                         const auto& selection=m_plater->get_selection();
                         const auto& current=m_plater->model().objects;
                         const int oi=selection.get_object_idx(),ii=selection.get_instance_idx();
                         if (selection.is_from_single_instance() && oi>=0 && ii>=0 && size_t(oi)<current.size() &&
                             current[size_t(oi)]->id()==object_id && size_t(ii)<current[size_t(oi)]->instances.size() &&
                             current[size_t(oi)]->instances[size_t(ii)]->id().id==instance_id) {
-                            Pointf3s lines,volume_triangles,pocket_lines;
+                            Pointf3s lines,volume_triangles,pocket_lines,vent_lines;
                             auto append=[](Pointf3s& target,const Polygon& ring,double z) {
                                 for (size_t j=0;j<ring.points.size();++j) {
                                     const auto& a=ring.points[j];
@@ -3600,11 +3619,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                     append(pocket_lines,poly.contour,pocket_z);
                                     for (const auto& ring:poly.holes) append(pocket_lines,ring,pocket_z);
                                 }
+                            if(show_vent->GetValue())
+                                for(const auto& poly:vent_outlines){
+                                    append(vent_lines,poly.contour,vent_z);
+                                    for(const auto& ring:poly.holes)append(vent_lines,ring,vent_z);
+                                }
                             canvas->set_sla_cavity_outlines(object_id.id,instance_id,
                                 po->step_state_with_timestamp(slaposObjectSlice).timestamp,
                                 show_cavity->GetValue()?report.outline_sections:0,std::move(lines),
                                 show_volume->GetValue()?report.volume_components:0,std::move(volume_triangles),
-                                show_pocket->GetValue()?pocket_outlines.size():0,std::move(pocket_lines));
+                                show_pocket->GetValue()?pocket_outlines.size():0,std::move(pocket_lines),
+                                show_vent->GetValue()?vent_outlines.size():0,std::move(vent_lines));
                         }
                     }
                     message+=_L("Estimated enclosed void volume")+wxString::Format(": %.4f mL\n",report.enclosed_volume_mm3/1000.);
@@ -3627,6 +3652,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             show_cavity->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_volume->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_pocket->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
+            show_vent->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             pocket_apply->Bind(wxEVT_BUTTON,[scan_cavities](wxCommandEvent&){scan_cavities();});
             pocket_prev->Bind(wxEVT_BUTTON,[scan_cavities,pocket_layer,affected,peak_layer](wxCommandEvent&) {
                 const size_t current=pocket_layer->GetValue()?size_t(pocket_layer->GetValue()):*peak_layer;

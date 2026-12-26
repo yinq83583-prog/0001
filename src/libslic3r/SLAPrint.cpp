@@ -1399,6 +1399,33 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
             }
         }
     }
+    if(vent_area_threshold_mm2>0.){
+        auto collect_vent=[&](size_t layer,ExPolygons& polys,bool& limited){
+            if(!layer||layer>layers.size()||report.restricted_vent_area_by_layer[layer-1]<=0.)return;
+            constexpr size_t max_regions=100,max_vertices=100000;
+            size_t vertices=0;
+            for(size_t i=0;i<nodes.size();++i){
+                const auto& node=nodes[i];
+                if(!node.inner||node.layer_id+1!=layer||!groups[root(i)].exterior||nodes[vent_root(i)].vent_exterior)continue;
+                const auto& poly=node.section.peak_section;
+                size_t n=poly.contour.points.size();for(const auto& hole:poly.holes)n+=hole.points.size();
+                if(n<3||n>max_vertices-vertices||polys.size()>=max_regions){
+                    polys.clear();limited=true;break;
+                }
+                vertices+=n;polys.push_back(poly);
+            }
+        };
+        collect_vent(report.restricted_vent_peak_layer,report.restricted_vent_peak_outlines,report.restricted_vent_peak_limited);
+        if(pocket_layer&&pocket_layer<=layers.size()){
+            report.restricted_vent_selected_layer=pocket_layer;
+            report.restricted_vent_selected_area_mm2=report.restricted_vent_area_by_layer[pocket_layer-1];
+            report.restricted_vent_selected_z_mm=layers[pocket_layer-1].z_mm;
+            if(pocket_layer==report.restricted_vent_peak_layer){
+                report.restricted_vent_selected_outlines=report.restricted_vent_peak_outlines;
+                report.restricted_vent_selected_limited=report.restricted_vent_peak_limited;
+            }else collect_vent(pocket_layer,report.restricted_vent_selected_outlines,report.restricted_vent_selected_limited);
+        }
+    }
     // Only eventually exterior-connected components are counted here;
     // completely enclosed cavities are reported by the original analysis.
     // Peak area is the sum of disjoint unvented sections at one actual layer.

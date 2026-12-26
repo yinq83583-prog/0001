@@ -42507,3 +42507,15 @@ msgstr "通气受限影响层数"
 
 msgid "Peak restricted vent layer, Z and area"
 msgstr "通气受限峰值层、Z 高度及面积"
+
+msgid "Show restricted vent sections in 3D (cyan X-ray)"
+msgstr "三维显示通气受限截面（青色透视轮廓）"
+
+msgid "Available restricted vent section outlines"
+msgstr "可显示的通气受限截面轮廓"
+
+msgid "Selected restricted vent layer, Z and area"
+msgstr "所选通气受限层、Z 高度及面积"
+
+msgid "The entire restricted vent outline was omitted by the display budget; counts and area are unchanged."
+msgstr "受显示预算限制，已省略该层完整通气受限轮廓；数量和面积统计不变。"

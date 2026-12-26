@@ -1143,6 +1143,74 @@ std::optional<std::vector<CrossbraceAxisKey>> actual_manual_root_axes(const Manu
     return actual_manual_connection_axes(spec,members,slope_rad,max_length,minimum_z);
 }
 
+ManualSupportDependencyGraph analyze_manual_support_dependencies(const std::vector<ManualCrossbraceLink>& entries,
+    const std::vector<SupportMember>& members,double slope_rad,double max_length,double minimum_z)
+{
+    ManualSupportDependencyGraph graph;
+    if(entries.size()>32||members.size()>50000)return graph;
+    graph.source_metadata=serialize_manual_crossbrace_links(entries);
+    graph.parent.resize(entries.size());
+    std::vector<std::optional<std::vector<CrossbraceAxisKey>>> outputs(entries.size());
+    bool good=true;
+    for(size_t i=0;i<entries.size();++i){
+        outputs[i]=actual_manual_connection_axes(entries[i],members,slope_rad,max_length,minimum_z);
+        if(outputs[i])++graph.verified_outputs;else good=false;
+    }
+    // Every physical generated axis belongs to one and only one stored
+    // request. Sharing the same predicted output is not resolved ownership.
+    for(size_t i=0;i<outputs.size();++i)if(outputs[i])
+        for(const auto& key:*outputs[i]){
+            size_t count=0;
+            for(const auto& axes:outputs)if(axes)count+=size_t(std::count(axes->begin(),axes->end(),key));
+            if(count!=1)good=false;
+        }
+    for(size_t i=0;i<entries.size();++i){
+        const auto& link=entries[i];
+        if(!link.first_manual&&!link.second_manual)continue;
+        if(link.first_manual==link.second_manual){good=false;continue;}
+        const auto& key=link.first_manual?link.first:link.second;
+        size_t count=0,owner=0;
+        for(size_t j=0;j<outputs.size();++j)if(outputs[j]&&std::find(outputs[j]->begin(),outputs[j]->end(),key)!=outputs[j]->end()){
+            ++count;owner=j;
+        }
+        if(count!=1||owner==i){good=false;continue;}
+        const auto& parent=entries[owner];
+        if(link.chain_anchor!=(parent.first_manual||parent.second_manual)){good=false;continue;}
+        graph.parent[i]=owner;++graph.verified_edges;
+    }
+    for(size_t i=0;i<graph.parent.size();++i){
+        size_t at=i;
+        for(size_t depth=0;graph.parent[at];++depth){
+            if(depth>=entries.size()){good=false;break;}
+            at=*graph.parent[at];
+            if(at==i){good=false;break;}
+        }
+    }
+    graph.complete=good;return graph;
+}
+
+bool remove_manual_subtree(std::vector<ManualCrossbraceLink>& entries,size_t source_index,
+    const ManualSupportDependencyGraph& graph,size_t& removed)
+{
+    removed=0;
+    if(!graph.complete||entries.size()>32||source_index>=entries.size()||graph.parent.size()!=entries.size()||
+       graph.verified_outputs!=entries.size()||graph.source_metadata!=serialize_manual_crossbrace_links(entries))return false;
+    std::vector<bool> erase(entries.size(),false);erase[source_index]=true;
+    for(size_t pass=0;pass<entries.size();++pass){
+        bool changed=false;
+        for(size_t i=0;i<entries.size();++i)if(graph.parent[i]){
+            const size_t parent=*graph.parent[i];if(parent>=entries.size()||parent==i)return false;
+            if(!erase[i]&&erase[parent]){erase[i]=true;changed=true;}
+        }
+        if(!changed)break;
+    }
+    const size_t count=size_t(std::count(erase.begin(),erase.end(),true));
+    if(count<2)return false;
+    std::vector<ManualCrossbraceLink> next;next.reserve(entries.size()-count);
+    for(size_t i=0;i<entries.size();++i)if(!erase[i])next.push_back(entries[i]);
+    entries.swap(next);removed=count;return true;
+}
+
 bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,
     const CrossbraceAxisKey& first,const CrossbraceAxisKey& second)
 {

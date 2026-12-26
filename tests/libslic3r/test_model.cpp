@@ -3422,6 +3422,26 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     auto no_cascade=chain_cfg.manual_crossbrace_links;size_t chain_removed=99;
     CHECK_FALSE(sla::remove_manual_root_with_dependents(no_cascade,0,*root_keys,chain_removed));CHECK(chain_removed==0);
     CHECK(sla::serialize_manual_crossbrace_links(no_cascade)==encoded_chain);
+    std::vector<SupportMember> chain_members;for(const auto& row:chain_report.inspections)chain_members.push_back(row.member);
+    const auto graph=sla::analyze_manual_support_dependencies(chain_cfg.manual_crossbrace_links,chain_members,PI/4,20.,-17.);
+    REQUIRE(graph.complete);CHECK(graph.verified_outputs==3);CHECK(graph.verified_edges==2);REQUIRE(graph.parent.size()==3);
+    CHECK_FALSE(graph.parent[0].has_value());CHECK(graph.parent[1]==std::optional<size_t>{0});CHECK(graph.parent[2]==std::optional<size_t>{1});
+    auto subtree=chain_cfg.manual_crossbrace_links;size_t subtree_removed=0;
+    REQUIRE(sla::remove_manual_subtree(subtree,1,graph,subtree_removed));CHECK(subtree_removed==2);REQUIRE(subtree.size()==1);
+    CHECK(sla::serialize_manual_crossbrace_links(subtree)==sla::serialize_manual_crossbrace_links(cfg.manual_crossbrace_links));
+    auto all_subtree=chain_cfg.manual_crossbrace_links;REQUIRE(sla::remove_manual_subtree(all_subtree,0,graph,subtree_removed));
+    CHECK(subtree_removed==3);CHECK(all_subtree.empty());
+    auto stale_tree=chain_cfg.manual_crossbrace_links;stale_tree[2].diameter_percent=75;
+    const std::string stale_metadata=sla::serialize_manual_crossbrace_links(stale_tree);
+    CHECK_FALSE(sla::remove_manual_subtree(stale_tree,0,graph,subtree_removed));CHECK(subtree_removed==0);
+    CHECK(sla::serialize_manual_crossbrace_links(stale_tree)==stale_metadata);
+    std::vector<SupportMember> missing_members;for(const auto& row:missing_chain_report.inspections)missing_members.push_back(row.member);
+    const auto incomplete_graph=sla::analyze_manual_support_dependencies(no_middle.manual_crossbrace_links,missing_members,PI/4,20.,-17.);
+    CHECK_FALSE(incomplete_graph.complete);
+    auto incomplete_entries=no_middle.manual_crossbrace_links;
+    CHECK_FALSE(sla::remove_manual_subtree(incomplete_entries,0,incomplete_graph,subtree_removed));
+    CHECK(incomplete_entries.size()==2);
+
 
     const auto child_saved=dependency_cfg.manual_crossbrace_links[1];
     std::optional<sla::ManualCrossbraceLink> relocated_spec;

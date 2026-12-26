@@ -42582,3 +42582,12 @@ msgstr "连接一根已生成手动杆、立柱或自动斜杆"
 
 msgid "Remove dependent branches before editing or removing their parent manual rod."
 msgstr "请先移除依附分支，再编辑或删除其父级手动杆。"
+
+msgid "Remove branch and descendants (one undo)"
+msgstr "移除分支及所有后代（一次撤销）"
+
+msgid "Verified support dependencies"
+msgstr "已验证支撑依赖关系"
+
+msgid "Incomplete graph; subtree removal disabled"
+msgstr "依赖图不完整；禁用子树移除"

@@ -2275,11 +2275,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             // connection become explicit anchors. Root and dependent provenance
             // are different; unresolved or ambiguous rods are not offered.
             std::vector<std::optional<std::vector<sla::CrossbraceAxisKey>>> root_axes(manual_links.size()),connection_axes(manual_links.size());
+            sla::ManualSupportDependencyGraph dependency_graph;
             if(const auto* latest=m_plater->sla_print().get_print_object_by_model_object_id(object_id)){
                 if(latest->is_step_done(slaposSupportTree)&&latest->step_state_with_timestamp(slaposSupportTree).timestamp==stamp){
                     const auto cfg=make_support_cfg(latest->config());double ground=std::numeric_limits<double>::infinity();
                     for(const auto& entry:available_pillars)if(entry.member.kind==sla::SupportMemberKind::Pillar)
                         ground=std::min({ground,entry.member.start.z(),entry.member.end.z()});
+                    dependency_graph=sla::analyze_manual_support_dependencies(manual_links,inspected_members,cfg.bridge_slope,cfg.max_bridge_length_mm,ground+cfg.base_height_mm);
                     for(size_t i=0;i<manual_links.size();++i){
                         connection_axes[i]=sla::actual_manual_connection_axes(manual_links[i],inspected_members,cfg.bridge_slope,cfg.max_bridge_length_mm,ground+cfg.base_height_mm);
                         if(!manual_links[i].first_manual&&!manual_links[i].second_manual)root_axes[i]=connection_axes[i];
@@ -2342,23 +2344,21 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 struct CascadeOption { size_t root=0,removed=0; };
                 std::vector<CascadeOption> cascades;
-                for(size_t i=0;i<root_axes.size();++i)if(root_axes[i]){
-                    bool unique=true;
-                    for(const auto& key:*root_axes[i]){
-                        size_t owners=0;
-                        for(const auto& axes:root_axes)if(axes&&std::find(axes->begin(),axes->end(),key)!=axes->end())++owners;
-                        if(owners!=1){unique=false;break;}
-                    }
-                    if(!unique)continue;
+                if(dependency_graph.complete)for(size_t i=0;i<manual_links.size();++i){
                     auto proposal=manual_links;size_t removed=0;
-                    if(sla::remove_manual_root_with_dependents(proposal,i,*root_axes[i],removed)){
+                    if(sla::remove_manual_subtree(proposal,i,dependency_graph,removed)){
                         cascades.push_back({i,removed});
-                        operation->Append(_L("Remove root and dependent branches (one undo)")+wxString::Format(" #%llu | %llu",
-                            static_cast<unsigned long long>(i+1),static_cast<unsigned long long>(removed)));
+                        operation->Append((dependency_graph.parent[i]?_L("Remove branch and descendants (one undo)"):_L("Remove root and dependent branches (one undo)"))+
+                            wxString::Format(" #%llu | %llu",static_cast<unsigned long long>(i+1),static_cast<unsigned long long>(removed)));
                     }
                 }
+
                 operation->SetSelection(available_pillars.size()>=2?0:1);
                 box->Add(operation,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* dependency_summary=new wxStaticText(&edit,wxID_ANY,_L("Verified support dependencies")+wxString::Format(": %llu | %llu / %llu",
+                    static_cast<unsigned long long>(dependency_graph.verified_edges),static_cast<unsigned long long>(dependency_graph.verified_outputs),static_cast<unsigned long long>(manual_links.size()))+
+                    (dependency_graph.complete?wxString{}:" | "+_L("Incomplete graph; subtree removal disabled")));
+                dependency_summary->SetName("entropy-sla-manual-dependency-summary");box->Add(dependency_summary,0,wxLEFT|wxRIGHT,FromDIP(8));
                 auto* grid=new wxFlexGridSizer(2,FromDIP(6),FromDIP(6));grid->AddGrowableCol(1,1);
                 auto* first=new wxChoice(&edit,wxID_ANY);first->SetName("entropy-sla-manual-first");
                 auto* second=new wxChoice(&edit,wxID_ANY);second->SetName("entropy-sla-manual-second");
@@ -2549,7 +2549,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(op>2*count&&size_t(op-2*count-1)<cascades.size()){
                     const auto& choice=cascades[size_t(op-2*count-1)];
                     size_t removed=0;
-                    if(choice.root<root_axes.size()&&root_axes[choice.root]&&sla::remove_manual_root_with_dependents(next,choice.root,*root_axes[choice.root],removed)&&removed==choice.removed)
+                    if(choice.root<manual_links.size()&&sla::remove_manual_subtree(next,choice.root,dependency_graph,removed)&&removed==choice.removed)
                         valid=true;
                 }
                 else if(op>0 && op<=count){next.erase(next.begin()+op-1);valid=true;}

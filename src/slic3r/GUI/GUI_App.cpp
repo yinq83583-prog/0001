@@ -5935,7 +5935,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored exact original dependent rod request";
                             *repair_stage=298;plater_->reslice_SLA_supports(*object);return;
                         }
-                        if(*repair_stage==299){
+                        if(*repair_stage==299||*repair_stage==304){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             const auto report=printed->support_quality().member_clearance;
@@ -5945,8 +5945,61 @@ void GUI_App::post_init()
                                !requests[2].chain_anchor||report.manual_links_applied!=3||report.manual_crossbridges!=4||object->sla_support_points!=*repair_points)
                                 throw std::runtime_error("Actual chained branch did not rebuild on v5 dependent rod");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual v6 chained branch generated fourth manual rod on existing child";
+                            if(*repair_stage==299){
+                                *dependency_expected=saved->value;
+                                *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                                plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                                if(quality)quality->UpdateWindowUI();
+                                if(!quality||!quality->IsEnabled())throw std::runtime_error("Chained subtree editor unavailable");
+                                timer->Stop();auto checked=std::make_shared<bool>(false);
+                                CallAfter([checked]{
+                                    auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                    if(!dlg)return;
+                                    auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",dlg);
+                                    if(!button||!button->IsEnabled()){dlg->EndModal(wxID_CANCEL);return;}
+                                    wxGetApp().CallAfter([checked]{
+                                        auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
+                                        if(!edit)return;
+                                        auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
+                                        auto* summary=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-manual-dependency-summary",edit));
+                                        if(op&&op->GetCount()==9&&summary&&summary->GetLabel().Contains(_L("Verified support dependencies")+": 2 | 3 / 3")&&
+                                           op->GetString(8).Contains(_L("Remove branch and descendants (one undo)"))){
+                                            op->SetSelection(8);wxCommandEvent choose(wxEVT_CHOICE,op->GetId());choose.SetEventObject(op);choose.SetInt(8);op->GetEventHandler()->ProcessEvent(choose);
+                                            *checked=true;
+                                        }
+                                        edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                    });
+                                    wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                    if(!*checked&&dlg->IsModal())dlg->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);quality->GetEventHandler()->ProcessEvent(click);
+                                if(!*checked)throw std::runtime_error("Actual multi-level dependency graph/subtree operation unavailable");
+                                *repair_stage=302;timer->Start(1800);return;
+                            }
+
                             if(!plater_->can_undo())throw std::runtime_error("Chained branch not undoable");
                             *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=300;plater_->undo();return;
+                        }
+                        if(*repair_stage==302){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            std::vector<sla::ManualCrossbraceLink> original;
+                            if(!sla::parse_manual_crossbrace_links(*dependency_original,original)||original.size()!=2||!saved||
+                               saved->value!=sla::serialize_manual_crossbrace_links({original.front()})||
+                               report.manual_links_applied!=1||report.manual_crossbridges!=2||object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Actual intermediate subtree removal did not preserve native two-rod root");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual v6 intermediate subtree removed child and descendant but preserved root";
+                            if(!plater_->can_undo())throw std::runtime_error("Chained subtree removal not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=303;plater_->undo();return;
+                        }
+                        if(*repair_stage==303){
+                            auto* object=find_object();if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("Chained subtree undo modified points");
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if(!saved||saved->value!=*dependency_expected)throw std::runtime_error("Chained subtree undo did not restore exact original v6 metadata");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored complete v6 dependency subtree";
+                            *repair_stage=304;plater_->reslice_SLA_supports(*object);return;
                         }
                         if(*repair_stage==300){
                             auto* object=find_object();if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("Chained branch undo modified points");

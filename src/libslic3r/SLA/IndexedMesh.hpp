@@ -304,6 +304,18 @@ std::optional<std::vector<CrossbraceAxisKey>> actual_manual_connection_axes(cons
     const std::vector<SupportMember>& members,double slope_rad,double max_length,double minimum_z);
 std::optional<std::vector<CrossbraceAxisKey>> actual_manual_root_axes(const ManualCrossbraceLink& spec,
     const std::vector<SupportMember>& members,double slope_rad,double max_length,double minimum_z);
+// Actual generated dependency graph; unresolved and ambiguous output/anchor
+// ownership disables destructive subtree operations.
+struct ManualSupportDependencyGraph {
+    std::string source_metadata;
+    std::vector<std::optional<size_t>> parent;
+    size_t verified_outputs=0,verified_edges=0;
+    bool complete=false;
+};
+ManualSupportDependencyGraph analyze_manual_support_dependencies(const std::vector<ManualCrossbraceLink>& entries,
+    const std::vector<SupportMember>& members,double slope_rad,double max_length,double minimum_z);
+bool remove_manual_subtree(std::vector<ManualCrossbraceLink>& entries,size_t source_index,
+    const ManualSupportDependencyGraph& graph,size_t& removed);
 // Relocate an actual v5 child, excluding only its own uniquely matched old
 // generated rod from conservative straight-member clearance screening.
 struct ManualDependentRelocationPreview {

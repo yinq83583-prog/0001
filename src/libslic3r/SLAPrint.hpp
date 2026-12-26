@@ -90,7 +90,8 @@ struct SLAExactComponentChoice {
     int kind=0; // 0 model, 1 supports, 2 pad
 };
 struct SLAExactOverlapResult {
-    bool valid=false,empty=false,limited=false;
+    bool valid=false,empty=false,limited=false,shell_union_attempted=false,shell_union_applied=false;
+    size_t first_shells=0,second_shells=0;
     double first_volume_mm3=0.,second_volume_mm3=0.,overlap_volume_mm3=0.;
 };
 struct SLAPlateCollisionPair {
@@ -815,7 +816,7 @@ public:
     SLAGeometryComponents geometry_components() const;
     SLAPlateCollisionReport plate_collision_report() const;
     std::vector<SLAExactComponentChoice> plate_exact_components() const;
-    SLAExactOverlapResult plate_exact_overlap(size_t first,size_t second) const;
+    SLAExactOverlapResult plate_exact_overlap(size_t first,size_t second,bool try_shell_union=false) const;
     SLAPlateOverlapReport plate_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
     SLASupportOverlapReport support_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
     void export_geometry_components(Zipper &zipper) const;

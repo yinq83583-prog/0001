@@ -265,6 +265,7 @@ try {
                 $log -notmatch 'Workspace smoke: real same-instance model support overlap review, pairs=[0-9]' -or
                 $log -notmatch 'Workspace smoke: real two-pillar native model support overlap checked independently, pairs=[0-9]' -or
                 $log -notmatch 'Workspace smoke: actual selected model pad exact Boolean overlap inspected, valid=([01]|true|false)' -or
+                $log -notmatch 'Workspace smoke: actual optional closed shell overlap analysis checked, attempted=([01]|true|false), valid=([01]|true|false)' -or
                 $log -notmatch 'Workspace smoke: actual weak layer contacts classified real merged regions, weak=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real orange weak contact overlay rendered and navigated, hidden on request' -or
                 $log -notmatch 'Workspace smoke: actual SLA export button wrote SL1, matched preview layers=[1-9]' -or

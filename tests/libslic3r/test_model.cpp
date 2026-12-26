@@ -5040,6 +5040,29 @@ TEST_CASE("SLA completed native plate reports actual aligned overlapping instanc
 }
 
 
+TEST_CASE("SLA optional shell normalization preserves valid solids and rejects uncertain cavities", "[Model][SLA]")
+{
+    using namespace MeshBoolean;
+    auto a=make_cube(10,10,4);auto b=make_cube(10,10,4);b.translate(5.f,0.f,0.f);
+    auto original=a;original.merge(b);original.translate(30.f,20.f,7.f);
+    const auto old=original.its.vertices;
+    const auto result=sla_union_closed_shells_for_analysis(original);
+    REQUIRE(result.valid);CHECK(result.changed);CHECK(result.shells==2);CHECK(result.volume==Catch::Approx(600.).margin(.03));
+    CHECK(original.its.vertices==old);CHECK(original.its.indices.size()==24);
+    TriangleMesh united(result.mesh);
+    CHECK(united.bounding_box().min.isApprox(original.bounding_box().min,1e-6));
+    CHECK(united.bounding_box().max.isApprox(original.bounding_box().max,1e-6));
+    auto probe=make_cube(4,4,2);probe.translate(36.f,22.f,8.f);
+    const auto hit=sla_validated_boolean(united,probe,SLABooleanOperation::Intersection);
+    REQUIRE(hit.valid);CHECK(hit.result_volume==Catch::Approx(32.).margin(.02));
+    const auto preserved=sla_union_closed_shells_for_analysis(a);
+    REQUIRE(preserved.valid);CHECK_FALSE(preserved.changed);CHECK(preserved.volume==Catch::Approx(400.));
+    auto inward=b;for(auto& f:inward.its.indices)std::swap(f[1],f[2]);
+    auto uncertain=a;uncertain.merge(inward);
+    CHECK_FALSE(sla_union_closed_shells_for_analysis(uncertain).valid);
+    auto open=a;open.its.indices.pop_back();CHECK_FALSE(sla_union_closed_shells_for_analysis(open).valid);
+}
+
 TEST_CASE("SLA compact topology supports dense connected mesh beyond the old face cap", "[Model][SLA]")
 {
     constexpr int n=400;

@@ -3426,11 +3426,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             exact_first->Enable(exact_choices.size()>=2);exact_second->Enable(exact_choices.size()>=2);exact_check->Enable(exact_choices.size()>=2);
             exact_row->Add(exact_first,1,wxEXPAND|wxALL,FromDIP(4));exact_row->Add(exact_second,1,wxEXPAND|wxALL,FromDIP(4));exact_row->Add(exact_check,0,wxALL,FromDIP(4));
             layout->Add(exact_row,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* exact_union=new wxCheckBox(&dialog,wxID_ANY,_L("If needed, union separate verified closed shells for analysis only"));
+            exact_union->SetName("entropy-sla-exact-union");exact_union->Enable(exact_choices.size()>=2);layout->Add(exact_union,0,wxALL,FromDIP(4));
             std::optional<size_t> focus_layer,peak_layer,worst_layer,inner_peak_layer;
             std::vector<size_t> weak_layers;double weak_ratio=0.;bool focus_weak=false;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
             const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
-            exact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,exact_first,exact_second,&message](wxCommandEvent&){
+            exact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,exact_first,exact_second,exact_union,&message](wxCommandEvent&){
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
                     m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp){
                     detail->SetValue(message+"\n"+_L("Plate geometry changed. Reopen the print report."));return;
@@ -3441,9 +3443,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 try{
                     wxBusyCursor busy;
-                    const auto result=m_plater->sla_print().plate_exact_overlap(size_t(first),size_t(second));
+                    const auto result=m_plater->sla_print().plate_exact_overlap(size_t(first),size_t(second),exact_union->GetValue());
                     wxString text="\n\n"+_L("Exact Boolean intersection of selected closed meshes")+"\n"+
                         exact_first->GetStringSelection()+"\n"+exact_second->GetStringSelection()+"\n";
+                    if(result.shell_union_attempted){
+                        text+=_L("Separate shell normalization attempted")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(result.first_shells),static_cast<unsigned long long>(result.second_shells));
+                        text+=(result.shell_union_applied?_L("Verified shell union used for the intersection"):_L("Shell union did not produce a verified intersection"))+"\n";
+                    }
                     if(result.limited)text+=_L("Selected meshes exceed the exact overlap work limit.")+"\n";
                     else if(!result.valid)text+=_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified.")+"\n";
                     else{

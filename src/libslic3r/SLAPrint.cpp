@@ -1898,7 +1898,7 @@ std::vector<SLAExactComponentChoice> SLAPrint::plate_exact_components() const
         result.push_back({ref.object->model_object()->name,ref.instance->instance_id.id,ref.mesh->its.indices.size(),ref.kind});
     return result;
 }
-SLAExactOverlapResult SLAPrint::plate_exact_overlap(size_t first,size_t second) const
+SLAExactOverlapResult SLAPrint::plate_exact_overlap(size_t first,size_t second,bool try_shell_union) const
 {
     if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));
     const auto refs=exact_native_component_refs(m_objects);SLAExactOverlapResult report;
@@ -1908,7 +1908,19 @@ SLAExactOverlapResult SLAPrint::plate_exact_overlap(size_t first,size_t second) 
     // or unverified solid as a zero-volume overlap.
     if(a.mesh->its.indices.size()>250000||b.mesh->its.indices.size()>250000-a.mesh->its.indices.size()||
        a.mesh->its.vertices.size()>500000||b.mesh->its.vertices.size()>500000){report.limited=true;return report;}
-    const auto result=MeshBoolean::sla_validated_boolean(exact_native_component_mesh(a),exact_native_component_mesh(b),MeshBoolean::SLABooleanOperation::Intersection);
+    const TriangleMesh first_mesh=exact_native_component_mesh(a),second_mesh=exact_native_component_mesh(b);
+    auto result=MeshBoolean::sla_validated_boolean(first_mesh,second_mesh,MeshBoolean::SLABooleanOperation::Intersection);
+    if(!result.valid&&try_shell_union){
+        report.shell_union_attempted=true;
+        auto first_normal=MeshBoolean::sla_union_closed_shells_for_analysis(first_mesh);
+        auto second_normal=MeshBoolean::sla_union_closed_shells_for_analysis(second_mesh);
+        report.first_shells=first_normal.shells;report.second_shells=second_normal.shells;
+        report.limited=first_normal.limited||second_normal.limited;
+        if(first_normal.valid&&second_normal.valid&&(first_normal.changed||second_normal.changed)){
+            result=MeshBoolean::sla_validated_boolean(TriangleMesh(std::move(first_normal.mesh)),TriangleMesh(std::move(second_normal.mesh)),MeshBoolean::SLABooleanOperation::Intersection);
+            report.shell_union_applied=result.valid;
+        }
+    }
     report.valid=result.valid;report.empty=result.empty;
     report.first_volume_mm3=result.first_volume;report.second_volume_mm3=result.second_volume;report.overlap_volume_mm3=result.result_volume;
     return report;

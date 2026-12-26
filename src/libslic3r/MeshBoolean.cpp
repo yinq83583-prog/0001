@@ -1024,6 +1024,70 @@ void make_boolean(const TriangleMesh &src_mesh, const TriangleMesh &cut_mesh, st
 } // namespace mcut
 
 
+SLAUnionShellResult sla_union_closed_shells_for_analysis(const TriangleMesh& input)
+{
+    SLAUnionShellResult report;
+    constexpr size_t input_faces=100000,input_vertices=200000,max_shells=16,output_faces=250000,output_vertices=500000;
+    if(input.its.indices.size()>input_faces||input.its.vertices.size()>input_vertices){report.limited=true;return report;}
+    auto valid=[](const indexed_triangle_set& mesh,size_t face_cap,size_t vertex_cap){
+        if(mesh.indices.empty()||mesh.vertices.empty()||mesh.indices.size()>face_cap||mesh.vertices.size()>vertex_cap)return false;
+        for(const auto& v:mesh.vertices)if(!v.allFinite()||v.cwiseAbs().maxCoeff()>1.e6)return false;
+        for(const auto& f:mesh.indices){
+            if(f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size())return false;
+            const Vec3d a=mesh.vertices[size_t(f[0])].cast<double>(),b=mesh.vertices[size_t(f[1])].cast<double>(),c=mesh.vertices[size_t(f[2])].cast<double>();
+            if((b-a).cross(c-a).squaredNorm()<=1.e-24)return false;
+        }
+        return its_num_open_edges(mesh)==0;
+    };
+    if(!valid(input.its,input_faces,input_vertices))return report;
+    const Vec3d origin=input.bounding_box().center();
+    if(!origin.allFinite())return report;
+    indexed_triangle_set centered=input.its;
+    for(auto& v:centered.vertices)v=(v.cast<double>()-origin).cast<float>();
+    try{
+        auto whole=cgal::triangle_mesh_to_cgal(centered);
+        const auto parts=its_split(centered);report.shells=parts.size();
+        // Do not fill holes or change existing valid solids. In particular
+        // inward-oriented cavity boundaries remain intact.
+        if(whole&&!cgal::empty(*whole)&&!cgal::does_self_intersect(*whole)&&cgal::does_bound_a_volume(*whole)){
+            const double volume=std::abs(its_volume(centered));
+            if(!std::isfinite(volume)||volume<=1.e-6)return report;
+            report.mesh=input.its;report.volume=volume;report.valid=true;return report;
+        }
+        if(parts.size()<2)return report;
+        if(parts.size()>max_shells){report.limited=true;return report;}
+        cgal::CGALMeshPtr merged;
+        double merged_volume=0.;
+        for(const auto& shell:parts){
+            if(!valid(shell,input_faces,input_vertices))return report;
+            const double volume=its_volume(shell);
+            // A negative shell may be a real cavity, never fill it by union.
+            if(!std::isfinite(volume)||volume<=1.e-6)return report;
+            auto solid=cgal::triangle_mesh_to_cgal(shell);
+            if(!solid||cgal::empty(*solid)||cgal::does_self_intersect(*solid)||!cgal::does_bound_a_volume(*solid))return report;
+            if(!merged){merged=std::move(solid);merged_volume=volume;continue;}
+            cgal::plus(*merged,*solid);
+            if(cgal::empty(*merged)||cgal::does_self_intersect(*merged)||!cgal::does_bound_a_volume(*merged))return report;
+            const auto intermediate=cgal::cgal_to_indexed_triangle_set(*merged);
+            if(intermediate.indices.size()>output_faces||intermediate.vertices.size()>output_vertices){report.limited=true;return report;}
+            if(!valid(intermediate,output_faces,output_vertices))return report;
+            const double new_volume=its_volume(intermediate),tol=std::max(.02,(merged_volume+volume)*.005);
+            if(!std::isfinite(new_volume)||new_volume<std::max(merged_volume,volume)-tol||new_volume>merged_volume+volume+tol)return report;
+            merged_volume=new_volume;
+        }
+        if(!merged)return report;
+        auto result=cgal::cgal_to_indexed_triangle_set(*merged);
+        if(!valid(result,output_faces,output_vertices))return report;
+        for(auto& v:result.vertices)v=(v.cast<double>()+origin).cast<float>();
+        if(!valid(result,output_faces,output_vertices))return report;
+        auto verified=cgal::triangle_mesh_to_cgal(result);
+        if(!verified||cgal::empty(*verified)||cgal::does_self_intersect(*verified)||!cgal::does_bound_a_volume(*verified))return report;
+        const double verified_volume=its_volume(result);if(!std::isfinite(verified_volume)||std::abs(verified_volume-merged_volume)>std::max(.02,merged_volume*.005))return report;
+        report.mesh=std::move(result);report.volume=verified_volume;report.valid=true;report.changed=true;
+    }catch(...){ /* Never publish a partly normalized solid. */ }
+    return report;
+}
+
 SLABooleanResult sla_validated_boolean(const TriangleMesh& first,const TriangleMesh& second,
     SLABooleanOperation operation)
 {

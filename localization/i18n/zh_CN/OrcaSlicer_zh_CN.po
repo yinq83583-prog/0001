@@ -42207,3 +42207,15 @@ msgstr "已验证实体交集体积"
 
 msgid "Uses actual native printed meshes in their shared plate coordinates, without changing the project. Intended support penetration may overlap, and an unverified result is not zero."
 msgstr "使用实际原生打印网格的共同打印盘坐标，不修改工程。正常支撑嵌入可能产生重叠，未验证结果不能视为零。"
+
+msgid "If needed, union separate verified closed shells for analysis only"
+msgstr "必要时合并独立已验证闭合壳体（仅分析）"
+
+msgid "Separate shell normalization attempted"
+msgstr "已尝试独立壳体验证合并"
+
+msgid "Verified shell union used for the intersection"
+msgstr "已使用验证通过的闭合壳体并集计算交集"
+
+msgid "Shell union did not produce a verified intersection"
+msgstr "闭合壳体合并未获得已验证交集"

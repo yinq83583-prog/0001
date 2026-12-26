@@ -130,6 +130,16 @@ struct SLABooleanResult {
     double first_volume=0.,second_volume=0.,result_volume=0.;
     bool valid=false,empty=false;
 };
+// Non-destructive normalization of separately closed, positively oriented
+// intersecting shells for optional geometry analysis only. A valid existing
+// solid (including cavities) is kept intact; open/negative shells are rejected.
+struct SLAUnionShellResult {
+    indexed_triangle_set mesh;
+    size_t shells=0;
+    double volume=0.;
+    bool valid=false,changed=false,limited=false;
+};
+SLAUnionShellResult sla_union_closed_shells_for_analysis(const TriangleMesh& input);
 SLABooleanResult sla_validated_boolean(const TriangleMesh& first,const TriangleMesh& second,
     SLABooleanOperation operation);
 

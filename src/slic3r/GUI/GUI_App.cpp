@@ -1546,6 +1546,7 @@ void GUI_App::post_init()
                             if(exact_choices.size()!=3||exact_choices[0].kind!=0||exact_choices[2].kind!=2)
                                 throw std::runtime_error("Actual exact overlap fixture components missing");
                             const auto exact=print.plate_exact_overlap(0,2);
+                            const auto exact_union=print.plate_exact_overlap(0,1,true);
                             const auto internal=print.support_overlap_report();
                             size_t expected_pairs=0;
                             for(const auto& actual_layer:print.print_layers())for(const auto& wrapper:actual_layer.slices()){
@@ -1565,7 +1566,7 @@ void GUI_App::post_init()
                             if(!report_button||!report_button->IsEnabled())throw std::runtime_error("Plate collision review entry unavailable");
                             timer->Stop();
                             auto checked=std::make_shared<bool>(false);
-                            CallAfter([checked,connections,internal,exact]{
+                            CallAfter([checked,connections,internal,exact,exact_union]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));
                                 if(!dialog)return;
                                 auto* action=wxWindow::FindWindowByName("entropy-sla-plate-collision",dialog);
@@ -1609,6 +1610,19 @@ void GUI_App::post_init()
                                             !text.Contains(_L("Validated solid intersection volume"));
                                         else *checked=text.Contains(_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³",exact.overlap_volume_mm3));
                                     }else *checked=false;
+                                    auto* union_check=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-exact-union",dialog));
+                                    if(*checked&&union_check&&union_check->IsEnabled()&&exact_first&&exact_second&&exact_action){
+                                        exact_second->SetSelection(1);union_check->SetValue(true);
+                                        wxCommandEvent press(wxEVT_BUTTON,exact_action->GetId());press.SetEventObject(exact_action);exact_action->GetEventHandler()->ProcessEvent(press);
+                                        const auto text=detail->GetValue();
+                                        if(exact_union.shell_union_attempted){
+                                            *checked=text.Contains(_L("Separate shell normalization attempted")+wxString::Format(": %llu / %llu",
+                                                static_cast<unsigned long long>(exact_union.first_shells),static_cast<unsigned long long>(exact_union.second_shells)))&&
+                                                text.Contains(exact_union.shell_union_applied?_L("Verified shell union used for the intersection"):_L("Shell union did not produce a verified intersection"));
+                                        }
+                                        if(exact_union.valid)*checked=*checked&&text.Contains(_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³",exact_union.overlap_volume_mm3));
+                                        else *checked=*checked&&!text.Contains(_L("Validated solid intersection volume"));
+                                    }else *checked=false;
                                     auto* coverage=wxWindow::FindWindowByName("entropy-sla-layer-contact-check",dialog);
                                     auto* ratio=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-contact-ratio",dialog));
                                     auto* worst=wxWindow::FindWindowByName("entropy-sla-contact-worst",dialog);
@@ -1632,6 +1646,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native layer overlap dialog excluded same-instance model and supports";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real same-instance model support overlap review, pairs="<<internal.instance_layer_pairs<<", positive="<<internal.positive_pairs;
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected model pad exact Boolean overlap inspected, valid="<<exact.valid;
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual optional closed shell overlap analysis checked, attempted="<<exact_union.shell_union_attempted<<", valid="<<exact_union.valid;
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual weak layer contacts classified real merged regions, weak="<<connections.weak_regions;
                             if(!plater_->render_sla_weak_contact_preview())throw std::runtime_error("Actual weak contact overlay not rendered after report jump");
                             auto* show_weak=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-show-islands",mainframe));

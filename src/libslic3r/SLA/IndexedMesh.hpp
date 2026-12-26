@@ -289,10 +289,18 @@ struct SupportAuxiliaryMeshReview {
     size_t straight=0,heads=0,junctions=0,pedestals=0,anchors=0,mesh_triangles=0;
     size_t meshed_components=0,invalid_mesh_components=0;
 };
+struct SupportMemberExactOverlap {
+    bool valid=false,empty=false,limited=false;
+    double first_volume_mm3=0.,second_volume_mm3=0.,overlap_volume_mm3=0.;
+};
+// Uses actual straight-member mesher and the cached tree facet count.
+// Normal support joints may have positive overlap. Not a strength guarantee.
+SupportMemberExactOverlap exact_support_member_overlap(const SupportMember& first,const SupportMember& second,size_t mesh_steps);
 struct SupportMemberClearanceReport {
     SupportMemberMeshReview mesh_review;
     SupportAuxiliaryMeshReview auxiliary_mesh_review;
     size_t members = 0, valid_members = 0, invalid_members = 0;
+    size_t mesh_steps=0; // actual cached facet resolution, zero for standalone descriptor-only review
     size_t pillars = 0, bridges = 0, crossbridges = 0, tapered_bridges = 0, manual_crossbridges = 0;
     size_t manual_links_requested=0, manual_links_applied=0;
     size_t crossbrace_suppressions_requested=0,crossbrace_suppressions_applied=0;

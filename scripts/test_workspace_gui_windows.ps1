@@ -255,6 +255,7 @@ try {
                 $log -notmatch 'Workspace smoke: real pillar to automatic crossbrace branch regenerated' -or
                 $log -notmatch 'Workspace smoke: one undo restored actual manual support branch' -or
                 $log -notmatch 'Workspace smoke: real connection between two original automatic crossbraces regenerated' -or
+                $log -notmatch 'Workspace smoke: real support member closed-mesh exact overlap inspected, valid=[01]' -or
                 $log -notmatch 'Workspace smoke: one undo restored dual crossbrace connection' -or
                 $log -notmatch 'Workspace smoke: real SLA precise translation moved two surface contacts' -or
                 $log -notmatch 'Workspace smoke: one undo restored precise SLA contact translation' -or

@@ -2694,6 +2694,16 @@ TEST_CASE("SLA member inspection identifies actual source members and physical w
     CHECK(built.inspections[0].body_pairs==1);
     CHECK(built.inspections[1].body_pairs==1);
     for(const auto& row:built.inspections) CHECK(sla::support_member_outline(row.member).size()==74);
+    // Two actual meshed straight members, one vertical and one crossing.
+    REQUIRE(built.mesh_steps>=3);
+    const auto exact=sla::exact_support_member_overlap(built.inspections[0].member,built.inspections[1].member,built.mesh_steps);
+    REQUIRE(exact.valid);CHECK_FALSE(exact.empty);CHECK(exact.overlap_volume_mm3>0.);
+    CHECK(exact.overlap_volume_mm3<std::min(exact.first_volume_mm3,exact.second_volume_mm3));
+    auto moved_member=built.inspections[1].member;moved_member.start.y()+=10.;moved_member.end.y()+=10.;
+    const auto disjoint=sla::exact_support_member_overlap(built.inspections[0].member,moved_member,built.mesh_steps);
+    REQUIRE(disjoint.valid);CHECK(disjoint.empty);CHECK(disjoint.overlap_volume_mm3==0.);
+    CHECK_FALSE(sla::exact_support_member_overlap(invalid,built.inspections[0].member,built.mesh_steps).valid);
+    CHECK(sla::exact_support_member_overlap(built.inspections[0].member,moved_member,0).limited);
 }
 
 TEST_CASE("SLA uniquely matched pillar diameter override enlarges actual shaft without new straight-member contact", "[Model][SLA]")

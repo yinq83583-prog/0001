@@ -5277,10 +5277,29 @@ void GUI_App::post_init()
                             auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
                             if(quality)quality->UpdateWindowUI();
                             if(!quality||!quality->IsEnabled())throw std::runtime_error("Manual branch quality action unavailable");
+                            if(report.inspections.size()<2||report.mesh_steps<3)throw std::runtime_error("Actual native support member mesh provenance unavailable");
+                            const auto expected_member=sla::exact_support_member_overlap(report.inspections[0].member,report.inspections[1].member,report.mesh_steps);
+                            const auto mesh_steps=report.mesh_steps;
                             timer->Stop();auto checked=std::make_shared<bool>(false);
-                            CallAfter([checked,fi,si,ha,hb]{
+                            CallAfter([checked,fi,si,ha,hb,expected_member,mesh_steps]{
                                 auto* quality_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
                                 if(!quality_dialog)return;
+                                auto* first_member=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-support-member-choice",quality_dialog));
+                                auto* second_member=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-member-exact-second",quality_dialog));
+                                auto* action=wxWindow::FindWindowByName("entropy-sla-member-exact",quality_dialog);
+                                auto* result=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-support-member-detail",quality_dialog));
+                                if(!first_member||!second_member||!action||!result||!action->IsEnabled()||first_member->GetCount()<3||second_member->GetCount()<3){
+                                    quality_dialog->EndModal(wxID_CANCEL);return;
+                                }
+                                first_member->SetSelection(1);second_member->SetSelection(2);
+                                wxCommandEvent exact_action(wxEVT_BUTTON,action->GetId());exact_action.SetEventObject(action);action->GetEventHandler()->ProcessEvent(exact_action);
+                                const auto text=result->GetValue();
+                                bool matches=text.Contains(_L("Exact intersection of selected native straight members"))&&text.Contains(wxString::Format("%llu ",static_cast<unsigned long long>(mesh_steps))+_L("Actual mesh facet resolution"));
+                                if(expected_member.limited)matches=matches&&text.Contains(_L("Selected meshes exceed the exact overlap work limit."));
+                                else if(expected_member.valid)matches=matches&&text.Contains(_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³",expected_member.overlap_volume_mm3));
+                                else matches=matches&&text.Contains(_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified."))&&!text.Contains(_L("Validated solid intersection volume"));
+                                if(!matches){quality_dialog->EndModal(wxID_CANCEL);return;}
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real support member closed-mesh exact overlap inspected, valid="<<expected_member.valid;
                                 auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",quality_dialog);
                                 if(!button||!button->IsEnabled()){quality_dialog->EndModal(wxID_CANCEL);return;}
                                 wxGetApp().CallAfter([checked,fi,si,ha,hb]{

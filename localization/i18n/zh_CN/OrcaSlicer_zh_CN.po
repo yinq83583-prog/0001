@@ -42354,3 +42354,21 @@ msgstr "精确复核未完成。未验证及未检查组件对不视为无碰撞
 
 msgid "Same-instance connections are excluded. Spatial separation is not closed-solid validation. Pairwise intersection volumes are not summed because triple overlaps may be counted more than once."
 msgstr "排除同实例的正常连接；空间分离不代表实体闭合验证。多个组件同时重叠可能重复计数，因此不对各对交集体积求和。"
+
+msgid "Choose second support member"
+msgstr "选择第二根支撑构件"
+
+msgid "Exact support member overlap"
+msgstr "精确支撑构件重叠"
+
+msgid "Support tree changed. Reopen the support quality report."
+msgstr "支撑树已变化，请重新打开支撑质量报告。"
+
+msgid "Exact intersection of selected native straight members"
+msgstr "所选原生直杆实体精确交集"
+
+msgid "Actual mesh facet resolution"
+msgstr "实际网格圆周分段数"
+
+msgid "Native mesh resolution is preserved. Intended support joints may overlap; this does not verify structural strength."
+msgstr "保留实际原生网格分段；正常支撑接头可能存在实体重叠，不代表结构强度验证。"

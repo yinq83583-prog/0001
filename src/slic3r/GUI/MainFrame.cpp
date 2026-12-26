@@ -2044,6 +2044,45 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             };
             show_member();
             layout->Add(member_detail,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto* exact_member_row=new wxBoxSizer(wxHORIZONTAL);
+            auto* exact_member_second=new wxChoice(&dialog,wxID_ANY);exact_member_second->SetName("entropy-sla-member-exact-second");
+            exact_member_second->Append(_L("Choose second support member"));
+            for(const auto& row:members.inspections)exact_member_second->Append(
+                wxString::Format("#%llu  ",static_cast<unsigned long long>(row.index+1))+kind_name(row.member.kind));
+            exact_member_second->SetSelection(members.inspections.size()>=2?2:0);
+            auto* exact_member_btn=new wxButton(&dialog,wxID_ANY,_L("Exact support member overlap"));
+            exact_member_btn->SetName("entropy-sla-member-exact");
+            const bool exact_ready=can_overlay&&view&&members.inspections.size()>=2&&members.mesh_steps>=3;
+            exact_member_second->Enable(exact_ready);exact_member_btn->Enable(exact_ready);
+            exact_member_row->Add(exact_member_second,1,wxEXPAND|wxRIGHT,FromDIP(4));exact_member_row->Add(exact_member_btn,0);
+            layout->Add(exact_member_row,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            exact_member_btn->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                const auto* latest=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
+                if(!latest||!latest->is_step_done(slaposSupportTree)||latest->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp){
+                    member_detail->SetValue(_L("Support tree changed. Reopen the support quality report."));return;
+                }
+                const int a=member_choice->GetSelection(),b=exact_member_second->GetSelection();
+                if(a<=0||b<=0||a==b||size_t(a-1)>=members.inspections.size()||size_t(b-1)>=members.inspections.size()){
+                    member_detail->SetValue(_L("Choose two different actual components."));return;
+                }
+                try{
+                    wxBusyCursor busy;
+                    const auto& first=members.inspections[size_t(a-1)];const auto& second=members.inspections[size_t(b-1)];
+                    const auto overlap=sla::exact_support_member_overlap(first.member,second.member,members.mesh_steps);
+                    wxString value=_L("Exact intersection of selected native straight members")+"\n"+
+                        wxString::Format("#%llu / #%llu | %llu ",static_cast<unsigned long long>(first.index+1),static_cast<unsigned long long>(second.index+1),
+                            static_cast<unsigned long long>(members.mesh_steps))+_L("Actual mesh facet resolution")+"\n";
+                    if(overlap.limited)value+=_L("Selected meshes exceed the exact overlap work limit.")+"\n";
+                    else if(!overlap.valid)value+=_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified.")+"\n";
+                    else{
+                        value+=_L("First closed solid volume")+wxString::Format(": %.4f mm³\n",overlap.first_volume_mm3);
+                        value+=_L("Second closed solid volume")+wxString::Format(": %.4f mm³\n",overlap.second_volume_mm3);
+                        value+=_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³\n",overlap.overlap_volume_mm3);
+                    }
+                    value+=_L("Native mesh resolution is preserved. Intended support joints may overlap; this does not verify structural strength.");
+                    member_detail->SetValue(value);
+                }catch(const std::exception& e){member_detail->SetValue(from_u8(e.what()));}
+            });
             // This is an explicit object-level request to regenerate the
             // whole tree. Inspecting a member never changes its geometry.
             auto* apply_braces=new wxCheckBox(&dialog,wxID_ANY,_L("Apply crossbrace width and regenerate selected object's supports"));

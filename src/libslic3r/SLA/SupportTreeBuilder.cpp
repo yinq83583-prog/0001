@@ -20,6 +20,7 @@
 #include "libslic3r/SLA/SupportTree.hpp"
 
 #include <libslic3r/SLA/SupportTreeBuilder.hpp>
+#include "libslic3r/MeshBoolean.hpp"
 #include <libslic3r/SLA/SupportTreeBuildsteps.hpp>
 #include <libslic3r/SLA/SupportTreeMesher.hpp>
 #include "libslic3r/SLA/JobController.hpp"
@@ -630,10 +631,39 @@ SupportAuxiliaryMeshReview review_auxiliary_mesh_pairs(
 }
 } // namespace
 
+SupportMemberExactOverlap exact_support_member_overlap(const SupportMember& first,const SupportMember& second,size_t mesh_steps)
+{
+    SupportMemberExactOverlap report;
+    if(mesh_steps<3||mesh_steps>360){report.limited=true;return report;}
+    auto valid=[](const SupportMember& m){
+        const double len=(m.start-m.end).norm();
+        if(!m.start.allFinite()||!m.end.allFinite()||!std::isfinite(len)||len<=EPSILON||
+           !std::isfinite(m.start_radius)||!std::isfinite(m.end_radius)||m.start_radius<=0.||m.end_radius<=0.||
+           m.start.cwiseAbs().maxCoeff()>1.e6||m.end.cwiseAbs().maxCoeff()>1.e6||std::max(m.start_radius,m.end_radius)>1.e5)return false;
+        switch(m.kind){
+        case SupportMemberKind::Pillar:return (m.start-m.end).head<2>().norm()<1.e-5&&std::abs(m.start_radius-m.end_radius)<1.e-8;
+        case SupportMemberKind::TaperedBridge:return true;
+        case SupportMemberKind::Bridge:case SupportMemberKind::Crossbridge:case SupportMemberKind::ManualCrossbridge:
+            return std::abs(m.start_radius-m.end_radius)<1.e-8;
+        }
+        return false;
+    };
+    if(!valid(first)||!valid(second))return report;
+    const auto a=native_member_mesh(first,mesh_steps),b=native_member_mesh(second,mesh_steps);
+    if(a.indices.empty()||b.indices.empty()||a.vertices.empty()||b.vertices.empty())return report;
+    if(a.indices.size()>250000||b.indices.size()>250000-a.indices.size()||
+       a.vertices.size()>500000||b.vertices.size()>500000){report.limited=true;return report;}
+    const auto exact=MeshBoolean::sla_validated_boolean(TriangleMesh(a),TriangleMesh(b),MeshBoolean::SLABooleanOperation::Intersection);
+    report.valid=exact.valid;report.empty=exact.empty;report.first_volume_mm3=exact.first_volume;
+    report.second_volume_mm3=exact.second_volume;report.overlap_volume_mm3=exact.result_volume;
+    return report;
+}
+
 SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
 {
     if (!m_member_metadata_ready) return {};
     auto report=assess_support_member_clearance(m_completed_members);
+    report.mesh_steps=m_meshcache_steps;
     report.mesh_review=review_member_mesh_pairs(m_completed_members,m_meshcache_steps);
     report.auxiliary_mesh_review=review_auxiliary_mesh_pairs(m_completed_members,m_completed_heads,
         m_completed_junctions,m_completed_pedestals,m_completed_anchors,m_meshcache_steps);

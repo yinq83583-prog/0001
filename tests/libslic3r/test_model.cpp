@@ -1663,8 +1663,8 @@ TEST_CASE("SLA neutral laser vector hatch clips real contours holes and separate
         CHECK(std::abs(seg.start.y()-seg.end.y())<1.e-5);
         for(double t:{.2,.5,.8}) {
             const Vec2d p=seg.start+t*(seg.end-seg.start);
-            CHECK_FALSE(p.x()>3.&&p.x()<7.&&p.y()>3.&&p.y()<7.);
-            CHECK_FALSE(p.x()>10.&&p.x()<12.);
+            CHECK_FALSE((p.x()>3.&&p.x()<7.&&p.y()>3.&&p.y()<7.));
+            CHECK_FALSE((p.x()>10.&&p.x()<12.));
         }
     }
     const auto angled=plan_sla_laser_section(section,.75,45.);

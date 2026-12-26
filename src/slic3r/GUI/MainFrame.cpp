@@ -5,6 +5,7 @@
 #include <wx/dialog.h>
 #include <wx/textctrl.h>
 #include <wx/stattext.h>
+#include <wx/statbox.h>
 #include <wx/choicdlg.h>
 #include <wx/choice.h>
 #include <wx/checklst.h>
@@ -3999,11 +4000,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         auto* arc_check=new wxButton(workspace,wxID_ANY,_L("Inspect legacy laser SLA job"));
         arc_check->SetName("entropy-sla-arc-inspect");
         arc_check->SetToolTip(_L("Read layer markers, explicit XY extents and first-layer path repeats without executing or generating device commands."));
-        workspace_sizer->Add(arc_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
-        arc_check->Bind(wxEVT_UPDATE_UI,[this,arc_check,workspace](wxUpdateUIEvent& evt){
-            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(arc_check->IsShown()!=visible){arc_check->Show(visible);workspace->Layout();}
-            evt.Enable(visible);
+        // Retain the existing action handler; the dedicated laser workspace is its visible entry.
+        arc_check->Hide();
+        arc_check->Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& evt){
+            evt.Enable(m_plater&&m_plater->printer_technology()==ptSLA);
         });
         arc_check->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){
             if(!m_plater||m_plater->printer_technology()!=ptSLA)return;
@@ -4189,11 +4189,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         auto* arc_config=new wxButton(workspace,wxID_ANY,_L("Inspect ARC configuration sources"));
         arc_config->SetName("entropy-sla-arc-config");
         arc_config->SetToolTip(_L("Review the factory slicer CFG and separate controller configuration as read-only sources."));
-        workspace_sizer->Add(arc_config,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
-        arc_config->Bind(wxEVT_UPDATE_UI,[this,arc_config,workspace](wxUpdateUIEvent& evt){
-            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(arc_config->IsShown()!=visible){arc_config->Show(visible);workspace->Layout();}
-            evt.Enable(visible);
+        // Retain the existing action handler; the dedicated laser workspace is its visible entry.
+        arc_config->Hide();
+        arc_config->Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& evt){
+            evt.Enable(m_plater&&m_plater->printer_technology()==ptSLA);
         });
         arc_config->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){
             if(!m_plater||m_plater->printer_technology()!=ptSLA)return;
@@ -4269,10 +4268,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         auto* laser_vectors=new wxButton(workspace,wxID_ANY,_L("Laser SLA vector analysis"));
         laser_vectors->SetName("entropy-sla-laser-vectors");
         laser_vectors->SetToolTip(_L("Preview contour and clipped hatch geometry. This is not a laser printer job."));
-        workspace_sizer->Add(laser_vectors,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
-        laser_vectors->Bind(wxEVT_UPDATE_UI,[this,laser_vectors,workspace,exposure_ready](wxUpdateUIEvent& evt) {
-            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
-            if(laser_vectors->IsShown()!=visible){laser_vectors->Show(visible);workspace->Layout();}
+        // Retain the existing action handler; the dedicated laser workspace is its visible entry.
+        laser_vectors->Hide();
+        laser_vectors->Bind(wxEVT_UPDATE_UI,[exposure_ready](wxUpdateUIEvent& evt) {
             evt.Enable(exposure_ready());
         });
         laser_vectors->Bind(wxEVT_BUTTON,[this,exposure_ready](wxCommandEvent&) {
@@ -4454,6 +4452,60 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 dialog.Layout();
             });
             refresh();dialog.ShowModal();
+        });
+
+        // A separate analysis workspace keeps legacy evidence and new slice
+        // geometry in their own coordinate systems; none is a device job.
+        auto* laser_workspace=new wxButton(workspace,wxID_ANY,_L("Laser SLA analysis workspace"));
+        laser_workspace->SetName("entropy-sla-laser-workspace");
+        workspace_sizer->Add(laser_workspace,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        laser_workspace->Bind(wxEVT_UPDATE_UI,[this,laser_workspace,workspace](wxUpdateUIEvent& evt){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(laser_workspace->IsShown()!=visible){laser_workspace->Show(visible);workspace->Layout();}
+            evt.Enable(visible);
+        });
+        laser_workspace->Bind(wxEVT_BUTTON,[this,arc_check,arc_config,laser_vectors,exposure_ready](wxCommandEvent&){
+            if(!m_plater||m_plater->printer_technology()!=ptSLA)return;
+            wxButton* selected=nullptr;
+            {
+                wxDialog dialog(this,wxID_ANY,_L("Laser SLA analysis workspace"),wxDefaultPosition,FromDIP(wxSize(780,550)),
+                    wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                dialog.SetName("entropy-sla-laser-workspace-dialog");
+                auto* layout=new wxBoxSizer(wxVERTICAL);
+                auto* intro=new wxStaticText(&dialog,wxID_ANY,_L("Separate workflows for new slice geometry, legacy job evidence and factory configuration. No device commands are generated or executed."));
+                intro->Wrap(FromDIP(680));layout->Add(intro,0,wxALL|wxEXPAND,FromDIP(10));
+                const bool ready=exposure_ready();
+                wxString availability=ready?
+                    _L("Native slice geometry ready")+wxString::Format(": %llu",static_cast<unsigned long long>(m_plater->sla_print().exposure_layer_heights().size())):
+                    _L("Slice the active resin plate first to enable native geometry analysis.");
+                auto* state=new wxStaticText(&dialog,wxID_ANY,availability);
+                state->SetName("entropy-sla-laser-workspace-status");layout->Add(state,0,wxALL|wxEXPAND,FromDIP(8));
+                auto section=[&](const wxString& title,const wxString& description,const wxString& name,wxButton* target,bool enabled){
+                    auto* card=new wxStaticBoxSizer(wxVERTICAL,&dialog,title);
+                    auto* label=new wxStaticText(card->GetStaticBox(),wxID_ANY,description);
+                    label->Wrap(FromDIP(640));card->Add(label,0,wxALL|wxEXPAND,FromDIP(6));
+                    auto* open=new wxButton(card->GetStaticBox(),wxID_ANY,_L("Open analysis"));
+                    open->SetName(name);open->Enable(enabled);card->Add(open,0,wxALL|wxALIGN_RIGHT,FromDIP(6));
+                    open->Bind(wxEVT_BUTTON,[&dialog,&selected,target](wxCommandEvent&){selected=target;dialog.EndModal(wxID_OK);});
+                    layout->Add(card,0,wxALL|wxEXPAND,FromDIP(6));
+                };
+                section(_L("Native slice vector geometry"),_L("Analyze current plate contours and hatch lines in scene millimeters; export neutral geometry only."),
+                    "entropy-sla-laser-workspace-native",laser_vectors,ready);
+                section(_L("Original ARC job evidence"),_L("Inspect original raw XY records, layer paths and statistics. Raw coordinates are not calibrated scene millimeters."),
+                    "entropy-sla-laser-workspace-arc",arc_check,true);
+                section(_L("Factory and controller source evidence"),_L("Compare the original configuration files without applying, rewriting or transmitting settings."),
+                    "entropy-sla-laser-workspace-config",arc_config,true);
+                layout->AddStretchSpacer();
+                layout->Add(dialog.CreateSeparatedButtonSizer(wxCANCEL),0,wxALL|wxEXPAND,FromDIP(8));
+                dialog.SetSizerAndFit(layout);dialog.SetMinSize(dialog.GetSize());dialog.CentreOnParent();
+                if(dialog.ShowModal()!=wxID_OK)selected=nullptr;
+            }
+            if(!selected||!m_plater||m_plater->printer_technology()!=ptSLA)return;
+            if(selected==laser_vectors&&!exposure_ready())return;
+            // End the selector before launching the existing native dialog.
+            // The selection cannot accidentally invoke an unrelated tool.
+            wxCommandEvent launch(wxEVT_BUTTON,selected->GetId());launch.SetEventObject(selected);
+            selected->GetEventHandler()->ProcessEvent(launch);
         });
 
         // The original desktop software checks detached regions against the

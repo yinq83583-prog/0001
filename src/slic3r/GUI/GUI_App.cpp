@@ -92,6 +92,7 @@
 #include <memory>
 #include "slic3r/GUI/Jobs/UpgradeNetworkJob.hpp"
 #include "slic3r/GUI/Jobs/SendJob.hpp"
+#include "slic3r/GUI/Jobs/Worker.hpp"
 #include "slic3r/GUI/Printer/PrinterFileSystem.h"
 #include <miniz.h>
 #include "slic3r/GUI/Monitor.hpp"
@@ -2956,6 +2957,47 @@ void GUI_App::post_init()
                                plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
                                 throw std::runtime_error("Actual ARC source inspection did not preserve raw values, mismatches and source/project");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real ARC raw configuration inspection preserved enum and distinct source mismatch";
+                            auto* hub=wxWindow::FindWindowByName("entropy-sla-laser-workspace",mainframe);
+                            auto* vectors_hidden=wxWindow::FindWindowByName("entropy-sla-laser-vectors",mainframe);
+                            if(hub)hub->UpdateWindowUI();
+                            if(!hub||!hub->IsEnabled()||!hub->IsShown()||!vectors_hidden||vectors_hidden->IsShown()||
+                               arc->IsShown()||configs->IsShown()||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_CFG",from_path(factory_file))||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_CONTROLLER",from_path(controller_file)))
+                                throw std::runtime_error("Consolidated laser SLA analysis workspace unavailable");
+                            const bool vectors_ready=!plater_->background_process().running()&&!plater_->is_export_gcode_scheduled()&&
+                                !plater_->is_background_process_update_scheduled()&&plater_->get_ui_job_worker().is_idle()&&
+                                plater_->sla_print().exposure_stack_ready();
+                            auto hub_checked=std::make_shared<bool>(false);
+                            auto routed=std::make_shared<bool>(false);
+                            CallAfter([hub_checked,routed,vectors_ready]{
+                                auto* selector=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-laser-workspace-dialog"));
+                                if(!selector)return;
+                                auto* native=wxWindow::FindWindowByName("entropy-sla-laser-workspace-native",selector);
+                                auto* legacy=wxWindow::FindWindowByName("entropy-sla-laser-workspace-arc",selector);
+                                auto* config=wxWindow::FindWindowByName("entropy-sla-laser-workspace-config",selector);
+                                auto* state=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-laser-workspace-status",selector));
+                                *hub_checked=native&&native->IsEnabled()==vectors_ready&&legacy&&legacy->IsEnabled()&&config&&config->IsEnabled()&&state&&
+                                    state->GetLabel().Contains(vectors_ready?_L("Native slice geometry ready"):_L("Slice the active resin plate first to enable native geometry analysis."));
+                                if(!*hub_checked){selector->EndModal(wxID_CANCEL);return;}
+                                wxTheApp->CallAfter([routed]{
+                                    auto* result=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-arc-config-dialog"));
+                                    if(!result)return;
+                                    auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-config-detail",result));
+                                    *routed=detail&&detail->GetValue().Contains("Pumpingenable=2")&&detail->GetValue().Contains("M699 R7");
+                                    result->EndModal(*routed?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,config->GetId());click.SetEventObject(config);
+                                config->GetEventHandler()->ProcessEvent(click);
+                            });
+                            wxCommandEvent hub_click(wxEVT_BUTTON,hub->GetId());hub_click.SetEventObject(hub);
+                            hub->GetEventHandler()->ProcessEvent(hub_click);
+                            if(!*hub_checked||!*routed||read_fixture(factory_file)!=factory||read_fixture(controller_file)!=controller||
+                               find_object()!=object||plater_->model().objects.size()!=count_before||
+                               plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
+                                throw std::runtime_error("Laser SLA workspace did not route read-only source evidence safely");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real dedicated laser SLA workspace gated native geometry and routed ARC source evidence";
+
                             // All preceding project checks are complete. Install
                             // a real closed, tessellated cylinder on the first
                             // volume, away from the other existing model part.

@@ -42465,3 +42465,36 @@ msgstr "整层原始轨迹长度 / 最长单段"
 
 msgid "Original layer statistics CSV saved. Raw XY units, not a printer job."
 msgstr "原始逐层统计 CSV 已保存。原始 XY 坐标单位，不是打印机作业。"
+
+msgid "Laser SLA analysis workspace"
+msgstr "激光 SLA 分析工作区"
+
+msgid "Separate workflows for new slice geometry, legacy job evidence and factory configuration. No device commands are generated or executed."
+msgstr "独立处理新切片几何、旧作业原始数据及原厂配置；不生成或执行设备指令。"
+
+msgid "Native slice geometry ready"
+msgstr "原生切片几何已就绪"
+
+msgid "Slice the active resin plate first to enable native geometry analysis."
+msgstr "请先完成当前树脂打印盘切片，方可分析原生几何。"
+
+msgid "Open analysis"
+msgstr "打开分析"
+
+msgid "Native slice vector geometry"
+msgstr "原生切片矢量几何"
+
+msgid "Analyze current plate contours and hatch lines in scene millimeters; export neutral geometry only."
+msgstr "按场景毫米单位分析当前打印盘轮廓与填充线，仅导出中性几何数据。"
+
+msgid "Original ARC job evidence"
+msgstr "原始 ARC 作业数据"
+
+msgid "Inspect original raw XY records, layer paths and statistics. Raw coordinates are not calibrated scene millimeters."
+msgstr "查看真实原始 XY 记录、逐层轨迹与统计；原始坐标不是已校准的场景毫米。"
+
+msgid "Factory and controller source evidence"
+msgstr "原厂和控制器配置来源"
+
+msgid "Compare the original configuration files without applying, rewriting or transmitting settings."
+msgstr "只读对照原厂配置文件，不应用、改写或传输设置。"

@@ -2493,6 +2493,49 @@ void GUI_App::post_init()
                             const std::vector<uint8_t> ctb_after_sl1((std::istreambuf_iterator<char>(ctb_source_after)),std::istreambuf_iterator<char>());
                             if(ctb_after_sl1!=ctb_original_sl1)throw std::runtime_error("CTB export changed source SL1");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real CTB v2 template export matched two original SL1 exposure layers";
+                            auto cbd_bytes=ctb_bytes;
+                            ctb_put32(cbd_bytes,0,0x12fd0019);ctb_put32(cbd_bytes,128,4);
+                            ctb_put32(cbd_bytes,326,0);ctb_put32(cbd_bytes,334,1);
+                            cbd_bytes[220]=0x82;cbd_bytes[221]=2;cbd_bytes[222]=0x81;cbd_bytes[223]=3;
+                            cbd_bytes[228]=4;cbd_bytes[229]=0x84;
+                            const auto cbd_file=file.parent_path()/"workspace-cbddlp-smoke.cbddlp";
+                            {
+                                std::ofstream out(std::filesystem::u8path(cbd_file.string()),std::ios::binary);
+                                out.write(reinterpret_cast<const char*>(cbd_bytes.data()),std::streamsize(cbd_bytes.size()));
+                                if(!out)throw std::runtime_error("CBDDLP smoke fixture could not be written");
+                            }
+                            if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT",from_path(cbd_file)))throw std::runtime_error("CBDDLP smoke inspection path unavailable");
+                            auto cbd_checked=std::make_shared<bool>(false);
+                            CallAfter([cbd_checked]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-ctb-dialog"));
+                                if(!dialog)return;
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-ctb-detail",dialog));
+                                auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-ctb-preview",dialog));
+                                auto* spin=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-ctb-layer",dialog));
+                                auto* show=wxWindow::FindWindowByName("entropy-sla-ctb-layer-show",dialog);
+                                auto* convert=wxWindow::FindWindowByName("entropy-sla-ctb-convert",dialog);
+                                auto matches=[&](const std::array<unsigned,8>& values){
+                                    if(!preview||!preview->GetBitmap().IsOk())return false;
+                                    const auto image=preview->GetBitmap().ConvertToImage();
+                                    if(image.GetWidth()!=4||image.GetHeight()!=2)return false;
+                                    for(int i=0;i<8;++i)if(image.GetRed(i%4,i/4)!=values[size_t(i)]||
+                                        image.GetGreen(i%4,i/4)!=values[size_t(i)]||image.GetBlue(i%4,i/4)!=values[size_t(i)])return false;
+                                    return true;
+                                };
+                                if(detail&&spin&&show&&convert&&!convert->IsEnabled()&&detail->GetValue().Contains(_L("Unencrypted single-level CBDDLP v2"))&&
+                                   detail->GetValue().Contains(_L("Verified exposure layers")+": 2 / 2")&&matches({255,255,0,0,255,0,0,0})){
+                                    spin->SetValue(2);wxCommandEvent event(wxEVT_BUTTON,show->GetId());event.SetEventObject(show);show->GetEventHandler()->ProcessEvent(event);
+                                    *cbd_checked=matches({0,0,0,0,255,255,255,255});
+                                }
+                                dialog->EndModal(*cbd_checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent cbd_click(wxEVT_BUTTON,ctb_button->GetId());cbd_click.SetEventObject(ctb_button);ctb_button->GetEventHandler()->ProcessEvent(cbd_click);
+                            std::ifstream cbd_source(std::filesystem::u8path(cbd_file.string()),std::ios::binary);
+                            const std::vector<uint8_t> cbd_after((std::istreambuf_iterator<char>(cbd_source)),std::istreambuf_iterator<char>());
+                            if(!*cbd_checked||cbd_after!=cbd_bytes||find_object()!=object||plater_->model().objects.size()!=count_before||
+                               plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
+                                throw std::runtime_error("Actual CBDDLP preview modified source or did not match original bilevel pixels");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real CBDDLP v2 single-level read-only preview checked, layers=2";
                             auto phz_fixture=[] {
         std::vector<uint8_t> bytes(341,0);
         auto put16=[](std::vector<uint8_t>& b,size_t o,unsigned v){b[o]=uint8_t(v);b[o+1]=uint8_t(v>>8);};

@@ -539,6 +539,25 @@ TEST_CASE("Unencrypted CTB v2 verifies offsets and exact seven-bit exposure runs
     auto canceled=inspect_ctb_v2(good.string(),[](size_t i,size_t){return i<1;});
     CHECK(canceled.canceled);CHECK_THROWS(read_ctb_v2_layer(good.string(),canceled,0));
     CHECK_THROWS(read_ctb_v2_layer(good.string(),report,2));
+    // Explicit independent bilevel fixture matching Catibo's documented
+    // CBDDLP v2 RLE1, not an actual printer profile.
+    auto cbd=original;cbd[0]=0x19;cbd[1]=0x00;cbd[128]=4;
+    cbd[220]=0x82;cbd[221]=0x02;cbd[222]=0x81;cbd[223]=0x03;
+    cbd[228]=0x04;cbd[229]=0x84;
+    ScopedTemporaryFile cbd_file(".cbddlp");write(cbd_file.string(),cbd);
+    const auto bilevel=inspect_ctb_family_v2(cbd_file.string());
+    REQUIRE(bilevel.cbddlp);REQUIRE(bilevel.layers.size()==2);
+    CHECK(bilevel.black==9);CHECK(bilevel.white==7);CHECK(bilevel.gray==0);
+    CHECK((read_ctb_family_v2_layer(cbd_file.string(),bilevel,0).pixels==std::vector<uint8_t>{255,255,0,0,255,0,0,0}));
+    CHECK((read_ctb_family_v2_layer(cbd_file.string(),bilevel,1).pixels==std::vector<uint8_t>{0,0,0,0,255,255,255,255}));
+    CHECK_THROWS(inspect_ctb_v2(cbd_file.string()));CHECK_THROWS(read_ctb_v2_layer(cbd_file.string(),bilevel,0));
+    CHECK_FALSE(inspect_ctb_family_v2(good.string()).cbddlp);
+    auto cbd_bad=cbd;cbd_bad[92]=2;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
+    cbd_bad=cbd;cbd_bad[220]=0x80;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
+    cbd_bad=cbd;cbd_bad[220]=0x89;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
+    cbd_bad=cbd;cbd_bad[223]=0x02;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
+    cbd_bad=cbd;cbd_bad[4]=1;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
+    cbd_bad=cbd;cbd_bad[100]=1;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
     ScopedTemporaryFile bad(".ctb");
     auto corrupt=original;corrupt[100]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // encryption
     corrupt=original;corrupt[4]=3;write(bad.string(),corrupt);CHECK_THROWS(inspect_ctb_v2(bad.string())); // other version

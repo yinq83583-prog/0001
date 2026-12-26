@@ -42219,3 +42219,27 @@ msgstr "已使用验证通过的闭合壳体并集计算交集"
 
 msgid "Shell union did not produce a verified intersection"
 msgstr "闭合壳体合并未获得已验证交集"
+
+msgid "Check CTB / CBDDLP v2"
+msgstr "检查 CTB / CBDDLP v2"
+
+msgid "Unencrypted CTB v2 and single-level CBDDLP v2 exposure preview. CTB exact template export only; other versions and encrypted or multi-level CBDDLP are not supported."
+msgstr "未加密 CTB v2 和单层级 CBDDLP v2 曝光预览。仅 CTB 支持精确模板导出；不支持其他版本、加密或多层级 CBDDLP。"
+
+msgid "Select unencrypted CTB or CBDDLP v2 archive"
+msgstr "选择未加密 CTB 或 CBDDLP v2 文件"
+
+msgid "Validating CTB/CBDDLP section offsets and exposure runs..."
+msgstr "正在验证 CTB/CBDDLP 区段偏移和曝光数据…"
+
+msgid "CTB / CBDDLP v2 archive integrity"
+msgstr "CTB / CBDDLP v2 文件完整性"
+
+msgid "Unencrypted single-level CBDDLP v2"
+msgstr "未加密单层级 CBDDLP v2"
+
+msgid "Section bounds and full bilevel runs verified. CBDDLP is read-only; this is not printer compatibility or safety validation."
+msgstr "已验证区段边界及完整二值曝光数据。CBDDLP 仅只读，不是设备兼容性或安全认证。"
+
+msgid "CBDDLP exposure inspection only; CTB template conversion is disabled."
+msgstr "CBDDLP 仅用于曝光检查；CTB 模板转换已禁用。"

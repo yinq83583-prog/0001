@@ -12,7 +12,7 @@
 #include <stdexcept>
 namespace Slic3r {
 namespace {
-constexpr uint32_t ctb_magic=0x12fd0086;
+constexpr uint32_t ctb_magic=0x12fd0086,cbddlp_magic=0x12fd0019;
 constexpr size_t header_size=112,layer_record_size=36,preview_record_size=32;
 constexpr uint64_t max_pixels=120000000,max_file=1000000000ULL,max_payload=256000000,max_decoded=256ULL*1024*1024*1024;
 constexpr uint32_t max_layers=20000;
@@ -70,6 +70,23 @@ void decode_runs(const std::vector<uint8_t>& data,uint64_t expected,CtbLayerInfo
     }
     require(written==expected,"CTB RLE does not fill the complete image.");
 }
+// CBDDLP v2 single bit-plane RLE1, documented in Catibo's public
+// cbddlp-ctb specification. Do not interpret AA multi-plane exposure.
+void decode_cbddlp_runs(const std::vector<uint8_t>& data,uint64_t expected,CtbLayerInfo& info,std::vector<uint8_t>* pixels)
+{
+    require(data.size()<=expected,"CBDDLP layer has more runs than pixels.");
+    info.black=info.gray=info.white=0;uint64_t fingerprint=14695981039346656037ULL,written=0;
+    if(pixels){pixels->clear();pixels->reserve(size_t(expected));}
+    for(uint8_t b:data){
+        fingerprint^=b;fingerprint*=1099511628211ULL;
+        const uint64_t run=b&127u;const uint8_t color=b&128u?255u:0u;
+        require(run>0&&written<=expected&&run<=expected-written,"CBDDLP run is zero or exceeds image bounds.");
+        written+=run;if(color)info.white+=run;else info.black+=run;
+        if(pixels)pixels->insert(pixels->end(),size_t(run),color);
+    }
+    require(written==expected,"CBDDLP RLE does not fill the complete image.");
+    info.fingerprint=fingerprint;
+}
 CtbLayerInfo layer_record(std::ifstream& in,const CtbInspection& result,size_t index) {
     std::array<uint8_t,layer_record_size> d{};
     read_at(in,uint64_t(result.layer_table)+index*d.size(),d.data(),d.size(),result.file_size);
@@ -111,14 +128,15 @@ void verify_preview(std::ifstream& in,uint64_t offset,uint64_t file,std::vector<
 }
 } // namespace
 
-CtbInspection inspect_ctb_v2(const std::string& filename,const std::function<bool(size_t,size_t)>& progress)
+static CtbInspection inspect_ctb_family_impl(const std::string& filename,const std::function<bool(size_t,size_t)>& progress,bool allow_cbddlp)
 {
     const auto path=std::filesystem::u8path(filename);
     CtbInspection r;r.file_size=std::filesystem::file_size(path);r.modified=std::filesystem::last_write_time(path);
     require(r.file_size>=header_size+layer_record_size+1 && r.file_size<=max_file,"CTB file is too small or exceeds inspection limit.");
     std::ifstream in(path,std::ios::binary);require(bool(in),"Cannot open CTB file.");
     std::array<uint8_t,header_size> h{};read_at(in,0,h.data(),h.size(),r.file_size);
-    require(le32(h.data())==ctb_magic && le32(h.data()+4)==2,"Only CTB version 2 is supported. Other CTB/CBDDLP variants are not decoded.");
+    const uint32_t magic=le32(h.data());r.cbddlp=magic==cbddlp_magic;
+    require((magic==ctb_magic||(allow_cbddlp&&r.cbddlp))&&le32(h.data()+4)==2,"Only unencrypted CTB v2 or supported single-level CBDDLP v2 is recognized.");
     require(le32(h.data()+100)==0,"Encrypted CTB files are not supported by this inspector.");
     require(le32(h.data()+92)==1 && le32(h.data()+80)<=1 &&
         le16(h.data()+96)<=255 && le16(h.data()+98)<=255,"Invalid or unsupported CTB v2 image flags.");
@@ -147,6 +165,11 @@ CtbInspection inspect_ctb_v2(const std::string& filename,const std::function<boo
     if(info_size) {
         require(info_size>=36,"CTB slicer information is too short.");
         std::array<uint8_t,36> info{};read_at(in,info_offset,info.data(),info.size(),r.file_size);
+        if(r.cbddlp){
+            require(info_size>=48,"CBDDLP slicer information is incomplete.");
+            std::array<uint8_t,12> flags{};read_at(in,uint64_t(info_offset)+36,flags.data(),flags.size(),r.file_size);
+            require(le32(flags.data())==0&&le32(flags.data()+8)==1,"CBDDLP encrypted or multi-level exposure is unsupported.");
+        }
         const uint32_t name_offset=le32(info.data()+28),name_size=le32(info.data()+32);
         if(name_offset||name_size) {
             require(name_offset&&name_size&&name_size<=1024,"Invalid CTB machine name range.");
@@ -174,7 +197,7 @@ CtbInspection inspect_ctb_v2(const std::string& filename,const std::function<boo
         if(progress && !progress(i,records.size())){r.canceled=true;return r;}
         auto layer=records[i];
         std::vector<uint8_t> bytes(layer.size);read_at(in,layer.offset,bytes.data(),bytes.size(),r.file_size);
-        decode_runs(bytes,pixels,layer,nullptr);
+        if(r.cbddlp)decode_cbddlp_runs(bytes,pixels,layer,nullptr);else decode_runs(bytes,pixels,layer,nullptr);
         r.black+=layer.black;r.gray+=layer.gray;r.white+=layer.white;r.layers.push_back(layer);
     }
     require(std::filesystem::file_size(path)==r.file_size && std::filesystem::last_write_time(path)==r.modified,
@@ -182,23 +205,29 @@ CtbInspection inspect_ctb_v2(const std::string& filename,const std::function<boo
     if(progress && !progress(records.size(),records.size()))r.canceled=true;
     return r;
 }
-CtbLayerImage read_ctb_v2_layer(const std::string& filename,const CtbInspection& r,size_t index)
+CtbInspection inspect_ctb_v2(const std::string& filename,const std::function<bool(size_t,size_t)>& progress){return inspect_ctb_family_impl(filename,progress,false);}
+CtbInspection inspect_ctb_family_v2(const std::string& filename,const std::function<bool(size_t,size_t)>& progress){return inspect_ctb_family_impl(filename,progress,true);}
+CtbLayerImage read_ctb_family_v2_layer(const std::string& filename,const CtbInspection& r,size_t index)
 {
     const auto path=std::filesystem::u8path(filename);
     require(!r.canceled && r.layers.size()==r.layer_count && index<r.layers.size(),"Incomplete CTB inspection or invalid layer.");
     require(std::filesystem::file_size(path)==r.file_size && std::filesystem::last_write_time(path)==r.modified,"CTB file changed after inspection.");
     std::ifstream in(path,std::ios::binary);require(bool(in),"Cannot open CTB file.");
+    std::array<uint8_t,header_size> header{};read_at(in,0,header.data(),header.size(),r.file_size);
+    require(le32(header.data())==(r.cbddlp?cbddlp_magic:ctb_magic)&&le32(header.data()+4)==2&&le32(header.data()+100)==0&&le32(header.data()+92)==1&&
+        le32(header.data()+52)==r.width&&le32(header.data()+56)==r.height&&le32(header.data()+64)==r.layer_table&&le32(header.data()+68)==r.layer_count,"CTB/CBDDLP header changed after inspection.");
     auto layer=layer_record(in,r,index);const auto& old=r.layers[index];
     require(layer.offset==old.offset && layer.size==old.size && layer.z==old.z &&
         layer.exposure==old.exposure && layer.light_off==old.light_off,"CTB layer record changed.");
     std::vector<uint8_t> bytes(layer.size);read_at(in,layer.offset,bytes.data(),bytes.size(),r.file_size);
     CtbLayerImage image;image.width=r.width;image.height=r.height;
-    decode_runs(bytes,uint64_t(r.width)*r.height,layer,&image.pixels);
+    if(r.cbddlp)decode_cbddlp_runs(bytes,uint64_t(r.width)*r.height,layer,&image.pixels);else decode_runs(bytes,uint64_t(r.width)*r.height,layer,&image.pixels);
     require(layer.fingerprint==old.fingerprint && layer.black==old.black && layer.gray==old.gray && layer.white==old.white,
         "CTB exposure data changed after inspection.");
     return image;
 }
 
+CtbLayerImage read_ctb_v2_layer(const std::string& filename,const CtbInspection& r,size_t index){require(!r.cbddlp,"CBDDLP cannot be used as a CTB template.");return read_ctb_family_v2_layer(filename,r,index);}
 std::vector<uint8_t> encode_ctb_v2_exposure(const std::vector<uint8_t>& pixels) {
     require(!pixels.empty() && pixels.size()<=max_pixels,"CTB exposure pixel count exceeds limits.");
     std::vector<uint8_t> out;

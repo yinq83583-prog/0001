@@ -41862,3 +41862,48 @@ msgstr "显示前 200 个有风险的层。"
 
 msgid "Zero-area touch is excluded, and multiply overlapping regions are counted once per layer. Volume is integrated from native slice sections, not an exact CAD Boolean volume."
 msgstr "不计零面积接触，每层多个实例重复重叠区域只计一次。体积源自原生切片截面积分，并非精确 CAD 布尔体积。"
+
+msgid "Inspect legacy laser SLA job"
+msgstr "检查旧版激光 SLA 作业"
+
+msgid "Read layer markers, explicit XY extents and first-layer path repeats without executing or generating device commands."
+msgstr "只读检查层标记、明确的 XY 范围及首层路径重复，不执行或生成设备控制指令。"
+
+msgid "Select legacy laser SLA job"
+msgstr "选择旧版激光 SLA 作业"
+
+msgid "Reviewing original layer framing and XY records..."
+msgstr "正在检查原始层结构与 XY 记录…"
+
+msgid "Declared / observed legacy layers"
+msgstr "声明层数 / 实际层数"
+
+msgid "Explicit XY records"
+msgstr "完整 XY 记录"
+
+msgid "Partial XY records (not reconstructed)"
+msgstr "仅单轴 XY 记录（不重建）"
+
+msgid "XY coordinate extent"
+msgstr "XY 坐标范围"
+
+msgid "First-layer type groups"
+msgstr "首层路径类型组"
+
+msgid "Same ordered XY and record type"
+msgstr "XY 数值顺序与记录类型一致"
+
+msgid "Different ordered XY or record type"
+msgstr "XY 数值顺序或记录类型不同"
+
+msgid "Observed path labels"
+msgstr "实际路径类型标签"
+
+msgid "Observed command tags (no execution semantics)"
+msgstr "实际命令标签计数（不推断执行语义）"
+
+msgid "Read-only structural comparison. XY coordinates are recorded values, not verified machine motion or laser state. Source job and current project are unchanged."
+msgstr "只读结构对照。XY 是文件记录值，并非已验证的设备运动或激光状态。源作业与当前工程不变。"
+
+msgid "Legacy laser SLA job inspection"
+msgstr "旧版激光 SLA 作业只读检查"

@@ -240,6 +240,8 @@ set(lisbslic3r_sources
     Format/CTB.hpp
     Format/PHZ.cpp
     Format/PHZ.hpp
+    Format/ArcSlaJob.cpp
+    Format/ArcSlaJob.hpp
     Format/STEP.cpp
     Format/STEP.hpp
     Format/STL.cpp

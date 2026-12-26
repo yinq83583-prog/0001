@@ -13,6 +13,7 @@
 #include "libslic3r/Format/GOO.hpp"
 #include "libslic3r/Format/CTB.hpp"
 #include "libslic3r/Format/PHZ.hpp"
+#include "libslic3r/Format/ArcSlaJob.hpp"
 #include <cstring>
 #include "libslic3r/Zipper.hpp"
 #include <stdexcept>
@@ -2517,6 +2518,43 @@ void GUI_App::post_init()
                             const std::vector<uint8_t> phz_after_sl1((std::istreambuf_iterator<char>(phz_source_after)),std::istreambuf_iterator<char>());
                             if(phz_after_sl1!=phz_original_sl1)throw std::runtime_error("PHZ conversion changed original SL1");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real PHZ v2 template export matched two original SL1 exposure layers";
+                            const auto arc_file=file.parent_path()/"workspace-arc-smoke.gcode";
+                            const std::string legacy="G5 L2\nG21\n;LAYER:1\nG29 F1\n"
+                                ";TYPE:WALL-INNER\nG0 X1 Y2\nG1 X3 Y4\n;TYPE:FILL\nG0 X5 Y6\nG1 X7 Y8\n"
+                                ";TYPE:WALL-INNER\nG0 X1 Y2\nG1 X3 Y4\n;TYPE:FILL\nG0 X5 Y6\nG1 X7 Y9\n"
+                                ";LAYER:2\n;TYPE:WALL-OUTER\nG0 X0 Y1\nG1 X10 Y11\nG1 X12\nG100\n";
+                            {
+                                std::ofstream out(std::filesystem::u8path(arc_file.string()),std::ios::binary);
+                                out.write(legacy.data(),std::streamsize(legacy.size()));
+                                if(!out)throw std::runtime_error("Legacy laser job smoke fixture could not be written");
+                            }
+                            auto* arc=wxWindow::FindWindowByName("entropy-sla-arc-inspect",mainframe);
+                            if(arc)arc->UpdateWindowUI();
+                            if(!arc||!arc->IsEnabled()||!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_INSPECT",from_path(arc_file)))
+                                throw std::runtime_error("Actual legacy laser job inspection unavailable");
+                            auto arc_checked=std::make_shared<bool>(false);
+                            CallAfter([arc_checked] {
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-arc-dialog"));
+                                if(!dialog)return;
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-detail",dialog));
+                                if(detail){
+                                    const auto text=detail->GetValue();
+                                    *arc_checked=text.Contains(_L("Declared / observed legacy layers")+": 2 / 2")&&
+                                        text.Contains(_L("Explicit XY records")+": 10")&&text.Contains(_L("Partial XY records (not reconstructed)")+": 1")&&
+                                        text.Contains("X 0.000 .. 10.000 | Y 1.000 .. 11.000")&&
+                                        text.Contains(_L("First-layer type groups")+": 4")&&
+                                        text.Contains(_L("Same ordered XY and record type"))&&text.Contains(_L("Different ordered XY or record type"));
+                                }
+                                dialog->EndModal(*arc_checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent arc_click(wxEVT_BUTTON,arc->GetId());arc_click.SetEventObject(arc);
+                            arc->GetEventHandler()->ProcessEvent(arc_click);
+                            std::ifstream arc_source(std::filesystem::u8path(arc_file.string()),std::ios::binary);
+                            const std::string arc_after((std::istreambuf_iterator<char>(arc_source)),std::istreambuf_iterator<char>());
+                            if(!*arc_checked||arc_after!=legacy||find_object()!=object||
+                               plater_->model().objects.size()!=count_before||plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
+                                throw std::runtime_error("Actual legacy laser inspection did not preserve source/project or compare first-layer path groups");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real legacy ARC SLA job inspection checked layer order and distinct first-layer repeats";
                             // All preceding project checks are complete. Install
                             // a real closed, tessellated cylinder on the first
                             // volume, away from the other existing model part.

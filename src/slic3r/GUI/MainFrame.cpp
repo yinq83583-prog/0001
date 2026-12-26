@@ -27,6 +27,7 @@
 #include "libslic3r/Format/GOO.hpp"
 #include "libslic3r/Format/CTB.hpp"
 #include "libslic3r/Format/PHZ.hpp"
+#include "libslic3r/Format/ArcSlaJob.hpp"
 #include <boost/lexical_cast.hpp>
 #include <optional>
 #include "slic3r/GUI/GLToolbar.hpp"
@@ -3450,6 +3451,71 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(focus_layer && exposure_ready() && m_plater->get_partplate_list().get_curr_plate_index()==report_plate &&
                m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp==report_stamp)
                 m_plater->focus_sla_preview_layer(*focus_layer);
+        });
+
+        // Actual legacy laser-job framing inspection, deliberately separate
+        // from native neutral laser geometry and from device operation.
+        auto* arc_check=new wxButton(workspace,wxID_ANY,_L("Inspect legacy laser SLA job"));
+        arc_check->SetName("entropy-sla-arc-inspect");
+        arc_check->SetToolTip(_L("Read layer markers, explicit XY extents and first-layer path repeats without executing or generating device commands."));
+        workspace_sizer->Add(arc_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        arc_check->Bind(wxEVT_UPDATE_UI,[this,arc_check,workspace](wxUpdateUIEvent& evt){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(arc_check->IsShown()!=visible){arc_check->Show(visible);workspace->Layout();}
+            evt.Enable(visible);
+        });
+        arc_check->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){
+            if(!m_plater||m_plater->printer_technology()!=ptSLA)return;
+            std::string path;bool smoke_mode=false;
+            wxString smoke,requested,model_path;
+            if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&
+               wxGetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_INSPECT",&requested)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model_path)){
+                wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_INSPECT");
+                const auto source=into_path(requested);
+                if(source.parent_path()==into_path(model_path).parent_path()&&source.filename()=="workspace-arc-smoke.gcode"){
+                    path=into_u8(requested);smoke_mode=true;
+                }
+            }
+            if(path.empty()){
+                wxFileDialog file(this,_L("Select legacy laser SLA job"),"","","G-code (*.gcode)|*.gcode",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                if(file.ShowModal()!=wxID_OK)return;path=into_u8(file.GetPath());
+            }
+            try{
+                ArcSlaJobInspection result;
+                if(smoke_mode)result=inspect_arc_sla_job(path);
+                else{
+                    wxProgressDialog progress(_L("Inspect legacy laser SLA job"),_L("Reviewing original layer framing and XY records..."),100,this,wxPD_AUTO_HIDE|wxPD_CAN_ABORT|wxPD_APP_MODAL);
+                    result=inspect_arc_sla_job(path,[&](uint64_t done,uint64_t total){return progress.Update(total?int((done*100)/total):0);});
+                }
+                if(result.canceled)return;
+                wxString detail;
+                detail+=_L("Declared / observed legacy layers")+wxString::Format(": %u / %llu\n",result.declared_layers,static_cast<unsigned long long>(result.layers.size()));
+                detail+=_L("Explicit XY records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.layer_xy_records));
+                detail+=_L("Partial XY records (not reconstructed)")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.partial_xy_records));
+                detail+=_L("XY coordinate extent")+wxString::Format(": X %.3f .. %.3f | Y %.3f .. %.3f\n",result.min_x,result.max_x,result.min_y,result.max_y);
+                detail+=_L("First-layer type groups")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.first_groups.size()));
+                for(size_t i=0;i<result.first_groups.size();++i){
+                    const auto& group=result.first_groups[i];
+                    detail+=wxString::Format("%llu. ",static_cast<unsigned long long>(i+1))+from_u8(group.type)+wxString::Format(" | %llu XY\n",static_cast<unsigned long long>(group.xy_records));
+                    if(group.previous_group)
+                        detail+=wxString::Format("   #%llu: ",static_cast<unsigned long long>(group.previous_group))+
+                            (group.same_ordered_xy?_L("Same ordered XY and record type"):_L("Different ordered XY or record type"))+"\n";
+                }
+                detail+="\n"+_L("Observed path labels")+"\n";
+                for(const auto& item:result.type_counts)detail+=from_u8(item.first)+wxString::Format(": %llu\n",static_cast<unsigned long long>(item.second));
+                detail+="\n"+_L("Observed command tags (no execution semantics)")+"\n";
+                for(const auto& item:result.command_counts)detail+=from_u8(item.first)+wxString::Format(": %llu\n",static_cast<unsigned long long>(item.second));
+                detail+="\n"+_L("Read-only structural comparison. XY coordinates are recorded values, not verified machine motion or laser state. Source job and current project are unchanged.");
+                wxDialog dialog(this,wxID_ANY,_L("Legacy laser SLA job inspection"),wxDefaultPosition,FromDIP(wxSize(640,550)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                dialog.SetName("entropy-sla-arc-dialog");
+                auto* layout=new wxBoxSizer(wxVERTICAL);
+                auto* box=new wxTextCtrl(&dialog,wxID_ANY,detail,wxDefaultPosition,wxDefaultSize,wxTE_MULTILINE|wxTE_READONLY);
+                box->SetName("entropy-sla-arc-detail");layout->Add(box,1,wxEXPAND|wxALL,FromDIP(8));
+                layout->Add(dialog.CreateSeparatedButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
+                dialog.SetSizer(layout);dialog.CentreOnParent();dialog.ShowModal();
+            }catch(const std::exception& e){
+                wxMessageBox(from_u8(e.what()),_L("Legacy laser SLA job inspection"),wxOK|wxICON_ERROR,this);
+            }
         });
 
         // Independent geometric laser vector analysis from the exact

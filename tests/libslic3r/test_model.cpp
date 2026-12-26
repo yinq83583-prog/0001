@@ -34,6 +34,7 @@
 #include "libslic3r/Format/GOO.hpp"
 #include "libslic3r/Format/CTB.hpp"
 #include "libslic3r/Format/PHZ.hpp"
+#include "libslic3r/Format/ArcSlaJob.hpp"
 #include <cstring>
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -4935,4 +4936,44 @@ TEST_CASE("SLA spatial support batch handles ten thousand existing contacts", "[
     CHECK(result.comparisons<100000);
     std::cout<<"SLA spatial support batch: existing=10000, candidates=2048, added="<<result.added
         <<", comparisons="<<result.comparisons<<", elapsed_ms="<<duration<<std::endl;
+}
+
+
+TEST_CASE("Legacy ARC SLA job inspection preserves actual layer framing and typed XY comparisons", "[Model][SLA]")
+{
+    const auto path=boost::filesystem::temp_directory_path()/boost::filesystem::unique_path("arc-inspect-%%%%-%%%%.gcode");
+    auto write=[&](const std::string& data){
+        std::ofstream f(std::filesystem::u8path(path.string()),std::ios::binary);
+        f.write(data.data(),std::streamsize(data.size()));f.close();
+    };
+    const std::string job="G5 L2\r\nG21\r\nG90\r\n;LAYER:1\r\nG29 F1\r\n"
+        ";TYPE:WALL-INNER\r\nG0 X1 Y2\r\nG1 X3 Y4\r\n"
+        ";TYPE:FILL\r\nG0 X5 Y6\r\nG1 X7 Y8\r\n"
+        ";TYPE:WALL-INNER\r\nG0 X1.0 Y2.0\r\nG1 X3 Y4\r\n"
+        ";TYPE:FILL\r\nG0 X5 Y6\r\nG1 X7 Y9\r\nG6 Y\r\n"
+        ";LAYER:2\r\n;TYPE:WALL-OUTER\r\nG0 X0 Y1\r\nG1 X10 Y11\r\nG1 X12\r\nG100\r\n";
+    write(job);
+    const auto inspected=inspect_arc_sla_job(path.string());
+    CHECK_FALSE(inspected.canceled);CHECK(inspected.declared_layers==2);REQUIRE(inspected.layers.size()==2);
+    CHECK(inspected.layer_xy_records==10);CHECK(inspected.partial_xy_records==1);
+    CHECK(inspected.min_x==Catch::Approx(0.));CHECK(inspected.max_x==Catch::Approx(10.));
+    CHECK(inspected.min_y==Catch::Approx(1.));CHECK(inspected.max_y==Catch::Approx(11.));
+    REQUIRE(inspected.first_groups.size()==4);
+    CHECK(inspected.first_groups[2].previous_group==1);CHECK(inspected.first_groups[2].same_ordered_xy);
+    CHECK(inspected.first_groups[3].previous_group==2);CHECK_FALSE(inspected.first_groups[3].same_ordered_xy);
+    for(const auto& g:inspected.first_groups)CHECK(g.xy_records==2);
+    CHECK(inspected.command_counts.at("G6")==1);CHECK(inspected.type_counts.at("FILL")==2);
+    std::ifstream original(std::filesystem::u8path(path.string()),std::ios::binary);
+    CHECK(std::string((std::istreambuf_iterator<char>(original)),std::istreambuf_iterator<char>())==job);original.close();
+    CHECK(inspect_arc_sla_job(path.string(),[](uint64_t,uint64_t){return false;}).canceled);
+    auto omit=job;omit.replace(omit.find(";LAYER:2"),8,";LAYER:3");
+    write(omit);CHECK_THROWS(inspect_arc_sla_job(path.string()));
+    auto duplicate=job;duplicate.replace(duplicate.find(";LAYER:2"),8,";LAYER:1");
+    write(duplicate);CHECK_THROWS(inspect_arc_sla_job(path.string()));
+    auto bad=job;bad.replace(bad.find("X10"),3,"Xnan");
+    write(bad);CHECK_THROWS(inspect_arc_sla_job(path.string()));
+    write("G5 L2\n;LAYER:1\nG0 X1 Y2\n");CHECK_THROWS(inspect_arc_sla_job(path.string()));
+    write("G5 L1\n;LAYER:1\nG0 X1 X2 Y3\n");CHECK_THROWS(inspect_arc_sla_job(path.string()));
+    write("G5 L1\n;LAYER:1\n"+std::string(5000,'X')+"\n");CHECK_THROWS(inspect_arc_sla_job(path.string()));
+    boost::filesystem::remove(path);
 }

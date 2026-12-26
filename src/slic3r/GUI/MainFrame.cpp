@@ -3941,29 +3941,65 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxMessageBox(from_u8(e.what()), _L("Add island supports"), wxOK | wxICON_ERROR, this);
                 return;
             }
-            wxString message = _L("Disconnected regions") + wxString::Format(": %llu\n",
-                static_cast<unsigned long long>(plan.regions)) +
-                _L("New surface contacts") + wxString::Format(": %llu\n", static_cast<unsigned long long>(plan.added_points)) +
-                _L("Regions without a new contact") + wxString::Format(": %llu\n", static_cast<unsigned long long>(plan.unresolved_regions));
-            if (plan.edits.empty()) {
-                message += "\n" + _L("No new contact was found. Enable supports on affected models, or place supports manually.");
-                wxMessageBox(message, _L("Add island supports"), wxOK | wxICON_INFORMATION, this);
-                return;
-            }
-            message += "\n" + _L("Existing contacts will be retained. Affected automatic contacts become editable manual contacts; instances of the same model share contacts.") +
-                "\n\n" + _L("Add these contacts and reslice the current plate? Check the island report again after slicing; a proposed contact does not guarantee a stable support.");
+            auto summarize=[&] {
+                wxString text=_L("Disconnected regions")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.regions))+
+                    _L("New surface contacts")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.added_points))+
+                    _L("Regions without a new contact")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.unresolved_regions))+
+                    _L("Requested geometric contacts")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.requested_contacts))+
+                    _L("Regions reaching requested contact count")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.fully_sampled_regions));
+                if(plan.limited)text+="\n"+_L("Island repair exceeded its work limit. No partial edits will be applied.");
+                else if(plan.edits.empty())text+="\n"+_L("No new contact was found. Enable supports on affected models, or place supports manually.");
+                return text+"\n"+_L("Existing contacts will be retained. Affected automatic contacts become editable manual contacts; instances of the same model share contacts.")+
+                    "\n"+_L("Contact spacing is geometric only, not a support strength guarantee. Review islands after reslicing.");
+            };
             wxDialog confirm(this, wxID_ANY, _L("Add island supports"), wxDefaultPosition,
                 wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
             confirm.SetName("entropy-sla-island-repair-confirm");
             auto* content = new wxBoxSizer(wxVERTICAL);
-            auto* summary = new wxStaticText(&confirm, wxID_ANY, message);
-            summary->Wrap(FromDIP(510));
-            content->Add(summary, 1, wxEXPAND | wxALL, FromDIP(16));
+            auto* summary = new wxStaticText(&confirm, wxID_ANY, summarize());
+            summary->SetName("entropy-sla-island-plan-summary");summary->Wrap(FromDIP(510));
+            content->Add(summary,1,wxEXPAND|wxALL,FromDIP(12));
+            auto* settings=new wxFlexGridSizer(2,2,FromDIP(6),FromDIP(6));
+            settings->Add(new wxStaticText(&confirm,wxID_ANY,_L("Maximum contacts per island (1–8)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* contact_count=new wxSpinCtrl(&confirm,wxID_ANY,"1",wxDefaultPosition,wxDefaultSize,wxSP_ARROW_KEYS,1,8,1);
+            contact_count->SetName("entropy-sla-island-contact-count");settings->Add(contact_count,1,wxEXPAND);
+            settings->Add(new wxStaticText(&confirm,wxID_ANY,_L("Minimum XY contact spacing (mm)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* spacing=new wxTextCtrl(&confirm,wxID_ANY,"1.5");
+            spacing->SetName("entropy-sla-island-contact-spacing");settings->Add(spacing,1,wxEXPAND);
+            settings->AddGrowableCol(1);content->Add(settings,0,wxEXPAND|wxALL,FromDIP(10));
+            auto* recalc=new wxButton(&confirm,wxID_ANY,_L("Recalculate verified contacts"));
+            recalc->SetName("entropy-sla-island-recalculate");content->Add(recalc,0,wxALL|wxALIGN_RIGHT,FromDIP(8));
             auto* buttons = new wxBoxSizer(wxHORIZONTAL);
             buttons->AddStretchSpacer();
             auto* yes = new wxButton(&confirm, wxID_YES, _L("Add island supports"));
             auto* no = new wxButton(&confirm, wxID_NO, _L("Cancel"));
-            yes->Bind(wxEVT_BUTTON, [&confirm](wxCommandEvent&) { confirm.EndModal(wxID_YES); });
+            int prepared_count=1;double prepared_spacing=1.5;
+            yes->Enable(!plan.edits.empty()&&!plan.limited);
+            recalc->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                double value=0.;
+                if(!spacing->GetValue().ToDouble(&value)||!std::isfinite(value)||value<.5||value>20.){
+                    summary->SetLabel(_L("Enter XY spacing between 0.5 and 20 mm."));yes->Enable(false);confirm.Layout();return;
+                }
+                if(!exposure_ready()||plate!=m_plater->get_partplate_list().get_curr_plate_index()||
+                    &m_plater->sla_print()!=print||print->step_state_with_timestamp(slapsRasterize).timestamp!=stamp){
+                    summary->SetLabel(_L("Plate geometry changed. Reopen the print report."));yes->Enable(false);confirm.Layout();return;
+                }
+                try{
+                    wxBusyCursor busy;
+                    plan=print->island_support_plan(.01,size_t(contact_count->GetValue()),value);
+                    prepared_count=contact_count->GetValue();prepared_spacing=value;
+                    summary->SetLabel(summarize());summary->Wrap(FromDIP(510));
+                    yes->Enable(!plan.edits.empty()&&!plan.limited);confirm.Layout();confirm.Fit();
+                }catch(const std::exception& e){summary->SetLabel(from_u8(e.what()));yes->Enable(false);confirm.Layout();}
+            });
+            yes->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                double value=0.;
+                if(contact_count->GetValue()!=prepared_count||!spacing->GetValue().ToDouble(&value)||
+                   std::abs(value-prepared_spacing)>1e-9||plan.edits.empty()||plan.limited){
+                    summary->SetLabel(_L("Recalculate verified contacts before applying changed settings."));confirm.Layout();return;
+                }
+                confirm.EndModal(wxID_YES);
+            });
             no->Bind(wxEVT_BUTTON, [&confirm](wxCommandEvent&) { confirm.EndModal(wxID_NO); });
             buttons->Add(yes, 0, wxALL, FromDIP(4));
             buttons->Add(no, 0, wxALL, FromDIP(4));

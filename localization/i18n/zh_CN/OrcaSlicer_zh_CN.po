@@ -41982,3 +41982,33 @@ msgstr "所有路径类型组"
 
 msgid "Load the selected original layer to refresh the preview."
 msgstr "请读取所选原始层以刷新预览。"
+
+msgid "Invalid island contact count or spacing."
+msgstr "孤岛接触点数量或间距无效。"
+
+msgid "Requested geometric contacts"
+msgstr "目标几何接触点数"
+
+msgid "Regions reaching requested contact count"
+msgstr "达到目标接触点数的区域"
+
+msgid "Island repair exceeded its work limit. No partial edits will be applied."
+msgstr "孤岛修复超过工作量限制，不应用任何部分修改。"
+
+msgid "Contact spacing is geometric only, not a support strength guarantee. Review islands after reslicing."
+msgstr "接触点间距仅为几何间距，不保证支撑强度。请在重新切片后检查孤岛。"
+
+msgid "Maximum contacts per island (1–8)"
+msgstr "每处孤岛最大接触点数（1–8）"
+
+msgid "Minimum XY contact spacing (mm)"
+msgstr "最小 XY 接触点间距（mm）"
+
+msgid "Recalculate verified contacts"
+msgstr "重新计算已验证的接触点"
+
+msgid "Enter XY spacing between 0.5 and 20 mm."
+msgstr "请输入 0.5 至 20 mm 的 XY 间距。"
+
+msgid "Recalculate verified contacts before applying changed settings."
+msgstr "应用修改后的设置前，请重新计算已验证的接触点。"

@@ -5121,7 +5121,10 @@ void GUI_App::post_init()
                         if (!print.exposure_stack_ready() ||
                             print.step_state_with_timestamp(slapsRasterize).timestamp == *repair_stamp) return;
                         if (*repair_stage == 1) {
-                            const auto plan = print.island_support_plan();
+                            const auto baseline = print.island_support_plan();
+                            const auto plan = print.island_support_plan(.01,3,1.0);
+                            if(plan.limited||plan.added_points<=baseline.added_points||plan.added_points<2)
+                                throw std::runtime_error("Actual island fixture did not support multiple separated contacts");
                             auto* object = find_object();
                             if (!object || object->sla_support_points != *repair_points ||
                                 plan.added_points == 0 || plan.edits.empty())
@@ -5136,11 +5139,20 @@ void GUI_App::post_init()
                             // timer so the smoke step cannot recursively enter.
                             timer->Stop();
                             auto confirmed = std::make_shared<bool>(false);
-                            CallAfter([confirmed] {
+                            CallAfter([confirmed,expected=plan.added_points] {
                                 auto* dialog = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-island-repair-confirm"));
                                 if (!dialog) return;
                                 auto* yes = dialog->FindWindow(wxID_YES);
-                                if (!yes) { dialog->EndModal(wxID_NO); return; }
+                                auto* count=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-island-contact-count",dialog));
+                                auto* spacing=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-island-contact-spacing",dialog));
+                                auto* recalc=wxWindow::FindWindowByName("entropy-sla-island-recalculate",dialog);
+                                auto* summary=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-island-plan-summary",dialog));
+                                if(!yes||!count||!spacing||!recalc||!summary){dialog->EndModal(wxID_NO);return;}
+                                count->SetValue(3);spacing->SetValue("1.0");
+                                wxCommandEvent regenerate(wxEVT_BUTTON,recalc->GetId());regenerate.SetEventObject(recalc);
+                                recalc->GetEventHandler()->ProcessEvent(regenerate);
+                                if(!yes->IsEnabled()||!summary->GetLabel().Contains(_L("New surface contacts")+
+                                    wxString::Format(": %llu",static_cast<unsigned long long>(expected)))){dialog->EndModal(wxID_NO);return;}
                                 wxCommandEvent click(wxEVT_BUTTON, wxID_YES);
                                 click.SetEventObject(yes);
                                 *confirmed = yes->GetEventHandler()->ProcessEvent(click);
@@ -5150,8 +5162,9 @@ void GUI_App::post_init()
                             button->GetEventHandler()->ProcessEvent(click);
                             if (!*confirmed) throw std::runtime_error("Island repair confirmation was not exercised");
                             object = find_object();
-                            if (!object || object->sla_support_points.size() <= repair_points->size())
-                                throw std::runtime_error("Confirmed island repair did not add model contacts");
+                            if (!object || object->sla_support_points.size()!=repair_points->size()+plan.added_points)
+                                throw std::runtime_error("Confirmed island repair did not apply actual multi-contact plan");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual island multi-contact plan applied, contacts="<<plan.added_points;
                             *repair_stage = 2;
                             timer->Start(1800);
                             return;

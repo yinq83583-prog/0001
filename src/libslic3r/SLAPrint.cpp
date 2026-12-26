@@ -1437,11 +1437,13 @@ ExPolygons SLAPrint::island_layer_polygons(size_t i, double min_area_mm2) const
     return geometry;
 }
 
-SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2) const
+SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2,size_t max_contacts_per_region,double xy_spacing_mm) const
 {
     // Work in the exact merged exposure regions, not their bounding-box centers.
     // Some disconnected regions contain only support/pad material; these cannot
     // be repaired by inventing a contact on a nearby model.
+    if(!max_contacts_per_region||max_contacts_per_region>8||!std::isfinite(xy_spacing_mm)||xy_spacing_mm<.5||xy_spacing_mm>20.)
+        throw SlicingError(L("Invalid island contact count or spacing."));
     const auto report = island_report(min_area_mm2);
     SLAIslandSupportPlan plan;
     plan.regions = report.disconnected_regions;
@@ -1465,83 +1467,112 @@ SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2) const
         targets.push_back({object, std::move(points), 0});
     }
 
-    for (size_t layer : report.affected_layer_indices) {
-        const auto regions = island_layer_polygons(layer, min_area_mm2);
-        for (const auto& region : regions) {
-            const auto triangles = triangulate_expolygon_2d(region);
-            // The largest triangle centroids usually give the most interior
-            // candidates. Triangulation respects holes and concave boundaries.
-            struct Sample { Vec2d point; double area; };
-            std::vector<Sample> samples;
-            samples.reserve(triangles.size() / 3);
-            for (size_t i = 0; i + 2 < triangles.size(); i += 3) {
-                const auto& a = triangles[i];
-                const auto& b = triangles[i+1];
-                const auto& c = triangles[i+2];
-                const Vec2d ab = b-a, ac = c-a;
-                const double area = std::abs(ab.x()*ac.y() - ab.y()*ac.x());
-                if (area > 0.)
-                    samples.push_back({(a+b+c)/3., area});
+    if(targets.empty()){plan.unresolved_regions=plan.regions;return plan;}
+    constexpr size_t max_triangles=1000000,max_candidates=500000,max_rays=250000,max_comparisons=8000000,max_new_points=10000;
+    size_t triangle_work=0,candidate_work=0,ray_work=0,comparison_work=0,coverage_work=0,instance_work=0;
+    auto limited=[&] {
+        // Never offer a partially prepared plan after exhausting a budget.
+        SLAIslandSupportPlan result;result.regions=plan.regions;result.unresolved_regions=plan.regions;result.limited=true;return result;
+    };
+    const double spacing2=xy_spacing_mm*xy_spacing_mm;
+    for(size_t layer:report.affected_layer_indices) {
+        const auto regions=island_layer_polygons(layer,min_area_mm2);
+        for(const auto& region:regions) {
+            const double area_mm2=region.area()*SCALING_FACTOR*SCALING_FACTOR;
+            if(!std::isfinite(area_mm2)||area_mm2<=0.)continue;
+            const size_t goal=size_t(std::clamp(std::ceil(area_mm2/spacing2),1.,double(max_contacts_per_region)));
+            plan.requested_contacts+=goal;
+            size_t polygon_vertices=region.contour.size();
+            for(const auto& h:region.holes)polygon_vertices+=h.size();
+            if(polygon_vertices>100000||polygon_vertices>max_triangles-triangle_work)return limited();
+            const auto triangles=triangulate_expolygon_2d(region);
+            if(triangles.size()/3>max_triangles-triangle_work)return limited();
+            triangle_work+=triangles.size()/3;
+            // Preserve the original largest-centroid preference, then sample
+            // deterministic inset barycentric points on real triangles. This
+            // covers narrow or elongated regions without using their box center.
+            struct Sample {Vec2d point;double area;size_t index;};
+            std::vector<Sample> samples;samples.reserve(triangles.size()/3);
+            for(size_t i=0;i+2<triangles.size();i+=3){
+                const auto& a=triangles[i];const auto& b=triangles[i+1];const auto& c=triangles[i+2];
+                const Vec2d ab=b-a,ac=c-a;
+                const double area=std::abs(ab.x()*ac.y()-ab.y()*ac.x());
+                if(std::isfinite(area)&&area>0.)samples.push_back({(a+b+c)/3.,area,i});
             }
-            const size_t sample_count = std::min<size_t>(samples.size(), 64);
-            std::partial_sort(samples.begin(), samples.begin()+sample_count, samples.end(),
-                [](const Sample& a, const Sample& b) { return a.area > b.area; });
-            bool added = false;
-            for (size_t i = 0; i < sample_count && !added; ++i) {
-                const Vec2d xy = samples[i].point;
-                if (!xy.allFinite() || !region.contains(Point(scaled(xy.x()), scaled(xy.y())), false))
-                    continue;
-                for (const auto& wrapper : m_printer_input[layer].slices()) {
-                    const auto& record = wrapper.get();
-                    const auto* po = record.print_obj();
-                    auto target = std::find_if(targets.begin(), targets.end(),
-                        [po](const Target& t) { return t.object == po; });
-                    if (target == targets.end() || record.get_slice(soModel).empty()) continue;
-                    const double z = record.slice_level(), height = record.layer_height();
-                    if (!std::isfinite(z) || !(height > 0.) || !std::isfinite(height)) continue;
-                    const double radius = 0.5 * po->config().support_head_front_diameter.getFloat();
-                    if (!(radius > 0.) || !std::isfinite(radius)) continue;
-                    for (const auto& inst : po->instances()) {
-                        // Inverse of the same mirror/rotation/shift used to
-                        // merge object slice polygons into exposure space.
-                        const auto pose = Geometry::assemble_transform(
-                            Vec3d(unscaled<double>(inst.shift.x()), unscaled<double>(inst.shift.y()), 0.),
-                            double(inst.rotation) * Vec3d::UnitZ(), Vec3d::Ones(),
-                            po->is_left_handed() ? Vec3d(-1.,1.,1.) : Vec3d::Ones());
-                        const Vec3d local = pose.inverse() * Vec3d(xy.x(), xy.y(), z);
-                        const Point p(scaled(local.x()), scaled(local.y()));
-                        const auto& model_slice = record.get_slice(soModel);
-                        if (std::none_of(model_slice.begin(), model_slice.end(),
-                                [&](const ExPolygon& poly) { return poly.contains(p, false); }))
-                            continue;
-                        // From below the current exposure's sample, accept only
-                        // the entering, downward-facing surface in this slab
-                        // or the immediately preceding half slab. Never use a
-                        // point in empty space or on a distant unrelated face.
-                        const Vec3d start(local.x(), local.y(), z - height - 0.001);
-                        const auto hit = po->m_supportdata->emesh.query_ray_hit(start, Vec3d::UnitZ());
-                        if (!hit.is_valid() || !hit.is_hit() || hit.is_inside() ||
-                            hit.normal().z() >= -0.05 || hit.distance() > height + 0.002)
-                            continue;
-                        const Vec3d pos = hit.position();
-                        if (!pos.allFinite()) continue;
-                        const auto& existing = target->local_points;
-                        // Overlapping tips or another instance of the same
-                        // object must not create duplicate contacts.
-                        if (std::any_of(existing.begin(), existing.end(), [&](const sla::SupportPoint& pt) {
-                            const double spacing = std::max(0.05, radius + double(pt.head_front_radius));
-                            return (pt.pos.cast<double>() - pos).squaredNorm() < spacing * spacing;
-                        })) continue;
-                        target->local_points.emplace_back(pos.cast<float>(), float(radius), true);
-                        ++target->added;
-                        ++plan.added_points;
-                        added = true;
-                        break;
+            const size_t n=std::min(samples.size(),size_t(64));
+            std::partial_sort(samples.begin(),samples.begin()+n,samples.end(),[](const Sample& a,const Sample& b){
+                return a.area>b.area||(a.area==b.area&&a.index<b.index);
+            });
+            std::vector<Vec2d> candidates;candidates.reserve(256);
+            for(size_t i=0;i<n;++i)candidates.push_back(samples[i].point);
+            const std::array<std::array<double,3>,9> weights={{{.65,.175,.175},{.175,.65,.175},{.175,.175,.65},
+                {.45,.45,.10},{.45,.10,.45},{.10,.45,.45},{.8,.1,.1},{.1,.8,.1},{.1,.1,.8}}};
+            // Interleave across triangles instead of exhausting the first
+            // large facet: keep the finite candidate budget geographically broad.
+            for(const auto& w:weights)for(size_t i=0;i<n&&candidates.size()<256;++i){
+                const size_t j=samples[i].index;
+                candidates.emplace_back(w[0]*triangles[j]+w[1]*triangles[j+1]+w[2]*triangles[j+2]);
+            }
+            std::vector<bool> used(candidates.size(),false);
+            std::vector<Vec2d> accepted;
+            while(accepted.size()<goal) {
+                size_t choice=candidates.size();
+                double best=-1.;
+                for(size_t i=0;i<candidates.size();++i) {
+                    if(used[i])continue;
+                    if(accepted.empty()){choice=i;break;}
+                    double d=std::numeric_limits<double>::infinity();
+                    for(const auto& p:accepted){if(coverage_work>=8000000)return limited();++coverage_work;d=std::min(d,(candidates[i]-p).squaredNorm());}
+                    if(d>=spacing2&&d>best){choice=i;best=d;}
+                }
+                if(choice==candidates.size())break;
+                used[choice]=true;
+                if(candidate_work>=max_candidates)return limited();++candidate_work;
+                const Vec2d xy=candidates[choice];
+                if(!xy.allFinite()||!region.contains(Point(scaled(xy.x()),scaled(xy.y())),false))continue;
+                bool added=false;
+                for(const auto& wrapper:m_printer_input[layer].slices()) {
+                    const auto& record=wrapper.get();
+                    const auto* po=record.print_obj();
+                    auto target=std::find_if(targets.begin(),targets.end(),[po](const Target& t){return t.object==po;});
+                    if(target==targets.end()||record.get_slice(soModel).empty())continue;
+                    const double z=record.slice_level(),height=record.layer_height();
+                    if(!std::isfinite(z)||!(height>0.)||!std::isfinite(height))continue;
+                    const double radius=.5*po->config().support_head_front_diameter.getFloat();
+                    if(!(radius>0.)||!std::isfinite(radius))continue;
+                    for(const auto& inst:po->instances()){
+                        if(instance_work>=2000000)return limited();++instance_work;
+                        const auto pose=Geometry::assemble_transform(
+                            Vec3d(unscaled<double>(inst.shift.x()),unscaled<double>(inst.shift.y()),0.),
+                            double(inst.rotation)*Vec3d::UnitZ(),Vec3d::Ones(),
+                            po->is_left_handed()?Vec3d(-1.,1.,1.):Vec3d::Ones());
+                        const Vec3d local=pose.inverse()*Vec3d(xy.x(),xy.y(),z);
+                        const Point p(scaled(local.x()),scaled(local.y()));
+                        const auto& model_slice=record.get_slice(soModel);
+                        if(std::none_of(model_slice.begin(),model_slice.end(),[&](const ExPolygon& poly){return poly.contains(p,false);}))continue;
+                        if(ray_work>=max_rays)return limited();++ray_work;
+                        const Vec3d start(local.x(),local.y(),z-height-.001);
+                        const auto hit=po->m_supportdata->emesh.query_ray_hit(start,Vec3d::UnitZ());
+                        // Preserve the original true, entering underside hit
+                        // and near-layer slab constraints for every contact.
+                        if(!hit.is_valid()||!hit.is_hit()||hit.is_inside()||hit.normal().z()>=-.05||hit.distance()>height+.002)continue;
+                        const Vec3d pos=hit.position();if(!pos.allFinite())continue;
+                        bool duplicate=false;
+                        for(const auto& point:target->local_points){
+                            if(comparison_work>=max_comparisons)return limited();++comparison_work;
+                            const double spacing=std::max(.05,radius+double(point.head_front_radius));
+                            if((point.pos.cast<double>()-pos).squaredNorm()<spacing*spacing){duplicate=true;break;}
+                        }
+                        if(duplicate)continue;
+                        if(plan.added_points>=max_new_points)return limited();
+                        target->local_points.emplace_back(pos.cast<float>(),float(radius),true);
+                        ++target->added;++plan.added_points;accepted.push_back(xy);added=true;break;
                     }
-                    if (added) break;
+                    if(added)break;
                 }
             }
-            if (added) ++plan.proposed_regions;
+            if(!accepted.empty())++plan.proposed_regions;
+            if(accepted.size()==goal)++plan.fully_sampled_regions;
         }
     }
     plan.unresolved_regions = plan.regions - plan.proposed_regions;

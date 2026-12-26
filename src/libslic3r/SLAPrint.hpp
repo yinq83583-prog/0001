@@ -217,6 +217,8 @@ struct SLAIslandSupportPlan {
     size_t proposed_regions = 0;
     size_t added_points = 0;
     size_t unresolved_regions = 0;
+    size_t requested_contacts=0,fully_sampled_regions=0;
+    bool limited=false;
     std::vector<SLAIslandSupportEdit> edits;
 };
 
@@ -767,7 +769,7 @@ public:
     // Exact disconnected polygons for a completed exposure layer, in merged scene XY.
     ExPolygons island_layer_polygons(size_t layer, double min_area_mm2 = 0.01) const;
     // Idle, completed stack only. Propose at most one contact per disconnected region.
-    SLAIslandSupportPlan island_support_plan(double min_area_mm2 = 0.01) const;
+    SLAIslandSupportPlan island_support_plan(double min_area_mm2 = 0.01,size_t max_contacts_per_region=1,double xy_spacing_mm=1.5) const;
     SLAGeometryComponents geometry_components() const;
     SLAPlateCollisionReport plate_collision_report() const;
     SLAPlateOverlapReport plate_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;

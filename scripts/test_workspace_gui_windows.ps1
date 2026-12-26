@@ -141,6 +141,7 @@ try {
                 $log -notmatch 'Workspace smoke: SLA geometry ZIP completed' -or
                 $log -notmatch 'Workspace smoke: island repair action respects disabled supports' -or
                 $log -notmatch 'Workspace smoke: positive island repair clicked, confirmed and resliced' -or
+                $log -notmatch 'Workspace smoke: actual island multi-contact plan applied, contacts=([2-9]|[1-9][0-9]+)' -or
                 $log -notmatch 'Workspace smoke: support repair undo restored original contacts' -or
                 $log -notmatch 'Workspace smoke: real SLA brush mouse stroke applied, points=[1-9]' -or
                 $log -notmatch 'Workspace smoke: one undo restored original brush contact set' -or

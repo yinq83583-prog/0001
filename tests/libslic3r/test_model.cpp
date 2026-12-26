@@ -1951,6 +1951,28 @@ TEST_CASE("Native SLA island repair proposes real contacts and preserves manual 
             found_floating = true;
     }
     REQUIRE(found_floating);
+    // A broad unsupported island can request multiple spatially separated
+    // verified underside contacts without modifying the original plan/input.
+    const auto multiple=print.island_support_plan(.01,3,1.5);
+    CHECK_FALSE(multiple.limited);
+    CHECK(multiple.regions==plan.regions);
+    CHECK(multiple.requested_contacts>=multiple.added_points);
+    CHECK(multiple.added_points>plan.added_points);
+    REQUIRE(multiple.edits.size()==1);
+    CHECK(multiple.edits.front().points.front()==existing);
+    std::vector<Vec3d> floating_contacts;
+    for(size_t i=1;i<multiple.edits.front().points.size();++i) {
+        const auto& p=multiple.edits.front().points[i];
+        CHECK(p.is_new_island);CHECK(real_surface.squared_distance(p.pos.cast<double>())<1e-8);
+        if(p.pos.x()>12.f&&p.pos.x()<18.f&&std::abs(p.pos.z()-4.f)<1e-4f)
+            floating_contacts.push_back(p.pos.cast<double>());
+    }
+    REQUIRE(floating_contacts.size()==3);
+    for(size_t i=0;i<floating_contacts.size();++i)for(size_t j=0;j<i;++j)
+        CHECK((floating_contacts[i]-floating_contacts[j]).head<2>().norm()>=1.4999);
+    CHECK(object->sla_support_points.size()==1);
+    CHECK_THROWS_AS(print.island_support_plan(.01,9,1.5),SlicingError);
+    CHECK_THROWS_AS(print.island_support_plan(.01,2,.1),SlicingError);
     object->replace_sla_support_points(contacts);
     process();
     REQUIRE_FALSE(print.objects().front()->support_mesh().empty());

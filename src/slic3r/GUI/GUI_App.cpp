@@ -1300,6 +1300,7 @@ void GUI_App::post_init()
         auto repair_object_id = std::make_shared<size_t>(0);
         auto dependency_original=std::make_shared<std::string>();
         auto dependency_expected=std::make_shared<std::string>();
+        auto subtree_expected=std::make_shared<std::string>();
         auto dependency_old_axis=std::make_shared<std::optional<sla::CrossbraceAxisKey>>();
         auto dependency_new_axis=std::make_shared<std::optional<sla::CrossbraceAxisKey>>();
         if (*expected != ptSLA) {
@@ -1307,7 +1308,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, dependency_original, dependency_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, dependency_original, dependency_expected, subtree_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -5796,7 +5797,7 @@ void GUI_App::post_init()
                                         auto* h2=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-second-height",edit));
                                         auto* preview=wxWindow::FindWindowByName("entropy-sla-manual-preview",edit);
                                         auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-preview-detail",edit));
-                                        if(op&&op->GetCount()==6&&h1&&h2&&preview&&detail){
+                                        if(op&&op->GetCount()==7&&op->GetString(6).Contains(_L("Move connected subtree (preserve descendants)"))&&h1&&h2&&preview&&detail){
                                             op->SetSelection(4);wxCommandEvent choose(wxEVT_CHOICE,op->GetId());choose.SetEventObject(op);choose.SetInt(4);op->GetEventHandler()->ProcessEvent(choose);
                                             h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));
                                             wxCommandEvent draw(wxEVT_BUTTON,preview->GetId());draw.SetEventObject(preview);preview->GetEventHandler()->ProcessEvent(draw);
@@ -5896,7 +5897,7 @@ void GUI_App::post_init()
                                         auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
                                         if(!edit)return;
                                         auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
-                                        if(op&&op->GetCount()==6&&op->GetString(5).Contains(_L("Remove root and dependent branches (one undo)"))){
+                                        if(op&&op->GetCount()==7&&op->GetString(6).Contains(_L("Move connected subtree (preserve descendants)"))&&op->GetString(5).Contains(_L("Remove root and dependent branches (one undo)"))){
                                             op->SetSelection(5);wxCommandEvent choose(wxEVT_CHOICE,op->GetId());choose.SetEventObject(op);choose.SetInt(5);op->GetEventHandler()->ProcessEvent(choose);
                                             *checked=true;
                                         }
@@ -5936,7 +5937,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored exact original dependent rod request";
                             *repair_stage=298;plater_->reslice_SLA_supports(*object);return;
                         }
-                        if(*repair_stage==299||*repair_stage==304){
+                        if(*repair_stage==299||*repair_stage==304||*repair_stage==307){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             const auto report=printed->support_quality().member_clearance;
@@ -5947,6 +5948,63 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual chained branch did not rebuild on v5 dependent rod");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual v6 chained branch generated fourth manual rod on existing child";
                             if(*repair_stage==299){
+                                std::vector<sla::SupportMember> all;for(const auto& row:report.inspections)all.push_back(row.member);
+                                const auto config=make_support_cfg(printed->config());double ground=std::numeric_limits<double>::infinity();
+                                for(const auto& m:all)if(m.kind==sla::SupportMemberKind::Pillar)ground=std::min({ground,m.start.z(),m.end.z()});
+                                const sla::IndexedMesh indexed(printed->get_mesh_to_print().its);
+                                const auto graph=sla::analyze_manual_support_dependencies(requests,all,config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm);
+                                if(!graph.complete)throw std::runtime_error("Actual v6 dependency graph is not complete for subtree relocation");
+                                const auto root=requests[1];
+                                auto candidate=root;sla::ManualSubtreeRelocationPlan plan;
+                                for(int offset=1;offset<=15&&!plan.valid;++offset)for(int sign:{-1,1}){
+                                    candidate=root;candidate.first_height+=sign*offset;
+                                    if(candidate.first_height>=10&&candidate.first_height<=90)plan=sla::plan_manual_subtree_relocation(requests,1,candidate,graph,all,indexed,
+                                        config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
+                                    if(plan.valid)break;
+                                    candidate=root;candidate.second_height+=sign*offset;
+                                    if(candidate.second_height>=10&&candidate.second_height<=90)plan=sla::plan_manual_subtree_relocation(requests,1,candidate,graph,all,indexed,
+                                        config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
+                                    if(plan.valid)break;
+                                }
+                                if(!plan.valid||plan.moved_requests!=2||plan.proposed_rods!=2)throw std::runtime_error("Actual v6 has no verified two-request subtree relocation");
+                                const int ha=candidate.first_height,hb=candidate.second_height;
+                                *dependency_expected=saved->value;*subtree_expected=sla::serialize_manual_crossbrace_links(plan.links);
+                                *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                                plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                                if(quality)quality->UpdateWindowUI();
+                                if(!quality||!quality->IsEnabled())throw std::runtime_error("Subtree relocation editor unavailable");
+                                timer->Stop();auto checked=std::make_shared<bool>(false);
+                                CallAfter([checked,ha,hb]{
+                                    auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                    if(!dlg)return;
+                                    auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",dlg);
+                                    if(!button||!button->IsEnabled()){dlg->EndModal(wxID_CANCEL);return;}
+                                    wxGetApp().CallAfter([checked,ha,hb]{
+                                        auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
+                                        if(!edit)return;
+                                        auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
+                                        auto* first=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-first",edit));
+                                        auto* second=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-second",edit));
+                                        auto* h1=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-first-height",edit));
+                                        auto* h2=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-second-height",edit));
+                                        auto* preview=wxWindow::FindWindowByName("entropy-sla-manual-preview",edit);
+                                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-preview-detail",edit));
+                                        if(op&&op->GetCount()==11&&op->GetString(10).Contains(_L("Move connected subtree (preserve descendants)"))&&first&&second&&h1&&h2&&preview&&detail){
+                                            op->SetSelection(10);wxCommandEvent choose(wxEVT_CHOICE,op->GetId());choose.SetEventObject(op);choose.SetInt(10);op->GetEventHandler()->ProcessEvent(choose);
+                                            h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));
+                                            wxCommandEvent draw(wxEVT_BUTTON,preview->GetId());draw.SetEventObject(preview);preview->GetEventHandler()->ProcessEvent(draw);
+                                            *checked=!first->IsEnabled()&&!second->IsEnabled()&&detail->GetValue().Contains(_L("Verified remapped subtree requests and rods")+": 2 | 2");
+                                        }
+                                        edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                    });
+                                    wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                    if(!*checked&&dlg->IsModal())dlg->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);quality->GetEventHandler()->ProcessEvent(click);
+                                if(!*checked)throw std::runtime_error("Actual connected subtree relocation was not previewed");
+                                *repair_stage=305;timer->Start(1800);return;
+                            }
+                            if(*repair_stage==307){
                                 *dependency_expected=saved->value;
                                 *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
                                 plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
@@ -5963,7 +6021,7 @@ void GUI_App::post_init()
                                         if(!edit)return;
                                         auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
                                         auto* summary=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-manual-dependency-summary",edit));
-                                        if(op&&op->GetCount()==9&&summary&&summary->GetLabel().Contains(_L("Verified support dependencies")+": 2 | 3 / 3")&&
+                                        if(op&&op->GetCount()==11&&op->GetString(10).Contains(_L("Move connected subtree (preserve descendants)"))&&summary&&summary->GetLabel().Contains(_L("Verified support dependencies")+": 2 | 3 / 3")&&
                                            op->GetString(8).Contains(_L("Remove branch and descendants (one undo)"))){
                                             auto* open_tree=wxWindow::FindWindowByName("entropy-sla-manual-dependency-tree-open",edit);
                                             if(open_tree&&open_tree->IsEnabled()){
@@ -6016,6 +6074,31 @@ void GUI_App::post_init()
 
                             if(!plater_->can_undo())throw std::runtime_error("Chained branch not undoable");
                             *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=300;plater_->undo();return;
+                        }
+                        if(*repair_stage==305){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            std::vector<sla::ManualCrossbraceLink> requests;
+                            if(!saved||saved->value!=*subtree_expected||!sla::parse_manual_crossbrace_links(saved->value,requests)||requests.size()!=3||
+                               report.manual_links_applied!=3||report.manual_crossbridges!=4||object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Actual connected subtree relocation did not preserve native four-rod tree");
+                            std::vector<sla::SupportMember> all;for(const auto& row:report.inspections)all.push_back(row.member);
+                            const auto config=make_support_cfg(printed->config());double ground=std::numeric_limits<double>::infinity();
+                            for(const auto& m:all)if(m.kind==sla::SupportMemberKind::Pillar)ground=std::min({ground,m.start.z(),m.end.z()});
+                            if(!sla::analyze_manual_support_dependencies(requests,all,config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm).complete)
+                                throw std::runtime_error("Actual moved subtree did not retain verified dependency graph");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual connected subtree relocation remapped child and descendant, four rods retained";
+                            if(!plater_->can_undo())throw std::runtime_error("Connected subtree relocation not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=306;plater_->undo();return;
+                        }
+                        if(*repair_stage==306){
+                            auto* object=find_object();if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("Connected subtree undo changed original contacts");
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if(!saved||saved->value!=*dependency_expected)throw std::runtime_error("Connected subtree undo did not restore exact v6 original");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original multi-level subtree geometry request";
+                            *repair_stage=307;plater_->reslice_SLA_supports(*object);return;
                         }
                         if(*repair_stage==302){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;

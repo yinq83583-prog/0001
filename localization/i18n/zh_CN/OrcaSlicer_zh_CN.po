@@ -42624,3 +42624,12 @@ msgstr "实际输出缺失或匹配不唯一"
 
 msgid "Requests in removable subtree"
 msgstr "可移除子树中的请求数"
+
+msgid "Move connected subtree (preserve descendants)"
+msgstr "移动连接子树（保留依附关系）"
+
+msgid "Connected subtree relocation is obstructed, unchanged or cannot preserve every verified descendant."
+msgstr "连接子树重定位受阻、未发生变化或无法保留全部已验证后代。"
+
+msgid "Verified remapped subtree requests and rods"
+msgstr "已验证重映射的子树请求数及实际杆数"

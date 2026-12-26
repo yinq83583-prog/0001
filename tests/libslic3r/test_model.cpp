@@ -3430,6 +3430,32 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     REQUIRE(graph.output_axes[0]);REQUIRE(graph.output_axes[1]);REQUIRE(graph.output_axes[2]);
     CHECK(graph.output_axes[0]->size()==2);CHECK(graph.output_axes[1]->size()==1);CHECK(graph.output_axes[2]->size()==1);
     CHECK(graph.output_axes[0].value()==root_keys.value());CHECK(graph.output_axes[1]->front()==*child_key);CHECK(graph.output_axes[2]->front()==*chain_key);
+    const auto middle=chain_cfg.manual_crossbrace_links[1];
+    sla::ManualSubtreeRelocationPlan moved_subtree;
+    for(int offset=1;offset<=15&&!moved_subtree.valid;++offset)for(int sign:{-1,1}){
+        auto proposal=middle;proposal.first_height+=sign*offset;
+        if(proposal.first_height>=10&&proposal.first_height<=90)moved_subtree=sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,proposal,graph,chain_members,mesh,PI/4,20.,-17.,.5);
+        if(moved_subtree.valid)break;
+        proposal=middle;proposal.second_height+=sign*offset;
+        if(proposal.second_height>=10&&proposal.second_height<=90)moved_subtree=sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,proposal,graph,chain_members,mesh,PI/4,20.,-17.,.5);
+        if(moved_subtree.valid)break;
+    }
+    REQUIRE(moved_subtree.valid);CHECK(moved_subtree.moved_requests==2);CHECK(moved_subtree.proposed_rods==2);
+    REQUIRE(moved_subtree.links.size()==3);
+    CHECK(sla::serialize_manual_crossbrace_links({moved_subtree.links[0]})==sla::serialize_manual_crossbrace_links({chain_cfg.manual_crossbrace_links[0]}));
+    CHECK(moved_subtree.links[2].chain_anchor);
+    const auto old_chain_anchor=chain_cfg.manual_crossbrace_links[2].first_manual?chain_cfg.manual_crossbrace_links[2].first:chain_cfg.manual_crossbrace_links[2].second;
+    const auto new_chain_anchor=moved_subtree.links[2].first_manual?moved_subtree.links[2].first:moved_subtree.links[2].second;
+    CHECK(old_chain_anchor!=new_chain_anchor);
+    auto moved_cfg=chain_cfg;moved_cfg.manual_crossbrace_links=moved_subtree.links;
+    const auto moved_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,moved_cfg));REQUIRE(moved_tree);
+    const auto moved_report=moved_tree->member_clearance_report();
+    REQUIRE(moved_report.manual_links_applied==3);CHECK(moved_report.manual_crossbridges==4);
+    CHECK(std::count_if(moved_report.inspections.begin(),moved_report.inspections.end(),[&](const auto& row){
+        return row.member.kind==SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==std::optional<sla::CrossbraceAxisKey>{new_chain_anchor};})==1);
+    auto invalid_root=middle;invalid_root.first_height=0;
+    CHECK_FALSE(sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,invalid_root,graph,chain_members,mesh,PI/4,20.,-17.,.5).valid);
+
     auto subtree=chain_cfg.manual_crossbrace_links;size_t subtree_removed=0;
     REQUIRE(sla::remove_manual_subtree(subtree,1,graph,subtree_removed));CHECK(subtree_removed==2);REQUIRE(subtree.size()==1);
     CHECK(sla::serialize_manual_crossbrace_links(subtree)==sla::serialize_manual_crossbrace_links(cfg.manual_crossbrace_links));

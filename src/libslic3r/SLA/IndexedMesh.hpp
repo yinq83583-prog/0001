@@ -317,6 +317,16 @@ ManualSupportDependencyGraph analyze_manual_support_dependencies(const std::vect
     const std::vector<SupportMember>& members,double slope_rad,double max_length,double minimum_z);
 bool remove_manual_subtree(std::vector<ManualCrossbraceLink>& entries,size_t source_index,
     const ManualSupportDependencyGraph& graph,size_t& removed);
+// Whole-subtree relocation preserves the anchor lineage and segment count.
+// Only actual old subtree rods are excluded from conservative clearance.
+struct ManualSubtreeRelocationPlan {
+    std::vector<ManualCrossbraceLink> links;
+    size_t moved_requests=0,proposed_rods=0;
+    bool valid=false;
+};
+ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<ManualCrossbraceLink>& entries,size_t source_index,
+    const ManualCrossbraceLink& root_proposal,const ManualSupportDependencyGraph& graph,const std::vector<SupportMember>& members,
+    const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm);
 // Relocate an actual v5 child, excluding only its own uniquely matched old
 // generated rod from conservative straight-member clearance screening.
 struct ManualDependentRelocationPreview {

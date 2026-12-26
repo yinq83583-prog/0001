@@ -1556,6 +1556,15 @@ void GUI_App::post_init()
                                         text.Contains(_L("Model components")+": 1")&&text.Contains(_L("Support components")+": 1")&&
                                         text.Contains(_L("Pad components")+": 1")&&text.Contains(_L("Component pairs considered")+": 0")&&
                                         text.Contains(_L("Flagged component pairs")+": 0");
+                                    auto* overlap=wxWindow::FindWindowByName("entropy-sla-layer-overlap",dialog);
+                                    auto* peak=wxWindow::FindWindowByName("entropy-sla-overlap-peak",dialog);
+                                    if(*checked&&overlap&&overlap->IsEnabled()&&peak) {
+                                        wxCommandEvent press(wxEVT_BUTTON,overlap->GetId());press.SetEventObject(overlap);
+                                        overlap->GetEventHandler()->ProcessEvent(press);
+                                        const auto result=detail->GetValue();
+                                        *checked=result.Contains(_L("Layers with positive overlap")+": 0") &&
+                                            result.Contains(_L("Layer-integrated overlap volume")+": 0.000 mm³") &&!peak->IsEnabled();
+                                    }else *checked=false;
                                 }
                                 dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
                             });
@@ -1563,6 +1572,7 @@ void GUI_App::post_init()
                             report_button->GetEventHandler()->ProcessEvent(report_click);
                             if(!*checked)throw std::runtime_error("Actual plate collision review UI did not report real model/support/pad components");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA plate geometry review presented model, support and pad, excluded own contacts";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native layer overlap dialog excluded same-instance model and supports";
                             timer->Start(1800);
                             sl1_preview_bytes->clear();
                             uint64_t total_bytes=0;

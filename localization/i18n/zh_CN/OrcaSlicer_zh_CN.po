@@ -41829,3 +41829,36 @@ msgstr "本次筛查未发现不同实例之间的表面接触或疑似内部顶
 
 msgid "Same-instance support and pad contacts are excluded. Surface contacts do not prove solid overlap volume; this screening is not a print safety certification."
 msgstr "排除同一实例的支撑与底筏接触。表面接触并不代表实际实体重叠体积；本筛查不构成打印安全认证。"
+
+msgid "Check layer overlap"
+msgstr "检查逐层重叠"
+
+msgid "Go to peak overlap layer"
+msgstr "跳转最大重叠层"
+
+msgid "Native layer overlap between distinct instances"
+msgstr "不同实例原生逐层重叠检查"
+
+msgid "Checked overlap layers"
+msgstr "已检查曝光层"
+
+msgid "Layers with positive overlap"
+msgstr "有正面积重叠的层"
+
+msgid "Peak overlap area"
+msgstr "最大重叠面积"
+
+msgid "Layer-integrated overlap volume"
+msgstr "逐层积分重叠体积"
+
+msgid "Peak overlap layer"
+msgstr "最大重叠层"
+
+msgid "Overlap analysis incomplete. Unchecked layers are not classified."
+msgstr "重叠分析未完成，未检查层不作判定。"
+
+msgid "Showing the first 200 affected layers."
+msgstr "显示前 200 个有风险的层。"
+
+msgid "Zero-area touch is excluded, and multiply overlapping regions are counted once per layer. Volume is integrated from native slice sections, not an exact CAD Boolean volume."
+msgstr "不计零面积接触，每层多个实例重复重叠区域只计一次。体积源自原生切片截面积分，并非精确 CAD 布尔体积。"

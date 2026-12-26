@@ -4820,11 +4820,35 @@ TEST_CASE("SLA completed native plate reports actual aligned overlapping instanc
     CHECK(hit.component_pairs==1);CHECK(hit.checked_pairs==1);CHECK(hit.surface_pairs>0);CHECK(hit.suspect_component_pairs==1);
     REQUIRE(hit.labels.size()==2);
     CHECK(std::none_of(hit.labels.begin(),hit.labels.end(),[](const std::string& name){return name.find("Other plate")!=std::string::npos;}));
+    const auto overlap=print.plate_overlap_report();
+    CHECK_FALSE(overlap.limited);CHECK_FALSE(overlap.invalid);
+    REQUIRE(overlap.affected_layers>0);CHECK(overlap.checked_layers==print.print_layers().size());
+    CHECK(overlap.peak_area_mm2==Catch::Approx(40.).margin(.02));
+    double thickness=0.;
+    for(const auto& f:overlap.findings) {
+        CHECK(f.area_mm2==Catch::Approx(40.).margin(.02));CHECK(f.pairs==1);
+        thickness+=print.print_layers().at(f.layer).slices().front().get().layer_height();
+    }
+    CHECK(overlap.overlap_volume_mm3==Catch::Approx(40.*thickness).margin(.1));
+    CHECK(print.plate_overlap_report(0,0).limited);
+    // A third real instance exactly overlaps the first; pairwise areas
+    // 100+40+40 must yield just one 100 mm² overlapping region per layer.
+    ic->set_offset(Vec3d(25,25,0));
+    REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{ia->id(),ib->id(),ic->id()}));
+    process();const auto triple=print.plate_overlap_report();
+    CHECK_FALSE(triple.limited);CHECK_FALSE(triple.invalid);
+    REQUIRE(triple.affected_layers>0);CHECK(triple.peak_area_mm2==Catch::Approx(100.).margin(.02));
+    for(const auto& f:triple.findings)CHECK(f.pairs==3);
+    ic->set_offset(Vec3d(175,25,0));
+    REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{ia->id(),ib->id()}));
     ib->set_offset(Vec3d(65,25,0));process();
     const auto clear=print.plate_collision_report();
     CHECK_FALSE(clear.limited);CHECK(clear.instances==2);CHECK(clear.broadphase_rejected==1);
     CHECK(clear.checked_pairs==0);CHECK(clear.surface_pairs==0);CHECK(clear.suspect_component_pairs==0);
     CHECK(ic->get_offset().isApprox(Vec3d(175,25,0)));
+    const auto clear_overlap=print.plate_overlap_report();
+    CHECK_FALSE(clear_overlap.limited);CHECK_FALSE(clear_overlap.invalid);
+    CHECK(clear_overlap.affected_layers==0);CHECK(clear_overlap.overlap_volume_mm3==0.);
 }
 
 

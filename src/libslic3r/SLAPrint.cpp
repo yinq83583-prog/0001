@@ -1726,6 +1726,86 @@ SLAPlateCollisionReport SLAPrint::plate_collision_report() const
     return report;
 }
 
+SLAPlateOverlapReport SLAPrint::plate_overlap_report(size_t vertex_budget,size_t pair_budget) const
+{
+    if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));
+    SLAPlateOverlapReport report;report.total_layers=m_printer_input.size();
+    if(report.total_layers>20000){report.limited=true;return report;}
+    const double area_scale=SCALING_FACTOR*SCALING_FACTOR;
+    size_t vertices=0;
+    auto count_vertices=[](const ExPolygons& polygons) {
+        size_t n=0;for(const auto& p:polygons){n+=p.contour.size();for(const auto& h:p.holes)n+=h.size();}return n;
+    };
+    auto spend=[&](size_t n) {
+        if(n>vertex_budget-vertices)return false;vertices+=n;return true;
+    };
+    auto transform=[](ExPolygon& p,const SLAPrintObject::Instance& inst,bool mirror) {
+        // Exact integer polygon transform as native merge_slices_and_eval_stats,
+        // including winding reversal under reflection.
+        if(mirror) {
+            auto flip=[](Polygon& q){std::reverse(q.points.begin(),q.points.end());for(auto& pt:q)pt.x()=-pt.x();};
+            flip(p.contour);for(auto& h:p.holes)flip(h);
+        }
+        p.rotate(double(inst.rotation));p.translate(inst.shift);
+    };
+    for(size_t li=0;li<m_printer_input.size();++li) {
+        const auto& layer=m_printer_input[li];
+        if(layer.slices().empty()){report.invalid=true;return report;}
+        const double height=layer.slices().front().get().layer_height();
+        const double z=unscaled<double>(layer.level())-.5*height;
+        if(!(height>0.)||!std::isfinite(height)||!std::isfinite(z)){report.invalid=true;return report;}
+        struct InstanceSection {size_t id;ExPolygons shape;BoundingBox bounds;};
+        std::vector<InstanceSection> sections;
+        for(const auto& wrapper:layer.slices()) {
+            const auto& record=wrapper.get();const auto* object=record.print_obj();
+            if(!object||std::abs(double(record.layer_height())-height)>1e-6){report.invalid=true;return report;}
+            const auto& model=record.get_slice(soModel);const auto& supports=record.get_slice(soSupport);
+            if(model.empty()&&supports.empty())continue;
+            const size_t n=count_vertices(model)+count_vertices(supports);
+            for(const auto& instance:object->instances()) {
+                if(sections.size()>=64||!spend(n)){report.limited=true;return report;}
+                ExPolygons shape=model;shape.insert(shape.end(),supports.begin(),supports.end());
+                for(auto& poly:shape)transform(poly,instance,object->is_left_handed());
+                shape=union_ex(shape);
+                if(shape.empty())continue;
+                if(!spend(count_vertices(shape))){report.limited=true;return report;}
+                BoundingBox bounds;for(const auto& p:shape)bounds.merge(p.contour.bounding_box());
+                sections.push_back({instance.instance_id.id,std::move(shape),bounds});
+            }
+        }
+        ExPolygons overlaps;size_t layer_pairs=0;
+        for(size_t a=0;a<sections.size();++a)for(size_t b=a+1;b<sections.size();++b) {
+            if(sections[a].id==sections[b].id)continue;
+            if(report.compared_pairs>=pair_budget){report.limited=true;return report;}
+            ++report.compared_pairs;
+            const auto& x=sections[a];const auto& y=sections[b];
+            if(x.bounds.max.x()<=y.bounds.min.x()||y.bounds.max.x()<=x.bounds.min.x()||
+               x.bounds.max.y()<=y.bounds.min.y()||y.bounds.max.y()<=x.bounds.min.y())continue;
+            if(!spend(count_vertices(x.shape)+count_vertices(y.shape))){report.limited=true;return report;}
+            auto intersection=intersection_ex(x.shape,y.shape);
+            double pair_area=0.;for(const auto& p:intersection)pair_area+=p.area()*area_scale;
+            if(!std::isfinite(pair_area)||pair_area<0.){report.invalid=true;return report;}
+            if(pair_area<=1e-10)continue; // zero-measure touch is not area overlap
+            if(!spend(count_vertices(intersection))){report.limited=true;return report;}
+            ++layer_pairs;
+            overlaps.insert(overlaps.end(),std::make_move_iterator(intersection.begin()),std::make_move_iterator(intersection.end()));
+        }
+        if(!overlaps.empty()) {
+            const auto unique=union_ex(overlaps);
+            if(!spend(count_vertices(unique))){report.limited=true;return report;}
+            double area=0.;for(const auto& p:unique)area+=p.area()*area_scale;
+            if(!std::isfinite(area)||area<0.){report.invalid=true;return report;}
+            if(area>1e-10) {
+                ++report.affected_layers;report.overlap_volume_mm3+=area*height;
+                report.findings.push_back({li,layer_pairs,z,area});
+                if(area>report.peak_area_mm2){report.peak_area_mm2=area;report.peak_layer=li+1;}
+            }
+        }
+        ++report.checked_layers;
+    }
+    return report;
+}
+
 void SLAPrint::export_geometry_components(Zipper &zipper) const
 {
     const auto components = geometry_components();

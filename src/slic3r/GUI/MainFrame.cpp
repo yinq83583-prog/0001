@@ -3334,11 +3334,51 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* collisions=new wxButton(&dialog,wxID_ANY,_L("Check plate component collisions"));
             collisions->SetName("entropy-sla-plate-collision");
             actions->Add(collisions,0,wxALL,FromDIP(4));
+            auto* overlap=new wxButton(&dialog,wxID_ANY,_L("Check layer overlap"));
+            overlap->SetName("entropy-sla-layer-overlap");
+            actions->Add(overlap,0,wxALL,FromDIP(4));
             actions->AddStretchSpacer();
             actions->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(4));
             layout->Add(actions,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* peak=new wxButton(&dialog,wxID_ANY,_L("Go to peak overlap layer"));
+            peak->SetName("entropy-sla-overlap-peak");
+            peak->Enable(false);layout->Add(peak,0,wxALL,FromDIP(4));
+            std::optional<size_t> focus_layer,peak_layer;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
             const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
+            overlap->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,peak,&message,&dialog,&peak_layer](wxCommandEvent&) {
+                peak_layer.reset();peak->Enable(false);
+                if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
+                    m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp) {
+                    wxMessageBox(_L("Plate geometry changed. Reopen the print report."),_L("Check layer overlap"),wxOK|wxICON_WARNING,&dialog);return;
+                }
+                try {
+                    wxBusyCursor busy;
+                    const auto result=m_plater->sla_print().plate_overlap_report();
+                    wxString text="\n\n"+_L("Native layer overlap between distinct instances")+"\n";
+                    text+=_L("Checked overlap layers")+wxString::Format(": %llu / %llu\n",
+                        static_cast<unsigned long long>(result.checked_layers),static_cast<unsigned long long>(result.total_layers));
+                    text+=_L("Layers with positive overlap")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.affected_layers));
+                    text+=_L("Peak overlap area")+wxString::Format(": %.3f mm²\n",result.peak_area_mm2);
+                    text+=_L("Layer-integrated overlap volume")+wxString::Format(": %.3f mm³\n",result.overlap_volume_mm3);
+                    if(result.peak_layer) {
+                        text+=_L("Peak overlap layer")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.peak_layer));
+                        peak_layer=result.peak_layer-1;peak->Enable(true);
+                    }
+                    if(result.limited||result.invalid)text+=_L("Overlap analysis incomplete. Unchecked layers are not classified.")+"\n";
+                    for(size_t i=0;i<std::min(size_t(200),result.findings.size());++i) {
+                        const auto& f=result.findings[i];
+                        text+=wxString::Format("%llu | Z %.3f mm | %.3f mm² | %llu\n",
+                            static_cast<unsigned long long>(f.layer+1),f.z_mm,f.area_mm2,static_cast<unsigned long long>(f.pairs));
+                    }
+                    if(result.findings.size()>200)text+=_L("Showing the first 200 affected layers.")+"\n";
+                    text+=_L("Zero-area touch is excluded, and multiply overlapping regions are counted once per layer. Volume is integrated from native slice sections, not an exact CAD Boolean volume.");
+                    detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
+                }catch(const std::exception& e) {
+                    wxMessageBox(from_u8(e.what()),_L("Check layer overlap"),wxOK|wxICON_ERROR,&dialog);
+                }
+            });
+            peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(peak_layer){focus_layer=peak_layer;dialog.EndModal(wxID_OK);}});
             collisions->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,&message,&dialog](wxCommandEvent&) {
                 if(!exposure_ready() || m_plater->get_partplate_list().get_curr_plate_index()!=report_plate ||
                    m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp) {
@@ -3407,6 +3447,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             dialog.SetSizer(layout);
             dialog.CentreOnParent();
             dialog.ShowModal();
+            if(focus_layer && exposure_ready() && m_plater->get_partplate_list().get_curr_plate_index()==report_plate &&
+               m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp==report_stamp)
+                m_plater->focus_sla_preview_layer(*focus_layer);
         });
 
         // Independent geometric laser vector analysis from the exact

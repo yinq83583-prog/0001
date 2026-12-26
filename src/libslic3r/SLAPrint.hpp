@@ -102,6 +102,16 @@ struct SLAPlateCollisionReport {
 SLAPlateCollisionReport review_sla_component_collisions(const std::vector<SLAGeometryComponents>& instances,
     size_t triangle_budget=2000000,size_t containment_budget=250000);
 
+// Union of all positive-area overlaps between distinct actual instance
+// sections at each native layer. Triple overlaps are counted once.
+struct SLAPlateOverlapLayer {size_t layer=0,pairs=0;double z_mm=0.,area_mm2=0.;};
+struct SLAPlateOverlapReport {
+    size_t checked_layers=0,total_layers=0,compared_pairs=0,affected_layers=0;
+    double peak_area_mm2=0.,overlap_volume_mm3=0.;
+    size_t peak_layer=0; // one based, zero when no overlap
+    bool limited=false,invalid=false;
+    std::vector<SLAPlateOverlapLayer> findings;
+};
 struct SLAIslandReport {
     size_t checked_layers = 0;
     size_t affected_layers = 0;
@@ -760,6 +770,7 @@ public:
     SLAIslandSupportPlan island_support_plan(double min_area_mm2 = 0.01) const;
     SLAGeometryComponents geometry_components() const;
     SLAPlateCollisionReport plate_collision_report() const;
+    SLAPlateOverlapReport plate_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
     void export_geometry_components(Zipper &zipper) const;
 
     void set_printer(SLAArchive *archiver);

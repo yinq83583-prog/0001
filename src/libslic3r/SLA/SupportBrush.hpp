@@ -343,12 +343,12 @@ struct SupportBrushTopologySamples {
 
 inline SupportBrushTopologySamples support_brush_topology_samples(
     const TriangleMesh& source,const Transform3d& to_print,const Vec3d& local_seed,
-    double spacing,size_t budget=2048,size_t work_limit=200000,bool curved=false)
+    double spacing,size_t budget=2048,size_t work_limit=200000,bool curved=false,bool wrap=false)
 {
     SupportBrushTopologySamples out;
     if(source.its.indices.empty() || source.its.vertices.empty() || !to_print.matrix().allFinite() ||
         std::abs(to_print.linear().determinant())<1e-12 || !local_seed.allFinite() ||
-        !std::isfinite(spacing) || spacing<.2 || spacing>30. || !budget || !work_limit)return out;
+        !std::isfinite(spacing) || spacing<.2 || spacing>30. || !budget || !work_limit || (wrap&&!curved))return out;
     if(source.its.indices.size()>1000000 || source.its.vertices.size()>2000000) {out.limited=true;return out;}
     for(const auto& v:source.its.vertices)if(!v.allFinite())return out;
     for(const auto& f:source.its.indices)
@@ -397,7 +397,7 @@ inline SupportBrushTopologySamples support_brush_topology_samples(
             add_edges(i,f);
             if(cross.squaredNorm()<1e-16)continue;
             normals[i]=cross.normalized();
-            if(normals[i].dot(normal)<seed_cos-1e-9)continue;
+            if(!wrap&&normals[i].dot(normal)<seed_cos-1e-9)continue;
         } else {
             if(cross.squaredNorm()<1e-16 || cross.normalized().dot(normal)<.9998 ||
                 std::abs((a-seed).dot(normal))>.05 || std::abs((b-seed).dot(normal))>.05 ||
@@ -454,6 +454,57 @@ inline SupportBrushTopologySamples support_brush_topology_samples(
     out.evaluated=true;
     const auto inverse=to_print.inverse();
     out.positions.push_back(inverse*seed);
+    if(wrap) {
+        // A single seed tangent projection would fold back over itself on a
+        // cylinder or sphere. Sample each true connected triangle directly
+        // in physical print space, then enforce physical (not geodesic)
+        // spacing across the whole region before handing candidates to the
+        // existing atomic support-point batch insert.
+        using Cell3=std::array<int64_t,3>;
+        std::map<Cell3,std::vector<Vec3d>> grid;
+        const double pitch=spacing*(1.+1e-7),minimum2=pitch*pitch;
+        auto cell_of=[&](const Vec3d& p){Cell3 c{};for(int k=0;k<3;++k)c[k]=int64_t(std::floor(p[k]/pitch));return c;};
+        grid[cell_of(seed)].push_back(seed);
+        size_t work=0;
+        auto reject=[&]{out.limited=true;out.positions.clear();return out;};
+        auto candidate=[&](const Vec3d& physical){
+            if(work>=work_limit)return false;
+            ++work;
+            const auto at=cell_of(physical);
+            for(int dx=-1;dx<=1;++dx)for(int dy=-1;dy<=1;++dy)for(int dz=-1;dz<=1;++dz){
+                const auto found=grid.find({at[0]+dx,at[1]+dy,at[2]+dz});
+                if(found==grid.end())continue;
+                for(const auto& old:found->second)if((physical-old).squaredNorm()<minimum2)return true;
+            }
+            if(out.positions.size()>=budget)return false;
+            const Vec3d local=inverse*physical;
+            if(!local.allFinite())return false;
+            out.positions.push_back(local);grid[at].push_back(physical);return true;
+        };
+        for(size_t i:connected){
+            const auto& face=mesh.its.indices[i];
+            const Vec3d a=vertex(face[0]),b=vertex(face[1]),c=vertex(face[2]);
+            const double max_edge=std::max({(b-a).norm(),(c-b).norm(),(a-c).norm()});
+            const double requested_steps=std::ceil(max_edge/(spacing*.7));
+            if(!std::isfinite(requested_steps)||requested_steps>double(work_limit))return reject();
+            const size_t steps=std::max<size_t>(1,size_t(requested_steps));
+            // The triangular lattice cost is bounded up front, using double
+            // before integer multiplication to avoid overflow.
+            const double lattice=(double(steps)+1.)*(double(steps)+2.)*.5;
+            if(steps==1){
+                // Dense mesh: a single real face centroid is sufficient as
+                // a candidate; avoid revisiting shared vertices per face.
+                if(!candidate((a+b+c)/3.))return reject();
+                continue;
+            }
+            if(lattice>double(work_limit-work))return reject();
+            for(size_t j=0;j<=steps;++j)for(size_t k=0;k<=steps-j;++k){
+                const double u=double(j)/steps,v=double(k)/steps;
+                if(!candidate((1.-u-v)*a+u*b+v*c))return reject();
+            }
+        }
+        return out;
+    }
     using Cell=std::pair<int64_t,int64_t>;
     std::set<Cell> accepted{{0,0}};
     size_t visited_cells=0;

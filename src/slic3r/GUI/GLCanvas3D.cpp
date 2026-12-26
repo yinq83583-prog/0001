@@ -1865,7 +1865,7 @@ void GLCanvas3D::cancel_sla_point_drag()
 void GLCanvas3D::configure_sla_support_brush(int mode, double distance, double diameter)
 {
     cancel_sla_point_drag();
-    m_sla_brush_mode = std::clamp(mode, 0, 7);
+    m_sla_brush_mode = std::clamp(mode, 0, 8);
     if (std::isfinite(distance)) m_sla_brush_distance = std::clamp(distance, 0.2, 30.);
     if (std::isfinite(diameter)) m_sla_brush_tip_radius = 0.5 * std::clamp(diameter, 0.05, 5.);
     m_dirty = true;
@@ -2076,7 +2076,7 @@ void GLCanvas3D::fill_sla_support_plane()
     const auto selected = m_scene_raycaster.hit(seed, camera, &clip, SceneRaycaster::EHitMode::VolumesOnly);
     if (!is_model_hit(selected)) return;
     const Vec3d origin = selected.position.cast<double>(), normal = selected.normal.cast<double>();
-    if(stroke.mode==6 || stroke.mode==7) {
+    if(stroke.mode==6 || stroke.mode==7 || stroke.mode==8) {
         auto* object=m_model->objects[size_t(idx)];
         const auto* print=sla_print();
         const auto* po=print?print->get_print_object_by_model_object_id(object->id()):nullptr;
@@ -2091,7 +2091,7 @@ void GLCanvas3D::fill_sla_support_plane()
         const auto started=std::chrono::steady_clock::now();
         const auto samples=[&]{
             wxBusyCursor busy;
-            return sla::support_brush_topology_samples(mesh,stroke.to_print,scene.inverse()*origin,stroke.distance,2048,200000,stroke.mode==7);
+            return sla::support_brush_topology_samples(mesh,stroke.to_print,scene.inverse()*origin,stroke.distance,2048,200000,stroke.mode>=7,stroke.mode==8);
         }();
         const auto topology_ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-started).count();
         // Use bounded spatial point checks rather than a pessimistic
@@ -2107,7 +2107,7 @@ void GLCanvas3D::fill_sla_support_plane()
             if(auto* notifications=wxGetApp().notification_manager())
                 notifications->push_notification(NotificationType::CustomNotification,
                     NotificationManager::NotificationLevel::WarningNotificationLevel,
-                    stroke.mode==7 ? _u8L("Curved patch fill exceeded its work limit or could not verify the original surface. No points were added.") :
+                    stroke.mode>=7 ? _u8L("Curved patch fill exceeded its work limit or could not verify the original surface. No points were added.") :
                     _u8L("Mesh plane fill exceeded its work limit or could not verify the original surface. No points were added."));
             return;
         }
@@ -2178,7 +2178,8 @@ void GLCanvas3D::finish_sla_support_brush(bool commit)
         stroke.mode == 3 ? "Place SLA outline support points" : stroke.mode == 4 ? "Fill SLA region support points" :
         stroke.mode == 5 ? "Fill SLA coplanar support points" :
         stroke.mode == 6 ? "Fill SLA connected mesh plane support points" :
-        stroke.mode == 7 ? "Fill SLA connected curved patch support points" : "Paint SLA support points");
+        stroke.mode == 7 ? "Fill SLA connected curved patch support points" :
+        stroke.mode == 8 ? "Fill SLA smooth surface wrap support points" : "Paint SLA support points");
     object->replace_sla_support_points(std::move(stroke.working));
     plater->reslice_SLA_supports(*object);
     if (auto* notifications = wxGetApp().notification_manager())

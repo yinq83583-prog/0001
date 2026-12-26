@@ -42300,3 +42300,12 @@ msgstr "原始曝光 ZIP 已保存，全部层级已验证。并非打印机作�
 
 msgid "Original exposure export canceled. No output created."
 msgstr "原始曝光导出已取消，未创建输出。"
+
+msgid "Support brush: smooth wrap"
+msgstr "支撑画笔：全向曲面"
+
+msgid "Fill full connected smooth surface (360-degree wrap)"
+msgstr "填充完整连通平滑曲面（360°环绕）"
+
+msgid "Smooth wrap can reach every connected face through smooth manifold edges without a seed normal limit. It may add contacts on hidden sides, including upper-facing surfaces. Review the generated supports before printing."
+msgstr "全向模式通过平滑流形边扩展，不受起始面法线角度限制，可到达整片连通曲面，包括相机不可见及朝上的表面。打印前请检查生成的支撑。"

@@ -5276,6 +5276,58 @@ TEST_CASE("SLA compact topology supports dense connected mesh beyond the old fac
 }
 
 
+TEST_CASE("SLA smooth wrap support samples follow a full curved manifold without tangent projection", "[Model][SLA]")
+{
+    // Closed cylindrical fixture: local adjacent side normals are 11.25
+    // degrees apart, but opposite sides are 180 degrees from the seed.
+    // The top and bottom are sharp creases and must not be traversed.
+    constexpr int segments=32;
+    indexed_triangle_set cylinder;
+    for(int i=0;i<segments;++i){
+        const double angle=2.*PI*double(i)/segments;
+        const float x=float(8.*std::cos(angle)),y=float(8.*std::sin(angle));
+        cylinder.vertices.emplace_back(x,y,0.f);cylinder.vertices.emplace_back(x,y,6.f);
+    }
+    cylinder.vertices.emplace_back(0.f,0.f,0.f);cylinder.vertices.emplace_back(0.f,0.f,6.f);
+    for(int i=0;i<segments;++i){
+        const int j=(i+1)%segments,a=2*i,b=2*j;
+        cylinder.indices.emplace_back(a,b,b+1);cylinder.indices.emplace_back(a,b+1,a+1);
+        cylinder.indices.emplace_back(2*segments,b,a);cylinder.indices.emplace_back(2*segments+1,a+1,b+1);
+    }
+    const TriangleMesh mesh(cylinder);
+    const sla::IndexedMesh surface(mesh);
+    const Vec3d seed=(mesh.its.vertices[0].cast<double>()+mesh.its.vertices[2].cast<double>()+mesh.its.vertices[3].cast<double>())/3.;
+    for(int variant=0;variant<2;++variant){
+        Transform3d pose=Transform3d::Identity();
+        if(variant){pose.linear()=Vec3d(-1.3,.8,1.1).asDiagonal();pose.translation()=Vec3d(20,30,5);}
+        const auto limited_patch=sla::support_brush_topology_samples(mesh,pose,seed,1.5,2048,200000,true);
+        REQUIRE(limited_patch.evaluated);CHECK_FALSE(limited_patch.limited);
+        CHECK(limited_patch.connected_faces<size_t(2*segments));
+        const auto wrap=sla::support_brush_topology_samples(mesh,pose,seed,1.5,2048,200000,true,true);
+        REQUIRE(wrap.evaluated);CHECK_FALSE(wrap.limited);CHECK(wrap.connected_faces==size_t(2*segments));
+        REQUIRE(wrap.positions.size()>50);
+        bool xp=false,xn=false,yp=false,yn=false;
+        for(size_t i=0;i<wrap.positions.size();++i){
+            const auto& q=wrap.positions[i];
+            CHECK(surface.squared_distance(q)<1.e-7);
+            CHECK(q.head<2>().norm()>7.8); // no points in the interior of sharp caps
+            xp|=q.x()>6.;xn|=q.x()<-6.;yp|=q.y()>6.;yn|=q.y()<-6.;
+            for(size_t j=0;j<i;++j)CHECK((pose*q-pose*wrap.positions[j]).norm()>=1.49999);
+        }
+        CHECK(xp);CHECK(xn);CHECK(yp);CHECK(yn);
+        sla::SupportPoints points{sla::SupportPoint(seed.cast<float>(),.25f,true)};
+        const auto original=points.front();
+        const auto batch=sla::support_brush_add_batch(points,wrap.positions,pose,1.5,.35);
+        CHECK_FALSE(batch.invalid);CHECK_FALSE(batch.limited);CHECK(batch.added>40);CHECK(points.front()==original);
+        const auto cap=sla::support_brush_topology_samples(mesh,pose,seed,1.5,2,200000,true,true);
+        CHECK(cap.limited);CHECK(cap.positions.empty());
+        const auto work=sla::support_brush_topology_samples(mesh,pose,seed,1.5,2048,1,true,true);
+        CHECK(work.limited);CHECK(work.positions.empty());
+    }
+    const auto invalid=sla::support_brush_topology_samples(mesh,Transform3d::Identity(),seed,1.5,2048,200000,false,true);
+    CHECK_FALSE(invalid.evaluated);
+}
+
 TEST_CASE("SLA spatial batch support contact placement is identical and atomic", "[Model][SLA]")
 {
     Transform3d pose=Transform3d::Identity();

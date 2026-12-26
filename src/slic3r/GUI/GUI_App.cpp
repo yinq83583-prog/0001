@@ -1357,14 +1357,14 @@ void GUI_App::post_init()
                             *repair_stage = 4;
                             return;
                         }
-                        if (*repair_stage == 4 || *repair_stage == 7 || *repair_stage == 10 || *repair_stage == 13 || *repair_stage == 35 || *repair_stage==48) {
-                            const int mode = *repair_stage == 4 ? 1 : *repair_stage == 7 ? 3 : *repair_stage == 10 ? 4 : *repair_stage==13 ? 5 : *repair_stage==35 ? 6 : 7;
+                        if (*repair_stage == 4 || *repair_stage == 7 || *repair_stage == 10 || *repair_stage == 13 || *repair_stage == 35 || *repair_stage==48 || *repair_stage==260) {
+                            const int mode = *repair_stage == 4 ? 1 : *repair_stage == 7 ? 3 : *repair_stage == 10 ? 4 : *repair_stage==13 ? 5 : *repair_stage==35 ? 6 : *repair_stage==48 ? 7 : 8;
                             auto* object = find_object();
                             auto* view = plater_->get_view3D_canvas3D();
                             const auto* po = object ? plater_->sla_print().get_print_object_by_model_object_id(object->id()) : nullptr;
                             if (!object || !view || !po || !po->is_step_done(slaposSupportPoints)) return;
                             const Transform3d brush_to_print=po->trafo();
-                            if(mode==7)*repair_stamp=po->step_state_with_timestamp(slaposSupportPoints).timestamp;
+                            if(mode>=7)*repair_stamp=po->step_state_with_timestamp(slaposSupportPoints).timestamp;
                             if (!plater_->is_view3D_shown()) throw std::runtime_error("Brush Prepare view not visible");
                             auto* brush = wxWindow::FindWindowByName("entropy-sla-support-brush", mainframe);
                             if (brush) brush->UpdateWindowUI();
@@ -1443,7 +1443,7 @@ void GUI_App::post_init()
                                 BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA brush mouse stroke applied, points=" << object->sla_support_points.size();
                             else if (mode == 5)
                                 BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real SLA coplanar facet click added points=" << object->sla_support_points.size();
-                            else if(mode==6 || mode==7) {
+                            else if(mode==6 || mode==7 || mode==8) {
                                 const sla::IndexedMesh surface(mesh);
                                 bool left=false,right=false;
                                 const auto mesh_box=mesh.bounding_box();
@@ -1452,7 +1452,7 @@ void GUI_App::post_init()
                                     const auto& p=object->sla_support_points[k];
                                     if(surface.squared_distance(p.pos.cast<double>())>1e-6)
                                         throw std::runtime_error("Actual topology brush placed a point off original mesh");
-                                    if(mode==7) {
+                                    if(mode>=7) {
                                         const double expected_z=mesh_box.max.z()-.25*std::abs(double(p.pos.x())-ridge_x);
                                         if(std::abs(p.pos.z()-expected_z)>1.e-4)
                                             throw std::runtime_error("Curved topology brush crossed the roof crease into a wall");
@@ -1464,9 +1464,10 @@ void GUI_App::post_init()
                                             throw std::runtime_error("Actual topology brush violated physical spacing");
                                     }
                                 }
-                                if(mode==7) {
+                                if(mode>=7) {
                                     if(!left || !right)throw std::runtime_error("Real curved patch did not cross the smooth roof ridge");
-                                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA curved mesh patch click crossed ridge, points="<<object->sla_support_points.size();
+                                    if(mode==7)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA curved mesh patch click crossed ridge, points="<<object->sla_support_points.size();
+                                    else BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA smooth wrap selected full connected roof without crossing sharp walls, points="<<object->sla_support_points.size();
                                 } else BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA connected mesh plane click added points="<<object->sla_support_points.size();
                             }
                             else
@@ -1475,8 +1476,8 @@ void GUI_App::post_init()
                             ++*repair_stage;
                             return;
                         }
-                        if (*repair_stage == 5 || *repair_stage == 8 || *repair_stage == 11 || *repair_stage == 14 || *repair_stage == 36 || *repair_stage==49) {
-                            if(*repair_stage==49) {
+                        if (*repair_stage == 5 || *repair_stage == 8 || *repair_stage == 11 || *repair_stage == 14 || *repair_stage == 36 || *repair_stage==49 || *repair_stage==261) {
+                            if(*repair_stage==49 || *repair_stage==261) {
                                 auto* object=find_object();
                                 const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                                 if(!object || !printed || !printed->is_step_done(slaposSupportPoints) ||
@@ -1489,12 +1490,16 @@ void GUI_App::post_init()
                             plater_->undo();
                             return;
                         }
-                        if (*repair_stage == 6 || *repair_stage == 9 || *repair_stage == 12 || *repair_stage == 15 || *repair_stage == 37 || *repair_stage==50) {
+                        if (*repair_stage == 6 || *repair_stage == 9 || *repair_stage == 12 || *repair_stage == 15 || *repair_stage == 37 || *repair_stage==50 || *repair_stage==262) {
                             auto* object = find_object();
                             if (!object || object->sla_support_points != *repair_points)
                                 throw std::runtime_error("Brush did not restore all original contacts with one undo");
                             if(*repair_stage==50) {
                                 BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original curved patch contact set";
+                                *repair_stage=260;plater_->reslice_SLA_supports(*object);return;
+                            }
+                            if(*repair_stage==262) {
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original smooth wrap contact set";
                                 // Real full LCD slice with a deliberately offset
                                 // support and pad, not just an inspection ZIP.
                                 const auto bb=object->raw_mesh().bounding_box();

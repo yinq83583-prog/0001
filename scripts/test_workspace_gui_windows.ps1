@@ -266,6 +266,8 @@ try {
                 $log -notmatch 'Workspace smoke: one undo restored actual SLA cavity mesh and material layers after lattice' -or
                 $log -notmatch 'Workspace smoke: real SLA curved mesh patch click crossed ridge, points=[1-9]' -or
                 $log -notmatch 'Workspace smoke: one undo restored original curved patch contact set' -or
+                $log -notmatch 'Workspace smoke: real SLA smooth wrap selected full connected roof without crossing sharp walls, points=[1-9]' -or
+                $log -notmatch 'Workspace smoke: one undo restored original smooth wrap contact set' -or
                 $log -notmatch 'Workspace smoke: real SLA plate geometry review presented model, support and pad, excluded own contacts' -or
                 $log -notmatch 'Workspace smoke: actual native layer overlap dialog excluded same-instance model and supports' -or
                 $log -notmatch 'Workspace smoke: real same-instance model support overlap review, pairs=[0-9]' -or

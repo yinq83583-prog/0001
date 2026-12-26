@@ -552,6 +552,27 @@ TEST_CASE("Unencrypted CTB v2 verifies offsets and exact seven-bit exposure runs
     CHECK((read_ctb_family_v2_layer(cbd_file.string(),bilevel,1).pixels==std::vector<uint8_t>{0,0,0,0,255,255,255,255}));
     CHECK_THROWS(inspect_ctb_v2(cbd_file.string()));CHECK_THROWS(read_ctb_v2_layer(cbd_file.string(),bilevel,0));
     CHECK_FALSE(inspect_ctb_family_v2(good.string()).cbddlp);
+    auto many=original;many.resize(256,0);
+    auto multi_u32=[](std::vector<uint8_t>& data,size_t off,uint32_t v){for(size_t i=0;i<4;++i)data[off+i]=uint8_t(v>>(8*i));};
+    auto multi_float=[&](size_t off,float f){uint32_t v=0;std::memcpy(&v,&f,4);multi_u32(many,off,v);};
+    multi_u32(many,0,0x12fd0019);multi_u32(many,72,0);multi_u32(many,92,2);
+    std::fill(many.begin()+112,many.end(),0);
+    const std::array<std::array<uint8_t,2>,4> runs={{{0x82,6},{4,0x84},{0x84,4},{2,0x86}}};
+    for(size_t i=0;i<runs.size();++i){
+        const size_t at=112+i*36;multi_float(at,float(i%2+1)*.05f);multi_float(at+4,1.f);multi_float(at+8,1.f);
+        multi_u32(many,at+12,uint32_t(many.size()));multi_u32(many,at+16,2);multi_u32(many,at+24,36);
+        many.insert(many.end(),runs[i].begin(),runs[i].end());
+    }
+    ScopedTemporaryFile multi(".cbddlp");write(multi.string(),many);
+    const auto planes=inspect_ctb_family_v2(multi.string());REQUIRE(planes.cbddlp);CHECK(planes.layer_count==2);CHECK(planes.plane_count==2);
+    REQUIRE(planes.layers.size()==4);CHECK(planes.white==16);CHECK(planes.black==16);CHECK(planes.gray==0);
+    CHECK((read_ctb_family_v2_layer(multi.string(),planes,0,0).pixels==std::vector<uint8_t>{255,255,0,0,0,0,0,0}));
+    CHECK((read_ctb_family_v2_layer(multi.string(),planes,0,1).pixels==std::vector<uint8_t>{255,255,255,255,0,0,0,0}));
+    CHECK((read_ctb_family_v2_layer(multi.string(),planes,1,1).pixels==std::vector<uint8_t>{0,0,255,255,255,255,255,255}));
+    CHECK_THROWS(read_ctb_family_v2_layer(multi.string(),planes,2,0));CHECK_THROWS(read_ctb_family_v2_layer(multi.string(),planes,0,2));
+    auto broken=many;multi_u32(broken,92,5);write(multi.string(),broken);CHECK_THROWS(inspect_ctb_family_v2(multi.string()));
+    broken=many;broken[184]=0;broken[185]=0;broken[186]=0;broken[187]=0;write(multi.string(),broken);CHECK_THROWS(inspect_ctb_family_v2(multi.string()));
+    write(multi.string(),many);
     auto cbd_bad=cbd;cbd_bad[92]=2;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
     cbd_bad=cbd;cbd_bad[220]=0x80;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
     cbd_bad=cbd;cbd_bad[220]=0x89;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
@@ -676,6 +697,7 @@ TEST_CASE("Unencrypted CTB v2 verifies offsets and exact seven-bit exposure runs
     CHECK_THROWS(export_cbddlp_v2_with_template(sl1.string(),cbd_file.string(),cbd_refused.string())); // colored source not silently thresholded
     CHECK_FALSE(boost::filesystem::exists(cbd_refused.path()));
     CHECK_THROWS(export_cbddlp_v2_with_template(cbd_sl1.string(),templ.string(),cbd_refused.string())); // strict format
+    CHECK_THROWS(export_cbddlp_v2_with_template(cbd_sl1.string(),multi.string(),cbd_refused.string())); // raw multi-plane inspection only
     CHECK_FALSE(boost::filesystem::exists(cbd_refused.path()));
     CHECK_FALSE(export_cbddlp_v2_with_template(cbd_sl1.string(),cbd_file.string(),cbd_refused.string(),[](int n){return n<65;}));
     CHECK_FALSE(boost::filesystem::exists(cbd_refused.path()));

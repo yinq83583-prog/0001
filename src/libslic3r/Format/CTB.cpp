@@ -136,9 +136,10 @@ static CtbInspection inspect_ctb_family_impl(const std::string& filename,const s
     std::ifstream in(path,std::ios::binary);require(bool(in),"Cannot open CTB file.");
     std::array<uint8_t,header_size> h{};read_at(in,0,h.data(),h.size(),r.file_size);
     const uint32_t magic=le32(h.data());r.cbddlp=magic==cbddlp_magic;
-    require((magic==ctb_magic||(allow_cbddlp&&r.cbddlp))&&le32(h.data()+4)==2,"Only unencrypted CTB v2 or supported single-level CBDDLP v2 is recognized.");
+    require((magic==ctb_magic||(allow_cbddlp&&r.cbddlp))&&le32(h.data()+4)==2,"Only unencrypted CTB v2 or supported CBDDLP v2 is recognized.");
     require(le32(h.data()+100)==0,"Encrypted CTB files are not supported by this inspector.");
-    require(le32(h.data()+92)==1 && le32(h.data()+80)<=1 &&
+    r.plane_count=le32(h.data()+92);
+    require((r.cbddlp?(r.plane_count>=1&&r.plane_count<=4):r.plane_count==1) && le32(h.data()+80)<=1 &&
         le16(h.data()+96)<=255 && le16(h.data()+98)<=255,"Invalid or unsupported CTB v2 image flags.");
     r.platform_x=lefloat(h.data()+8);r.platform_y=lefloat(h.data()+12);r.platform_z=lefloat(h.data()+16);
     r.layer_height=lefloat(h.data()+32);
@@ -151,11 +152,12 @@ static CtbInspection inspect_ctb_family_impl(const std::string& filename,const s
     r.mirrored=le32(h.data()+80)!=0;
     const uint64_t pixels=uint64_t(r.width)*r.height;
     require(pixels>0 && pixels<=max_pixels && r.layer_count>0 && r.layer_count<=max_layers && r.bottom_layers<=r.layer_count &&
-        pixels<=max_decoded/r.layer_count,"CTB resolution or layer count exceeds inspection limit.");
+        pixels<=max_decoded/(uint64_t(r.layer_count)*r.plane_count),"CTB resolution or layer count exceeds inspection limit.");
     std::vector<CtbSectionRange> ranges;
-    ranges.reserve(size_t(r.layer_count)+8);
+    const size_t records_count=size_t(r.layer_count)*r.plane_count;
+    ranges.reserve(records_count+8);
     add_range(ranges,0,header_size,r.file_size);
-    add_range(ranges,r.layer_table,uint64_t(r.layer_count)*layer_record_size,r.file_size);
+    add_range(ranges,r.layer_table,uint64_t(records_count)*layer_record_size,r.file_size);
     auto extension=[&](size_t offset){
         const auto o=le32(h.data()+offset),n=le32(h.data()+offset+4);
         if(o||n){require(o && n && n<=1024*1024,"Invalid CTB extension range.");add_range(ranges,o,n,r.file_size);}
@@ -168,7 +170,7 @@ static CtbInspection inspect_ctb_family_impl(const std::string& filename,const s
         if(r.cbddlp){
             require(info_size>=48,"CBDDLP slicer information is incomplete.");
             std::array<uint8_t,12> flags{};read_at(in,uint64_t(info_offset)+36,flags.data(),flags.size(),r.file_size);
-            require(le32(flags.data())==0&&le32(flags.data()+8)==1,"CBDDLP encrypted or multi-level exposure is unsupported.");
+            require(le32(flags.data())==0&&le32(flags.data()+8)==r.plane_count,"CBDDLP encrypted or inconsistent exposure plane settings are unsupported.");
         }
         const uint32_t name_offset=le32(info.data()+28),name_size=le32(info.data()+32);
         if(name_offset||name_size) {
@@ -184,15 +186,17 @@ static CtbInspection inspect_ctb_family_impl(const std::string& filename,const s
         if(preview){verify_preview(in,preview,r.file_size,ranges);++r.previews;}
     }
     uint64_t work=0;
-    std::vector<CtbLayerInfo> records;records.reserve(r.layer_count);
-    for(size_t i=0;i<r.layer_count;++i) {
+    std::vector<CtbLayerInfo> records;records.reserve(records_count);
+    for(size_t i=0;i<records_count;++i) {
         auto layer=layer_record(in,r,i);
-        if(!records.empty())require(layer.z+1.e-6f>=records.back().z,"CTB layer Z is not ordered.");
+        const size_t physical=i%r.layer_count;
+        if(physical>0)require(layer.z+1.e-6f>=records.back().z,"CTB/CBDDLP layer Z is not ordered within an exposure plane.");
+        if(i>=r.layer_count)require(std::abs(double(layer.z)-records[physical].z)<=1.e-6,"CBDDLP exposure plane Z does not match the physical layer.");
         work+=layer.size;require(work<=max_file,"CTB total encoded inspection work limit exceeded.");
         add_range(ranges,layer.offset,layer.size,r.file_size,true);records.push_back(layer);
     }
     verify_ranges(ranges);
-    r.layers.reserve(r.layer_count);
+    r.layers.reserve(records_count);
     for(size_t i=0;i<records.size();++i) {
         if(progress && !progress(i,records.size())){r.canceled=true;return r;}
         auto layer=records[i];
@@ -207,16 +211,17 @@ static CtbInspection inspect_ctb_family_impl(const std::string& filename,const s
 }
 CtbInspection inspect_ctb_v2(const std::string& filename,const std::function<bool(size_t,size_t)>& progress){return inspect_ctb_family_impl(filename,progress,false);}
 CtbInspection inspect_ctb_family_v2(const std::string& filename,const std::function<bool(size_t,size_t)>& progress){return inspect_ctb_family_impl(filename,progress,true);}
-CtbLayerImage read_ctb_family_v2_layer(const std::string& filename,const CtbInspection& r,size_t index)
+CtbLayerImage read_ctb_family_v2_layer(const std::string& filename,const CtbInspection& r,size_t index,size_t plane)
 {
     const auto path=std::filesystem::u8path(filename);
-    require(!r.canceled && r.layers.size()==r.layer_count && index<r.layers.size(),"Incomplete CTB inspection or invalid layer.");
+    require(!r.canceled&&r.plane_count>=1&&r.plane_count<=4&&r.layers.size()==uint64_t(r.layer_count)*r.plane_count&&index<r.layer_count&&plane<r.plane_count,"Incomplete CTB/CBDDLP inspection or invalid exposure layer/plane.");
+    const size_t raw_index=index+plane*size_t(r.layer_count);
     require(std::filesystem::file_size(path)==r.file_size && std::filesystem::last_write_time(path)==r.modified,"CTB file changed after inspection.");
     std::ifstream in(path,std::ios::binary);require(bool(in),"Cannot open CTB file.");
     std::array<uint8_t,header_size> header{};read_at(in,0,header.data(),header.size(),r.file_size);
-    require(le32(header.data())==(r.cbddlp?cbddlp_magic:ctb_magic)&&le32(header.data()+4)==2&&le32(header.data()+100)==0&&le32(header.data()+92)==1&&
+    require(le32(header.data())==(r.cbddlp?cbddlp_magic:ctb_magic)&&le32(header.data()+4)==2&&le32(header.data()+100)==0&&le32(header.data()+92)==r.plane_count&&
         le32(header.data()+52)==r.width&&le32(header.data()+56)==r.height&&le32(header.data()+64)==r.layer_table&&le32(header.data()+68)==r.layer_count,"CTB/CBDDLP header changed after inspection.");
-    auto layer=layer_record(in,r,index);const auto& old=r.layers[index];
+    auto layer=layer_record(in,r,raw_index);const auto& old=r.layers[raw_index];
     require(layer.offset==old.offset && layer.size==old.size && layer.z==old.z &&
         layer.exposure==old.exposure && layer.light_off==old.light_off,"CTB layer record changed.");
     std::vector<uint8_t> bytes(layer.size);read_at(in,layer.offset,bytes.data(),bytes.size(),r.file_size);
@@ -338,7 +343,7 @@ static bool export_ctb_family_impl(const std::string& sl1_source,const std::stri
     if(source.canceled)return false;
     const auto profile=inspect_ctb_family_impl(ctb_template,[&](size_t i,size_t n){return proceed(15+int(15*i/n));},cbddlp);
     if(profile.canceled)return false;
-    require(profile.cbddlp==cbddlp,"The CTB/CBDDLP template is not the selected output format.");
+    require(profile.cbddlp==cbddlp&&profile.plane_count==1,"Only same-format single-level CTB/CBDDLP templates can be exported; multi-level exposure is inspection-only.");
     auto matches=[](double a,double b){return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=1.e-4*std::max(1.,std::abs(a));};
     // UVtools' actual CTB ProjectorType is normal or horizontal mirror only.
     require(!source.portrait && !source.mirror_y && source.mirror_x==profile.mirrored &&
@@ -449,7 +454,7 @@ static bool export_ctb_family_impl(const std::string& sl1_source,const std::stri
     const auto tmp=ctb_utf8(temp.path);
     const auto checked=inspect_ctb_family_impl(tmp,[&](size_t i,size_t n){return proceed(65+int(15*i/n));},cbddlp);
     if(checked.canceled)return false;
-    require(checked.cbddlp==cbddlp&&checked.width==profile.width && checked.height==profile.height && checked.machine==profile.machine &&
+    require(checked.cbddlp==cbddlp&&checked.plane_count==1&&checked.width==profile.width && checked.height==profile.height && checked.machine==profile.machine &&
         checked.layers.size()==source.expected_layers && checked.previews==profile.previews,"CTB output metadata mismatch.");
     std::ifstream staged(temp.path,std::ios::binary);require(bool(staged),"Cannot verify CTB output.");
     std::array<uint8_t,header_size> check_header{};read_at(staged,0,check_header.data(),check_header.size(),checked.file_size);

@@ -2571,6 +2571,62 @@ void GUI_App::post_init()
                             const std::vector<uint8_t> cbd_after_sl1((std::istreambuf_iterator<char>(cbd_sl1_after)),std::istreambuf_iterator<char>());
                             if(cbd_original_sl1!=cbd_after_sl1)throw std::runtime_error("CBDDLP export changed source SL1");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real CBDDLP v2 template export preserved two bilevel exposure layers";
+                            auto multi_bytes=ctb_fixture();multi_bytes.resize(256,0);
+                            std::fill(multi_bytes.begin()+112,multi_bytes.end(),0);
+                            ctb_put32(multi_bytes,0,0x12fd0019);ctb_put32(multi_bytes,72,0);ctb_put32(multi_bytes,92,2);
+                            const std::array<std::array<uint8_t,2>,4> multi_runs={{{0x82,6},{4,0x84},{0x84,4},{2,0x86}}};
+                            for(size_t i=0;i<multi_runs.size();++i){
+                                const size_t at=112+i*36;
+                                ctb_putfloat(multi_bytes,at,float(i%2+1)*.05f);ctb_putfloat(multi_bytes,at+4,1.f);ctb_putfloat(multi_bytes,at+8,1.f);
+                                ctb_put32(multi_bytes,at+12,uint32_t(multi_bytes.size()));ctb_put32(multi_bytes,at+16,2);ctb_put32(multi_bytes,at+24,36);
+                                multi_bytes.insert(multi_bytes.end(),multi_runs[i].begin(),multi_runs[i].end());
+                            }
+                            const uint32_t information=uint32_t(multi_bytes.size());multi_bytes.resize(information+48,0);
+                            const std::string multi_machine="CBDDLP AA synthetic";
+                            ctb_put32(multi_bytes,104,information);ctb_put32(multi_bytes,108,48);
+                            ctb_put32(multi_bytes,information+28,information+48);
+                            ctb_put32(multi_bytes,information+32,uint32_t(multi_machine.size()));
+                            ctb_put32(multi_bytes,information+44,2);multi_bytes.insert(multi_bytes.end(),multi_machine.begin(),multi_machine.end());
+                            const auto multi_file=file.parent_path()/"workspace-cbddlp-aa-smoke.cbddlp";
+                            {
+                                std::ofstream out(std::filesystem::u8path(multi_file.string()),std::ios::binary);
+                                out.write(reinterpret_cast<const char*>(multi_bytes.data()),std::streamsize(multi_bytes.size()));if(!out)throw std::runtime_error("CBDDLP multi-plane fixture could not be written");
+                            }
+                            if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT",from_path(multi_file)))throw std::runtime_error("CBDDLP multi-plane fixture path unavailable");
+                            auto multi_checked=std::make_shared<bool>(false);
+                            CallAfter([multi_checked]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-ctb-dialog"));
+                                if(!dialog)return;
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-ctb-detail",dialog));
+                                auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-ctb-preview",dialog));
+                                auto* spin=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-ctb-layer",dialog));
+                                auto* plane=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-cbd-plane",dialog));
+                                auto* show=wxWindow::FindWindowByName("entropy-sla-ctb-layer-show",dialog);
+                                auto* convert=wxWindow::FindWindowByName("entropy-sla-ctb-convert",dialog);
+                                auto matches=[&](const std::array<unsigned,8>& mask){
+                                    if(!preview||!preview->GetBitmap().IsOk())return false;
+                                    const auto img=preview->GetBitmap().ConvertToImage();
+                                    if(img.GetWidth()!=4||img.GetHeight()!=2)return false;
+                                    for(int i=0;i<8;++i)if(img.GetRed(i%4,i/4)!=mask[size_t(i)]||img.GetGreen(i%4,i/4)!=mask[size_t(i)]||img.GetBlue(i%4,i/4)!=mask[size_t(i)])return false;
+                                    return true;
+                                };
+                                auto refresh=[&]{wxCommandEvent event(wxEVT_BUTTON,show->GetId());event.SetEventObject(show);show->GetEventHandler()->ProcessEvent(event);};
+                                if(detail&&spin&&plane&&plane->IsEnabled()&&show&&convert&&!convert->IsEnabled()&&
+                                   detail->GetValue().Contains(_L("Original exposure planes")+": 2 | 4")&&detail->GetValue().Contains(_L("Verified exposure layers")+": 2 / 2")&&
+                                   matches({255,255,0,0,0,0,0,0})){
+                                    plane->SetValue(2);refresh();
+                                    if(matches({255,255,255,255,0,0,0,0})){
+                                        spin->SetValue(2);refresh();*multi_checked=matches({0,0,255,255,255,255,255,255});
+                                    }
+                                }
+                                dialog->EndModal(*multi_checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent multi_click(wxEVT_BUTTON,ctb_button->GetId());multi_click.SetEventObject(ctb_button);ctb_button->GetEventHandler()->ProcessEvent(multi_click);
+                            std::ifstream multi_source(std::filesystem::u8path(multi_file.string()),std::ios::binary);
+                            const std::vector<uint8_t> multi_after((std::istreambuf_iterator<char>(multi_source)),std::istreambuf_iterator<char>());
+                            if(!*multi_checked||multi_after!=multi_bytes||find_object()!=object||plater_->model().objects.size()!=count_before||
+                               plater_->get_partplate_list().get_curr_plate_index()!=plate_before)throw std::runtime_error("Actual CBDDLP multi-plane read-only preview mismatch");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real CBDDLP v2 separate exposure planes and layers previewed, records=4";
                             auto phz_fixture=[] {
         std::vector<uint8_t> bytes(341,0);
         auto put16=[](std::vector<uint8_t>& b,size_t o,unsigned v){b[o]=uint8_t(v);b[o+1]=uint8_t(v>>8);};

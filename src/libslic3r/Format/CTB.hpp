@@ -11,7 +11,7 @@ struct CtbLayerInfo {
     float z=0.f,exposure=0.f,light_off=0.f;
 };
 struct CtbInspection {
-    uint32_t width=0,height=0,layer_count=0,layer_table=0,previews=0;
+    uint32_t width=0,height=0,layer_count=0,layer_table=0,previews=0,plane_count=1;
     float platform_x=0.f,platform_y=0.f,platform_z=0.f,layer_height=0.f;
     float common_exposure=0.f,bottom_exposure=0.f;
     uint32_t bottom_layers=0;
@@ -30,10 +30,10 @@ struct CtbLayerImage {
 // No attempt to decrypt other variants, nor to write printer jobs.
 CtbInspection inspect_ctb_v2(const std::string& filename,const std::function<bool(size_t,size_t)>& progress={});
 CtbLayerImage read_ctb_v2_layer(const std::string& filename,const CtbInspection& result,size_t layer);
-// Also recognizes the documented unencrypted, single-level CBDDLP v2
-// bilevel raster format by its own magic. CTB template export stays strict.
+// Also recognizes documented unencrypted CBDDLP v2 original bilevel
+// planes (1–4) by its own magic. No guessed gray/exposure composition.
 CtbInspection inspect_ctb_family_v2(const std::string& filename,const std::function<bool(size_t,size_t)>& progress={});
-CtbLayerImage read_ctb_family_v2_layer(const std::string& filename,const CtbInspection& result,size_t layer);
+CtbLayerImage read_ctb_family_v2_layer(const std::string& filename,const CtbInspection& result,size_t layer,size_t plane=0);
 // Encodes exact representable expanded 7-bit intensities (0 or odd >=3).
 // Rejects quantization rather than silently changing original exposure.
 std::vector<uint8_t> encode_ctb_v2_exposure(const std::vector<uint8_t>& pixels);

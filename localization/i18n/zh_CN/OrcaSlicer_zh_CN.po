@@ -42267,3 +42267,21 @@ msgstr "CBDDLP 转换已取消，未创建输出。"
 
 msgid "The SL1 contains non-binary exposure values. CBDDLP single-level conversion would be lossy."
 msgstr "SL1 含非二值曝光值，单层级 CBDDLP 转换会损失原始数据。"
+
+msgid "Unencrypted CTB v2 and CBDDLP v2 original exposure preview. Multi-plane CBDDLP is inspection-only; single-level exact template export is supported."
+msgstr "未加密 CTB v2 和 CBDDLP v2 原始曝光预览。多层级 CBDDLP 仅供检查，单层级支持精确模板导出。"
+
+msgid "Unencrypted multi-plane CBDDLP v2"
+msgstr "未加密多层级 CBDDLP v2"
+
+msgid "Original exposure planes"
+msgstr "原始曝光层级 / 图像数"
+
+msgid "Each original bilevel plane is verified separately; no estimated combined grayscale or exposure is generated. This is not printer compatibility or safety validation."
+msgstr "分别验证每个原始二值曝光层级，不生成估算合并灰度或曝光值。这不是设备兼容性或安全认证。"
+
+msgid "Exposure plane"
+msgstr "曝光层级"
+
+msgid "Multi-plane CBDDLP is inspection-only. Original individual planes are displayed without combining them."
+msgstr "多层级 CBDDLP 仅供检查，分别显示原始层级，不合成。"

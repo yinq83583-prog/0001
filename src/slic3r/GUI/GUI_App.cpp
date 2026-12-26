@@ -13,6 +13,7 @@
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
 #include "libslic3r/Format/CTB.hpp"
+#include "libslic3r/PNGReadWrite.hpp"
 #include "libslic3r/Format/PHZ.hpp"
 #include "libslic3r/Format/ArcSlaJob.hpp"
 #include "libslic3r/Format/ArcSlaConfig.hpp"

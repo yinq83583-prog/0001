@@ -3379,7 +3379,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             std::optional<size_t> focus_layer,peak_layer,worst_layer;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
             const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
-            contact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,contact_ratio,contact_worst,&message,&dialog,&worst_layer](wxCommandEvent&){
+            contact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,contact_ratio,contact_worst,&message,&worst_layer](wxCommandEvent&){
                 worst_layer.reset();contact_worst->Enable(false);
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
                    m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp){

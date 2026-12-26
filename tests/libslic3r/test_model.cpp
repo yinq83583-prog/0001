@@ -573,6 +573,32 @@ TEST_CASE("Unencrypted CTB v2 verifies offsets and exact seven-bit exposure runs
     auto broken=many;multi_u32(broken,92,5);write(multi.string(),broken);CHECK_THROWS(inspect_ctb_family_v2(multi.string()));
     broken=many;broken[184]=0;broken[185]=0;broken[186]=0;broken[187]=0;write(multi.string(),broken);CHECK_THROWS(inspect_ctb_family_v2(multi.string()));
     write(multi.string(),many);
+    const auto export_planes=inspect_ctb_family_v2(multi.string());
+    ScopedTemporaryFile png_file(".png"),plane_zip(".zip"),cancel_zip(".zip");
+    REQUIRE_NOTHROW(save_ctb_family_layer_png(multi.string(),export_planes,1,1,png_file.string()));
+    std::ifstream image_file(std::filesystem::u8path(png_file.string()),std::ios::binary);
+    const std::vector<uint8_t> image_bytes((std::istreambuf_iterator<char>(image_file)),std::istreambuf_iterator<char>());
+    png::ImageGreyscale original_image{};
+    REQUIRE(png::decode_png(png::ReadBuf{image_bytes.data(),image_bytes.size()},original_image));
+    CHECK((original_image.buf==std::vector<uint8_t>{0,0,255,255,255,255,255,255}));
+    CHECK_THROWS(save_ctb_family_layer_png(multi.string(),export_planes,1,1,png_file.string()));
+    REQUIRE(export_ctb_family_exposure_zip(multi.string(),export_planes,plane_zip.string()));
+    struct PlaneReader{mz_zip_archive zip{};~PlaneReader(){if(zip.m_pState)close_zip_reader(&zip);}} plane_reader;
+    REQUIRE(open_zip_reader(&plane_reader.zip,plane_zip.string()));
+    CHECK(mz_zip_reader_get_num_files(&plane_reader.zip)==6);
+    size_t csv_size=0;auto* csv_data=mz_zip_reader_extract_file_to_heap(&plane_reader.zip,"layers.csv",&csv_size,0);
+    REQUIRE(csv_data);const std::string csv(static_cast<const char*>(csv_data),csv_size);mz_free(csv_data);
+    CHECK(csv.find("physical_layer,original_plane") == 0);CHECK(csv.find("layers/000002-plane-02.png")!=std::string::npos);
+    for(size_t plane=0;plane<2;++plane)for(size_t l=0;l<2;++l){
+        char name[64];std::snprintf(name,sizeof(name),"layers/%06u-plane-%02u.png",unsigned(l+1),unsigned(plane+1));
+        size_t size=0;auto* data=mz_zip_reader_extract_file_to_heap(&plane_reader.zip,name,&size,0);
+        REQUIRE(data);png::ImageGreyscale image{};
+        const bool ok=png::decode_png(png::ReadBuf{static_cast<const uint8_t*>(data),size},image);mz_free(data);
+        REQUIRE(ok);CHECK(image.buf==read_ctb_family_v2_layer(multi.string(),export_planes,l,plane).pixels);
+    }
+    CHECK_FALSE(export_ctb_family_exposure_zip(multi.string(),export_planes,cancel_zip.string(),[](int n){return n<50;}));
+    CHECK_FALSE(boost::filesystem::exists(cancel_zip.path()));
+    CHECK_THROWS(export_ctb_family_exposure_zip(multi.string(),export_planes,plane_zip.string()));
     auto cbd_bad=cbd;cbd_bad[92]=2;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
     cbd_bad=cbd;cbd_bad[220]=0x80;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));
     cbd_bad=cbd;cbd_bad[220]=0x89;write(cbd_file.string(),cbd_bad);CHECK_THROWS(inspect_ctb_family_v2(cbd_file.string()));

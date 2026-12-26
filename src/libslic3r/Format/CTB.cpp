@@ -1,6 +1,11 @@
 #include "CTB.hpp"
 #include "SL1.hpp"
 #include "libslic3r/PNGReadWrite.hpp"
+#include "libslic3r/miniz_extension.hpp"
+#include <miniz.h>
+#include <sstream>
+#include <iomanip>
+#include <locale>
 #include <boost/filesystem.hpp>
 #include <cstdio>
 #include <cctype>
@@ -483,6 +488,94 @@ static bool export_ctb_family_impl(const std::string& sl1_source,const std::stri
         std::filesystem::last_write_time(temp.path)==checked.modified,"Source or temporary CTB output changed.");
     staged.close();in.close();commit_ctb_new_file(temp.path,target);
     return true;
+}
+namespace {
+std::string original_plane_name(size_t layer,size_t plane){
+    std::ostringstream out;out.imbue(std::locale::classic());
+    out<<"layers/"<<std::setw(6)<<std::setfill('0')<<layer+1<<"-plane-"<<std::setw(2)<<plane+1<<".png";
+    return out.str();
+}
+void verify_original_png(const uint8_t* bytes,size_t size,const CtbLayerImage& image){
+    png::ImageGreyscale checked{};
+    require(png::decode_png(png::ReadBuf{bytes,size},checked)&&checked.cols==image.width&&checked.rows==image.height&&checked.buf==image.pixels,
+        "Original exposure PNG changed pixel values.");
+}
+}
+void save_ctb_family_layer_png(const std::string& source,const CtbInspection& inspected,size_t layer,size_t plane,const std::string& destination)
+{
+    const auto dest=std::filesystem::u8path(destination);auto ext=dest.extension().string();
+    std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return char(std::tolower(c));});
+    require(ext==".png"&&!std::filesystem::exists(dest),"Choose a new PNG output filename.");
+    const auto image=read_ctb_family_v2_layer(source,inspected,layer,plane);
+    const auto encoded=sla::PNGRasterEncoder{}(image.pixels.data(),image.width,image.height,1);
+    require(encoded.size()>0&&encoded.size()<=max_payload,"Cannot encode original exposure PNG.");
+    verify_original_png(static_cast<const uint8_t*>(encoded.data()),encoded.size(),image);
+    CtbTemporary temp(dest);
+    std::ofstream out(temp.path,std::ios::binary);require(bool(out),"Cannot open temporary exposure PNG.");
+    out.write(reinterpret_cast<const char*>(encoded.data()),std::streamsize(encoded.size()));out.close();require(bool(out),"Cannot save exposure PNG.");
+    const auto path=std::filesystem::u8path(source);
+    require(std::filesystem::file_size(path)==inspected.file_size&&std::filesystem::last_write_time(path)==inspected.modified,
+        "Exposure source changed during export.");
+    commit_ctb_new_file(temp.path,dest);
+}
+bool export_ctb_family_exposure_zip(const std::string& source,const CtbInspection& inspected,const std::string& destination,
+    const std::function<bool(int)>& progress)
+{
+    const auto dest=std::filesystem::u8path(destination);auto ext=dest.extension().string();
+    std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return char(std::tolower(c));});
+    require(ext==".zip"&&!std::filesystem::exists(dest),"Choose a new exposure ZIP output filename.");
+    const size_t records=inspected.layers.size();
+    require(!inspected.canceled&&inspected.layer_count&&inspected.plane_count>=1&&inspected.plane_count<=4&&
+        records==uint64_t(inspected.layer_count)*inspected.plane_count&&records<=20000&&
+        uint64_t(inspected.width)*inspected.height<=16ULL*1024*1024*1024/records,"Original exposure ZIP exceeds its work limit.");
+    auto proceed=[&](int n){return !progress||progress(n);};
+    if(!proceed(0))return false;
+    CtbTemporary temp(dest);uint64_t payload=0;std::string manifest_text;
+    {
+        Zipper zip(ctb_utf8(temp.path),Zipper::NO_COMPRESSION);
+        std::ostringstream manifest;manifest.imbue(std::locale::classic());manifest<<std::setprecision(9);
+        manifest<<"physical_layer,original_plane,z_mm,exposure_seconds,light_off_seconds,black,gray,white,image\n";
+        for(size_t plane=0;plane<inspected.plane_count;++plane)for(size_t layer=0;layer<inspected.layer_count;++layer){
+            const size_t index=layer+plane*size_t(inspected.layer_count);
+            if(!proceed(int(49*index/records)))return false;
+            const auto image=read_ctb_family_v2_layer(source,inspected,layer,plane);
+            const auto encoded=sla::PNGRasterEncoder{}(image.pixels.data(),image.width,image.height,1);
+            require(encoded.size()>0&&encoded.size()<=max_payload&&uint64_t(encoded.size())<=max_file-payload,"Original exposure ZIP exceeds output limit.");
+            payload+=encoded.size();verify_original_png(static_cast<const uint8_t*>(encoded.data()),encoded.size(),image);
+            const auto name=original_plane_name(layer,plane);
+            zip.add_entry(name,encoded.data(),encoded.size());
+            const auto& rec=inspected.layers[index];
+            manifest<<layer+1<<','<<plane+1<<','<<rec.z<<','<<rec.exposure<<','<<rec.light_off<<','<<rec.black<<','<<rec.gray<<','<<rec.white<<','<<name<<'\n';
+        }
+        manifest_text=manifest.str();zip.add_entry("layers.csv");zip<<manifest_text;
+        zip.add_entry("README.txt");zip<<"Original decoded CTB/CBDDLP pixel values; each original plane is independent. Not a printer job. No combined grayscale, motion profile or exposure calibration is inferred.\n";
+        zip.finalize();
+    }
+    if(!proceed(50))return false;
+    struct Reader{mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+    require(open_zip_reader(&reader.zip,ctb_utf8(temp.path)),"Cannot reopen original exposure ZIP.");
+    require(mz_zip_reader_get_num_files(&reader.zip)==records+2,"Original exposure ZIP entry count mismatch.");
+    size_t manifest_size=0;void* manifest_data=mz_zip_reader_extract_file_to_heap(&reader.zip,"layers.csv",&manifest_size,0);
+    require(manifest_data!=nullptr,"Missing original exposure ZIP manifest.");
+    const bool manifest_ok=manifest_size==manifest_text.size()&&std::memcmp(manifest_data,manifest_text.data(),manifest_size)==0;mz_free(manifest_data);
+    require(manifest_ok&&mz_zip_reader_locate_file(&reader.zip,"README.txt",nullptr,0)>=0,"Original exposure ZIP manifest mismatch.");
+    for(size_t plane=0;plane<inspected.plane_count;++plane)for(size_t layer=0;layer<inspected.layer_count;++layer){
+        const size_t index=layer+plane*size_t(inspected.layer_count);
+        if(!proceed(50+int(49*index/records)))return false;
+        const auto image=read_ctb_family_v2_layer(source,inspected,layer,plane);
+        const auto name=original_plane_name(layer,plane);
+        const int entry=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);
+        require(entry>=0,"Missing original exposure ZIP image.");
+        mz_zip_archive_file_stat stat{};
+        require(mz_zip_reader_file_stat(&reader.zip,mz_uint(entry),&stat)&&stat.m_uncomp_size<=max_payload,"Invalid exposure ZIP image size.");
+        std::vector<uint8_t> data(size_t(stat.m_uncomp_size));
+        require(mz_zip_reader_extract_to_mem(&reader.zip,mz_uint(entry),data.data(),data.size(),0),"Cannot verify original exposure ZIP image.");
+        verify_original_png(data.data(),data.size(),image);
+    }
+    if(!proceed(100))return false;
+    const auto path=std::filesystem::u8path(source);
+    require(std::filesystem::file_size(path)==inspected.file_size&&std::filesystem::last_write_time(path)==inspected.modified,"Exposure source changed during ZIP export.");
+    close_zip_reader(&reader.zip);commit_ctb_new_file(temp.path,dest);return true;
 }
 bool export_ctb_v2_with_template(const std::string& source,const std::string& templ,const std::string& destination,const std::function<bool(int)>& progress){
     return export_ctb_family_impl(source,templ,destination,progress,false);

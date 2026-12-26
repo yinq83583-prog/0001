@@ -2592,7 +2592,10 @@ void GUI_App::post_init()
                                 std::ofstream out(std::filesystem::u8path(multi_file.string()),std::ios::binary);
                                 out.write(reinterpret_cast<const char*>(multi_bytes.data()),std::streamsize(multi_bytes.size()));if(!out)throw std::runtime_error("CBDDLP multi-plane fixture could not be written");
                             }
-                            if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT",from_path(multi_file)))throw std::runtime_error("CBDDLP multi-plane fixture path unavailable");
+                            const auto original_png=file.parent_path()/"workspace-cbddlp-original.png",original_zip=file.parent_path()/"workspace-cbddlp-original.zip";
+                            if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT",from_path(multi_file))||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_CBD_PNG",from_path(original_png))||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_CBD_ZIP",from_path(original_zip)))throw std::runtime_error("CBDDLP multi-plane fixture paths unavailable");
                             auto multi_checked=std::make_shared<bool>(false);
                             CallAfter([multi_checked]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-ctb-dialog"));
@@ -2619,6 +2622,17 @@ void GUI_App::post_init()
                                         spin->SetValue(2);refresh();*multi_checked=matches({0,0,255,255,255,255,255,255});
                                     }
                                 }
+                                auto* save_png=wxWindow::FindWindowByName("entropy-sla-ctb-original-png",dialog);
+                                auto* save_zip=wxWindow::FindWindowByName("entropy-sla-ctb-original-zip",dialog);
+                                auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-ctb-conversion-status",dialog));
+                                if(*multi_checked&&save_png&&save_zip&&status){
+                                    wxCommandEvent png(wxEVT_BUTTON,save_png->GetId());png.SetEventObject(save_png);save_png->GetEventHandler()->ProcessEvent(png);
+                                    *multi_checked=status->GetLabel().Contains(_L("Original exposure PNG saved and pixel-verified."));
+                                    if(*multi_checked){
+                                        wxCommandEvent zip(wxEVT_BUTTON,save_zip->GetId());zip.SetEventObject(save_zip);save_zip->GetEventHandler()->ProcessEvent(zip);
+                                        *multi_checked=status->GetLabel().Contains(_L("Original exposure ZIP saved and all planes verified. Not a printer job."));
+                                    }
+                                }else *multi_checked=false;
                                 dialog->EndModal(*multi_checked?wxID_OK:wxID_CANCEL);
                             });
                             wxCommandEvent multi_click(wxEVT_BUTTON,ctb_button->GetId());multi_click.SetEventObject(ctb_button);ctb_button->GetEventHandler()->ProcessEvent(multi_click);
@@ -2627,6 +2641,13 @@ void GUI_App::post_init()
                             if(!*multi_checked||multi_after!=multi_bytes||find_object()!=object||plater_->model().objects.size()!=count_before||
                                plater_->get_partplate_list().get_curr_plate_index()!=plate_before)throw std::runtime_error("Actual CBDDLP multi-plane read-only preview mismatch");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real CBDDLP v2 separate exposure planes and layers previewed, records=4";
+                            std::ifstream png_in(std::filesystem::u8path(original_png.string()),std::ios::binary);
+                            const std::vector<uint8_t> png_bytes((std::istreambuf_iterator<char>(png_in)),std::istreambuf_iterator<char>());
+                            png::ImageGreyscale original_image{};
+                            if(!png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},original_image)||original_image.cols!=4||original_image.rows!=2||
+                               original_image.buf!=std::vector<uint8_t>{0,0,255,255,255,255,255,255}||!boost::filesystem::exists(original_zip))
+                                throw std::runtime_error("Actual original plane PNG and ZIP export verification failed");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real selected original exposure PNG and four-plane ZIP exported pixel-exact";
                             auto phz_fixture=[] {
         std::vector<uint8_t> bytes(341,0);
         auto put16=[](std::vector<uint8_t>& b,size_t o,unsigned v){b[o]=uint8_t(v);b[o+1]=uint8_t(v>>8);};

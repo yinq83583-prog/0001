@@ -42285,3 +42285,18 @@ msgstr "曝光层级"
 
 msgid "Multi-plane CBDDLP is inspection-only. Original individual planes are displayed without combining them."
 msgstr "多层级 CBDDLP 仅供检查，分别显示原始层级，不合成。"
+
+msgid "Export original exposure planes ZIP"
+msgstr "导出原始曝光层级 ZIP"
+
+msgid "Original exposure PNG saved and pixel-verified."
+msgstr "原始曝光 PNG 已保存并逐像素验证。"
+
+msgid "Saving and verifying original exposure pixels..."
+msgstr "正在保存并验证原始曝光像素…"
+
+msgid "Original exposure ZIP saved and all planes verified. Not a printer job."
+msgstr "原始曝光 ZIP 已保存，全部层级已验证。并非打印机作业。"
+
+msgid "Original exposure export canceled. No output created."
+msgstr "原始曝光导出已取消，未创建输出。"

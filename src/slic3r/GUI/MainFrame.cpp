@@ -2581,6 +2581,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-ctb-preview");
                 layout->Add(preview,1,wxALIGN_CENTER|wxALL,FromDIP(8));
                 
+                auto* original_exports=new wxBoxSizer(wxHORIZONTAL);
+                auto* save_png=new wxButton(&dialog,wxID_ANY,_L("Save original exposure PNG"));
+                save_png->SetName("entropy-sla-ctb-original-png");original_exports->Add(save_png,0,wxALL,FromDIP(4));
+                auto* save_zip=new wxButton(&dialog,wxID_ANY,_L("Export original exposure planes ZIP"));
+                save_zip->SetName("entropy-sla-ctb-original-zip");original_exports->Add(save_zip,0,wxALL,FromDIP(4));
+                layout->Add(original_exports,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* convert=new wxButton(&dialog,wxID_ANY,inspected.cbddlp?_L("Convert SL1 using this CBDDLP v2 template"):_L("Convert SL1 using this CTB v2 template"));
                 convert->SetName("entropy-sla-ctb-convert");convert->Enable(!inspected.machine.empty()&&inspected.plane_count==1);
                 layout->Add(convert,0,wxEXPAND|wxALL,FromDIP(4));
@@ -2588,6 +2594,42 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     inspected.plane_count>1?_L("Multi-plane CBDDLP is inspection-only. Original individual planes are displayed without combining them."):(inspected.cbddlp?_L("Only exact binary exposure (0 or 255) and matching CBDDLP template settings are supported; no thresholding or gray rounding."):_L("Only exact 7-bit exposure values and matching template settings are supported; no gray rounding.")));
                 conversion_status->SetName("entropy-sla-ctb-conversion-status");
                 conversion_status->Wrap(FromDIP(800));layout->Add(conversion_status,0,wxEXPAND|wxALL,FromDIP(4));
+                auto export_destination=[&](const char* env,const char* fixture_name,const wxString& title,const wxString& filename,const wxString& wildcard){
+                    wxString requested;
+                    if(smoke_mode&&wxGetEnv(env,&requested)){
+                        wxUnsetEnv(env);
+                        const auto dest=std::filesystem::u8path(into_u8(requested)),src=std::filesystem::u8path(path);
+                        if(dest.parent_path()==src.parent_path()&&dest.filename()==fixture_name)return into_u8(requested);
+                    }
+                    wxFileDialog file(&dialog,title,"",filename,wildcard,wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                    return file.ShowModal()==wxID_OK?into_u8(file.GetPath()):std::string{};
+                };
+                save_png->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    try{
+                        const auto destination=export_destination("ENTROPY_WORKSPACE_SMOKE_CBD_PNG","workspace-cbddlp-original.png",
+                            _L("Save original exposure PNG"),"exposure.png","PNG (*.png)|*.png");
+                        if(destination.empty())return;
+                        wxBusyCursor busy;
+                        save_ctb_family_layer_png(path,inspected,size_t(spin->GetValue()-1),size_t(plane->GetValue()-1),destination);
+                        conversion_status->SetLabel(_L("Original exposure PNG saved and pixel-verified."));
+                    }catch(const std::exception& e){conversion_status->SetLabel(from_u8(e.what()));}
+                    conversion_status->Wrap(FromDIP(800));dialog.Layout();
+                });
+                save_zip->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    try{
+                        const auto destination=export_destination("ENTROPY_WORKSPACE_SMOKE_CBD_ZIP","workspace-cbddlp-original.zip",
+                            _L("Export original exposure planes ZIP"),"exposure-planes.zip","ZIP (*.zip)|*.zip");
+                        if(destination.empty())return;
+                        bool saved=false;
+                        if(smoke_mode)saved=export_ctb_family_exposure_zip(path,inspected,destination);
+                        else{
+                            wxProgressDialog progress(_L("Export original exposure planes ZIP"),_L("Saving and verifying original exposure pixels..."),100,&dialog,wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);
+                            saved=export_ctb_family_exposure_zip(path,inspected,destination,[&](int n){return progress.Update(n);});
+                        }
+                        conversion_status->SetLabel(saved?_L("Original exposure ZIP saved and all planes verified. Not a printer job."):_L("Original exposure export canceled. No output created."));
+                    }catch(const std::exception& e){conversion_status->SetLabel(from_u8(e.what()));}
+                    conversion_status->Wrap(FromDIP(800));dialog.Layout();
+                });
                 convert->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
                     if(inspected.plane_count!=1)return;
                     try {

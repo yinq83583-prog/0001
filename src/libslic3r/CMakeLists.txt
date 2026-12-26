@@ -238,6 +238,8 @@ set(lisbslic3r_sources
     Format/GOO.hpp
     Format/CTB.cpp
     Format/CTB.hpp
+    Format/PHZ.cpp
+    Format/PHZ.hpp
     Format/STEP.cpp
     Format/STEP.hpp
     Format/STL.cpp

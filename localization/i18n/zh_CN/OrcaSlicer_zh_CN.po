@@ -41664,3 +41664,27 @@ msgstr "多层矢量导出已取消，未创建输出文件。"
 
 msgid "Complete vector analysis ZIP saved. Not a printer job."
 msgstr "完整矢量分析 ZIP 已保存，不是打印机任务文件。"
+
+msgid "Check PHZ v2"
+msgstr "检查 PHZ v2"
+
+msgid "Read-only unencrypted PHZ v2 exposure preview. Encrypted files and other versions are not supported."
+msgstr "只读预览未加密 PHZ v2 曝光图。暂不支持加密文件及其他版本。"
+
+msgid "Select unencrypted PHZ v2 archive"
+msgstr "选择未加密 PHZ v2 文件"
+
+msgid "Validating PHZ section offsets and exposure runs..."
+msgstr "正在验证 PHZ 区段偏移和曝光数据…"
+
+msgid "PHZ v2 archive integrity"
+msgstr "PHZ v2 文件完整性"
+
+msgid "Unencrypted PHZ v2"
+msgstr "未加密 PHZ v2"
+
+msgid "Section bounds and full PHZ exposure runs verified. This is read-only format inspection, not printer compatibility or safety validation."
+msgstr "已验证区段边界与完整 PHZ 曝光数据。仅格式检查，不代表打印机兼容性或安全性验证。"
+
+msgid "PHZ archive validation failed"
+msgstr "PHZ 文件验证失败"

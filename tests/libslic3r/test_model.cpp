@@ -31,6 +31,7 @@
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
 #include "libslic3r/Format/CTB.hpp"
+#include "libslic3r/Format/PHZ.hpp"
 #include <cstring>
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -377,6 +378,66 @@ TEST_CASE("GOO V3.0 inspection checks real binary runs and retains original gray
 
 }
 
+TEST_CASE("Unencrypted PHZ v2 native exposure inspection verifies literal colors and repeat runs", "[Model][SLA]")
+{
+    auto phz_fixture=[] {
+        std::vector<uint8_t> bytes(341,0);
+        auto put16=[](std::vector<uint8_t>& b,size_t o,unsigned v){b[o]=uint8_t(v);b[o+1]=uint8_t(v>>8);};
+        auto put32=[](std::vector<uint8_t>& b,size_t o,uint32_t v){for(size_t i=0;i<4;++i)b[o+i]=uint8_t(v>>(8*i));};
+        auto putfloat=[&](std::vector<uint8_t>& b,size_t o,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(b,o,v);};
+        put32(bytes,0,0x9fda83ae);put32(bytes,4,2);putfloat(bytes,8,.05f);putfloat(bytes,12,3.f);putfloat(bytes,16,20.f);
+        put32(bytes,20,1);put32(bytes,24,4);put32(bytes,28,2);put32(bytes,36,216);put32(bytes,40,2);put32(bytes,44,296);
+        put32(bytes,52,1);put32(bytes,56,1);put16(bytes,60,255);put16(bytes,62,255);putfloat(bytes,72,.1f);
+        putfloat(bytes,76,4.f);putfloat(bytes,80,2.f);putfloat(bytes,84,20.f);
+        putfloat(bytes,92,1.f);putfloat(bytes,96,1.f);put32(bytes,100,1);
+        put32(bytes,144,288);put32(bytes,148,8);put32(bytes,176,28);
+        auto layer=[&](size_t off,float z,float exposure,uint32_t address,uint32_t size){
+            putfloat(bytes,off,z);putfloat(bytes,off+4,exposure);putfloat(bytes,off+8,1.f);
+            put32(bytes,off+12,address);put32(bytes,off+16,size);
+        };
+        layer(216,.05f,20.f,332,7);layer(252,.1f,3.f,339,2);
+        const std::string machine="PHZ test";std::copy(machine.begin(),machine.end(),bytes.begin()+288);
+        put32(bytes,296,2);put32(bytes,300,2);put32(bytes,304,328);put32(bytes,308,4);
+        put16(bytes,328,0xffff);put16(bytes,330,0x3003);
+        // PHZ literal color then low-bit repeat count; unlike CTB RLE7.
+        const std::array<uint8_t,9> rle={0x80,1,0x82,0x83,0xfe,2,0xfc,0x80,7};
+        std::copy(rle.begin(),rle.end(),bytes.begin()+332);
+        return bytes;
+    };
+    const auto bytes=phz_fixture();
+    auto write=[](const std::string& path,const std::vector<uint8_t>& data){
+        std::ofstream out(std::filesystem::u8path(path),std::ios::binary);
+        out.write(reinterpret_cast<const char*>(data.data()),std::streamsize(data.size()));REQUIRE(bool(out));
+    };
+    ScopedTemporaryFile good(".phz"),bad(".phz");write(good.string(),bytes);
+    const auto report=inspect_phz_v2(good.string());
+    REQUIRE(report.layers.size()==2);CHECK(report.width==4);CHECK(report.height==2);
+    CHECK(report.machine=="PHZ test");CHECK(report.previews==1);CHECK(report.mirrored);
+    CHECK(report.black==10);CHECK(report.gray==3);CHECK(report.white==3);
+    CHECK((read_phz_v2_layer(good.string(),report,0).pixels==std::vector<uint8_t>{0,0,4,7,255,255,255,248}));
+    CHECK((read_phz_v2_layer(good.string(),report,1).pixels==std::vector<uint8_t>(8,0)));
+    const auto canceled=inspect_phz_v2(good.string(),[](size_t i,size_t){return i<1;});
+    CHECK(canceled.canceled);CHECK_THROWS(read_phz_v2_layer(good.string(),canceled,0));
+    CHECK_THROWS(read_phz_v2_layer(good.string(),report,2));
+    auto corrupt=bytes;corrupt[88]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[4]=3;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[236]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[332]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[333]=0;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[333]=2;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[337]=1;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[228]=216;corrupt[229]=0;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt[330]=4;write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    corrupt=bytes;corrupt.pop_back();write(bad.string(),corrupt);CHECK_THROWS(inspect_phz_v2(bad.string()));
+    auto large=bytes;large.resize(252);
+    auto put32=[](std::vector<uint8_t>& b,size_t o,uint32_t v){for(size_t i=0;i<4;++i)b[o+i]=uint8_t(v>>(8*i));};
+    put32(large,24,260);put32(large,28,1);put32(large,40,1);put32(large,44,0);
+    put32(large,144,0);put32(large,148,0);put32(large,228,252);put32(large,232,4);
+    const std::array<uint8_t,4> repeated={0xfe,127,127,5};large.insert(large.end(),repeated.begin(),repeated.end());
+    ScopedTemporaryFile long_run(".phz");write(long_run.string(),large);
+    const auto lr=inspect_phz_v2(long_run.string());CHECK(lr.white==260);
+    CHECK((read_phz_v2_layer(long_run.string(),lr,0).pixels==std::vector<uint8_t>(260,255)));
+}
 TEST_CASE("Unencrypted CTB v2 verifies offsets and exact seven-bit exposure runs", "[Model][SLA]")
 {
     auto fixture=[] {

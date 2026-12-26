@@ -175,6 +175,7 @@ try {
                 $log -notmatch 'Workspace smoke: real GOO template export matched two original SL1 exposure layers' -or
                 $log -notmatch 'Workspace smoke: real unencrypted CTB v2 read-only archive layer preview checked, layers=2' -or
                 $log -notmatch 'Workspace smoke: real CTB v2 template export matched two original SL1 exposure layers' -or
+                $log -notmatch 'Workspace smoke: real unencrypted PHZ v2 archive layer preview checked, layers=2' -or
                 $log -notmatch 'Workspace smoke: native manual rod surface contact found in actual support mesh pairs' -or
                 $log -notmatch 'Workspace smoke: real SLA support quality markers presented, markers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: stale SLA support quality markers cleared after drilling' -or

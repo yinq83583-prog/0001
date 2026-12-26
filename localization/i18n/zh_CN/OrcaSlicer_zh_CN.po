@@ -41706,3 +41706,27 @@ msgstr "PHZ 转换已取消，未创建输出。"
 
 msgid "The SL1 contains gray values not exactly representable in PHZ v2. No lossy conversion was performed."
 msgstr "SL1 含 PHZ v2 无法精确表示的灰度值，未进行有损转换。"
+
+msgid "Precisely translate selected support tips"
+msgstr "精确平移选中支撑尖端"
+
+msgid "Precise support tip translation"
+msgstr "支撑尖端精确平移"
+
+msgid "Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."
+msgstr "输入打印物理坐标系的偏移量（mm）。全部选中接触点须距同向真实模型表面不超过 0.25 mm，且尖端不得重叠，否则拒绝整次修改。"
+
+msgid "X offset (mm)"
+msgstr "X 偏移（mm）"
+
+msgid "Y offset (mm)"
+msgstr "Y 偏移（mm）"
+
+msgid "Z offset (mm)"
+msgstr "Z 偏移（mm）"
+
+msgid "Enter finite offsets between -100 and 100 mm."
+msgstr "请输入 -100 至 100 mm 的有限偏移量。"
+
+msgid "Support translation rejected: no valid non-overlapping surface contacts at these offsets."
+msgstr "平移已拒绝：指定偏移无法得到有效且不重叠的模型表面接触点。"

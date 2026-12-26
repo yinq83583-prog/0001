@@ -99,6 +99,7 @@
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLAPrint.hpp"
+#include "libslic3r/SLA/SupportBrush.hpp"
 #include "libslic3r/PresetBundle.hpp"
 
 #include "Tab.hpp"
@@ -817,6 +818,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         // First native manual editing operation: remove selected support points
         // from a completed support set, preserving the remaining point geometry.
         auto* edit_points = new wxButton(workspace, wxID_ANY, _L("Edit support points"));
+        edit_points->SetName("entropy-sla-edit-points");
         edit_points->SetToolTip(_L("Generate supports, select the model, and hold Ctrl+Alt to show points. Click an empty surface to add, drag a tip or click a tip and then its new location to move. Hold Shift and click to remove a tip, or drag a box to batch edit visible tip diameters or delete the tips. Esc cancels."));
         workspace_sizer->Add(edit_points, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         auto points_ready = [this]() {
@@ -1157,15 +1159,48 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }
             wxMultiChoiceDialog dialog(this, _L("Select support points to edit (model coordinates)."),
                 _L("Edit support points"), labels);
+            dialog.SetName("entropy-sla-contact-selection");
             if (dialog.ShowModal() != wxID_OK) return;
             const auto selected = dialog.GetSelections();
             if (selected.empty()) return;
             wxArrayString operations;
             operations.Add(_L("Delete selected support points"));
             operations.Add(_L("Change selected support tip diameters"));
+            operations.Add(_L("Precisely translate selected support tips"));
             wxSingleChoiceDialog operation(this, _L("Choose an editing operation"), _L("Edit support points"), operations);
+            operation.SetName("entropy-sla-contact-operation");
             if (operation.ShowModal() != wxID_OK) return;
             const bool resize = operation.GetSelection() == 1;
+            const bool translate = operation.GetSelection() == 2;
+            Vec3d delta = Vec3d::Zero();
+            if (translate) {
+                wxDialog move(this,wxID_ANY,_L("Precise support tip translation"));
+                move.SetName("entropy-sla-contact-translate");
+                auto* layout=new wxBoxSizer(wxVERTICAL);
+                auto* info=new wxStaticText(&move,wxID_ANY,_L("Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."));
+                info->Wrap(FromDIP(400));layout->Add(info,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* grid=new wxFlexGridSizer(3,2,FromDIP(6),FromDIP(6));
+                std::array<wxTextCtrl*,3> fields{};
+                const std::array<wxString,3> axes={_L("X offset (mm)"),_L("Y offset (mm)"),_L("Z offset (mm)")};
+                const std::array<const char*,3> names={"entropy-sla-contact-dx","entropy-sla-contact-dy","entropy-sla-contact-dz"};
+                for(size_t i=0;i<3;++i) {
+                    grid->Add(new wxStaticText(&move,wxID_ANY,axes[i]),0,wxALIGN_CENTER_VERTICAL);
+                    fields[i]=new wxTextCtrl(&move,wxID_ANY,"0");
+                    fields[i]->SetName(names[i]);grid->Add(fields[i],1,wxEXPAND);
+                }
+                grid->AddGrowableCol(1);layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+                layout->Add(move.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
+                move.SetSizerAndFit(layout);
+                if(move.ShowModal()!=wxID_OK)return;
+                for(size_t i=0;i<3;++i) {
+                    double value=0.;
+                    if(!fields[i]->GetValue().ToDouble(&value)||!std::isfinite(value)||std::abs(value)>100.) {
+                        wxMessageBox(_L("Enter finite offsets between -100 and 100 mm."),_L("Precise support tip translation"),wxOK|wxICON_WARNING,this);
+                        return;
+                    }
+                    delta[int(i)]=value;
+                }
+            }
             double diameter = 0.0;
             if (resize) {
                 wxTextEntryDialog input(this, _L("Support tip diameter in mm (0.05 - 5.0)"),
@@ -1176,7 +1211,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     return;
                 }
             }
-            if (!resize && static_cast<size_t>(selected.size()) >= points.size()) {
+            if (!resize && !translate && static_cast<size_t>(selected.size()) >= points.size()) {
                 wxMessageBox(_L("Keep at least one support point, or disable supports in the process settings."),
                     _L("Edit support points"), wxOK | wxICON_INFORMATION, this);
                 return;
@@ -1189,6 +1224,29 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if (object->sla_points_status != original_status || read_points(*object) != points) {
                 wxMessageBox(_L("Support points changed. Select them again."),
                     _L("Edit support points"), wxOK | wxICON_WARNING, this);
+                return;
+            }
+            if(translate) {
+                const auto* printed=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
+                if(!printed || !printed->is_step_done(slaposSupportPoints) || printed->get_mesh_to_print().empty())return;
+                std::vector<size_t> indices;indices.reserve(selected.size());
+                for(int i:selected) {
+                    if(i<0 || size_t(i)>=points.size())return;
+                    indices.push_back(size_t(i));
+                }
+                std::optional<sla::SupportPoints> moved;
+                {
+                    wxBusyCursor busy;
+                    const sla::IndexedMesh surface(printed->get_mesh_to_print().its);
+                    moved=sla::translate_support_contacts(surface,points,indices,printed->trafo(),delta);
+                }
+                if(!moved) {
+                    wxMessageBox(_L("Support translation rejected: no valid non-overlapping surface contacts at these offsets."),_L("Precise support tip translation"),wxOK|wxICON_WARNING,this);
+                    return;
+                }
+                m_plater->take_snapshot("Translate SLA support points");
+                object->replace_sla_support_points(std::move(*moved));
+                m_plater->reslice_SLA_supports(*object);
                 return;
             }
             std::vector<bool> remove(points.size(), false);

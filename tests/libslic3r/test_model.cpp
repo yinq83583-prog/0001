@@ -4653,3 +4653,40 @@ TEST_CASE("SLA selected plate preserves world geometry but exports local LCD exp
     CHECK_FALSE(print.exposure_stack_ready());
     CHECK(print.exposure_layer(0).size()==0);
 }
+
+
+TEST_CASE("SLA precise support contact translation is atomic on real print mesh", "[Model][SLA]")
+{
+    indexed_triangle_set plane;
+    plane.vertices={Vec3f(0,0,0),Vec3f(10,0,0),Vec3f(10,10,0),Vec3f(0,10,0),
+                    Vec3f(0,0,1),Vec3f(10,0,1),Vec3f(10,10,1),Vec3f(0,10,1)};
+    plane.indices={Vec3i32(0,1,2),Vec3i32(0,2,3),Vec3i32(4,6,5),Vec3i32(4,7,6)};
+    Transform3d pose=Transform3d::Identity();
+    pose.linear()=Vec3d(2.,.5,1.).asDiagonal();
+    pose.translation()=Vec3d(20.,30.,10.);
+    for(auto& v:plane.vertices)v=(pose*v.cast<double>()).cast<float>();
+    const sla::IndexedMesh mesh(plane);
+    const sla::SupportPoints points{
+        sla::SupportPoint(Vec3f(2,2,0),.3f,false),
+        sla::SupportPoint(Vec3f(6,2,0),.4f,true),
+        sla::SupportPoint(Vec3f(8,8,0),.5f,false)};
+    auto moved=sla::translate_support_contacts(mesh,points,{0,1},pose,Vec3d(1.,.5,.1));
+    REQUIRE(moved);
+    REQUIRE(moved->size()==3);
+    CHECK((*moved)[2]==points[2]);
+    for(size_t i:{size_t(0),size_t(1)}) {
+        const Vec3d actual=pose*(*moved)[i].pos.cast<double>();
+        const Vec3d expected=pose*points[i].pos.cast<double>()+Vec3d(1.,.5,0.);
+        CHECK(actual.isApprox(expected,1e-6));
+        CHECK(mesh.squared_distance(actual)<1e-8);
+        auto restored=(*moved)[i];restored.pos=points[i].pos;
+        CHECK(restored==points[i]);
+    }
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{0,1},pose,Vec3d(2.,0.,.4)));
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{0,1},pose,Vec3d(0.,0.,1.)));
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{0},pose,Vec3d(8.,0.,0.)));
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{0,1},pose,Vec3d(12.,0.,0.)));
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{1,1},pose,Vec3d(1.,0.,0.)));
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{5},pose,Vec3d(1.,0.,0.)));
+    CHECK_FALSE(sla::translate_support_contacts(mesh,points,{0},pose,Vec3d::Zero()));
+}

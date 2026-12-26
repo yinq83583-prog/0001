@@ -56,6 +56,68 @@ size_t support_brush_erase(SupportPoints& points, const Vec3d& model_pos,
     return removed;
 }
 
+// Translate a selected set of real contacts in physical print millimeters.
+// Snap only within a small distance and to a similarly oriented surface.
+// An invalid target rejects the whole edit; untouched points and metadata
+// are preserved. The BVH belongs to the actual native print mesh.
+inline std::optional<SupportPoints> translate_support_contacts(
+    const IndexedMesh& mesh, const SupportPoints& points, const std::vector<size_t>& selection,
+    const Transform3d& to_print, const Vec3d& delta)
+{
+    constexpr double snap = .25;
+    if (points.empty() || selection.empty() || selection.size() > 500 ||
+        points.size() > 2000000 / selection.size() || mesh.indices().empty() ||
+        !delta.allFinite() || delta.cwiseAbs().maxCoeff() > 100. ||
+        delta.squaredNorm() < 1e-8 || !to_print.matrix().allFinite() ||
+        std::abs(to_print.linear().determinant()) < 1e-10) return {};
+    const Transform3d inverse = to_print.inverse();
+    if (!inverse.matrix().allFinite()) return {};
+    std::vector<bool> selected(points.size(), false);
+    for (size_t i : selection) {
+        if (i >= points.size() || selected[i]) return {};
+        selected[i] = true;
+    }
+    SupportPoints result = points;
+    std::vector<Vec3d> physical;
+    physical.reserve(points.size());
+    for (const auto& p : points) {
+        const Vec3d pos = to_print * p.pos.cast<double>();
+        if (!pos.allFinite() || !std::isfinite(p.head_front_radius) || p.head_front_radius <= 0.f) return {};
+        physical.push_back(pos);
+    }
+    bool changed = false;
+    for (size_t i : selection) {
+        int before_face=-1, after_face=-1;
+        Vec3d before, after;
+        const Vec3d target = physical[i] + delta;
+        const double before_d = mesh.squared_distance(physical[i], before_face, before);
+        const double after_d = mesh.squared_distance(target, after_face, after);
+        if (!std::isfinite(before_d) || !std::isfinite(after_d) ||
+            before_d > snap*snap || after_d > snap*snap ||
+            before_face < 0 || after_face < 0 ||
+            size_t(before_face) >= mesh.indices().size() || size_t(after_face) >= mesh.indices().size() ||
+            !before.allFinite() || !after.allFinite()) return {};
+        const Vec3d n0=mesh.normal_by_face_id(before_face), n1=mesh.normal_by_face_id(after_face);
+        if (!n0.allFinite() || !n1.allFinite() || n0.dot(n1) < .5) return {};
+        const Vec3d model_position = inverse * after;
+        const Vec3f stored = model_position.cast<float>();
+        if (!stored.allFinite()) return {};
+        const Vec3d rounded = to_print * stored.cast<double>();
+        if (!rounded.allFinite() || (rounded-after).squaredNorm() > 1e-6) return {};
+        changed |= (physical[i]-rounded).squaredNorm() > 1e-6;
+        result[i].pos = stored;
+        physical[i] = rounded;
+    }
+    if (!changed) return {};
+    for (size_t i : selection)
+        for (size_t j=0; j<points.size(); ++j) {
+            if (i == j) continue;
+            const double limit=std::max(.15, double(result[i].head_front_radius)+double(result[j].head_front_radius));
+            if ((physical[i]-physical[j]).squaredNorm() < limit*limit) return {};
+        }
+    return result;
+}
+
 // Closed screen-space region and perimeter sampling. The GUI raycasts every
 // returned sample onto the selected visible model; this function cannot
 // create a point through an empty hole, another object, or off the surface.

@@ -4582,6 +4582,96 @@ void GUI_App::post_init()
                                std::abs(std::abs(double(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
                                 throw std::runtime_error("Actual manual series survived undo");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo removed complete SLA manual link series";
+                            if(!object || object->sla_support_points.size()!=2 || object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Precise support edit fixture missing two real contacts");
+                            const Vec3d tangent=printed->trafo().linear()*Vec3d(0.,1.,0.);
+                            const Vec3d delta=tangent.normalized()*.5;
+                            if(!delta.allFinite())throw std::runtime_error("Invalid support translation tangent");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            plater_->select_all();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-edit-points",mainframe);
+                            if(button)button->UpdateWindowUI();
+                            if(!button || !button->IsEnabled())throw std::runtime_error("Precise contact editor unavailable");
+                            timer->Stop();
+                            auto checked=std::make_shared<bool>(false);
+                            CallAfter([this,checked,delta]{
+                                auto* selection=dynamic_cast<wxMultiChoiceDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-selection"));
+                                if(!selection)return;
+                                wxArrayInt indices;indices.Add(0);indices.Add(1);selection->SetSelections(indices);
+                                CallAfter([this,checked,delta]{
+                                    auto* operation=dynamic_cast<wxSingleChoiceDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-operation"));
+                                    if(!operation)return;
+                                    operation->SetSelection(2);
+                                    CallAfter([checked,delta]{
+                                        auto* move=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-translate"));
+                                        if(!move)return;
+                                        const std::array<const char*,3> names={"entropy-sla-contact-dx","entropy-sla-contact-dy","entropy-sla-contact-dz"};
+                                        bool all=true;
+                                        for(size_t i=0;i<3;++i){
+                                            auto* field=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName(names[i],move));
+                                            if(!field){all=false;break;}
+                                            field->SetValue(wxString::Format("%.6f",delta[int(i)]));
+                                        }
+                                        *checked=all;move->EndModal(all?wxID_OK:wxID_CANCEL);
+                                    });
+                                    wxWindow* dialog=operation;
+                                    if(dialog->TransferDataFromWindow())operation->EndModal(wxID_OK);
+                                    else operation->EndModal(wxID_CANCEL);
+                                });
+                                wxWindow* dialog=selection;
+                                if(dialog->TransferDataFromWindow())selection->EndModal(wxID_OK);
+                                else selection->EndModal(wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            if(!*checked)throw std::runtime_error("Actual precise support translation dialogs were not exercised");
+                            *repair_stage=225;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==225) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            if(object->sla_points_status!=sla::PointsStatus::UserModified ||
+                                object->sla_support_points.size()!=repair_points->size() ||
+                                printed->get_support_points().size()!=repair_points->size() || printed->support_mesh().empty())
+                                throw std::runtime_error("Actual precise contact translation did not regenerate the tree");
+                            const Vec3d tangent=printed->trafo().linear()*Vec3d(0.,1.,0.);
+                            const Vec3d delta=tangent.normalized()*.5;
+                            const sla::IndexedMesh surface(printed->get_mesh_to_print().its);
+                            for(size_t i=0;i<repair_points->size();++i) {
+                                const auto& p=object->sla_support_points[i];const auto& old=(*repair_points)[i];
+                                const Vec3d actual=printed->trafo()*p.pos.cast<double>();
+                                const Vec3d expected=printed->trafo()*old.pos.cast<double>()+delta;
+                                if((actual-expected).norm()>.002 || surface.squared_distance(actual)>1e-6 ||
+                                    p.head_front_radius!=old.head_front_radius || p.is_new_island!=old.is_new_island)
+                                    throw std::runtime_error("Actual translated support contact failed position or metadata check");
+                                bool found=false;
+                                for(const auto& backend:printed->get_support_points())
+                                    found|=(backend.pos.cast<double>()-actual).norm()<.002;
+                                if(!found)throw std::runtime_error("Translated contact not present in regenerated native tree input");
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA precise translation moved two surface contacts";
+                            if(!plater_->can_undo())throw std::runtime_error("Precise support contact translation not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            *repair_stage=226;plater_->undo();return;
+                        }
+                        if(*repair_stage==226) {
+                            auto* object=find_object();
+                            if(!object || object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Precise contact translation survived undo");
+                            *repair_stage=227;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==227) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object || !printed || !printed->is_step_done(slaposSupportTree) ||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            if(object->sla_support_points!=*repair_points ||
+                                printed->get_support_points().size()!=repair_points->size() ||
+                                std::abs(std::abs(double(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
+                                throw std::runtime_error("Precise contact translation undo did not restore real native support geometry");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored precise SLA contact translation";
                             object->config.set_key_value("support_head_width",new ConfigOptionFloat(*lattice_area_before));
                             // Two distinct closed solids in the same real selected object.
                             // Use unequal size cavities so picking by actual volume is observable.

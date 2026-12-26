@@ -2970,28 +2970,45 @@ void GUI_App::post_init()
                                 plater_->sla_print().exposure_stack_ready();
                             auto hub_checked=std::make_shared<bool>(false);
                             auto routed=std::make_shared<bool>(false);
-                            CallAfter([hub_checked,routed,vectors_ready]{
+                            // The selector ends its modal loop before the next
+                            // dialog opens. A queued CallAfter can run in that
+                            // transition, before the destination exists. Drive
+                            // both real dialogs with a bounded independent timer.
+                            wxTimer route_timer;
+                            bool selected_route=false;
+                            int route_ticks=0;
+                            route_timer.Bind(wxEVT_TIMER,[hub_checked,routed,vectors_ready,&route_timer,&selected_route,&route_ticks](wxTimerEvent&){
+                                ++route_ticks;
                                 auto* selector=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-laser-workspace-dialog"));
-                                if(!selector)return;
-                                auto* native=wxWindow::FindWindowByName("entropy-sla-laser-workspace-native",selector);
-                                auto* legacy=wxWindow::FindWindowByName("entropy-sla-laser-workspace-arc",selector);
-                                auto* config=wxWindow::FindWindowByName("entropy-sla-laser-workspace-config",selector);
-                                auto* state=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-laser-workspace-status",selector));
-                                *hub_checked=native&&native->IsEnabled()==vectors_ready&&legacy&&legacy->IsEnabled()&&config&&config->IsEnabled()&&state&&
-                                    state->GetLabel().Contains(vectors_ready?_L("Native slice geometry ready"):_L("Slice the active resin plate first to enable native geometry analysis."));
-                                if(!*hub_checked){selector->EndModal(wxID_CANCEL);return;}
-                                wxTheApp->CallAfter([routed]{
-                                    auto* result=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-arc-config-dialog"));
-                                    if(!result)return;
+                                auto* result=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-arc-config-dialog"));
+                                if(!selected_route&&selector&&selector->IsModal()){
+                                    auto* native=wxWindow::FindWindowByName("entropy-sla-laser-workspace-native",selector);
+                                    auto* legacy=wxWindow::FindWindowByName("entropy-sla-laser-workspace-arc",selector);
+                                    auto* config=wxWindow::FindWindowByName("entropy-sla-laser-workspace-config",selector);
+                                    auto* state=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-laser-workspace-status",selector));
+                                    *hub_checked=native&&native->IsEnabled()==vectors_ready&&legacy&&legacy->IsEnabled()&&config&&config->IsEnabled()&&state&&
+                                        state->GetLabel().Contains(vectors_ready?_L("Native slice geometry ready"):_L("Slice the active resin plate first to enable native geometry analysis."));
+                                    if(!*hub_checked){route_timer.Stop();selector->EndModal(wxID_CANCEL);return;}
+                                    selected_route=true;
+                                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: dedicated laser selector validated, opening configuration";
+                                    wxCommandEvent click(wxEVT_BUTTON,config->GetId());click.SetEventObject(config);
+                                    config->GetEventHandler()->ProcessEvent(click);
+                                }else if(selected_route&&result&&result->IsModal()){
                                     auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-config-detail",result));
                                     *routed=detail&&detail->GetValue().Contains("Pumpingenable=2")&&detail->GetValue().Contains("M699 R7");
+                                    route_timer.Stop();
                                     result->EndModal(*routed?wxID_OK:wxID_CANCEL);
-                                });
-                                wxCommandEvent click(wxEVT_BUTTON,config->GetId());click.SetEventObject(config);
-                                config->GetEventHandler()->ProcessEvent(click);
+                                }else if(route_ticks>200){
+                                    route_timer.Stop();
+                                    BOOST_LOG_TRIVIAL(error)<<"Dedicated laser workspace route timed out, selected="<<selected_route;
+                                    if(selector&&selector->IsModal())selector->EndModal(wxID_CANCEL);
+                                    if(result&&result->IsModal())result->EndModal(wxID_CANCEL);
+                                }
                             });
+                            if(!route_timer.Start(50))throw std::runtime_error("Could not start dedicated laser workspace regression timer");
                             wxCommandEvent hub_click(wxEVT_BUTTON,hub->GetId());hub_click.SetEventObject(hub);
                             hub->GetEventHandler()->ProcessEvent(hub_click);
+                            route_timer.Stop();
                             if(!*hub_checked||!*routed||read_fixture(factory_file)!=factory||read_fixture(controller_file)!=controller||
                                find_object()!=object||plater_->model().objects.size()!=count_before||
                                plater_->get_partplate_list().get_curr_plate_index()!=plate_before)

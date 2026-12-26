@@ -14,6 +14,7 @@
 #include "BoundingBox.hpp"
 #include "SLA/Hollowing.hpp"
 #include "SLAPrintSteps.hpp"
+#include "MeshBoolean.hpp"
 
 #include "Geometry.hpp"
 #include "MTUtils.hpp"
@@ -1850,6 +1851,66 @@ SLAPlateCollisionReport review_sla_component_collisions(const std::vector<SLAGeo
         if(surfaces.limited||f.limited||r.limited||containment.reverse_unavailable||
            !surfaces.evaluated||!f.evaluated||!r.evaluated){report.limited=true;return report;}
     }
+    return report;
+}
+
+namespace {
+struct ExactNativeComponentRef {
+    const SLAPrintObject* object;
+    const SLAPrintObject::Instance* instance;
+    const TriangleMesh* mesh;
+    int kind;
+};
+std::vector<ExactNativeComponentRef> exact_native_component_refs(const PrintObjects& objects)
+{
+    std::vector<ExactNativeComponentRef> result;size_t instances=0;
+    for(const auto* object:objects){
+        if(!object||!object->model_object()||object->get_mesh_to_print().empty()||
+           (object->config().hollowing_enable.value&&(&object->get_mesh_to_print()==&object->transformed_mesh())))continue;
+        const std::array<const TriangleMesh*,3> mesh={&object->get_mesh_to_print(),&object->support_mesh(),&object->pad_mesh()};
+        for(const auto& inst:object->instances()){
+            if(++instances>64)throw SlicingError(L("Exact solid overlap exceeds the printable instance limit."));
+            for(int kind=0;kind<3;++kind)if(!mesh[size_t(kind)]->empty())result.push_back({object,&inst,mesh[size_t(kind)],kind});
+        }
+    }
+    return result;
+}
+TriangleMesh exact_native_component_mesh(const ExactNativeComponentRef& ref)
+{
+    const auto& obj=*ref.object;const auto& instance=*ref.instance;
+    const auto transform=Geometry::assemble_transform(
+        Vec3d(unscaled<double>(instance.shift.x()),unscaled<double>(instance.shift.y()),0.),
+        double(instance.rotation)*Vec3d::UnitZ(),Vec3d::Ones(),
+        obj.is_left_handed()?Vec3d(-1.,1.,1.):Vec3d::Ones());
+    double zmin=obj.get_mesh_to_print().bounding_box().min.z();
+    for(const auto* m:{&obj.support_mesh(),&obj.pad_mesh()})if(!m->empty())zmin=std::min(zmin,double(m->bounding_box().min.z()));
+    TriangleMesh mesh=*ref.mesh;
+    mesh.transform(transform,obj.is_left_handed());
+    mesh.translate(0.f,0.f,float(-zmin)); // shared Z frame, never individually lower components
+    return mesh;
+}
+}
+std::vector<SLAExactComponentChoice> SLAPrint::plate_exact_components() const
+{
+    if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));
+    std::vector<SLAExactComponentChoice> result;
+    for(const auto& ref:exact_native_component_refs(m_objects))
+        result.push_back({ref.object->model_object()->name,ref.instance->instance_id.id,ref.mesh->its.indices.size(),ref.kind});
+    return result;
+}
+SLAExactOverlapResult SLAPrint::plate_exact_overlap(size_t first,size_t second) const
+{
+    if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));
+    const auto refs=exact_native_component_refs(m_objects);SLAExactOverlapResult report;
+    if(first==second||first>=refs.size()||second>=refs.size())return report;
+    const auto& a=refs[first];const auto& b=refs[second];
+    // Bound the actual selected mesh before copying; never treat an oversized
+    // or unverified solid as a zero-volume overlap.
+    if(a.mesh->its.indices.size()>250000||b.mesh->its.indices.size()>250000-a.mesh->its.indices.size()||
+       a.mesh->its.vertices.size()>500000||b.mesh->its.vertices.size()>500000){report.limited=true;return report;}
+    const auto result=MeshBoolean::sla_validated_boolean(exact_native_component_mesh(a),exact_native_component_mesh(b),MeshBoolean::SLABooleanOperation::Intersection);
+    report.valid=result.valid;report.empty=result.empty;
+    report.first_volume_mm3=result.first_volume;report.second_volume_mm3=result.second_volume;report.overlap_volume_mm3=result.result_volume;
     return report;
 }
 

@@ -3408,10 +3408,53 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             inner_peak->SetName("entropy-sla-inner-overlap-peak");inner_peak->Enable(false);
             inner_row->Add(inner_overlap,0,wxALL,FromDIP(4));inner_row->Add(inner_peak,0,wxALL,FromDIP(4));
             layout->Add(inner_row,0,wxEXPAND|wxALL,FromDIP(4));
+            std::vector<SLAExactComponentChoice> exact_choices;
+            auto* exact_row=new wxBoxSizer(wxHORIZONTAL);
+            auto* exact_first=new wxChoice(&dialog,wxID_ANY);exact_first->SetName("entropy-sla-exact-first");
+            auto* exact_second=new wxChoice(&dialog,wxID_ANY);exact_second->SetName("entropy-sla-exact-second");
+            auto* exact_check=new wxButton(&dialog,wxID_ANY,_L("Exact solid overlap"));
+            exact_check->SetName("entropy-sla-exact-overlap");
+            try{
+                exact_choices=m_plater->sla_print().plate_exact_components();
+                for(const auto& c:exact_choices){
+                    const wxString kind=c.kind==0?_L("Model components"):c.kind==1?_L("Support components"):_L("Pad components");
+                    const wxString label=from_u8(c.object_name)+" "+wxString::Format("#%llu",static_cast<unsigned long long>(c.instance_id))+" / "+kind;
+                    exact_first->Append(label);exact_second->Append(label);
+                }
+            }catch(const std::exception& e){exact_check->SetToolTip(from_u8(e.what()));}
+            if(exact_choices.size()>=2){exact_first->SetSelection(0);exact_second->SetSelection(1);}
+            exact_first->Enable(exact_choices.size()>=2);exact_second->Enable(exact_choices.size()>=2);exact_check->Enable(exact_choices.size()>=2);
+            exact_row->Add(exact_first,1,wxEXPAND|wxALL,FromDIP(4));exact_row->Add(exact_second,1,wxEXPAND|wxALL,FromDIP(4));exact_row->Add(exact_check,0,wxALL,FromDIP(4));
+            layout->Add(exact_row,0,wxEXPAND|wxALL,FromDIP(4));
             std::optional<size_t> focus_layer,peak_layer,worst_layer,inner_peak_layer;
             std::vector<size_t> weak_layers;double weak_ratio=0.;bool focus_weak=false;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
             const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
+            exact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,exact_first,exact_second,&message](wxCommandEvent&){
+                if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
+                    m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp){
+                    detail->SetValue(message+"\n"+_L("Plate geometry changed. Reopen the print report."));return;
+                }
+                const int first=exact_first->GetSelection(),second=exact_second->GetSelection();
+                if(first<0||second<0||first==second){
+                    detail->SetValue(message+"\n"+_L("Choose two different actual components."));return;
+                }
+                try{
+                    wxBusyCursor busy;
+                    const auto result=m_plater->sla_print().plate_exact_overlap(size_t(first),size_t(second));
+                    wxString text="\n\n"+_L("Exact Boolean intersection of selected closed meshes")+"\n"+
+                        exact_first->GetStringSelection()+"\n"+exact_second->GetStringSelection()+"\n";
+                    if(result.limited)text+=_L("Selected meshes exceed the exact overlap work limit.")+"\n";
+                    else if(!result.valid)text+=_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified.")+"\n";
+                    else{
+                        text+=_L("First closed solid volume")+wxString::Format(": %.4f mm³\n",result.first_volume_mm3);
+                        text+=_L("Second closed solid volume")+wxString::Format(": %.4f mm³\n",result.second_volume_mm3);
+                        text+=_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³\n",result.overlap_volume_mm3);
+                    }
+                    text+=_L("Uses actual native printed meshes in their shared plate coordinates, without changing the project. Intended support penetration may overlap, and an unverified result is not zero.");
+                    detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+            });
             inner_overlap->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,inner_peak,&message,&inner_peak_layer](wxCommandEvent&){
                 inner_peak_layer.reset();inner_peak->Enable(false);
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||

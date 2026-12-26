@@ -42177,3 +42177,33 @@ msgstr "模型与支撑峰值重叠层"
 
 msgid "This sums actual positive intersection area per physical instance, integrated over layer thickness. Intentional support-tip penetration and pad contact may be included. It is not a collision verdict or exact CAD Boolean volume."
 msgstr "分别计算每个实际实例的真实正面积交集，并按实际层厚积分。包含可能的正常支撑尖端嵌入和底筏接触，不是碰撞结论或精确 CAD 布尔体积。"
+
+msgid "Exact solid overlap exceeds the printable instance limit."
+msgstr "精确实体重叠检查超过可打印实例数量限制。"
+
+msgid "Exact solid overlap"
+msgstr "精确实体重叠"
+
+msgid "Choose two different actual components."
+msgstr "请选择两个不同的实际构件。"
+
+msgid "Exact Boolean intersection of selected closed meshes"
+msgstr "选中闭合网格的精确布尔交集"
+
+msgid "Selected meshes exceed the exact overlap work limit."
+msgstr "选中网格超过精确重叠分析工作量限制。"
+
+msgid "Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified."
+msgstr "精确重叠未能验证。一个或两个网格无效、开放、自相交，或布尔结果未通过验证。"
+
+msgid "First closed solid volume"
+msgstr "第一个闭合实体体积"
+
+msgid "Second closed solid volume"
+msgstr "第二个闭合实体体积"
+
+msgid "Validated solid intersection volume"
+msgstr "已验证实体交集体积"
+
+msgid "Uses actual native printed meshes in their shared plate coordinates, without changing the project. Intended support penetration may overlap, and an unverified result is not zero."
+msgstr "使用实际原生打印网格的共同打印盘坐标，不修改工程。正常支撑嵌入可能产生重叠，未验证结果不能视为零。"

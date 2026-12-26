@@ -4996,6 +4996,15 @@ TEST_CASE("SLA completed native plate reports actual aligned overlapping instanc
     CHECK(hit.component_pairs==1);CHECK(hit.checked_pairs==1);CHECK(hit.surface_pairs>0);CHECK(hit.suspect_component_pairs==1);
     REQUIRE(hit.labels.size()==2);
     CHECK(std::none_of(hit.labels.begin(),hit.labels.end(),[](const std::string& name){return name.find("Other plate")!=std::string::npos;}));
+    const auto exact_components=print.plate_exact_components();
+    REQUIRE(exact_components.size()==2);
+    CHECK(exact_components[0].kind==0);CHECK(exact_components[1].kind==0);
+    const auto exact=print.plate_exact_overlap(0,1);
+    REQUIRE(exact.valid);CHECK_FALSE(exact.empty);CHECK_FALSE(exact.limited);
+    CHECK(exact.first_volume_mm3==Catch::Approx(400.).margin(.02));
+    CHECK(exact.second_volume_mm3==Catch::Approx(400.).margin(.02));
+    CHECK(exact.overlap_volume_mm3==Catch::Approx(160.).margin(.02));
+    CHECK_FALSE(print.plate_exact_overlap(0,0).valid);CHECK_FALSE(print.plate_exact_overlap(0,2).valid);
     const auto overlap=print.plate_overlap_report();
     CHECK_FALSE(overlap.limited);CHECK_FALSE(overlap.invalid);
     REQUIRE(overlap.affected_layers>0);CHECK(overlap.checked_layers==print.print_layers().size());
@@ -5025,6 +5034,9 @@ TEST_CASE("SLA completed native plate reports actual aligned overlapping instanc
     const auto clear_overlap=print.plate_overlap_report();
     CHECK_FALSE(clear_overlap.limited);CHECK_FALSE(clear_overlap.invalid);
     CHECK(clear_overlap.affected_layers==0);CHECK(clear_overlap.overlap_volume_mm3==0.);
+    const auto exact_clear=print.plate_exact_overlap(0,1);
+    REQUIRE(exact_clear.valid);CHECK(exact_clear.empty);CHECK(exact_clear.overlap_volume_mm3==0.);
+    CHECK(ic->get_offset().isApprox(Vec3d(175,25,0)));
 }
 
 

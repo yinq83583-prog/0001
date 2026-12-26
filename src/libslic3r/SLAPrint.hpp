@@ -84,6 +84,15 @@ struct SLAGeometryComponents {
 // Cross-instance geometry screening. Triangle contacts include touching
 // surfaces, not a measured Boolean overlap volume. Intentional same-instance
 // model/support/pad connections are excluded.
+struct SLAExactComponentChoice {
+    std::string object_name;
+    size_t instance_id=0,faces=0;
+    int kind=0; // 0 model, 1 supports, 2 pad
+};
+struct SLAExactOverlapResult {
+    bool valid=false,empty=false,limited=false;
+    double first_volume_mm3=0.,second_volume_mm3=0.,overlap_volume_mm3=0.;
+};
 struct SLAPlateCollisionPair {
     size_t first_instance=0, second_instance=0;
     int first_component=0, second_component=0; // 0 model, 1 supports, 2 pad
@@ -805,6 +814,8 @@ public:
         std::optional<size_t> weak_layer={},double weak_ratio=.20) const;
     SLAGeometryComponents geometry_components() const;
     SLAPlateCollisionReport plate_collision_report() const;
+    std::vector<SLAExactComponentChoice> plate_exact_components() const;
+    SLAExactOverlapResult plate_exact_overlap(size_t first,size_t second) const;
     SLAPlateOverlapReport plate_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
     SLASupportOverlapReport support_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
     void export_geometry_components(Zipper &zipper) const;

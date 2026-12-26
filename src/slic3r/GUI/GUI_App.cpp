@@ -16,6 +16,7 @@
 #include "libslic3r/Format/ArcSlaJob.hpp"
 #include "libslic3r/Format/ArcSlaConfig.hpp"
 #include <cstring>
+#include <Eigen/Geometry>
 #include "libslic3r/Zipper.hpp"
 #include <stdexcept>
 #include <wx/choicdlg.h>
@@ -4857,7 +4858,7 @@ void GUI_App::post_init()
                                 if(!dialog)return;
                                 auto* list=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-contact-list",dialog));
                                 auto* operation=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-contact-operation",dialog));
-                                bool all=list && list->GetCount()==2 && operation && operation->GetCount()==3;
+                                bool all=list && list->GetCount()==2 && operation && operation->GetCount()==4;
                                 if(all) {
                                     list->Check(0);list->Check(1);
                                     operation->SetSelection(2);
@@ -4923,6 +4924,95 @@ void GUI_App::post_init()
                                 std::abs(std::abs(double(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
                                 throw std::runtime_error("Precise contact translation undo did not restore real native support geometry");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored precise SLA contact translation";
+                            // The same actual two contacts now rotate and scale
+                            // around their physical centroid, in the real editor.
+                            const Vec3d a=printed->trafo()*(*repair_points)[0].pos.cast<double>();
+                            const Vec3d b=printed->trafo()*(*repair_points)[1].pos.cast<double>();
+                            const sla::IndexedMesh surface(printed->get_mesh_to_print().its);
+                            int face=-1;Vec3d nearest;
+                            if(surface.squared_distance(a,face,nearest)>1e-6||face<0)throw std::runtime_error("Rotation fixture contact not on the mesh");
+                            const Vec3d normal=surface.normal_by_face_id(face);
+                            Eigen::Index axis;normal.cwiseAbs().maxCoeff(&axis);
+                            const Eigen::AngleAxisd turn(5.*std::acos(-1.)/180.,Vec3d::Unit(axis));
+                            for(const auto& p:{a,b}) {
+                                const Vec3d target=(a+b)*.5+turn*(1.1*(p-(a+b)*.5));
+                                if(surface.squared_distance(target)>.0625)throw std::runtime_error("Rotation/scale fixture leaves mesh");
+                            }
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            plater_->select_all();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-edit-points",mainframe);
+                            if(button)button->UpdateWindowUI();
+                            if(!button||!button->IsEnabled())throw std::runtime_error("Contact transform editor unavailable");
+                            timer->Stop();auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked,axis]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-editor"));
+                                if(!dialog)return;
+                                auto* list=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-contact-list",dialog));
+                                auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-contact-operation",dialog));
+                                auto* ax=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-contact-axis",dialog));
+                                auto* angle=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-contact-angle",dialog));
+                                auto* scale=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-contact-scale",dialog));
+                                if(list&&list->GetCount()==2&&op&&op->GetCount()==4&&ax&&angle&&scale){
+                                    list->Check(0);list->Check(1);op->SetSelection(3);
+                                    wxCommandEvent change(wxEVT_CHOICE,op->GetId());change.SetEventObject(op);change.SetInt(3);
+                                    op->GetEventHandler()->ProcessEvent(change);
+                                    if(ax->IsEnabled()&&angle->IsEnabled()&&scale->IsEnabled()){
+                                        ax->SetSelection(int(axis));angle->SetValue("5");scale->SetValue("110");*checked=true;
+                                    }
+                                }
+                                dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);
+                            button->GetEventHandler()->ProcessEvent(click);
+                            if(!*checked)throw std::runtime_error("Actual contact rotate/scale editor not exercised");
+                            *repair_stage=240;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==240) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||
+                                printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            if(object->sla_points_status!=sla::PointsStatus::UserModified||object->sla_support_points.size()!=2||
+                               printed->get_support_points().size()!=2||printed->support_mesh().empty())
+                                throw std::runtime_error("Contact transform did not regenerate native tree");
+                            const Vec3d a=printed->trafo()*(*repair_points)[0].pos.cast<double>(), b=printed->trafo()*(*repair_points)[1].pos.cast<double>();
+                            const Vec3d center=(a+b)*.5;
+                            const sla::IndexedMesh surface(printed->get_mesh_to_print().its);
+                            int face=-1;Vec3d nearest;
+                            if(surface.squared_distance(a,face,nearest)>1e-6||face<0)throw std::runtime_error("Contact transform reference surface lost");
+                            Eigen::Index axis;surface.normal_by_face_id(face).cwiseAbs().maxCoeff(&axis);
+                            const Eigen::AngleAxisd turn(5.*std::acos(-1.)/180.,Vec3d::Unit(axis));
+                            for(size_t i=0;i<2;++i){
+                                const auto& old=(*repair_points)[i];const auto& p=object->sla_support_points[i];
+                                const Vec3d target=center+turn*(1.1*(printed->trafo()*old.pos.cast<double>()-center));
+                                Vec3d expected;int closest=-1;
+                                if(surface.squared_distance(target,closest,expected)>.0625||closest<0||
+                                   (printed->trafo()*p.pos.cast<double>()-expected).norm()>.002||
+                                   p.head_front_radius!=old.head_front_radius||p.is_new_island!=old.is_new_island)
+                                    throw std::runtime_error("Actual transformed contact geometry or metadata mismatch");
+                                bool found=false;for(const auto& backend:printed->get_support_points())
+                                    found|=(backend.pos.cast<double>()-expected).norm()<.002;
+                                if(!found)throw std::runtime_error("Transformed contact not regenerated");
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA contact rotation and scale regenerated two surface contacts";
+                            if(!plater_->can_undo())throw std::runtime_error("Contact transform not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            *repair_stage=241;plater_->undo();return;
+                        }
+                        if(*repair_stage==241) {
+                            auto* object=find_object();
+                            if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("Contact rotation and scale survived undo");
+                            *repair_stage=242;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==242) {
+                            auto* object=find_object();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||
+                               printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            if(object->sla_support_points!=*repair_points||printed->get_support_points().size()!=2||
+                               std::abs(std::abs(double(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
+                                throw std::runtime_error("Contact transform undo did not restore real native geometry");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored SLA contact rotation and scale";
                             object->config.set_key_value("support_head_width",new ConfigOptionFloat(*lattice_area_before));
                             // Two distinct closed solids in the same real selected object.
                             // Use unequal size cavities so picking by actual volume is observable.

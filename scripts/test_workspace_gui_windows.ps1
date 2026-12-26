@@ -248,6 +248,8 @@ try {
                 $log -notmatch 'Workspace smoke: one undo removed complete SLA manual link series' -or
                 $log -notmatch 'Workspace smoke: real SLA precise translation moved two surface contacts' -or
                 $log -notmatch 'Workspace smoke: one undo restored precise SLA contact translation' -or
+                $log -notmatch 'Workspace smoke: real SLA contact rotation and scale regenerated two surface contacts' -or
+                $log -notmatch 'Workspace smoke: one undo restored SLA contact rotation and scale' -or
                 $log -notmatch 'Workspace smoke: actual SLA main cavity dialog retained one of two closed cavities' -or
                 $log -notmatch 'Workspace smoke: one undo restored two native SLA hollow cavities and layer sections' -or
                 $log -notmatch 'Workspace smoke: real SLA open lattice GUI added native internal material and layer sections' -or

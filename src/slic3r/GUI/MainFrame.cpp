@@ -1173,11 +1173,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             operations.Add(_L("Delete selected support points"));
             operations.Add(_L("Change selected support tip diameters"));
             operations.Add(_L("Precisely translate selected support tips"));
+            operations.Add(_L("Rotate or scale selected support contacts"));
             auto* operation=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,operations);
             operation->SetName("entropy-sla-contact-operation");
             operation->SetSelection(1);
             layout->Add(operation,0,wxEXPAND|wxALL,FromDIP(8));
-            auto* grid=new wxFlexGridSizer(4,2,FromDIP(6),FromDIP(6));
+            auto* grid=new wxFlexGridSizer(7,2,FromDIP(6),FromDIP(6));
             grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Support tip diameter in mm (0.05 - 5.0)")),0,wxALIGN_CENTER_VERTICAL);
             auto* diameter_field=new wxTextCtrl(&dialog,wxID_ANY,wxString::Format("%.3f",double(points.front().head_front_radius*2.f)));
             diameter_field->SetName("entropy-sla-contact-diameter");grid->Add(diameter_field,1,wxEXPAND);
@@ -1189,6 +1190,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 fields[i]=new wxTextCtrl(&dialog,wxID_ANY,"0");
                 fields[i]->SetName(names[i]);grid->Add(fields[i],1,wxEXPAND);
             }
+            grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Print-space rotation axis")),0,wxALIGN_CENTER_VERTICAL);
+            wxArrayString axis_labels;axis_labels.Add("X");axis_labels.Add("Y");axis_labels.Add("Z");
+            auto* rot_axis=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,axis_labels);
+            rot_axis->SetName("entropy-sla-contact-axis");rot_axis->SetSelection(2);grid->Add(rot_axis,1,wxEXPAND);
+            grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Rotation angle (degrees)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* angle_field=new wxTextCtrl(&dialog,wxID_ANY,"0");
+            angle_field->SetName("entropy-sla-contact-angle");grid->Add(angle_field,1,wxEXPAND);
+            grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Contact layout scale (%)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* scale_field=new wxTextCtrl(&dialog,wxID_ANY,"100");
+            scale_field->SetName("entropy-sla-contact-scale");grid->Add(scale_field,1,wxEXPAND);
             grid->AddGrowableCol(1);layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
             auto* info=new wxStaticText(&dialog,wxID_ANY,_L("Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."));
             info->Wrap(FromDIP(500));layout->Add(info,0,wxEXPAND|wxALL,FromDIP(8));
@@ -1196,7 +1207,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const int mode=operation->GetSelection();
                 diameter_field->Enable(mode==1);
                 for(auto* field:fields)field->Enable(mode==2);
-                info->Enable(mode==2);
+                rot_axis->Enable(mode==3);angle_field->Enable(mode==3);scale_field->Enable(mode==3);
+                info->SetLabel(mode==3?_L("Rotate or uniformly scale at least two selected contacts around their physical centroid. Tip diameters remain unchanged. All contacts must stay within 0.25 mm of a similarly oriented real surface and not overlap."):_L("Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."));
+                info->Wrap(FromDIP(500));info->Enable(mode==2||mode==3);dialog.Layout();
             };
             operation->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){update();});
             list->Bind(wxEVT_CHECKLISTBOX,[&](wxCommandEvent& event) {
@@ -1214,7 +1227,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(selected.empty())return;
             const bool resize=operation->GetSelection()==1;
             const bool translate=operation->GetSelection()==2;
-            Vec3d delta=Vec3d::Zero();
+            const bool transform=operation->GetSelection()==3;
+            Vec3d delta=Vec3d::Zero(),axis=Vec3d::UnitZ();double angle=0.,scale=1.;
+            if(transform){
+                double percent=100.;const int choice=rot_axis->GetSelection();
+                if(selected.size()<2||choice<0||choice>2||!angle_field->GetValue().ToDouble(&angle)||!std::isfinite(angle)||std::abs(angle)>180.||
+                   !scale_field->GetValue().ToDouble(&percent)||!std::isfinite(percent)||percent<25.||percent>400.){
+                    wxMessageBox(_L("Select at least two contacts, an axis, an angle from -180 to 180 degrees and scale from 25 to 400 percent."),_L("Rotate or scale selected support contacts"),wxOK|wxICON_WARNING,this);return;
+                }
+                axis=Vec3d::Unit(choice);scale=percent/100.;
+            }
             if(translate) {
                 for(size_t i=0;i<3;++i) {
                     double value=0.;
@@ -1230,7 +1252,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxMessageBox(_L("Enter a valid diameter between 0.05 and 5.0 mm."),_L("Support tip diameter"),wxOK|wxICON_WARNING,this);
                 return;
             }
-            if (!resize && !translate && static_cast<size_t>(selected.size()) >= points.size()) {
+            if (!resize && !translate && !transform && static_cast<size_t>(selected.size()) >= points.size()) {
                 wxMessageBox(_L("Keep at least one support point, or disable supports in the process settings."),
                     _L("Edit support points"), wxOK | wxICON_INFORMATION, this);
                 return;
@@ -1245,7 +1267,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     _L("Edit support points"), wxOK | wxICON_WARNING, this);
                 return;
             }
-            if(translate) {
+            if(translate||transform) {
                 const auto* printed=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
                 if(!printed || !printed->is_step_done(slaposSupportPoints) || printed->get_mesh_to_print().empty())return;
                 std::vector<size_t> indices;indices.reserve(selected.size());
@@ -1257,13 +1279,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 {
                     wxBusyCursor busy;
                     const sla::IndexedMesh surface(printed->get_mesh_to_print().its);
-                    moved=sla::translate_support_contacts(surface,points,indices,printed->trafo(),delta);
+                    moved=sla::transform_support_contacts(surface,points,indices,printed->trafo(),delta,angle,axis,scale);
                 }
                 if(!moved) {
-                    wxMessageBox(_L("Support translation rejected: no valid non-overlapping surface contacts at these offsets."),_L("Precise support tip translation"),wxOK|wxICON_WARNING,this);
+                    wxMessageBox(transform?_L("Support layout transformation rejected: no valid non-overlapping surface contacts."):_L("Support translation rejected: no valid non-overlapping surface contacts at these offsets."),transform?_L("Rotate or scale selected support contacts"):_L("Precise support tip translation"),wxOK|wxICON_WARNING,this);
                     return;
                 }
-                m_plater->take_snapshot("Translate SLA support points");
+                m_plater->take_snapshot(transform?"Transform SLA support contacts":"Translate SLA support points");
                 object->replace_sla_support_points(std::move(*moved));
                 m_plater->reslice_SLA_supports(*object);
                 return;

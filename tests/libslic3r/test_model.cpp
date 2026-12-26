@@ -4715,6 +4715,24 @@ TEST_CASE("SLA precise support contact translation is atomic on real print mesh"
     CHECK_FALSE(sla::translate_support_contacts(mesh,points,{1,1},pose,Vec3d(1.,0.,0.)));
     CHECK_FALSE(sla::translate_support_contacts(mesh,points,{5},pose,Vec3d(1.,0.,0.)));
     CHECK_FALSE(sla::translate_support_contacts(mesh,points,{0},pose,Vec3d::Zero()));
+    const Vec3d center=(pose*points[0].pos.cast<double>()+pose*points[1].pos.cast<double>())*.5;
+    const Eigen::AngleAxisd rotation(10.*std::acos(-1.)/180.,Vec3d::UnitZ());
+    auto transformed=sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),10.,Vec3d::UnitZ(),1.1);
+    REQUIRE(transformed);CHECK((*transformed)[2]==points[2]);
+    for(size_t i:{size_t(0),size_t(1)}) {
+        const Vec3d expected=center+rotation*(1.1*(pose*points[i].pos.cast<double>()-center));
+        const Vec3d actual=pose*(*transformed)[i].pos.cast<double>();
+        CHECK(actual.isApprox(expected,1e-6));CHECK(mesh.squared_distance(actual)<1e-8);
+        auto restored=(*transformed)[i];restored.pos=points[i].pos;CHECK(restored==points[i]);
+    }
+    CHECK((pose*(*transformed)[0].pos.cast<double>()-pose*(*transformed)[1].pos.cast<double>()).norm()==Catch::Approx(8.8).margin(1e-5));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),90.,Vec3d::UnitZ(),1.));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),90.,Vec3d::UnitY(),1.));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),0.,Vec3d::UnitZ(),4.));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0},pose,Vec3d::Zero(),15.,Vec3d::UnitZ(),1.));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),15.,Vec3d::Zero(),1.));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),181.,Vec3d::UnitZ(),1.));
+    CHECK_FALSE(sla::transform_support_contacts(mesh,points,{0,1},pose,Vec3d::Zero(),0.,Vec3d::UnitZ(),.1));
 }
 
 

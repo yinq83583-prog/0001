@@ -42012,3 +42012,27 @@ msgstr "请输入 0.5 至 20 mm 的 XY 间距。"
 
 msgid "Recalculate verified contacts before applying changed settings."
 msgstr "应用修改后的设置前，请重新计算已验证的接触点。"
+
+msgid "Rotate or scale selected support contacts"
+msgstr "旋转或缩放选中的支撑接触点"
+
+msgid "Print-space rotation axis"
+msgstr "打印坐标旋转轴"
+
+msgid "Rotation angle (degrees)"
+msgstr "旋转角度（度）"
+
+msgid "Contact layout scale (%)"
+msgstr "接触点布局缩放（%）"
+
+msgid "Rotate or uniformly scale at least two selected contacts around their physical centroid. Tip diameters remain unchanged. All contacts must stay within 0.25 mm of a similarly oriented real surface and not overlap."
+msgstr "围绕真实打印坐标的中心旋转或等比缩放至少两个选中接触点。尖端直径保持不变。每个接触点须位于相近朝向真实表面的 0.25 mm 范围内且不得重叠。"
+
+msgid "Select at least two contacts, an axis, an angle from -180 to 180 degrees and scale from 25 to 400 percent."
+msgstr "请至少选择两个接触点，并选择旋转轴、-180 至 180 度角度及 25% 至 400% 缩放比例。"
+
+msgid "Support layout transformation rejected: no valid non-overlapping surface contacts."
+msgstr "支撑布局变换被拒绝：无法获得有效且不重叠的真实表面接触点。"
+
+msgid "Transform SLA support contacts"
+msgstr "变换 SLA 支撑接触点"

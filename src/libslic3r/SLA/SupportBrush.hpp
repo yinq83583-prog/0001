@@ -8,6 +8,7 @@
 #include <set>
 #include <map>
 #include <cstdint>
+#include <Eigen/Geometry>
 #include "libslic3r/TriangleMesh.hpp"
 #include "IndexedMesh.hpp"
 #include "SupportPoint.hpp"
@@ -116,19 +117,22 @@ size_t support_brush_erase(SupportPoints& points, const Vec3d& model_pos,
     return removed;
 }
 
-// Translate a selected set of real contacts in physical print millimeters.
+// Transform a selected set of real contacts about its physical print-space centroid.
 // Snap only within a small distance and to a similarly oriented surface.
 // An invalid target rejects the whole edit; untouched points and metadata
 // are preserved. The BVH belongs to the actual native print mesh.
-inline std::optional<SupportPoints> translate_support_contacts(
+inline std::optional<SupportPoints> transform_support_contacts(
     const IndexedMesh& mesh, const SupportPoints& points, const std::vector<size_t>& selection,
-    const Transform3d& to_print, const Vec3d& delta)
+    const Transform3d& to_print, const Vec3d& delta, double degrees, const Vec3d& axis, double scale)
 {
     constexpr double snap = .25;
     if (points.empty() || selection.empty() || selection.size() > 500 ||
         points.size() > 2000000 / selection.size() || mesh.indices().empty() ||
         !delta.allFinite() || delta.cwiseAbs().maxCoeff() > 100. ||
-        delta.squaredNorm() < 1e-8 || !to_print.matrix().allFinite() ||
+        !std::isfinite(degrees) || std::abs(degrees)>180. || !axis.allFinite() || !std::isfinite(axis.squaredNorm()) || axis.squaredNorm()<1e-10 ||
+        !std::isfinite(scale) || scale<.25 || scale>4. ||
+        ((std::abs(degrees)>1e-8||std::abs(scale-1.)>1e-8)&&selection.size()<2) ||
+        (delta.squaredNorm()<1e-8&&std::abs(degrees)<1e-8&&std::abs(scale-1.)<1e-8) || !to_print.matrix().allFinite() ||
         std::abs(to_print.linear().determinant()) < 1e-10) return {};
     const Transform3d inverse = to_print.inverse();
     if (!inverse.matrix().allFinite()) return {};
@@ -145,11 +149,17 @@ inline std::optional<SupportPoints> translate_support_contacts(
         if (!pos.allFinite() || !std::isfinite(p.head_front_radius) || p.head_front_radius <= 0.f) return {};
         physical.push_back(pos);
     }
+    Vec3d center=Vec3d::Zero();
+    for(size_t i:selection)center+=physical[i];
+    center/=double(selection.size());
+    const Eigen::AngleAxisd rotation(degrees*std::acos(-1.)/180.,axis.normalized());
     bool changed = false;
     for (size_t i : selection) {
         int before_face=-1, after_face=-1;
         Vec3d before, after;
-        const Vec3d target = physical[i] + delta;
+        const Vec3d target = degrees==0.&&scale==1. ? Vec3d(physical[i]+delta) :
+            Vec3d(center+rotation*(scale*(physical[i]-center))+delta);
+        if(!target.allFinite()||(target-physical[i]).cwiseAbs().maxCoeff()>100.)return {};
         const double before_d = mesh.squared_distance(physical[i], before_face, before);
         const double after_d = mesh.squared_distance(target, after_face, after);
         if (!std::isfinite(before_d) || !std::isfinite(after_d) ||
@@ -176,6 +186,14 @@ inline std::optional<SupportPoints> translate_support_contacts(
             if ((physical[i]-physical[j]).squaredNorm() < limit*limit) return {};
         }
     return result;
+}
+
+// Keep the established translation-only entry point and semantics.
+inline std::optional<SupportPoints> translate_support_contacts(
+    const IndexedMesh& mesh, const SupportPoints& points, const std::vector<size_t>& selection,
+    const Transform3d& to_print, const Vec3d& delta)
+{
+    return transform_support_contacts(mesh,points,selection,to_print,delta,0.,Vec3d::UnitZ(),1.);
 }
 
 // Closed screen-space region and perimeter sampling. The GUI raycasts every

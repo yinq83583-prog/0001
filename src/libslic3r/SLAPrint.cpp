@@ -1219,10 +1219,12 @@ void SLAPrintReport::export_zip(Zipper& zipper) const
               "This report is not a printer job or a guarantee of successful printing.\n";
 }
 
-SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume,size_t pocket_layer)
+SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2)
 {
     SLACavityReport report;
     report.layers=layers.size();
+    if(!std::isfinite(vent_area_threshold_mm2)||vent_area_threshold_mm2<0.||vent_area_threshold_mm2>1000.){report.invalid_layers=true;return report;}
+    report.vent_area_threshold_mm2=vent_area_threshold_mm2;
     if (layers.empty()) { report.invalid_layers=true; return report; }
     if (layers.size()>20000) { report.limited=true; return report; }
     pair_limit=std::min(pair_limit,size_t(500000));
@@ -1256,8 +1258,8 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
     rectangle.points={frame.min,Point(frame.max.x(),frame.min.y()),frame.max,Point(frame.min.x(),frame.max.y())};
 
     struct Node {
-        size_t parent=0, rank=0;
-        bool exterior=false, inner=false;
+        size_t parent=0, rank=0, vent_parent=0,vent_rank=0;
+        bool exterior=false, inner=false, vent_exterior=false;
         bool prefix_exterior=false, unvented_at_layer=false;
         size_t layer_id=0;
         SLACavityFinding section;
@@ -1281,6 +1283,16 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
         nodes[a].prefix_exterior |= nodes[b].prefix_exterior;
         if (nodes[a].rank==nodes[b].rank) ++nodes[a].rank;
     };
+    auto vent_root=[&](size_t i){
+        while(nodes[i].vent_parent!=i){nodes[i].vent_parent=nodes[nodes[i].vent_parent].vent_parent;i=nodes[i].vent_parent;}
+        return i;
+    };
+    auto join_vent=[&](size_t a,size_t b){
+        a=vent_root(a);b=vent_root(b);if(a==b)return;
+        if(nodes[a].vent_rank<nodes[b].vent_rank)std::swap(a,b);
+        nodes[b].vent_parent=a;nodes[a].vent_exterior|=nodes[b].vent_exterior;
+        if(nodes[a].vent_rank==nodes[b].vent_rank)++nodes[a].vent_rank;
+    };
     const double area_scale=SCALING_FACTOR*SCALING_FACTOR;
     for (size_t i=0;i<layers.size();++i) {
         const auto& layer=layers[i];
@@ -1300,8 +1312,8 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
                                 bb.max.x()>=frame.max.x() || bb.max.y()>=frame.max.y();
             const size_t id=nodes.size();
             Node node;
-            node.parent=id; node.inner=!at_frame;
-            node.exterior=at_frame || i==0 || i+1==layers.size();
+            node.parent=id; node.vent_parent=id;node.inner=!at_frame;
+            node.exterior=at_frame || i==0 || i+1==layers.size();node.vent_exterior=node.exterior;
             // The future top of the finished part is NOT an existing
             // vent during printing. The lower boundary and side exterior
             // are the only exterior seeds in the already-built prefix.
@@ -1325,8 +1337,14 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
             ++report.pair_checks;
             if (!a.bounds.overlap(b.bounds)) continue;
             const auto overlap=intersection_ex(a.geometry,b.geometry);
-            if (std::any_of(overlap.begin(),overlap.end(),[](const ExPolygon& p){return p.area()>0.;}))
-                join(a.id,b.id);
+            double largest=0.;
+            for(const auto& opening:overlap)largest=std::max(largest,opening.area()*area_scale);
+            if(largest>0.)join(a.id,b.id);
+            // Use the largest single connected crossing, not the combined
+            // area of disconnected tiny openings. Side openings within
+            // a single layer are not width/flow validated by this graph.
+            if(vent_area_threshold_mm2>0.&&largest>0.&&largest>=vent_area_threshold_mm2-1.e-9*std::max(1.,vent_area_threshold_mm2))
+                join_vent(a.id,b.id);
         }
         // All joins from this layer must finish before classification:
         // a new branch can connect to an earlier vent through another
@@ -1357,6 +1375,16 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
         if (b.peak_area_mm2>a.peak_area_mm2) {
             a.peak_area_mm2=b.peak_area_mm2; a.peak_x_mm=b.peak_x_mm; a.peak_y_mm=b.peak_y_mm;
             a.peak_z_mm=b.peak_z_mm; a.peak_section=b.peak_section;
+        }
+    }
+    if(vent_area_threshold_mm2>0.){
+        std::vector<bool> counted(nodes.size(),false);
+        for(size_t i=0;i<nodes.size();++i){
+            const auto& node=nodes[i];if(!node.inner||!groups[root(i)].exterior)continue;
+            const size_t restricted=vent_root(i);
+            if(nodes[restricted].vent_exterior)continue;
+            ++report.restricted_vent_sections;report.restricted_vent_volume_mm3+=node.section.volume_mm3;
+            if(!counted[restricted]){counted[restricted]=true;++report.restricted_vent_components;}
         }
     }
     // Only eventually exterior-connected components are counted here;
@@ -2652,7 +2680,7 @@ const std::vector<sla::SupportPoint>& SLAPrintObject::get_support_points() const
     return m_supportdata? m_supportdata->pts : EMPTY_SUPPORT_POINTS;
 }
 
-SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_volume,size_t pocket_layer) const
+SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2) const
 {
     // Use the native model sections after actual hollow/drain subtraction
     // and printer corrections, not the preview mesh or support/raft areas.
@@ -2668,7 +2696,7 @@ SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_vol
         layers.push_back({&m_model_slices[id],record.slice_level(),record.layer_height()});
     }
     if (layers.size()!=m_model_slices.size()) { SLACavityReport report; report.invalid_layers=true; return report; }
-    return analyze_sla_cavities(layers,pair_limit,include_volume,pocket_layer);
+    return analyze_sla_cavities(layers,pair_limit,include_volume,pocket_layer,vent_area_threshold_mm2);
 }
 
 sla::WallThicknessReport SLAPrintObject::wall_thickness_report(double threshold_mm, size_t sample_limit) const

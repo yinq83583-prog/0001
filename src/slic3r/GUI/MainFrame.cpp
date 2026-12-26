@@ -3317,6 +3317,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             cavities->SetName("entropy-sla-cavity-scan");
             controls->Add(cavities,0,wxALL,FromDIP(4));
             layout->Add(controls,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* vent_row=new wxBoxSizer(wxHORIZONTAL);
+            vent_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Minimum inter-layer vent opening (mm², 0 = off)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            auto* vent_threshold=new wxTextCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(85,-1)));
+            vent_threshold->SetName("entropy-sla-vent-threshold");
+            vent_row->Add(vent_threshold,0,wxALL,FromDIP(4));layout->Add(vent_row,0,wxEXPAND|wxALL,FromDIP(4));
             auto* show=new wxCheckBox(&dialog,wxID_ANY,_L("Show thin wall risk points in 3D (X-ray)"));
             show->SetName("entropy-sla-wall-markers");
             show->Enable(one_instance && view);
@@ -3440,10 +3445,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 else if (m_plater) if (auto* canvas=m_plater->get_view3D_canvas3D()) canvas->clear_sla_wall_risk_points();
             });
             auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,show_pocket,pocket_layer,
-                                pocket_prev,pocket_next,affected,peak_layer,detail]() {
+                                pocket_prev,pocket_next,affected,peak_layer,detail,vent_threshold]() {
                 affected->clear(); *peak_layer=0;
                 pocket_prev->Enable(false); pocket_next->Enable(false);
                 const size_t requested_layer=size_t(pocket_layer->GetValue());
+                double min_vent=0.;
+                if(!vent_threshold->GetValue().ToDouble(&min_vent)||!std::isfinite(min_vent)||min_vent<0.||min_vent>1000.){
+                    detail->SetValue(_L("Enter a vent opening area from 0 to 1000 mm²."));return;
+                }
                 auto* canvas=m_plater?m_plater->get_view3D_canvas3D():nullptr;
                 if (canvas) canvas->clear_sla_cavity_outlines();
                 if (!m_plater || m_plater->printer_technology()!=ptSLA ||
@@ -3457,7 +3466,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 SLACavityReport report;
                 try {
                     wxBusyCursor busy;
-                    report=po->cavity_report(500000,show_volume->GetValue(),requested_layer);
+                    report=po->cavity_report(500000,show_volume->GetValue(),requested_layer,min_vent);
                 } catch (const std::exception& e) {
                     detail->SetValue(from_u8(e.what())); return;
                 }
@@ -3478,6 +3487,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     const double pocket_z=requested_layer?report.temporary_pocket_selected_z_mm:report.temporary_pocket_peak_z_mm;
                     count(_L("Interior sections connected to exterior"),report.exterior_connected_inner_sections);
                     count(_L("Enclosed cavity components"),report.enclosed_components);
+                    if(report.vent_area_threshold_mm2>0.){
+                        message+="\n"+_L("Restricted inter-layer vent opening analysis")+"\n";
+                        message+=_L("Minimum connected opening area")+wxString::Format(": %.3f mm²\n",report.vent_area_threshold_mm2);
+                        count(_L("Restricted but geometrically open sections"),report.restricted_vent_sections);
+                        count(_L("Restricted passage groups"),report.restricted_vent_components);
+                        message+=_L("Restricted interior volume")+wxString::Format(": %.3f mm³\n",report.restricted_vent_volume_mm3);
+                        message+=_L("Counts geometrically open interior sections without a path through individual inter-layer openings meeting the threshold. Planar side-opening width, resin flow, pad and support obstruction are not assessed.")+"\n";
+                    }
                     message+="\n"+_L("Layer-order suction pocket screening")+"\n";
                     count(_L("Temporarily unvented interior sections"),report.temporary_pocket_sections);
                     count(_L("Layers with temporarily unvented pockets"),report.temporary_pocket_layers);

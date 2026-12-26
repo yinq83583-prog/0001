@@ -42420,3 +42420,27 @@ msgstr "建议移除的冗余自动加强杆"
 
 msgid "Only automatic braces with verified positive model overlap and a separate model-clear automatic connection on the same pillars are suggested. This is not a structural strength guarantee."
 msgstr "只建议移除已验证穿入模型、且同两柱之间另有已检查净空的自动加强杆。此复核不是结构强度保证。"
+
+msgid "Minimum inter-layer vent opening (mm², 0 = off)"
+msgstr "最小层间通气开口面积（mm²，0＝关闭）"
+
+msgid "Enter a vent opening area from 0 to 1000 mm²."
+msgstr "请输入 0–1000 mm² 的开口面积。"
+
+msgid "Restricted inter-layer vent opening analysis"
+msgstr "狭窄层间通气路径分析"
+
+msgid "Minimum connected opening area"
+msgstr "最小连续开口面积"
+
+msgid "Restricted but geometrically open sections"
+msgstr "几何连通但通气受限的层截面"
+
+msgid "Restricted passage groups"
+msgstr "通气受限区域组"
+
+msgid "Restricted interior volume"
+msgstr "通气受限内部体积"
+
+msgid "Counts geometrically open interior sections without a path through individual inter-layer openings meeting the threshold. Planar side-opening width, resin flow, pad and support obstruction are not assessed."
+msgstr "统计几何上已连通外部、但无法沿每个满足面积阈值的独立层间开口到达外部的截面；不验证同层侧向开口宽度、树脂流动、底筏或支撑阻塞。"

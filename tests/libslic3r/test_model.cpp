@@ -3800,6 +3800,13 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     REQUIRE(alternate.temporary_pocket_selected_outlines.size()==1);
     REQUIRE(opened.temporary_pocket_peak_outlines.size()==1);
     CHECK(opened.temporary_pocket_peak_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.).margin(.02));
+    const auto wide=cup_print.objects().front()->cavity_report(500000,false,0,20.);
+    REQUIRE(wide.evaluated);CHECK(wide.restricted_vent_sections==0);
+    const auto restricted=cup_print.objects().front()->cavity_report(500000,false,0,40.);
+    REQUIRE(restricted.evaluated);CHECK(restricted.enclosed_components==0);
+    CHECK(restricted.restricted_vent_sections==15);CHECK(restricted.restricted_vent_components==15);
+    CHECK(restricted.restricted_vent_volume_mm3==Catch::Approx(270.).margin(.2));
+    CHECK(restricted.temporary_pocket_sections==opened.temporary_pocket_sections);
 }
 
 TEST_CASE("SLA enclosed cavity peak outlines preserve islands and display limits", "[Model][SLA]")
@@ -3831,6 +3838,17 @@ TEST_CASE("SLA enclosed cavity peak outlines preserve islands and display limits
     REQUIRE(open_peak.holes.size()==1);
     CHECK_FALSE(open_peak.contains(Point(scaled(5.),scaled(5.)),false));
     CHECK(open_peak.contains(Point(scaled(3.),scaled(3.)),false));
+    // Open cavity with a real 1 mm² contiguous opening at its neck.
+    ExPolygon narrow_ring=outer;auto narrow_hole=rect(4.5,4.5,1,1).contour;
+    narrow_hole.reverse();narrow_ring.holes.push_back(narrow_hole);
+    const ExPolygons wide_void{ring},narrow_void{narrow_ring};
+    const std::vector<SLACavityLayerView> neck{{&solid,.5,1.},{&wide_void,1.5,1.},{&narrow_void,2.5,1.},{&narrow_void,3.5,1.}};
+    const auto narrow=analyze_sla_cavities(neck,500000,false,0,2.);
+    REQUIRE(narrow.evaluated);CHECK(narrow.enclosed_components==0);CHECK(narrow.restricted_vent_sections==2);
+    CHECK(narrow.restricted_vent_components==2);CHECK(narrow.restricted_vent_volume_mm3==Catch::Approx(37.));
+    const auto allowed=analyze_sla_cavities(neck,500000,false,0,1.);
+    REQUIRE(allowed.evaluated);CHECK(allowed.restricted_vent_sections==0);CHECK(allowed.restricted_vent_volume_mm3==0.);
+    CHECK(analyze_sla_cavities(neck,500000,false,0,-1.).invalid_layers);
     // 101 disconnected voids: classify all, show whole contours for the largest 100.
     ExPolygon board=rect(0,0,40,40),perforated=board;
     for (size_t i=0;i<101;++i) {

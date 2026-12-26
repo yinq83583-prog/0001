@@ -232,6 +232,11 @@ struct SLACavityReport {
     size_t layers = 0, checked_layers = 0, void_sections = 0, inner_void_sections = 0;
     size_t pair_checks = 0, exterior_connected_inner_sections = 0, enclosed_components = 0;
     double enclosed_volume_mm3 = 0.;
+    // Geometrically open regions whose contiguous-layer path lacks a
+    // single positive opening meeting the requested area threshold.
+    // Side-connected planar regions are not width/flow validated.
+    double vent_area_threshold_mm2=0.,restricted_vent_volume_mm3=0.;
+    size_t restricted_vent_sections=0,restricted_vent_components=0;
     // For components eventually open to exterior, count interior sections
     // without a positive-area path to exterior in the already-built prefix.
     // Not a fluid or pressure simulation; sealed components remain separate.
@@ -255,7 +260,7 @@ struct SLACavityReport {
     bool volumes_limited = false;
 };
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,
-    size_t pair_limit = 500000, bool include_volume = false, size_t pocket_layer = 0);
+    size_t pair_limit = 500000, bool include_volume = false, size_t pocket_layer = 0,double vent_area_threshold_mm2=0.);
 
 // A read-only proposal for a completed exposure stack. Each edit appends real
 // surface contacts while retaining existing points (in model object coordinates).
@@ -355,7 +360,7 @@ public:
     sla::SupportQualityReport support_quality() const;
     sla::SupportMemberExactOverlap exact_support_component_overlap(size_t first,size_t second) const;
     sla::WallThicknessReport wall_thickness_report(double threshold_mm, size_t sample_limit = 40000) const;
-    SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false,size_t pocket_layer = 0) const;
+    SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false,size_t pocket_layer = 0,double vent_area_threshold_mm2=0.) const;
 
     // The public Slice record structure. It corresponds to one printable layer.
     class SliceRecord {

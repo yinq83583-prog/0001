@@ -881,7 +881,7 @@ static bool valid_manual_pillar_key(const CrossbraceAxisKey& key)
 bool add_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,ManualCrossbraceLink spec)
 {
     if(entries.size()>=32 || !valid_manual_axis_key(spec.first) || !valid_manual_axis_key(spec.second) ||
-        (!valid_manual_pillar_key(spec.first)&&!valid_manual_pillar_key(spec.second)) || spec.first==spec.second ||
+        spec.first==spec.second ||
         spec.first_height<10 || spec.first_height>90 || spec.second_height<10 ||
         spec.second_height>90 || spec.diameter_percent<50 || spec.diameter_percent>100)return false;
     if(spec.second<spec.first) {std::swap(spec.first,spec.second);std::swap(spec.first_height,spec.second_height);}
@@ -909,14 +909,15 @@ bool parse_manual_crossbrace_links(const std::string& value,std::vector<ManualCr
     if(value.size()>8192)return false;
     std::istringstream in(value);in.imbue(std::locale::classic());
     std::string version;int count=0;
-    if(!(in>>version>>count) || (version!="v1"&&version!="v2") || count<0 || count>32)return false;
+    if(!(in>>version>>count) || (version!="v1"&&version!="v2"&&version!="v3") || count<0 || count>32)return false;
     std::vector<ManualCrossbraceLink> parsed;
     for(int i=0;i<count;++i) {
         ManualCrossbraceLink spec;
         for(int& v:spec.first)if(!(in>>v))return false;
         for(int& v:spec.second)if(!(in>>v))return false;
         if(!(in>>spec.first_height>>spec.second_height>>spec.diameter_percent) ||
-            !(spec.first<spec.second) || (version=="v1"&&(!valid_manual_pillar_key(spec.first)||!valid_manual_pillar_key(spec.second))) || !add_manual_crossbrace_link(parsed,spec))return false;
+            !(spec.first<spec.second) || (version=="v1"&&(!valid_manual_pillar_key(spec.first)||!valid_manual_pillar_key(spec.second))) ||
+            (version=="v2"&&!valid_manual_pillar_key(spec.first)&&!valid_manual_pillar_key(spec.second)) || !add_manual_crossbrace_link(parsed,spec))return false;
     }
     std::string extra;if(in>>extra)return false;
     out=std::move(parsed);return true;
@@ -927,7 +928,8 @@ std::string serialize_manual_crossbrace_links(const std::vector<ManualCrossbrace
     if(entries.empty())return {};
     std::ostringstream out;out.imbue(std::locale::classic());
     const bool branch=std::any_of(entries.begin(),entries.end(),[](const auto& row){return !valid_manual_pillar_key(row.first)||!valid_manual_pillar_key(row.second);});
-    out<<(branch?"v2 ":"v1 ")<<entries.size();
+    const bool dual=std::any_of(entries.begin(),entries.end(),[](const auto& row){return !valid_manual_pillar_key(row.first)&&!valid_manual_pillar_key(row.second);});
+    out<<(dual?"v3 ":branch?"v2 ":"v1 ")<<entries.size();
     for(const auto& row:entries) {
         for(int v:row.first)out<<' '<<v;
         for(int v:row.second)out<<' '<<v;
@@ -943,7 +945,7 @@ std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& 
     const bool branch=first.kind!=SupportMemberKind::Pillar||second.kind!=SupportMemberKind::Pillar;
     auto eligible=[](const SupportMember& m){return m.kind==SupportMemberKind::Pillar||m.kind==SupportMemberKind::Crossbridge;};
     if(!add_manual_crossbrace_link(once,spec) || !eligible(first)||!eligible(second)||
-        (first.kind!=SupportMemberKind::Pillar&&second.kind!=SupportMemberKind::Pillar)||crossbrace_axis_key(first.start,first.end)!=std::optional<CrossbraceAxisKey>{spec.first} ||
+        crossbrace_axis_key(first.start,first.end)!=std::optional<CrossbraceAxisKey>{spec.first} ||
         crossbrace_axis_key(second.start,second.end)!=std::optional<CrossbraceAxisKey>{spec.second} ||
         !std::isfinite(slope_rad) || slope_rad<0. || slope_rad>=PI*.5 || !std::isfinite(max_length) ||
         max_length<=0. || !std::isfinite(minimum_z))return {};

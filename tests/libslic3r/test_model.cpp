@@ -3055,6 +3055,24 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     const SupportMember blocker{Vec3d(4,0,0),Vec3d(4,0,20),.5,.5,SupportMemberKind::Pillar};
     CHECK_FALSE(sla::manual_branch_clear(*branch,{pa,brace,blocker},*ka,*kc));
     CHECK_FALSE(sla::manual_branch_clear(*branch,{pa,brace,brace},*ka,*kc));
+    const SupportMember lower_brace{Vec3d(0,4,6),Vec3d(4,4,2),.5,.5,SupportMemberKind::Crossbridge};
+    const auto kd=sla::crossbrace_axis_key(lower_brace.start,lower_brace.end);REQUIRE(kd);
+    const sla::ManualCrossbraceLink dual_spec{*kc,*kd,50,50,60};
+    std::vector<sla::ManualCrossbraceLink> dual_rows;
+    REQUIRE(sla::add_manual_crossbrace_link(dual_rows,dual_spec));
+    const auto v3=sla::serialize_manual_crossbrace_links(dual_rows);
+    CHECK(v3.rfind("v3 ",0)==0);
+    std::vector<sla::ManualCrossbraceLink> dual_roundtrip;
+    REQUIRE(sla::parse_manual_crossbrace_links(v3,dual_roundtrip));REQUIRE(dual_roundtrip.size()==1);
+    CHECK_FALSE(sla::parse_manual_crossbrace_links("v2"+v3.substr(2),dual_roundtrip));
+    const auto dual=sla::make_manual_crossbrace(dual_spec,brace,lower_brace,PI/4,20.,1.);
+    REQUIRE(dual);CHECK((dual->start-Vec3d(8,0,12)).norm()<1.e-8);CHECK((dual->end-Vec3d(2,4,4)).norm()<1.e-8);
+    CHECK(sla::manual_branch_clear(*dual,{brace,lower_brace},*kc,*kd));
+    const SupportMember obstructing{Vec3d(5,2,0),Vec3d(5,2,20),.5,.5,SupportMemberKind::Pillar};
+    CHECK_FALSE(sla::manual_branch_clear(*dual,{brace,lower_brace,obstructing},*kc,*kd));
+    CHECK_FALSE(sla::manual_branch_clear(*dual,{brace,lower_brace,lower_brace},*kc,*kd));
+    auto manual_target=lower_brace;manual_target.kind=SupportMemberKind::ManualCrossbridge;
+    CHECK_FALSE(sla::make_manual_crossbrace(dual_spec,brace,manual_target,PI/4,20.,1.).has_value());
     CHECK_FALSE(sla::make_manual_crossbrace(decoded[0],pa,pb,PI/4,5.,1.).has_value());
     CHECK_FALSE(sla::make_manual_crossbrace(decoded[0],pa,pb,PI/4,20.,5.).has_value());
     auto level=decoded[0];level.second_height=level.first_height;
@@ -3189,6 +3207,32 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     CHECK((found->member.start-selected_geometry->start).norm()<1e-6);CHECK((found->member.end-selected_geometry->end).norm()<1e-6);
     CHECK(found->member.start_radius==Catch::Approx(selected_geometry->start_radius));
     CHECK(its_volume(branched->retrieve_mesh(sla::MeshType::Support))>its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
+    // Select two original automatic members in the same real generated tree.
+    std::optional<sla::ManualCrossbraceLink> dual_join;
+    std::optional<SupportMember> dual_geometry;
+    for(const auto& a:original_members)for(const auto& b:original_members){
+        if(dual_join||a.kind!=SupportMemberKind::Crossbridge||b.kind!=SupportMemberKind::Crossbridge)continue;
+        const auto ka2=sla::crossbrace_axis_key(a.start,a.end),kb2=sla::crossbrace_axis_key(b.start,b.end);
+        if(!ka2||!kb2||!(*ka2<*kb2))continue;
+        for(int h1=10;h1<=90&&!dual_join;h1+=5)for(int h2=10;h2<=90&&!dual_join;h2+=5){
+            const sla::ManualCrossbraceLink spec{*ka2,*kb2,h1,h2,50};
+            const auto candidate=sla::make_manual_crossbrace(spec,a,b,PI/4,20.,-17.);
+            if(candidate&&sla::manual_branch_clear(*candidate,original_members,*ka2,*kb2)&&
+               sla::crossbrace_envelope_clear(mesh,candidate->start,candidate->end,candidate->start_radius,.5)){
+                dual_join=spec;dual_geometry=candidate;
+            }
+        }
+    }
+    REQUIRE(dual_join);REQUIRE(dual_geometry);
+    cfg.manual_crossbrace_links.clear();REQUIRE(sla::add_manual_crossbrace_link(cfg.manual_crossbrace_links,*dual_join));
+    const auto joined=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(joined);
+    const auto dual_report=joined->member_clearance_report();
+    REQUIRE(dual_report.manual_links_applied==1);CHECK(dual_report.manual_crossbridges==1);CHECK(dual_report.crossbridges==baseline.crossbridges);
+    const auto actual_dual=std::find_if(dual_report.inspections.begin(),dual_report.inspections.end(),[](const auto& row){return row.member.kind==SupportMemberKind::ManualCrossbridge;});
+    REQUIRE(actual_dual!=dual_report.inspections.end());
+    CHECK((actual_dual->member.start-dual_geometry->start).norm()<1.e-6);CHECK((actual_dual->member.end-dual_geometry->end).norm()<1.e-6);
+    CHECK(its_volume(joined->retrieve_mesh(sla::MeshType::Support))>its_volume(original->retrieve_mesh(sla::MeshType::Support))+.01);
+
 }
 
 TEST_CASE("SLA native print report keeps exposure and tilt times in physical layer order", "[Model][SLA]")

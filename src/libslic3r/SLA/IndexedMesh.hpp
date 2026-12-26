@@ -240,8 +240,10 @@ bool add_crossbrace_suppression(std::vector<CrossbraceAxisKey>& entries,const Cr
 std::vector<size_t> plan_crossbrace_suppressions(const std::vector<SupportMember>& members,
     const std::vector<CrossbraceAxisKey>& requests);
 
-// A manual connection joins two actual vertical pillar bodies at selected
-// heights (bottom=0%, top=100%). Keys are local to the generated geometry.
+// A manual connection joins two actual generated pillars or original automatic
+// crossbraces at selected percentages (pillar bottom/top, brace canonical A/B).
+// v1 pillar pair, v2 single diagonal, v3 two original diagonal members; keys
+// are local to the generated geometry, never arbitrary free-space endpoints.
 struct ManualCrossbraceLink {
     CrossbraceAxisKey first{},second{};
     int first_height=20,second_height=80,diameter_percent=80;

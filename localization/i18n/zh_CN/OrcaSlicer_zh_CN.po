@@ -42309,3 +42309,9 @@ msgstr "填充完整连通平滑曲面（360°环绕）"
 
 msgid "Smooth wrap can reach every connected face through smooth manifold edges without a seed normal limit. It may add contacts on hidden sides, including upper-facing surfaces. Review the generated supports before printing."
 msgstr "全向模式通过平滑流形边扩展，不受起始面法线角度限制，可到达整片连通曲面，包括相机不可见及朝上的表面。打印前请检查生成的支撑。"
+
+msgid "Add connection between generated pillars or automatic crossbraces"
+msgstr "在已生成的支撑柱或自动斜加强杆之间添加连杆"
+
+msgid "Choose two distinct generated pillars or automatic crossbraces, with valid axis positions and diameter. Branches require a clear path and a single link; obstructed or out-of-range requests are not saved."
+msgstr "请选择两根不同的已生成支撑柱或自动斜加强杆，并输入有效的轴线位置与直径。分支只支持单根连杆，要求路径净空；受阻或越界请求不会保存。"

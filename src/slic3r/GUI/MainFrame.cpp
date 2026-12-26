@@ -2167,7 +2167,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* box=new wxBoxSizer(wxVERTICAL);
                 auto* operation=new wxChoice(&edit,wxID_ANY);
                 operation->SetName("entropy-sla-manual-operation");
-                operation->Append(_L("Add connection between pillars or a pillar and an automatic crossbrace"));
+                operation->Append(_L("Add connection between generated pillars or automatic crossbraces"));
                 for(size_t i=0;i<manual_links.size();++i) {
                     const auto& row=manual_links[i];
                     operation->Append(_L("Remove stored link")+wxString::Format(" #%llu  (%.2f, %.2f) %d%% / (%.2f, %.2f) %d%%",
@@ -2291,7 +2291,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                 }
                 if(!valid) {
-                    wxMessageBox(_L("Choose two distinct pillars or one pillar and an automatic crossbrace, with valid axis positions and diameter. Branches require a clear path and a single link; obstructed or out-of-range requests are not saved."),
+                    wxMessageBox(_L("Choose two distinct generated pillars or automatic crossbraces, with valid axis positions and diameter. Branches require a clear path and a single link; obstructed or out-of-range requests are not saved."),
                         _L("Manual pillar connections"),wxOK|wxICON_WARNING,&dialog);return;
                 }
                 pending_links=sla::serialize_manual_crossbrace_links(next);dialog.EndModal(wxID_OK);

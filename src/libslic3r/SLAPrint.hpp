@@ -121,6 +121,26 @@ struct SLAIslandReport {
     std::vector<SLAIslandFinding> findings; // bounded display list, totals are complete
 };
 
+// Geometric area coverage of individual merged exposure regions against the
+// immediately preceding physical layer. This is not support strength analysis.
+struct SLALayerContactRegion {
+    double area_mm2=0.,covered_mm2=0.,center_x_mm=0.,center_y_mm=0.;
+};
+struct SLALayerContactFinding {
+    size_t layer=0;
+    double z_mm=0.;
+    SLALayerContactRegion region;
+};
+struct SLALayerContactReport {
+    size_t checked_layers=0,checked_regions=0,affected_layers=0,weak_regions=0,disconnected_regions=0;
+    double weak_uncovered_area_mm2=0.,minimum_positive_ratio=1.;
+    size_t worst_layer=0; // one-based; zero if no weak connection
+    bool limited=false;
+    std::vector<SLALayerContactFinding> findings;
+};
+std::vector<SLALayerContactRegion> sla_layer_contact_coverage(const ExPolygons& section,const ExPolygons& below,
+    double min_area_mm2,size_t& work,size_t budget=10000000);
+
 // Immutable analytic snapshot of a completed plate. Areas are merged
 // model/support/pad polygon areas, not anti-aliased pixel counts.
 struct SLAPrintReportLayer {
@@ -762,6 +782,7 @@ public:
     // Exact printer raster images for analysis, not a standalone firmware job.
     void export_exposure_stack(Zipper &zipper) const;
     SLAIslandReport island_report(double min_area_mm2 = 0.01) const;
+    SLALayerContactReport layer_contact_report(double minimum_ratio=.20,double min_area_mm2=.01) const;
     SLAPrintReport print_report(double min_area_mm2 = 0.01) const;
     SLALaserVectorPlan laser_vector_layer(size_t index,double spacing_mm,double angle_degrees) const;
     SLALaserVectorStackSummary export_laser_vector_stack(Zipper& zip,double spacing_mm,double base_angle_degrees,

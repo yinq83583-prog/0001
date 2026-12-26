@@ -804,6 +804,88 @@ std::vector<SLAIslandRegion> find_sla_layer_islands(const ExPolygons &section,
     return result;
 }
 
+std::vector<SLALayerContactRegion> sla_layer_contact_coverage(const ExPolygons& section,const ExPolygons& below,
+    double min_area_mm2,size_t& work,size_t budget)
+{
+    if(!std::isfinite(min_area_mm2)||min_area_mm2<0.||work>budget)
+        throw SlicingError(L("Invalid layer contact analysis parameters."));
+    auto consume=[&](size_t n){
+        if(n>budget-work)throw SlicingError(L("Layer contact analysis exceeds its work limit."));
+        work+=n;
+    };
+    auto count=[&](const ExPolygon& p){
+        consume(p.contour.size());for(const auto& h:p.holes)consume(h.size());
+    };
+    consume(below.size());consume(section.size());
+    std::vector<std::pair<BoundingBox,size_t>> candidates;candidates.reserve(below.size());
+    for(size_t i=0;i<below.size();++i){
+        count(below[i]);if(!below[i].contour.points.empty())candidates.emplace_back(below[i].contour.bounding_box(),i);
+    }
+    std::sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){return a.first.min.x()<b.first.min.x();});
+    std::vector<SLALayerContactRegion> result;result.reserve(section.size());
+    const double area_scale=SCALING_FACTOR*SCALING_FACTOR;
+    for(const auto& region:section){
+        count(region);
+        const double area=region.area()*area_scale;
+        if(!std::isfinite(area))throw SlicingError(L("Invalid layer contact analysis geometry."));
+        if(region.contour.points.empty()||area<=0.||area<min_area_mm2)continue;
+        const BoundingBox bounds=region.contour.bounding_box();
+        ExPolygons clips;
+        for(const auto& candidate:candidates){
+            consume(1);
+            if(candidate.first.min.x()>bounds.max.x())break;
+            if(!bounds.overlap(candidate.first))continue;
+            count(below[candidate.second]);
+            clips.push_back(below[candidate.second]);
+        }
+        double covered=0.;
+        if(!clips.empty()){
+            // Union the preceding regions before intersecting, even for
+            // caller-supplied overlapping input: never double count contact.
+            auto merged=union_ex(clips);for(const auto& p:merged)count(p);
+            const auto overlap=intersection_ex(region,merged);
+            for(const auto& p:overlap){count(p);covered+=std::max(0.,p.area()*area_scale);}
+        }
+        if(!std::isfinite(covered)||covered>area+std::max(1e-7,area*1e-6))
+            throw SlicingError(L("Invalid layer contact analysis geometry."));
+        const Point center=bounds.center();
+        result.push_back({area,std::clamp(covered,0.,area),unscaled<double>(center.x()),unscaled<double>(center.y())});
+    }
+    return result;
+}
+SLALayerContactReport SLAPrint::layer_contact_report(double minimum_ratio,double min_area_mm2) const
+{
+    if(!std::isfinite(minimum_ratio)||minimum_ratio<=0.||minimum_ratio>1.||
+       !std::isfinite(min_area_mm2)||min_area_mm2<0.)
+        throw SlicingError(L("Invalid layer contact analysis parameters."));
+    if(!exposure_stack_ready())
+        throw SlicingError(L("SLA layer images are incomplete. Slice the entire plate before exporting."));
+    SLALayerContactReport report;size_t work=0;
+    if(m_printer_input.size()>20000)throw SlicingError(L("Layer contact analysis exceeds its work limit."));
+    const ExPolygons empty;
+    for(size_t i=0;i<m_printer_input.size();++i){
+        const auto& layer=m_printer_input[i];if(layer.slices().empty())continue;
+        const double top=unscaled<double>(layer.level()),thickness=layer.slices().front().get().layer_height(),bottom=top-thickness;
+        ++report.checked_layers;
+        if(i==0&&bottom<=1e-5)continue;
+        const bool contiguous=i>0&&std::abs(unscaled<double>(m_printer_input[i-1].level())-bottom)<=1e-5;
+        const auto regions=sla_layer_contact_coverage(layer.transformed_slices(),contiguous?m_printer_input[i-1].transformed_slices():empty,min_area_mm2,work);
+        bool affected=false;
+        for(const auto& region:regions){
+            ++report.checked_regions;
+            const double ratio=region.covered_mm2/region.area_mm2;
+            if(ratio<=0.){++report.disconnected_regions;continue;}
+            if(ratio+1.e-10>=minimum_ratio)continue;
+            ++report.weak_regions;affected=true;
+            report.weak_uncovered_area_mm2+=region.area_mm2-region.covered_mm2;
+            if(ratio<report.minimum_positive_ratio){report.minimum_positive_ratio=ratio;report.worst_layer=i+1;}
+            if(report.findings.size()<200)report.findings.push_back({i,top-thickness*.5,region});
+        }
+        if(affected)++report.affected_layers;
+    }
+    return report;
+}
+
 SLAIslandReport SLAPrint::island_report(double min_area_mm2) const
 {
     if (!std::isfinite(min_area_mm2) || min_area_mm2 < 0.)

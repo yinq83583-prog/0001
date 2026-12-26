@@ -258,6 +258,7 @@ try {
                 $log -notmatch 'Workspace smoke: one undo restored original curved patch contact set' -or
                 $log -notmatch 'Workspace smoke: real SLA plate geometry review presented model, support and pad, excluded own contacts' -or
                 $log -notmatch 'Workspace smoke: actual native layer overlap dialog excluded same-instance model and supports' -or
+                $log -notmatch 'Workspace smoke: actual weak layer contacts classified real merged regions, weak=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual SLA export button wrote SL1, matched preview layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual read-only SL1 inspection dialog matched layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: original SL1 layer preview and byte-identical PNG save verified, layer=2' -or

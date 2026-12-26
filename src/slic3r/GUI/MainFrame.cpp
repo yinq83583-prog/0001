@@ -3367,9 +3367,54 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* peak=new wxButton(&dialog,wxID_ANY,_L("Go to peak overlap layer"));
             peak->SetName("entropy-sla-overlap-peak");
             peak->Enable(false);layout->Add(peak,0,wxALL,FromDIP(4));
-            std::optional<size_t> focus_layer,peak_layer;
+            auto* contact_row=new wxBoxSizer(wxHORIZONTAL);
+            contact_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Minimum layer contact (%)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            auto* contact_ratio=new wxTextCtrl(&dialog,wxID_ANY,"20",wxDefaultPosition,wxSize(FromDIP(60),-1));
+            contact_ratio->SetName("entropy-sla-contact-ratio");contact_row->Add(contact_ratio,0,wxALL,FromDIP(4));
+            auto* contact_check=new wxButton(&dialog,wxID_ANY,_L("Check weak layer contacts"));
+            contact_check->SetName("entropy-sla-layer-contact-check");contact_row->Add(contact_check,0,wxALL,FromDIP(4));
+            auto* contact_worst=new wxButton(&dialog,wxID_ANY,_L("Go to weakest contact layer"));
+            contact_worst->SetName("entropy-sla-contact-worst");contact_worst->Enable(false);contact_row->Add(contact_worst,0,wxALL,FromDIP(4));
+            layout->Add(contact_row,0,wxEXPAND|wxALL,FromDIP(4));
+            std::optional<size_t> focus_layer,peak_layer,worst_layer;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
             const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
+            contact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,contact_ratio,contact_worst,&message,&dialog,&worst_layer](wxCommandEvent&){
+                worst_layer.reset();contact_worst->Enable(false);
+                if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
+                   m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp){
+                    detail->SetValue(message+"\n"+_L("Plate geometry changed. Reopen the print report."));return;
+                }
+                double percent=0.;
+                if(!contact_ratio->GetValue().ToDouble(&percent)||!std::isfinite(percent)||percent<=0.||percent>100.){
+                    detail->SetValue(message+"\n"+_L("Enter a layer contact percentage above 0 and up to 100."));return;
+                }
+                try{
+                    wxBusyCursor busy;
+                    const auto result=m_plater->sla_print().layer_contact_report(percent/100.);
+                    wxString text="\n\n"+_L("Native layer contact area analysis")+"\n";
+                    auto row=[&](const wxString& label,size_t value){text+=label+wxString::Format(": %llu\n",static_cast<unsigned long long>(value));};
+                    row(_L("Contact analysis layers"),result.checked_layers);
+                    row(_L("Contact analysis regions"),result.checked_regions);
+                    row(_L("Fully disconnected regions"),result.disconnected_regions);
+                    row(_L("Weakly connected regions"),result.weak_regions);
+                    row(_L("Weak contact layers"),result.affected_layers);
+                    text+=_L("Weak region uncovered area")+wxString::Format(": %.3f mm²\n",result.weak_uncovered_area_mm2);
+                    if(result.worst_layer){
+                        text+=_L("Lowest positive contact ratio")+wxString::Format(": %.2f%%\n",100.*result.minimum_positive_ratio);
+                        worst_layer=result.worst_layer-1;contact_worst->Enable(true);
+                    }
+                    for(const auto& f:result.findings){
+                        text+=wxString::Format("%llu | Z %.3f mm | X %.2f Y %.2f | %.3f / %.3f mm² | %.2f%%\n",
+                            static_cast<unsigned long long>(f.layer+1),f.z_mm,f.region.center_x_mm,f.region.center_y_mm,
+                            f.region.covered_mm2,f.region.area_mm2,100.*f.region.covered_mm2/f.region.area_mm2);
+                    }
+                    if(result.weak_regions>result.findings.size())text+=_L("Showing the first 200 weak regions; totals include all reviewed regions.")+"\n";
+                    text+=_L("Contact coverage is the positive polygon intersection with the immediately preceding layer. Weak connections are not disconnected islands. Geometry alone does not guarantee support strength or print success.");
+                    detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+            });
+            contact_worst->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(worst_layer){focus_layer=worst_layer;dialog.EndModal(wxID_OK);}});
             overlap->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,peak,&message,&dialog,&peak_layer](wxCommandEvent&) {
                 peak_layer.reset();peak->Enable(false);
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||

@@ -1884,6 +1884,29 @@ TEST_CASE("Native SLA islands distinguish positive overlap, holes, touch and uns
     CHECK(find_sla_layer_islands({}, {supported}, 0.).empty());
     CHECK_THROWS_AS(find_sla_layer_islands({separate}, {}, -1.), SlicingError);
 }
+TEST_CASE("Native SLA layer contact coverage counts connected overhang and disconnected regions exactly", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+                         Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    size_t work=0;
+    const auto result=sla_layer_contact_coverage({rect(0,0,10,10),rect(15,0,2,2),rect(21,0,4,4)},
+        {rect(0,0,2,10),rect(1,0,2,10),rect(13,0,2,2),rect(21,0,4,4)},.01,work);
+    REQUIRE(result.size()==3);
+    CHECK(result[0].area_mm2==Catch::Approx(100.));
+    CHECK(result[0].covered_mm2==Catch::Approx(30.)); // duplicate 10 mm² only counted once
+    CHECK(result[1].covered_mm2==0.); // touching edge has zero contact area
+    CHECK(result[2].covered_mm2==Catch::Approx(16.));
+    CHECK(result[0].center_x_mm==Catch::Approx(5.));
+    ExPolygon ring=rect(0,0,10,10);Polygon hole=rect(2,2,6,6).contour;hole.reverse();ring.holes.push_back(hole);
+    const auto coverage=sla_layer_contact_coverage({rect(0,0,10,10)}, {ring},.01,work);
+    REQUIRE(coverage.size()==1);CHECK(coverage[0].covered_mm2==Catch::Approx(64.));
+    CHECK(sla_layer_contact_coverage({rect(3,3,1,1)},{ring},.01,work)[0].covered_mm2==0.);
+    CHECK(sla_layer_contact_coverage({rect(3,3,1,1)},{ring},2.,work).empty());
+    size_t limited=0;CHECK_THROWS_AS(sla_layer_contact_coverage({ring},{ring},.01,limited,5),SlicingError);
+    CHECK_THROWS_AS(sla_layer_contact_coverage({ring},{ring},-1.,work),SlicingError);
+}
 
 
 TEST_CASE("Native SLA island repair proposes real contacts and preserves manual points", "[Model][SLA]")
@@ -1930,6 +1953,15 @@ TEST_CASE("Native SLA island repair proposes real contacts and preserves manual 
     process();
     const auto before = print.island_report();
     REQUIRE(before.disconnected_regions > 0);
+    const auto coverage=print.layer_contact_report(1.);
+    CHECK(coverage.checked_layers==before.checked_layers);
+    CHECK(coverage.disconnected_regions==before.disconnected_regions);
+    REQUIRE(coverage.weak_regions>0);
+    CHECK(coverage.minimum_positive_ratio>0.);
+    CHECK(coverage.minimum_positive_ratio<1.);
+    REQUIRE(coverage.worst_layer>0);
+    CHECK(coverage.worst_layer<=coverage.checked_layers);
+    CHECK_THROWS_AS(print.layer_contact_report(0.),SlicingError);
     const auto plan = print.island_support_plan();
     CHECK(plan.regions == before.disconnected_regions);
     CHECK(plan.proposed_regions + plan.unresolved_regions == plan.regions);

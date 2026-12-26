@@ -42036,3 +42036,54 @@ msgstr "支撑布局变换被拒绝：无法获得有效且不重叠的真实表
 
 msgid "Transform SLA support contacts"
 msgstr "变换 SLA 支撑接触点"
+
+msgid "Invalid layer contact analysis parameters."
+msgstr "层间接触分析参数无效。"
+
+msgid "Layer contact analysis exceeds its work limit."
+msgstr "层间接触分析超过工作量限制。"
+
+msgid "Invalid layer contact analysis geometry."
+msgstr "层间接触分析几何数据无效。"
+
+msgid "Minimum layer contact (%)"
+msgstr "最小层间接触比例（%）"
+
+msgid "Check weak layer contacts"
+msgstr "检查弱层间连接"
+
+msgid "Go to weakest contact layer"
+msgstr "跳转到最弱连接层"
+
+msgid "Enter a layer contact percentage above 0 and up to 100."
+msgstr "请输入大于 0 且不超过 100 的层间接触百分比。"
+
+msgid "Native layer contact area analysis"
+msgstr "原生层间接触面积分析"
+
+msgid "Contact analysis layers"
+msgstr "接触分析层数"
+
+msgid "Contact analysis regions"
+msgstr "接触分析区域数"
+
+msgid "Fully disconnected regions"
+msgstr "完全断开区域"
+
+msgid "Weakly connected regions"
+msgstr "弱连接区域"
+
+msgid "Weak contact layers"
+msgstr "弱连接层数"
+
+msgid "Weak region uncovered area"
+msgstr "弱连接区域未覆盖面积"
+
+msgid "Lowest positive contact ratio"
+msgstr "最低正面积接触比例"
+
+msgid "Showing the first 200 weak regions; totals include all reviewed regions."
+msgstr "显示前 200 个弱连接区域；统计包含所有已检查区域。"
+
+msgid "Contact coverage is the positive polygon intersection with the immediately preceding layer. Weak connections are not disconnected islands. Geometry alone does not guarantee support strength or print success."
+msgstr "接触覆盖率是与紧邻前一层的真实多边形正面积交集。弱连接与完全断开的孤岛不同。几何分析不保证支撑强度或打印成功。"

@@ -242,6 +242,8 @@ set(lisbslic3r_sources
     Format/PHZ.hpp
     Format/ArcSlaJob.cpp
     Format/ArcSlaJob.hpp
+    Format/ArcSlaConfig.cpp
+    Format/ArcSlaConfig.hpp
     Format/STEP.cpp
     Format/STEP.hpp
     Format/STL.cpp

@@ -14,6 +14,7 @@
 #include "libslic3r/Format/CTB.hpp"
 #include "libslic3r/Format/PHZ.hpp"
 #include "libslic3r/Format/ArcSlaJob.hpp"
+#include "libslic3r/Format/ArcSlaConfig.hpp"
 #include <cstring>
 #include "libslic3r/Zipper.hpp"
 #include <stdexcept>
@@ -2555,6 +2556,45 @@ void GUI_App::post_init()
                                plater_->model().objects.size()!=count_before||plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
                                 throw std::runtime_error("Actual legacy laser inspection did not preserve source/project or compare first-layer path groups");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real legacy ARC SLA job inspection checked layer order and distinct first-layer repeats";
+                            const auto factory_file=file.parent_path()/"workspace-arc-factory.cfg";
+                            const auto controller_file=file.parent_path()/"workspace-arc-controller.gcode";
+                            const std::string factory="[default]\nbuildareax=100\nbuildareay=101\nbuildareaz=200\nPumpingenable=2\nresintemperature=17\n";
+                            const std::string controller="; offline fixture\nM606 X100 Y99 Z200\nM699 R7\nM1000\n";
+                            auto write_fixture=[](const auto& path,const std::string& content){
+                                std::ofstream out(std::filesystem::u8path(path.string()),std::ios::binary);
+                                out.write(content.data(),std::streamsize(content.size()));if(!out)throw std::runtime_error("ARC config fixture write failed");
+                            };
+                            write_fixture(factory_file,factory);write_fixture(controller_file,controller);
+                            auto* configs=wxWindow::FindWindowByName("entropy-sla-arc-config",mainframe);
+                            if(configs)configs->UpdateWindowUI();
+                            if(!configs||!configs->IsEnabled()||!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_CFG",from_path(factory_file))||
+                               !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_CONTROLLER",from_path(controller_file)))
+                                throw std::runtime_error("Actual ARC configuration source inspection unavailable");
+                            auto config_checked=std::make_shared<bool>(false);
+                            CallAfter([config_checked]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-arc-config-dialog"));
+                                if(!dialog)return;
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-config-detail",dialog));
+                                if(detail){
+                                    const auto t=detail->GetValue();
+                                    *config_checked=t.Contains(_L("Factory CFG settings")+": 5")&&t.Contains(_L("Controller records")+": 3")&&
+                                        t.Contains("Pumpingenable=2")&&t.Contains("M699 R7")&&
+                                        t.Contains("buildareax = 100 | M606 X = 100 | "+_L("Same numeric value"))&&
+                                        t.Contains("buildareay = 101 | M606 Y = 99 | "+_L("Different numeric values"));
+                                }
+                                dialog->EndModal(*config_checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent config_click(wxEVT_BUTTON,configs->GetId());config_click.SetEventObject(configs);
+                            configs->GetEventHandler()->ProcessEvent(config_click);
+                            auto read_fixture=[](const auto& path){
+                                std::ifstream in(std::filesystem::u8path(path.string()),std::ios::binary);
+                                return std::string(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>());
+                            };
+                            if(!*config_checked||read_fixture(factory_file)!=factory||read_fixture(controller_file)!=controller||
+                               find_object()!=object||plater_->model().objects.size()!=count_before||
+                               plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
+                                throw std::runtime_error("Actual ARC source inspection did not preserve raw values, mismatches and source/project");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real ARC raw configuration inspection preserved enum and distinct source mismatch";
                             // All preceding project checks are complete. Install
                             // a real closed, tessellated cylinder on the first
                             // volume, away from the other existing model part.

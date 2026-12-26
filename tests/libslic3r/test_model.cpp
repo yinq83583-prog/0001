@@ -35,6 +35,7 @@
 #include "libslic3r/Format/CTB.hpp"
 #include "libslic3r/Format/PHZ.hpp"
 #include "libslic3r/Format/ArcSlaJob.hpp"
+#include "libslic3r/Format/ArcSlaConfig.hpp"
 #include <cstring>
 #include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -4976,4 +4977,46 @@ TEST_CASE("Legacy ARC SLA job inspection preserves actual layer framing and type
     write("G5 L1\n;LAYER:1\nG0 X1 X2 Y3\n");CHECK_THROWS(inspect_arc_sla_job(path.string()));
     write("G5 L1\n;LAYER:1\n"+std::string(5000,'X')+"\n");CHECK_THROWS(inspect_arc_sla_job(path.string()));
     boost::filesystem::remove(path);
+}
+
+
+TEST_CASE("ARC factory and controller configuration sources remain raw and separate", "[Model][SLA]")
+{
+    const auto parent=boost::filesystem::temp_directory_path()/boost::filesystem::unique_path("arc-config-%%%%-%%%%");
+    boost::filesystem::create_directory(parent);
+    const auto cfg=parent/"factory.cfg",board=parent/"controller.gcode";
+    auto write=[](const auto& file,const std::string& data){
+        std::ofstream f(std::filesystem::u8path(file.string()),std::ios::binary);
+        f.write(data.data(),std::streamsize(data.size()));f.close();
+    };
+    const std::string factory="\xef\xbb\xbf[default]\r\nbuildareax=100\r\nbuildareay=101\r\nbuildareaz=200\r\n"
+        "Pumpingenable=2\r\nresintemperature=17\r\nunknown=raw-text\r\n";
+    const std::string controller="; sample \xb2\xe2\xca\xd4\r\nM606 X100 Y99 Z200 S12\r\nM699 R7\r\nM1000\r\n";
+    write(cfg,factory);write(board,controller);
+    const auto f=inspect_arc_factory_cfg(cfg.string());const auto b=inspect_arc_controller_config(board.string());
+    REQUIRE(f.settings.size()==6);CHECK(f.duplicate_keys==0);
+    CHECK(f.settings[3].key=="Pumpingenable");CHECK(f.settings[3].value=="2");
+    REQUIRE(b.records.size()==3);CHECK(b.terminal_marker);CHECK(b.non_ascii_comments);
+    CHECK(b.records[1].tag=="M699");CHECK(b.records[1].fields.front().value=="7");
+    const auto cross=compare_arc_build_area(f,b);REQUIRE(cross.size()==3);
+    CHECK(cross[0].match==ArcSourceMatch::NumericallyEqual);
+    CHECK(cross[1].match==ArcSourceMatch::NumericallyDifferent);
+    CHECK(cross[1].cfg_value=="101");CHECK(cross[1].controller_value=="99");
+    CHECK(cross[2].match==ArcSourceMatch::NumericallyEqual);
+    auto read=[](const auto& file){std::ifstream f(std::filesystem::u8path(file.string()),std::ios::binary);return std::string(std::istreambuf_iterator<char>(f),std::istreambuf_iterator<char>());};
+    CHECK(read(cfg)==factory);CHECK(read(board)==controller);
+    write(cfg,factory+"buildareax=900\n");
+    const auto duplicate=inspect_arc_factory_cfg(cfg.string());CHECK(duplicate.duplicate_keys==1);
+    CHECK(compare_arc_build_area(duplicate,b)[0].match==ArcSourceMatch::MissingOrAmbiguous);
+    write(board,"M606 X100 Y99 Z200\nM606 X100 Y99 Z200\nM1000\n");
+    const auto tags=inspect_arc_controller_config(board.string());CHECK(tags.duplicate_tags==1);
+    CHECK(compare_arc_build_area(f,tags)[1].match==ArcSourceMatch::MissingOrAmbiguous);
+    write(board,"M606 X100 X90 Y99 Zbad\nM1000\n");
+    const auto fields=inspect_arc_controller_config(board.string());CHECK(fields.duplicate_fields==1);
+    CHECK(compare_arc_build_area(f,fields)[0].match==ArcSourceMatch::MissingOrAmbiguous);
+    CHECK(compare_arc_build_area(f,fields)[2].match==ArcSourceMatch::NonNumeric);
+    write(board,"M606 X100\n");CHECK_THROWS(inspect_arc_controller_config(board.string()));
+    write(board,"M1000\nM606 X100\n");CHECK_THROWS(inspect_arc_controller_config(board.string()));
+    write(cfg,"field=1\n");CHECK_THROWS(inspect_arc_factory_cfg(cfg.string()));
+    boost::filesystem::remove_all(parent);
 }

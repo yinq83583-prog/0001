@@ -28,6 +28,7 @@
 #include "libslic3r/Format/CTB.hpp"
 #include "libslic3r/Format/PHZ.hpp"
 #include "libslic3r/Format/ArcSlaJob.hpp"
+#include "libslic3r/Format/ArcSlaConfig.hpp"
 #include <boost/lexical_cast.hpp>
 #include <optional>
 #include "slic3r/GUI/GLToolbar.hpp"
@@ -3516,6 +3517,84 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }catch(const std::exception& e){
                 wxMessageBox(from_u8(e.what()),_L("Legacy laser SLA job inspection"),wxOK|wxICON_ERROR,this);
             }
+        });
+
+        auto* arc_config=new wxButton(workspace,wxID_ANY,_L("Inspect ARC configuration sources"));
+        arc_config->SetName("entropy-sla-arc-config");
+        arc_config->SetToolTip(_L("Review the factory slicer CFG and separate controller configuration as read-only sources."));
+        workspace_sizer->Add(arc_config,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        arc_config->Bind(wxEVT_UPDATE_UI,[this,arc_config,workspace](wxUpdateUIEvent& evt){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(arc_config->IsShown()!=visible){arc_config->Show(visible);workspace->Layout();}
+            evt.Enable(visible);
+        });
+        arc_config->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){
+            if(!m_plater||m_plater->printer_technology()!=ptSLA)return;
+            std::string factory_path,controller_path;
+            wxString smoke,cfg,board,model_path;
+            if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&
+               wxGetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_CFG",&cfg)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_CONTROLLER",&board)&&
+               wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model_path)){
+                wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_CFG");wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_CONTROLLER");
+                const auto parent=into_path(model_path).parent_path(),f=into_path(cfg),b=into_path(board);
+                if(f.parent_path()==parent&&b.parent_path()==parent&&f.filename()=="workspace-arc-factory.cfg"&&b.filename()=="workspace-arc-controller.gcode"){
+                    factory_path=into_u8(cfg);controller_path=into_u8(board);
+                }
+            }
+            if(factory_path.empty()){
+                wxFileDialog file(this,_L("Select factory slicer CFG"),"","","CFG (*.cfg)|*.cfg",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                if(file.ShowModal()!=wxID_OK)return;factory_path=into_u8(file.GetPath());
+            }
+            if(controller_path.empty()){
+                wxFileDialog file(this,_L("Select recorded controller configuration"),"","","G-code (*.gcode)|*.gcode",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                if(file.ShowModal()!=wxID_OK)return;controller_path=into_u8(file.GetPath());
+            }
+            try{
+                const auto factory=inspect_arc_factory_cfg(factory_path);
+                const auto controller=inspect_arc_controller_config(controller_path);
+                const auto comparisons=compare_arc_build_area(factory,controller);
+                auto raw=[](const std::string& value){
+                    if(value.empty())return wxString();
+                    const auto converted=wxString::FromUTF8(value.data(),value.size());
+                    if(!converted.empty())return converted;
+                    wxString hex;
+                    for(unsigned char c:value)hex+=wxString::Format("\\x%02X",unsigned(c));
+                    return hex;
+                };
+                wxString detail=_L("Factory slicer source")+"\n";
+                detail+=_L("Factory CFG settings")+wxString::Format(": %llu\n",static_cast<unsigned long long>(factory.settings.size()));
+                detail+=_L("Duplicate exact CFG keys")+wxString::Format(": %llu\n",static_cast<unsigned long long>(factory.duplicate_keys));
+                for(const auto& field:factory.settings)
+                    detail+="["+raw(field.section)+"] "+raw(field.key)+"="+raw(field.value)+wxString::Format("  (L%llu)\n",static_cast<unsigned long long>(field.line));
+                detail+="\n"+_L("Recorded controller source")+"\n";
+                detail+=_L("Controller records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(controller.records.size()));
+                detail+=_L("Duplicate command tags / fields")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(controller.duplicate_tags),static_cast<unsigned long long>(controller.duplicate_fields));
+                for(const auto& row:controller.records){
+                    detail+=raw(row.tag);
+                    for(const auto& field:row.fields)detail+=" "+wxString::Format("%c",field.key)+raw(field.value);
+                    detail+=wxString::Format("  (L%llu)\n",static_cast<unsigned long long>(row.line));
+                }
+                if(controller.non_ascii_comments)detail+=_L("Non-ASCII controller comments were retained in the source and not decoded.")+"\n";
+                detail+="\n"+_L("Numerical cross-check: slicer build area vs recorded controller travel fields")+"\n";
+                for(const auto& row:comparisons){
+                    wxString status;
+                    switch(row.match){
+                        case ArcSourceMatch::NumericallyEqual:status=_L("Same numeric value");break;
+                        case ArcSourceMatch::NumericallyDifferent:status=_L("Different numeric values");break;
+                        case ArcSourceMatch::NonNumeric:status=_L("Not a numeric comparison");break;
+                        default:status=_L("Missing or ambiguous source field");break;
+                    }
+                    detail+=raw(row.cfg_key)+" = "+raw(row.cfg_value)+" | "+raw(row.controller_tag)+" "+wxString::Format("%c",row.field)+" = "+raw(row.controller_value)+" | "+status+"\n";
+                }
+                detail+="\n"+_L("Raw values, including unknown enumerations, remain unchanged. Equality does not confirm the same physical meaning or valid calibration. No settings are applied, transmitted, exported or executed.");
+                wxDialog dialog(this,wxID_ANY,_L("ARC configuration source inspection"),wxDefaultPosition,FromDIP(wxSize(740,600)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                dialog.SetName("entropy-sla-arc-config-dialog");
+                auto* layout=new wxBoxSizer(wxVERTICAL);
+                auto* box=new wxTextCtrl(&dialog,wxID_ANY,detail,wxDefaultPosition,wxDefaultSize,wxTE_MULTILINE|wxTE_READONLY);
+                box->SetName("entropy-sla-arc-config-detail");layout->Add(box,1,wxEXPAND|wxALL,FromDIP(8));
+                layout->Add(dialog.CreateSeparatedButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
+                dialog.SetSizer(layout);dialog.CentreOnParent();dialog.ShowModal();
+            }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("ARC configuration source inspection"),wxOK|wxICON_ERROR,this);}
         });
 
         // Independent geometric laser vector analysis from the exact

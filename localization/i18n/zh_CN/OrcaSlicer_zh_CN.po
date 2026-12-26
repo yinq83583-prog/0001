@@ -41907,3 +41907,57 @@ msgstr "只读结构对照。XY 是文件记录值，并非已验证的设备运
 
 msgid "Legacy laser SLA job inspection"
 msgstr "旧版激光 SLA 作业只读检查"
+
+msgid "Inspect ARC configuration sources"
+msgstr "检查 ARC 配置来源"
+
+msgid "Review the factory slicer CFG and separate controller configuration as read-only sources."
+msgstr "将原厂切片 CFG 与独立主板配置作为只读来源检查。"
+
+msgid "Select factory slicer CFG"
+msgstr "选择原厂切片 CFG"
+
+msgid "Select recorded controller configuration"
+msgstr "选择设备主板配置记录"
+
+msgid "Factory slicer source"
+msgstr "原厂切片配置来源"
+
+msgid "Factory CFG settings"
+msgstr "原厂 CFG 参数条数"
+
+msgid "Duplicate exact CFG keys"
+msgstr "完全同名的重复 CFG 键"
+
+msgid "Recorded controller source"
+msgstr "设备主板配置来源"
+
+msgid "Controller records"
+msgstr "主板记录条数"
+
+msgid "Duplicate command tags / fields"
+msgstr "重复命令标签 / 字段"
+
+msgid "Non-ASCII controller comments were retained in the source and not decoded."
+msgstr "非 ASCII 主板注释保留在原文件中，未进行解码。"
+
+msgid "Numerical cross-check: slicer build area vs recorded controller travel fields"
+msgstr "数值对照：切片成型幅面与主板记录行程字段"
+
+msgid "Same numeric value"
+msgstr "数值相同"
+
+msgid "Different numeric values"
+msgstr "数值不同"
+
+msgid "Not a numeric comparison"
+msgstr "不是数值可比项"
+
+msgid "Missing or ambiguous source field"
+msgstr "缺少或存在歧义的来源字段"
+
+msgid "Raw values, including unknown enumerations, remain unchanged. Equality does not confirm the same physical meaning or valid calibration. No settings are applied, transmitted, exported or executed."
+msgstr "原始值（含未知枚举）保持不变。数值相等并不证明具有相同实际含义或有效校准。不应用、发送、导出或执行任何设定。"
+
+msgid "ARC configuration source inspection"
+msgstr "ARC 配置来源只读检查"

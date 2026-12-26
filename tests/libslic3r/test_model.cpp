@@ -2721,6 +2721,7 @@ TEST_CASE("SLA exact auxiliary component overlap uses actual cached bases", "[Mo
     REQUIRE(review.auxiliary_mesh_review.heads==0);REQUIRE(review.auxiliary_mesh_review.junctions==0);
     const size_t bases=review.auxiliary_mesh_review.straight;
     const auto overlap=builder.exact_component_overlap(bases,bases+1);
+    INFO("Actual base candidate volumes: " << overlap.first_volume_mm3 << ", " << overlap.second_volume_mm3 << ", intersection " << overlap.overlap_volume_mm3);
     REQUIRE(overlap.valid);CHECK_FALSE(overlap.empty);CHECK(overlap.overlap_volume_mm3>0.);
     CHECK(overlap.overlap_volume_mm3<std::min(overlap.first_volume_mm3,overlap.second_volume_mm3));
     const auto separated=builder.exact_component_overlap(bases,bases+2);

@@ -1137,7 +1137,23 @@ SLABooleanResult sla_validated_boolean(const TriangleMesh& first,const TriangleM
         if(cgal::does_self_intersect(*ca) || !cgal::does_bound_a_volume(*ca))return result;
         // Preserve every resulting closed component, not just the first.
         auto mesh=cgal::cgal_to_indexed_triangle_set(*ca);
-        if(!valid_mesh(mesh,4*face_limit,4*vertex_limit))return result;
+        if(!valid_mesh(mesh,4*face_limit,4*vertex_limit)){
+            // Exact CGAL output may contain vertices that become identical
+            // when converted back to physical float coordinates (notably
+            // coincident cap intersections). Remove only exact-coordinate
+            // duplicates and repeated-index zero-area triangles, with no
+            // positional welding tolerance or hole/normal repair.
+            if(mesh.indices.empty()||mesh.vertices.empty()||mesh.indices.size()>4*face_limit||mesh.vertices.size()>4*vertex_limit||
+               std::any_of(mesh.vertices.begin(),mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite()||v.cwiseAbs().maxCoeff()>1.e6;})||
+               std::any_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();}))return result;
+            const double raw=std::abs(its_volume(mesh));
+            its_merge_vertices(mesh);its_remove_degenerate_faces(mesh);its_compactify_vertices(mesh);
+            if(!std::isfinite(raw)||!valid_mesh(mesh,4*face_limit,4*vertex_limit))return result;
+            const double clean=std::abs(its_volume(mesh));
+            if(!std::isfinite(clean)||std::abs(raw-clean)>std::max(1.e-7,raw*1.e-6))return result;
+            const auto checked=cgal::triangle_mesh_to_cgal(mesh);
+            if(!checked||cgal::empty(*checked)||cgal::does_self_intersect(*checked)||!cgal::does_bound_a_volume(*checked))return result;
+        }
         result.result_volume=std::abs(its_volume(mesh));
         if(!std::isfinite(result.result_volume) || result.result_volume<=1.e-6)return result;
         const double av=result.first_volume,bv=result.second_volume;

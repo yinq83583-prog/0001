@@ -1561,16 +1561,24 @@ ExPolygons SLAPrint::island_layer_polygons(size_t i, double min_area_mm2) const
     return geometry;
 }
 
-SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2,size_t max_contacts_per_region,double xy_spacing_mm) const
+SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2,size_t max_contacts_per_region,double xy_spacing_mm,
+    std::optional<size_t> weak_layer,double weak_ratio) const
 {
     // Work in the exact merged exposure regions, not their bounding-box centers.
     // Some disconnected regions contain only support/pad material; these cannot
     // be repaired by inventing a contact on a nearby model.
     if(!max_contacts_per_region||max_contacts_per_region>8||!std::isfinite(xy_spacing_mm)||xy_spacing_mm<.5||xy_spacing_mm>20.)
         throw SlicingError(L("Invalid island contact count or spacing."));
-    const auto report = island_report(min_area_mm2);
     SLAIslandSupportPlan plan;
-    plan.regions = report.disconnected_regions;
+    std::vector<size_t> layers;ExPolygons weak_regions;
+    if(weak_layer){
+        if(!exposure_stack_ready()||*weak_layer>=m_printer_input.size())throw SlicingError(L("Select a valid completed weak contact layer."));
+        weak_regions=weak_contact_layer_polygons(*weak_layer,weak_ratio,min_area_mm2);
+        weak_regions.erase(std::remove_if(weak_regions.begin(),weak_regions.end(),[&](const ExPolygon& p){return p.area()*SCALING_FACTOR*SCALING_FACTOR<min_area_mm2;}),weak_regions.end());
+        plan.regions=weak_regions.size();layers.push_back(*weak_layer);
+    }else{
+        const auto report=island_report(min_area_mm2);plan.regions=report.disconnected_regions;layers=report.affected_layer_indices;
+    }
 
     struct Target {
         const SLAPrintObject* object;
@@ -1599,8 +1607,8 @@ SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2,size_t ma
         SLAIslandSupportPlan result;result.regions=plan.regions;result.unresolved_regions=plan.regions;result.limited=true;return result;
     };
     const double spacing2=xy_spacing_mm*xy_spacing_mm;
-    for(size_t layer:report.affected_layer_indices) {
-        const auto regions=island_layer_polygons(layer,min_area_mm2);
+    for(size_t layer:layers) {
+        const auto regions=weak_layer?std::move(weak_regions):island_layer_polygons(layer,min_area_mm2);
         for(const auto& region:regions) {
             const double area_mm2=region.area()*SCALING_FACTOR*SCALING_FACTOR;
             if(!std::isfinite(area_mm2)||area_mm2<=0.)continue;
@@ -1689,7 +1697,7 @@ SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2,size_t ma
                         }
                         if(duplicate)continue;
                         if(plan.added_points>=max_new_points)return limited();
-                        target->local_points.emplace_back(pos.cast<float>(),float(radius),true);
+                        target->local_points.emplace_back(pos.cast<float>(),float(radius),!weak_layer.has_value());
                         ++target->added;++plan.added_points;accepted.push_back(xy);added=true;break;
                     }
                     if(added)break;

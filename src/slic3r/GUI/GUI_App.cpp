@@ -5040,6 +5040,80 @@ void GUI_App::post_init()
                                std::abs(std::abs(double(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
                                 throw std::runtime_error("Contact transform undo did not restore real native geometry");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored SLA contact rotation and scale";
+                            *repair_stage=245;plater_->reslice();return;
+                        }
+                        if(*repair_stage==245) {
+                            auto* object=find_object();
+                            auto& print=plater_->sla_print();
+                            if(!object||plater_->background_process().running()||plater_->is_background_process_update_scheduled()||
+                               !print.exposure_stack_ready())return;
+                            if(object->sla_support_points!=*repair_points)throw std::runtime_error("Weak repair fixture changed before planning");
+                            const auto report=print.layer_contact_report(1.);
+                            SLAIslandSupportPlan plan;std::optional<size_t> layer;
+                            for(size_t candidate:report.affected_layer_indices){
+                                auto next=print.island_support_plan(.01,2,1.5,candidate,1.);
+                                if(!next.limited&&next.added_points>0){plan=std::move(next);layer=candidate;break;}
+                            }
+                            if(!layer||plan.edits.size()!=1||plan.edits.front().object_id!=object->id())
+                                throw std::runtime_error("Actual weak contact fixture did not yield true underside proposals");
+                            *repair_before=plan.added_points;
+                            *repair_stamp=print.step_state_with_timestamp(slapsRasterize).timestamp;
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-island-repair",mainframe);
+                            if(button)button->UpdateWindowUI();
+                            if(!button||!button->IsEnabled())throw std::runtime_error("Weak contact planner unavailable");
+                            timer->Stop();auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked,layer=*layer,expected=plan.added_points]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-island-repair-confirm"));
+                                if(!dialog)return;
+                                auto* mode=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-repair-weak",dialog));
+                                auto* index=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-repair-weak-layer",dialog));
+                                auto* ratio=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-repair-weak-ratio",dialog));
+                                auto* count=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-island-contact-count",dialog));
+                                auto* recalc=wxWindow::FindWindowByName("entropy-sla-island-recalculate",dialog);
+                                auto* summary=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-island-plan-summary",dialog));
+                                auto* yes=dialog->FindWindow(wxID_YES);
+                                if(!mode||!index||!ratio||!count||!recalc||!summary||!yes){dialog->EndModal(wxID_NO);return;}
+                                mode->SetValue(true);wxCommandEvent toggle(wxEVT_CHECKBOX,mode->GetId());toggle.SetEventObject(mode);toggle.SetInt(1);mode->GetEventHandler()->ProcessEvent(toggle);
+                                if(!index->IsEnabled()||!ratio->IsEnabled()){dialog->EndModal(wxID_NO);return;}
+                                index->SetValue(int(layer+1));ratio->SetValue("100");count->SetValue(2);
+                                wxCommandEvent calculate(wxEVT_BUTTON,recalc->GetId());calculate.SetEventObject(recalc);recalc->GetEventHandler()->ProcessEvent(calculate);
+                                if(!yes->IsEnabled()||!summary->GetLabel().Contains(_L("Uncovered weak regions"))||
+                                   !summary->GetLabel().Contains(_L("New surface contacts")+wxString::Format(": %llu",static_cast<unsigned long long>(expected)))){dialog->EndModal(wxID_NO);return;}
+                                wxCommandEvent confirm(wxEVT_BUTTON,wxID_YES);confirm.SetEventObject(yes);*checked=yes->GetEventHandler()->ProcessEvent(confirm);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                            if(!*checked)throw std::runtime_error("Actual weak contact repair confirmation was not exercised");
+                            *repair_stage=246;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==246) {
+                            auto* object=find_object();auto& print=plater_->sla_print();
+                            if(!object||!print.exposure_stack_ready()||print.step_state_with_timestamp(slapsRasterize).timestamp==*repair_stamp)return;
+                            const auto* printed=print.get_print_object_by_model_object_id(object->id());
+                            if(!printed||!printed->is_step_done(slaposSupportTree))return;
+                            if(object->sla_support_points.size()!=repair_points->size()+*repair_before||
+                               !std::equal(repair_points->begin(),repair_points->end(),object->sla_support_points.begin())||
+                               printed->get_support_points().size()!=object->sla_support_points.size()||printed->support_mesh().empty())
+                                throw std::runtime_error("Actual weak contact repair did not preserve and regenerate real contacts");
+                            const sla::IndexedMesh mesh(printed->get_mesh_to_print().its);
+                            for(size_t i=repair_points->size();i<object->sla_support_points.size();++i){
+                                const Vec3d pos=printed->trafo()*object->sla_support_points[i].pos.cast<double>();
+                                if(mesh.squared_distance(pos)>1e-6)throw std::runtime_error("Weak repair contact not on real surface");
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real weak contact repair added verified surface contacts, contacts="<<*repair_before;
+                            if(!plater_->can_undo())throw std::runtime_error("Weak contact repair not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=247;plater_->undo();return;
+                        }
+                        if(*repair_stage==247) {
+                            auto* object=find_object();if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("Weak contact repair survived undo");
+                            *repair_stage=248;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==248) {
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            if(object->sla_support_points!=*repair_points||printed->get_support_points().size()!=repair_points->size()||
+                               std::abs(std::abs(double(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
+                                throw std::runtime_error("Weak contact repair undo did not restore real support geometry");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored SLA weak contact repair";
                             object->config.set_key_value("support_head_width",new ConfigOptionFloat(*lattice_area_before));
                             // Two distinct closed solids in the same real selected object.
                             // Use unequal size cavities so picking by actual volume is observable.

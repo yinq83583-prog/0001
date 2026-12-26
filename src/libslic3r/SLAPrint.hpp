@@ -792,7 +792,8 @@ public:
     // Exact disconnected polygons for a completed exposure layer, in merged scene XY.
     ExPolygons island_layer_polygons(size_t layer, double min_area_mm2 = 0.01) const;
     // Idle, completed stack only. Propose at most one contact per disconnected region.
-    SLAIslandSupportPlan island_support_plan(double min_area_mm2 = 0.01,size_t max_contacts_per_region=1,double xy_spacing_mm=1.5) const;
+    SLAIslandSupportPlan island_support_plan(double min_area_mm2 = 0.01,size_t max_contacts_per_region=1,double xy_spacing_mm=1.5,
+        std::optional<size_t> weak_layer={},double weak_ratio=.20) const;
     SLAGeometryComponents geometry_components() const;
     SLAPlateCollisionReport plate_collision_report() const;
     SLAPlateOverlapReport plate_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;

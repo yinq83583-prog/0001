@@ -3403,6 +3403,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     text+=_L("Weak region uncovered area")+wxString::Format(": %.3f mm²\n",result.weak_uncovered_area_mm2);
                     if(result.worst_layer){
                         text+=_L("Lowest positive contact ratio")+wxString::Format(": %.2f%%\n",100.*result.minimum_positive_ratio);
+                        row(_L("Weakest contact layer"),result.worst_layer);
                         worst_layer=result.worst_layer-1;weak_layers=result.affected_layer_indices;weak_ratio=percent/100.;contact_worst->Enable(true);
                     }
                     for(const auto& f:result.findings){
@@ -4011,8 +4012,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxMessageBox(from_u8(e.what()), _L("Add island supports"), wxOK | wxICON_ERROR, this);
                 return;
             }
+            std::optional<size_t> prepared_weak_layer;double prepared_ratio=.20;
             auto summarize=[&] {
-                wxString text=_L("Disconnected regions")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.regions))+
+                wxString text=(prepared_weak_layer?_L("Uncovered weak regions"):_L("Disconnected regions"))+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.regions))+
                     _L("New surface contacts")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.added_points))+
                     _L("Regions without a new contact")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.unresolved_regions))+
                     _L("Requested geometric contacts")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.requested_contacts))+
@@ -4029,7 +4031,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* summary = new wxStaticText(&confirm, wxID_ANY, summarize());
             summary->SetName("entropy-sla-island-plan-summary");summary->Wrap(FromDIP(510));
             content->Add(summary,1,wxEXPAND|wxALL,FromDIP(12));
-            auto* settings=new wxFlexGridSizer(2,2,FromDIP(6),FromDIP(6));
+            auto* weak_mode=new wxCheckBox(&confirm,wxID_ANY,_L("Plan contacts for a weak contact layer instead of disconnected islands"));
+            weak_mode->SetName("entropy-sla-repair-weak");content->Add(weak_mode,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* settings=new wxFlexGridSizer(4,2,FromDIP(6),FromDIP(6));
+            settings->Add(new wxStaticText(&confirm,wxID_ANY,_L("Weak contact layer number")),0,wxALIGN_CENTER_VERTICAL);
+            const size_t available_layers=std::min<size_t>(print->print_layers().size(),20000);
+            auto* weak_layer=new wxSpinCtrl(&confirm,wxID_ANY,"1",wxDefaultPosition,wxDefaultSize,wxSP_ARROW_KEYS,1,int(std::max<size_t>(available_layers,1)),1);
+            weak_layer->SetName("entropy-sla-repair-weak-layer");weak_layer->Enable(false);settings->Add(weak_layer,1,wxEXPAND);
+            settings->Add(new wxStaticText(&confirm,wxID_ANY,_L("Minimum layer contact (%)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* weak_ratio=new wxTextCtrl(&confirm,wxID_ANY,"20");
+            weak_ratio->SetName("entropy-sla-repair-weak-ratio");weak_ratio->Enable(false);settings->Add(weak_ratio,1,wxEXPAND);
+            weak_mode->Bind(wxEVT_CHECKBOX,[weak_mode,weak_layer,weak_ratio](wxCommandEvent&){weak_layer->Enable(weak_mode->GetValue());weak_ratio->Enable(weak_mode->GetValue());});
             settings->Add(new wxStaticText(&confirm,wxID_ANY,_L("Maximum contacts per island (1–8)")),0,wxALIGN_CENTER_VERTICAL);
             auto* contact_count=new wxSpinCtrl(&confirm,wxID_ANY,"1",wxDefaultPosition,wxDefaultSize,wxSP_ARROW_KEYS,1,8,1);
             contact_count->SetName("entropy-sla-island-contact-count");settings->Add(contact_count,1,wxEXPAND);
@@ -4044,9 +4056,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* yes = new wxButton(&confirm, wxID_YES, _L("Add island supports"));
             auto* no = new wxButton(&confirm, wxID_NO, _L("Cancel"));
             int prepared_count=1;double prepared_spacing=1.5;
+            auto read_weak=[&](std::optional<size_t>& layer,double& ratio){
+                layer.reset();ratio=.20;
+                if(!weak_mode->GetValue())return true;
+                double percent=0.;if(!weak_ratio->GetValue().ToDouble(&percent)||!std::isfinite(percent)||percent<=0.||percent>100.)return false;
+                if(weak_layer->GetValue()<1||size_t(weak_layer->GetValue())>available_layers)return false;
+                layer=size_t(weak_layer->GetValue()-1);ratio=percent/100.;return true;
+            };
             yes->Enable(!plan.edits.empty()&&!plan.limited);
             recalc->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
-                double value=0.;
+                double value=0.,ratio=.20;std::optional<size_t> layer;
+                if(!read_weak(layer,ratio)){summary->SetLabel(_L("Select a valid completed weak contact layer and percentage."));yes->Enable(false);confirm.Layout();return;}
                 if(!spacing->GetValue().ToDouble(&value)||!std::isfinite(value)||value<.5||value>20.){
                     summary->SetLabel(_L("Enter XY spacing between 0.5 and 20 mm."));yes->Enable(false);confirm.Layout();return;
                 }
@@ -4056,15 +4076,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 try{
                     wxBusyCursor busy;
-                    plan=print->island_support_plan(.01,size_t(contact_count->GetValue()),value);
-                    prepared_count=contact_count->GetValue();prepared_spacing=value;
+                    plan=print->island_support_plan(.01,size_t(contact_count->GetValue()),value,layer,ratio);
+                    prepared_count=contact_count->GetValue();prepared_spacing=value;prepared_weak_layer=layer;prepared_ratio=ratio;
                     summary->SetLabel(summarize());summary->Wrap(FromDIP(510));
                     yes->Enable(!plan.edits.empty()&&!plan.limited);confirm.Layout();confirm.Fit();
                 }catch(const std::exception& e){summary->SetLabel(from_u8(e.what()));yes->Enable(false);confirm.Layout();}
             });
             yes->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
-                double value=0.;
-                if(contact_count->GetValue()!=prepared_count||!spacing->GetValue().ToDouble(&value)||
+                double value=0.,ratio=.20;std::optional<size_t> layer;
+                if(!read_weak(layer,ratio)||layer!=prepared_weak_layer||std::abs(ratio-prepared_ratio)>1e-9||contact_count->GetValue()!=prepared_count||!spacing->GetValue().ToDouble(&value)||
                    std::abs(value-prepared_spacing)>1e-9||plan.edits.empty()||plan.limited){
                     summary->SetLabel(_L("Recalculate verified contacts before applying changed settings."));confirm.Layout();return;
                 }

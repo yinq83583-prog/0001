@@ -1975,6 +1975,23 @@ TEST_CASE("Native SLA island repair proposes real contacts and preserves manual 
     if(!islands_on_layer.empty())CHECK(intersection_ex(orange,islands_on_layer).empty());
     CHECK(print.weak_contact_layer_polygons(coverage.checked_layers,1.).empty());
     CHECK_THROWS_AS(print.layer_contact_report(0.),SlicingError);
+    SLAIslandSupportPlan weak_plan;std::optional<size_t> weak_layer;
+    for(size_t i:coverage.affected_layer_indices){
+        auto next=print.island_support_plan(.01,2,1.5,i,1.);
+        if(!next.limited&&next.added_points){weak_plan=std::move(next);weak_layer=i;break;}
+    }
+    REQUIRE(weak_layer);REQUIRE(weak_plan.edits.size()==1);
+    CHECK(weak_plan.edits.front().points.front()==existing);
+    CHECK(weak_plan.edits.front().points.size()==1+weak_plan.added_points);
+    CHECK(object->sla_support_points.size()==1);
+    const sla::IndexedMesh weak_surface(mesh);
+    for(size_t i=1;i<weak_plan.edits.front().points.size();++i) {
+        const auto& p=weak_plan.edits.front().points[i];
+        CHECK_FALSE(p.is_new_island);CHECK(weak_surface.squared_distance(p.pos.cast<double>())<1e-8);
+        CHECK(p.pos.x()>=0.f);CHECK(p.pos.x()<=8.f);CHECK(std::abs(p.pos.z())<1e-4f);
+    }
+    CHECK_THROWS_AS(print.island_support_plan(.01,2,1.5,coverage.checked_layers,1.),SlicingError);
+    CHECK_THROWS_AS(print.island_support_plan(.01,2,1.5,*weak_layer,0.),SlicingError);
     const auto plan = print.island_support_plan();
     CHECK(plan.regions == before.disconnected_regions);
     CHECK(plan.proposed_regions + plan.unresolved_regions == plan.regions);

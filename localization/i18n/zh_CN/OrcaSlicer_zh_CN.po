@@ -42105,3 +42105,21 @@ msgstr "弱连接层 %llu / %llu"
 
 msgid "No weak contact region on this layer"
 msgstr "本层无弱连接区域"
+
+msgid "Select a valid completed weak contact layer."
+msgstr "请选择有效的已完成切片的弱连接层。"
+
+msgid "Weakest contact layer"
+msgstr "最弱连接层"
+
+msgid "Uncovered weak regions"
+msgstr "弱连接未覆盖区域"
+
+msgid "Plan contacts for a weak contact layer instead of disconnected islands"
+msgstr "为指定弱连接层规划支撑（非完全断开孤岛）"
+
+msgid "Weak contact layer number"
+msgstr "弱连接层编号"
+
+msgid "Select a valid completed weak contact layer and percentage."
+msgstr "请选择已完成切片的有效弱连接层和百分比。"

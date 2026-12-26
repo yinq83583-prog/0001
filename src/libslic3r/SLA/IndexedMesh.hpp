@@ -254,6 +254,8 @@ struct ManualCrossbraceLink {
     // v5: one explicitly identified native root manual rod may be an anchor.
     // Legacy records default to original automatic/pillar anchors only.
     bool first_manual=false,second_manual=false;
+    // v6: explicit manual anchor on an already-generated dependent rod.
+    bool chain_anchor=false;
 };
 bool parse_manual_crossbrace_links(const std::string& value,std::vector<ManualCrossbraceLink>& out);
 std::string serialize_manual_crossbrace_links(const std::vector<ManualCrossbraceLink>& entries);
@@ -298,6 +300,8 @@ ManualCrossbracePreview preview_manual_crossbrace(const ManualCrossbraceLink& sp
     const SupportMember& second,const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm);
 // Resolve actual generated root rod axes, not predicted absent geometry.
 // Returns no value if output or source axes are missing or ambiguous.
+std::optional<std::vector<CrossbraceAxisKey>> actual_manual_connection_axes(const ManualCrossbraceLink& spec,
+    const std::vector<SupportMember>& members,double slope_rad,double max_length,double minimum_z);
 std::optional<std::vector<CrossbraceAxisKey>> actual_manual_root_axes(const ManualCrossbraceLink& spec,
     const std::vector<SupportMember>& members,double slope_rad,double max_length,double minimum_z);
 // Relocate an actual v5 child, excluding only its own uniquely matched old

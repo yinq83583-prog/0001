@@ -5746,7 +5746,7 @@ void GUI_App::post_init()
                             if(!*checked)throw std::runtime_error("Actual split-to-straight edit did not restore joint settings");
                             *repair_stage=282;timer->Start(1800);return;
                         }
-                        if(*repair_stage==290||*repair_stage==295||*repair_stage==298){
+                        if(*repair_stage==290||*repair_stage==295||*repair_stage==298||*repair_stage==301){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             const auto report=printed->support_quality().member_clearance;
@@ -5812,6 +5812,75 @@ void GUI_App::post_init()
                                 *repair_stage=296;timer->Start(1800);return;
                             }
                             if(*repair_stage==298){
+                                std::vector<sla::SupportMember> all,choices;for(const auto& row:report.inspections)all.push_back(row.member);
+                                const auto config=make_support_cfg(printed->config());double ground=std::numeric_limits<double>::infinity();
+                                for(const auto& m:all)if(m.kind==sla::SupportMemberKind::Pillar){
+                                    const auto key=sla::crossbrace_axis_key(m.start,m.end);
+                                    if(key&&(*key)[0]==(*key)[3]&&(*key)[1]==(*key)[4]&&std::count_if(all.begin(),all.end(),[&](const auto& n){return n.kind==m.kind&&sla::crossbrace_axis_key(n.start,n.end)==key;})==1){
+                                        choices.push_back(m);ground=std::min({ground,m.start.z(),m.end.z()});
+                                    }
+                                }
+                                for(const auto& m:all)if(m.kind==sla::SupportMemberKind::Crossbridge){
+                                    const auto key=sla::crossbrace_axis_key(m.start,m.end);
+                                    if(key&&((*key)[0]!=(*key)[3]||(*key)[1]!=(*key)[4])&&std::count_if(all.begin(),all.end(),[&](const auto& n){return sla::crossbrace_axis_key(n.start,n.end)==key;})==1)choices.push_back(m);
+                                }
+                                const auto root=sla::actual_manual_connection_axes(requests[0],all,config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm);
+                                const auto child=sla::actual_manual_connection_axes(requests[1],all,config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm);
+                                if(!root||root->size()!=2||!child||child->size()!=1)throw std::runtime_error("Actual v5 connection axes unavailable for a chained branch");
+                                for(const auto& m:all)if(m.kind==sla::SupportMemberKind::ManualCrossbridge){
+                                    const auto key=sla::crossbrace_axis_key(m.start,m.end);
+                                    if(key&&((std::find(root->begin(),root->end(),*key)!=root->end())||(std::find(child->begin(),child->end(),*key)!=child->end())))choices.push_back(m);
+                                }
+                                const sla::IndexedMesh indexed(printed->get_mesh_to_print().its);
+                                int fi=-1,si=-1,ha=0,hb=0;
+                                for(size_t a=0;a<choices.size()&&fi<0;++a)for(size_t b=0;b<choices.size()&&fi<0;++b){
+                                    const auto ak=sla::crossbrace_axis_key(choices[a].start,choices[a].end),bk=sla::crossbrace_axis_key(choices[b].start,choices[b].end);
+                                    if(!ak||!bk||*ak!=child->front()||choices[b].kind==sla::SupportMemberKind::ManualCrossbridge)continue;
+                                    for(int x=10;x<=90&&fi<0;x+=5)for(int y=10;y<=90&&fi<0;y+=5){
+                                        sla::ManualCrossbraceLink spec{*ak,*bk,x,y,50};spec.first_manual=true;spec.chain_anchor=true;
+                                        const auto path=sla::make_manual_crossbrace(spec,choices[a],choices[b],config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm);
+                                        if(path&&sla::manual_branch_clear(*path,all,*ak,*bk)&&sla::crossbrace_envelope_clear(indexed,path->start,path->end,path->start_radius,config.safety_distance_mm)){
+                                            fi=int(a);si=int(b);ha=x;hb=y;
+                                        }
+                                    }
+                                }
+                                if(fi<0)throw std::runtime_error("Actual v5 child has no clear chained branch in the fixture");
+                                *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                                plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                                if(quality)quality->UpdateWindowUI();
+                                if(!quality||!quality->IsEnabled())throw std::runtime_error("Chained branch quality action unavailable");
+                                timer->Stop();auto checked=std::make_shared<bool>(false);
+                                CallAfter([checked,fi,si,ha,hb]{
+                                    auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
+                                    if(!dlg)return;
+                                    auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",dlg);
+                                    if(!button||!button->IsEnabled()){dlg->EndModal(wxID_CANCEL);return;}
+                                    wxGetApp().CallAfter([checked,fi,si,ha,hb]{
+                                        auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
+                                        if(!edit)return;
+                                        auto* first=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-first",edit));
+                                        auto* second=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-second",edit));
+                                        auto* h1=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-first-height",edit));
+                                        auto* h2=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-second-height",edit));
+                                        auto* diameter=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-diameter",edit));
+                                        auto* preview=wxWindow::FindWindowByName("entropy-sla-manual-preview",edit);
+                                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-preview-detail",edit));
+                                        if(first&&second&&h1&&h2&&diameter&&preview&&detail&&size_t(fi)<first->GetCount()&&size_t(si)<second->GetCount()&&
+                                           first->GetString(fi).Contains(_L("Dependent manual support rod"))){
+                                            first->SetSelection(fi);second->SetSelection(si);h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));diameter->SetValue("50");
+                                            wxCommandEvent draw(wxEVT_BUTTON,preview->GetId());draw.SetEventObject(preview);preview->GetEventHandler()->ProcessEvent(draw);
+                                            *checked=detail->GetValue().Contains(_L("Proposed physical sections")+": 1")&&detail->GetValue().Contains(_L("Model envelope screening")+": "+_L("Envelope clear"));
+                                        }
+                                        edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                    });
+                                    wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                    if(!*checked&&dlg->IsModal())dlg->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);quality->GetEventHandler()->ProcessEvent(click);
+                                if(!*checked)throw std::runtime_error("Actual dependent rod was not selected and previewed for chaining");
+                                *repair_stage=299;timer->Start(1800);return;
+                            }
+                            if(*repair_stage==301){
                                 *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
                                 plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
                                 if(quality)quality->UpdateWindowUI();
@@ -5865,6 +5934,26 @@ void GUI_App::post_init()
                             if(!saved||saved->value!=*dependency_original)throw std::runtime_error("Dependent relocation undo did not restore exact original v5 request");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored exact original dependent rod request";
                             *repair_stage=298;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==299){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            std::vector<sla::ManualCrossbraceLink> requests;
+                            if(!saved||saved->value.rfind("v6 ",0)!=0||!sla::parse_manual_crossbrace_links(saved->value,requests)||requests.size()!=3||
+                               !requests[2].chain_anchor||report.manual_links_applied!=3||report.manual_crossbridges!=4||object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Actual chained branch did not rebuild on v5 dependent rod");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual v6 chained branch generated fourth manual rod on existing child";
+                            if(!plater_->can_undo())throw std::runtime_error("Chained branch not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=300;plater_->undo();return;
+                        }
+                        if(*repair_stage==300){
+                            auto* object=find_object();if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("Chained branch undo modified points");
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if(!saved||saved->value!=*dependency_original)throw std::runtime_error("Chained branch undo did not restore original v5 tree");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored v5 after native chained branch";
+                            *repair_stage=301;plater_->reslice_SLA_supports(*object);return;
                         }
                         if(*repair_stage==293){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;

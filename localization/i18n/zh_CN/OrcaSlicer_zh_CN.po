@@ -42573,3 +42573,12 @@ msgstr "其他构件净空"
 
 msgid "Other members obstructed"
 msgstr "其他构件阻挡"
+
+msgid "Dependent manual support rod"
+msgstr "依附手动支撑杆"
+
+msgid "Add connection to one generated manual rod, pillar or automatic brace"
+msgstr "连接一根已生成手动杆、立柱或自动斜杆"
+
+msgid "Remove dependent branches before editing or removing their parent manual rod."
+msgstr "请先移除依附分支，再编辑或删除其父级手动杆。"

@@ -1333,18 +1333,18 @@ void SupportTreeBuildsteps::append_manual_crossbraces()
     const auto& pillars=m_builder.pillars();
     if(requests.size()>32 || pillars.size()>50000||m_builder.crossbridges().size()>250000)return;
     size_t root_manual_limit=0;
-    auto find=[&](const CrossbraceAxisKey& key,bool manual)->std::optional<SupportMember> {
+    auto find=[&](const CrossbraceAxisKey& key,bool manual,bool chain)->std::optional<SupportMember> {
         std::optional<SupportMember> found;
         if(!manual)for(const auto& p:pillars)if(crossbrace_axis_key(p.startpoint(),p.endpoint())==std::optional<CrossbraceAxisKey>{key}) {
             if(found)return {};
             found=SupportMember{p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar};
         }
-        // Manual dependencies resolve only against already-generated root
-        // rods from passes 0/1, never another dependent rod. Explicit kind
-        // prevents a missing manual anchor from falling back to an automatic one.
+        // v5 resolves only to actual roots generated in passes 0/1.
+        // v6 resolves only to actual dependent rods generated later.
+        // Explicit kind prevents fallback to an unrelated automatic rod.
         if(key[0]!=key[3]||key[1]!=key[4])for(size_t i=0;i<m_builder.crossbridges().size();++i){
             const auto& bridge=m_builder.crossbridges()[i];
-            if(bridge.manual_crossbrace!=manual||(manual&&i>=root_manual_limit)||
+            if(bridge.manual_crossbrace!=manual||(manual&&(chain?(i<root_manual_limit):(i>=root_manual_limit)))||
                crossbrace_axis_key(bridge.startp,bridge.endp)!=std::optional<CrossbraceAxisKey>{key})continue;
             if(found)return {};
             found=SupportMember{bridge.startp,bridge.endp,bridge.r,bridge.r,
@@ -1355,13 +1355,23 @@ void SupportTreeBuildsteps::append_manual_crossbraces()
     // Preserve the previous straight-link route order, then add optional
     // split paths only after all original requests, so each split screens
     // straight links and earlier split rods against its actual geometry.
-    for(int pass=0;pass<3;++pass){
+    std::vector<bool> completed(requests.size(),false);
+    for(int pass=0;pass<4;++pass){
         if(pass==2)root_manual_limit=m_builder.crossbridges().size();
-        for(const auto& request:requests) {
+        // A v6 connection can only use physical dependent rods that have
+        // already been generated. Iterate a bounded number of times in the
+        // stored order; missing seeds or cycles cannot create any geometry.
+        const size_t rounds=pass==3?requests.size():1;
+        for(size_t round=0;round<rounds;++round){
+        const size_t before=applied;
+        for(size_t request_index=0;request_index<requests.size();++request_index){
+        if(completed[request_index])continue;
+        const auto& request=requests[request_index];
         const bool dependent=request.first_manual||request.second_manual;
-        if((dependent?2:request.joint_percent?1:0)!=pass)continue;
+        if((request.chain_anchor?3:dependent?2:request.joint_percent?1:0)!=pass)continue;
         m_thr();
-        const auto first=find(request.first,request.first_manual),second=find(request.second,request.second_manual);
+        const auto first=find(request.first,request.first_manual,request.chain_anchor&&request.first_manual),
+            second=find(request.second,request.second_manual,request.chain_anchor&&request.second_manual);
         if(!first || !second)continue;
         if(request.joint_percent){
             const auto path=make_split_manual_crossbrace(request,*first,*second,m_cfg.bridge_slope,
@@ -1387,7 +1397,7 @@ void SupportTreeBuildsteps::append_manual_crossbraces()
             // then join their common physical endpoint with a native sphere.
             for(const auto& segment:*path)m_builder.add_crossbridge(segment.start,segment.end,segment.start_radius,true);
             m_builder.add_junction((*path)[0].end,(*path)[0].start_radius);
-            ++applied;continue;
+            ++applied;completed[request_index]=true;continue;
         }
         const bool branch=first->kind!=SupportMemberKind::Pillar||second->kind!=SupportMemberKind::Pillar;
         if(branch&&(std::find(m_cfg.crossbrace_suppressions.begin(),m_cfg.crossbrace_suppressions.end(),request.first)!=m_cfg.crossbrace_suppressions.end()||
@@ -1418,7 +1428,9 @@ void SupportTreeBuildsteps::append_manual_crossbraces()
         if(!crossbrace_envelope_clear(m_mesh,link->start,link->end,link->start_radius,m_cfg.safety_distance_mm) ||
             !(bridge_mesh_distance(link->start,dirv(link->start,link->end),link->start_radius)>=(link->end-link->start).norm()))continue;
         m_builder.add_crossbridge(link->start,link->end,link->start_radius,true);
-        ++applied;
+        ++applied;completed[request_index]=true;
+        }
+        if(applied==before)break;
         }
     }
     m_builder.set_manual_link_counts(requests.size(),applied);

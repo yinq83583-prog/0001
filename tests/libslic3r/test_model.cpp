@@ -3382,6 +3382,47 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     const auto roots_after=sla::actual_manual_root_axes(*split_request,depended_members,PI/4,20.,-17.);
     REQUIRE(roots_after);CHECK(*roots_after==*root_keys);
     CHECK_FALSE(sla::actual_manual_root_axes(*child_request,depended_members,PI/4,20.,-17.).has_value());
+    const auto child_axes=sla::actual_manual_connection_axes(dependency_cfg.manual_crossbrace_links[1],depended_members,PI/4,20.,-17.);
+    REQUIRE(child_axes);REQUIRE(child_axes->size()==1);CHECK(child_axes->front()==*child_key);
+    std::optional<sla::ManualCrossbraceLink> chain_request;
+    std::optional<SupportMember> chain_geometry;
+    for(const auto& a:depended_members)for(const auto& b:depended_members){
+        if(chain_request||a.kind!=SupportMemberKind::ManualCrossbridge||
+           sla::crossbrace_axis_key(a.start,a.end)!=child_key||
+           (b.kind!=SupportMemberKind::Pillar&&b.kind!=SupportMemberKind::Crossbridge))continue;
+        const auto ak=sla::crossbrace_axis_key(a.start,a.end),bk=sla::crossbrace_axis_key(b.start,b.end);
+        if(!ak||!bk||*ak==*bk)continue;
+        for(int h1=10;h1<=90&&!chain_request;h1+=5)for(int h2=10;h2<=90&&!chain_request;h2+=5){
+            sla::ManualCrossbraceLink chain{*ak,*bk,h1,h2,50};chain.first_manual=true;chain.chain_anchor=true;
+            const auto route=sla::make_manual_crossbrace(chain,a,b,PI/4,20.,-17.);
+            if(route&&sla::manual_branch_clear(*route,depended_members,*ak,*bk)&&
+               sla::crossbrace_envelope_clear(mesh,route->start,route->end,route->start_radius,.5)){
+                chain_request=chain;chain_geometry=route;
+            }
+        }
+    }
+    REQUIRE(chain_request);REQUIRE(chain_geometry);
+    auto chain_cfg=dependency_cfg;REQUIRE(sla::add_manual_crossbrace_link(chain_cfg.manual_crossbrace_links,*chain_request));
+    const auto encoded_chain=sla::serialize_manual_crossbrace_links(chain_cfg.manual_crossbrace_links);
+    CHECK(encoded_chain.rfind("v6 ",0)==0);
+    std::vector<sla::ManualCrossbraceLink> chain_parsed;REQUIRE(sla::parse_manual_crossbrace_links(encoded_chain,chain_parsed));
+    REQUIRE(chain_parsed.size()==3);CHECK(chain_parsed[2].chain_anchor);CHECK_FALSE(chain_parsed[1].chain_anchor);
+    CHECK_FALSE(sla::parse_manual_crossbrace_links("v5"+encoded_chain.substr(2),chain_parsed));
+    const auto chain_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,chain_cfg));REQUIRE(chain_tree);
+    const auto chain_report=chain_tree->member_clearance_report();
+    REQUIRE(chain_report.manual_links_applied==3);CHECK(chain_report.manual_crossbridges==4);
+    const auto chain_key=sla::crossbrace_axis_key(chain_geometry->start,chain_geometry->end);REQUIRE(chain_key);
+    CHECK(std::count_if(chain_report.inspections.begin(),chain_report.inspections.end(),[&](const auto& row){
+        return row.member.kind==SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==chain_key;})==1);
+    CHECK(its_volume(chain_tree->retrieve_mesh(sla::MeshType::Support))>its_volume(dependency_tree->retrieve_mesh(sla::MeshType::Support))+.001);
+    auto no_middle=chain_cfg;no_middle.manual_crossbrace_links.erase(no_middle.manual_crossbrace_links.begin()+1);
+    const auto missing_chain=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,no_middle));REQUIRE(missing_chain);
+    const auto missing_chain_report=missing_chain->member_clearance_report();
+    CHECK(missing_chain_report.manual_links_requested==2);CHECK(missing_chain_report.manual_links_applied==1);CHECK(missing_chain_report.manual_crossbridges==2);
+    auto no_cascade=chain_cfg.manual_crossbrace_links;size_t chain_removed=99;
+    CHECK_FALSE(sla::remove_manual_root_with_dependents(no_cascade,0,*root_keys,chain_removed));CHECK(chain_removed==0);
+    CHECK(sla::serialize_manual_crossbrace_links(no_cascade)==encoded_chain);
+
     const auto child_saved=dependency_cfg.manual_crossbrace_links[1];
     std::optional<sla::ManualCrossbraceLink> relocated_spec;
     std::optional<sla::CrossbraceAxisKey> relocated_axis;

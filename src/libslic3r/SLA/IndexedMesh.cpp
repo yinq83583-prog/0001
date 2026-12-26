@@ -884,6 +884,7 @@ bool add_manual_crossbrace_link(std::vector<ManualCrossbraceLink>& entries,Manua
         spec.first==spec.second ||
         spec.first_height<10 || spec.first_height>90 || spec.second_height<10 ||
         spec.second_height>90 || spec.diameter_percent<50 || spec.diameter_percent>100)return false;
+    if(spec.chain_anchor&&spec.first_manual==spec.second_manual)return false;
     if((spec.first_manual&&spec.second_manual)||(spec.first_manual&&valid_manual_pillar_key(spec.first))||
        (spec.second_manual&&valid_manual_pillar_key(spec.second))||((spec.first_manual||spec.second_manual)&&spec.joint_percent!=0))return false;
     if(spec.joint_percent==0){
@@ -913,6 +914,8 @@ bool remove_manual_root_with_dependents(std::vector<ManualCrossbraceLink>& entri
     const std::vector<CrossbraceAxisKey>& actual_axes,size_t& removed)
 {
     removed=0;
+    // A v6 tree must remove leaves first until chain-aware cascade validation is available.
+    if(std::any_of(entries.begin(),entries.end(),[](const auto& link){return link.chain_anchor;}))return false;
     if(entries.size()>32||root_index>=entries.size()||entries[root_index].first_manual||entries[root_index].second_manual||
        actual_axes.size()!=(entries[root_index].joint_percent?2u:1u))return false;
     auto axes=actual_axes;
@@ -940,20 +943,24 @@ bool parse_manual_crossbrace_links(const std::string& value,std::vector<ManualCr
     if(value.size()>8192)return false;
     std::istringstream in(value);in.imbue(std::locale::classic());
     std::string version;int count=0;
-    if(!(in>>version>>count) || (version!="v1"&&version!="v2"&&version!="v3"&&version!="v4"&&version!="v5") || count<0 || count>32)return false;
+    if(!(in>>version>>count) || (version!="v1"&&version!="v2"&&version!="v3"&&version!="v4"&&version!="v5"&&version!="v6") || count<0 || count>32)return false;
     std::vector<ManualCrossbraceLink> parsed;
     for(int i=0;i<count;++i) {
         ManualCrossbraceLink spec;
         for(int& v:spec.first)if(!(in>>v))return false;
         for(int& v:spec.second)if(!(in>>v))return false;
         if(!(in>>spec.first_height>>spec.second_height>>spec.diameter_percent))return false;
-        if(version=="v4"||version=="v5"){
+        if(version=="v4"||version=="v5"||version=="v6"){
             if(!(in>>spec.joint_percent))return false;
             for(int& v:spec.joint_offset_um)if(!(in>>v))return false;
         }
-        if(version=="v5"){
+        if(version=="v5"||version=="v6"){
             int first=0,second=0;if(!(in>>first>>second)||(first!=0&&first!=1)||(second!=0&&second!=1))return false;
             spec.first_manual=first!=0;spec.second_manual=second!=0;
+        }
+        if(version=="v6"){
+            int chain=0;if(!(in>>chain)||(chain!=0&&chain!=1))return false;
+            spec.chain_anchor=chain!=0;
         }
         if(!(spec.first<spec.second) || (version=="v1"&&(!valid_manual_pillar_key(spec.first)||!valid_manual_pillar_key(spec.second))) ||
             (version=="v2"&&!valid_manual_pillar_key(spec.first)&&!valid_manual_pillar_key(spec.second)) || !add_manual_crossbrace_link(parsed,spec))return false;
@@ -970,13 +977,15 @@ std::string serialize_manual_crossbrace_links(const std::vector<ManualCrossbrace
     const bool dual=std::any_of(entries.begin(),entries.end(),[](const auto& row){return !valid_manual_pillar_key(row.first)&&!valid_manual_pillar_key(row.second);});
     const bool split=std::any_of(entries.begin(),entries.end(),[](const auto& row){return row.joint_percent!=0;});
     const bool dependent=std::any_of(entries.begin(),entries.end(),[](const auto& row){return row.first_manual||row.second_manual;});
-    out<<(dependent?"v5 ":split?"v4 ":dual?"v3 ":branch?"v2 ":"v1 ")<<entries.size();
+    const bool chained=std::any_of(entries.begin(),entries.end(),[](const auto& row){return row.chain_anchor;});
+    out<<(chained?"v6 ":dependent?"v5 ":split?"v4 ":dual?"v3 ":branch?"v2 ":"v1 ")<<entries.size();
     for(const auto& row:entries) {
         for(int v:row.first)out<<' '<<v;
         for(int v:row.second)out<<' '<<v;
         out<<' '<<row.first_height<<' '<<row.second_height<<' '<<row.diameter_percent;
         if(split||dependent){out<<' '<<row.joint_percent;for(int v:row.joint_offset_um)out<<' '<<v;}
         if(dependent)out<<' '<<int(row.first_manual)<<' '<<int(row.second_manual);
+        if(chained)out<<' '<<int(row.chain_anchor);
     }
     return out.str();
 }
@@ -1091,10 +1100,10 @@ ManualCrossbracePreview preview_manual_crossbrace(const ManualCrossbraceLink& sp
     return report;
 }
 
-std::optional<std::vector<CrossbraceAxisKey>> actual_manual_root_axes(const ManualCrossbraceLink& spec,
+std::optional<std::vector<CrossbraceAxisKey>> actual_manual_connection_axes(const ManualCrossbraceLink& spec,
     const std::vector<SupportMember>& members,double slope_rad,double max_length,double minimum_z)
 {
-    if(spec.first_manual||spec.second_manual||members.size()>50000)return {};
+    if(members.size()>50000)return {};
     auto unique=[&](const CrossbraceAxisKey& key,bool manual)->const SupportMember*{
         const SupportMember* found=nullptr;
         for(const auto& member:members)if(crossbrace_axis_key(member.start,member.end)==std::optional<CrossbraceAxisKey>{key}){
@@ -1106,7 +1115,7 @@ std::optional<std::vector<CrossbraceAxisKey>> actual_manual_root_axes(const Manu
             found->kind==SupportMemberKind::Pillar||found->kind==SupportMemberKind::Crossbridge;
         return eligible?found:nullptr;
     };
-    const auto* first=unique(spec.first,false);const auto* second=unique(spec.second,false);
+    const auto* first=unique(spec.first,spec.first_manual);const auto* second=unique(spec.second,spec.second_manual);
     if(!first||!second)return {};
     std::vector<SupportMember> path;
     if(spec.joint_percent){
@@ -1125,6 +1134,13 @@ std::optional<std::vector<CrossbraceAxisKey>> actual_manual_root_axes(const Manu
         result.push_back(*key);
     }
     return result;
+}
+
+std::optional<std::vector<CrossbraceAxisKey>> actual_manual_root_axes(const ManualCrossbraceLink& spec,
+    const std::vector<SupportMember>& members,double slope_rad,double max_length,double minimum_z)
+{
+    if(spec.first_manual||spec.second_manual)return {};
+    return actual_manual_connection_axes(spec,members,slope_rad,max_length,minimum_z);
 }
 
 bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,

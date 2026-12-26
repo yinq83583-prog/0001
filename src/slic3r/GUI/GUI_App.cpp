@@ -1858,11 +1858,11 @@ void GUI_App::post_init()
                             const auto pose=object->instances.front()->get_matrix();
                             const auto tree_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
                             const auto points=object->sla_support_points;
-                            auto click=[&](const Vec2d& pixel,bool shift=false) {
+                            auto click=[&](const Vec2d& pixel,bool shift=false,bool plane=false) {
                                 auto mouse=[&](wxEventType type,bool down) {
                                     wxMouseEvent event(type);event.SetEventObject(view->get_wxglcanvas());
                                     event.SetX(int(pixel.x()));event.SetY(int(pixel.y()));
-                                    event.SetAltDown(true);event.SetShiftDown(shift);event.SetLeftDown(down);
+                                    event.SetAltDown(true);event.SetShiftDown(shift);event.SetControlDown(plane);event.SetLeftDown(down);
                                     view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(event);
                                 };
                                 mouse(wxEVT_MOTION,false);view->render(false);
@@ -1910,6 +1910,34 @@ void GUI_App::post_init()
                             click(pixels[0],true);
                             if(measure->sla_angle_degrees() || measure->sla_fitted_circle())throw std::runtime_error("Fourth SLA angle click retained stale measurement geometry");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: SLA three-point angle restarted on fourth click";
+                            // The real cup has a planar inner floor at Z=2
+                            // and its raised rim at Z=10, both visible from above.
+                            const Vec3d rim_local(1.,4.7,10.);
+                            const auto rim_screen=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{scene*rim_local});
+                            if(rim_screen.size()!=1)throw std::runtime_error("Actual SLA rim plane screen projection unavailable");
+                            const Vec2d rim_pixel(std::round(rim_screen[0].x()),std::round(rim_screen[0].y()));
+                            const auto rim=view->pick_sla_visible_face(rim_pixel);
+                            const auto floor=view->pick_sla_visible_face(pixels[0]);
+                            if(!rim || !floor || (scene.inverse()*rim->position.cast<double>()-rim_local).norm()>.3)
+                                throw std::runtime_error("Actual cup rim plane does not hit selected visible facet");
+                            const Vec3d floor_normal=floor->normal.cast<double>().normalized();
+                            const Vec3d rim_normal=rim->normal.cast<double>().normalized();
+                            const double gap=std::abs((rim->position.cast<double>()-floor->position.cast<double>()).dot(floor_normal));
+                            if(std::abs(gap-8.)>.1 || floor_normal.dot(rim_normal)<.99999)
+                                throw std::runtime_error("Actual cup facet planes are not same oriented at 8 mm distance");
+                            click(pixels[0],false,true);
+                            if(measure->sla_plane_measurement() || measure->sla_angle_degrees())
+                                throw std::runtime_error("First actual facet pick retained a stale measurement");
+                            click(rim_pixel,false,true);
+                            const auto pair=measure->sla_plane_measurement();
+                            if(!pair || !pair->parallel_gap_mm || !measure->sla_plane_dimension_rendered() ||
+                                std::abs(*pair->parallel_gap_mm-gap)>1e-4 ||
+                                pair->plane_angle_degrees>1e-3 || pair->normal_angle_degrees>1e-3)
+                                throw std::runtime_error("Actual picked facet planes and displayed parallel gap disagree");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA facet plane gap mm="<<*pair->parallel_gap_mm;
+                            click(pixels[0],false,true);
+                            if(measure->sla_plane_measurement())throw std::runtime_error("Third plane pick retained old measurement");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: SLA facet plane measurement restarted on third click";
                             gizmos.open_gizmo(GLGizmosManager::Measure);
                             const auto* current=plater_->sla_print().get_print_object_by_model_object_id(object->id());
                             if(!current || object->sla_support_points!=points ||

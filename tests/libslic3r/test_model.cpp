@@ -4690,3 +4690,35 @@ TEST_CASE("SLA precise support contact translation is atomic on real print mesh"
     CHECK_FALSE(sla::translate_support_contacts(mesh,points,{5},pose,Vec3d(1.,0.,0.)));
     CHECK_FALSE(sla::translate_support_contacts(mesh,points,{0},pose,Vec3d::Zero()));
 }
+
+
+TEST_CASE("SLA facet-plane measurement reports angle and only true parallel separation", "[Model][SLA]")
+{
+    using Measure::sla_plane_pair;
+    const Vec3d a(2,3,4), b(5,1,12);
+    const auto parallel=sla_plane_pair(a,Vec3d(0,0,2),b,Vec3d(0,0,4));
+    REQUIRE(parallel);REQUIRE(parallel->parallel_gap_mm);
+    CHECK(parallel->plane_angle_degrees==Catch::Approx(0.));
+    CHECK(parallel->normal_angle_degrees==Catch::Approx(0.));
+    CHECK(*parallel->parallel_gap_mm==Catch::Approx(8.));
+    const auto opposite=sla_plane_pair(a,Vec3d::UnitZ(),b,-Vec3d::UnitZ());
+    REQUIRE(opposite);REQUIRE(opposite->parallel_gap_mm);
+    CHECK(opposite->plane_angle_degrees==Catch::Approx(0.));
+    CHECK(opposite->normal_angle_degrees==Catch::Approx(180.));
+    CHECK(*opposite->parallel_gap_mm==Catch::Approx(8.));
+    const auto upright=sla_plane_pair(a,Vec3d::UnitZ(),b,Vec3d::UnitX());
+    REQUIRE(upright);CHECK_FALSE(upright->parallel_gap_mm);
+    CHECK(upright->plane_angle_degrees==Catch::Approx(90.));
+    CHECK(upright->normal_angle_degrees==Catch::Approx(90.));
+    const auto obtuse=sla_plane_pair(a,Vec3d::UnitZ(),b,Vec3d(1,0,-1));
+    REQUIRE(obtuse);CHECK_FALSE(obtuse->parallel_gap_mm);
+    CHECK(obtuse->plane_angle_degrees==Catch::Approx(45.));
+    CHECK(obtuse->normal_angle_degrees==Catch::Approx(135.));
+    const auto almost=sla_plane_pair(a,Vec3d::UnitZ(),b,Vec3d(.001,0,1));
+    REQUIRE(almost);CHECK_FALSE(almost->parallel_gap_mm);
+    const auto coplanar=sla_plane_pair(a,Vec3d(1,2,0),a+Vec3d(-2,1,4),Vec3d(-3,-6,0));
+    REQUIRE(coplanar);REQUIRE(coplanar->parallel_gap_mm);
+    CHECK(*coplanar->parallel_gap_mm==Catch::Approx(0.).margin(1e-9));
+    CHECK_FALSE(sla_plane_pair(a,Vec3d::Zero(),b,Vec3d::UnitZ()));
+    CHECK_FALSE(sla_plane_pair(a,Vec3d::UnitZ(),Vec3d(std::numeric_limits<double>::quiet_NaN(),0,0),Vec3d::UnitX()));
+}

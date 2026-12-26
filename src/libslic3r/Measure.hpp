@@ -29,6 +29,15 @@ struct SLAThreePointCircle {
 // Circumcircle through three non-collinear physical points. This is a
 // fitted circle, not a claim that the selected model surface is circular.
 std::optional<SLAThreePointCircle> sla_three_point_circle(const Vec3d& a,const Vec3d& b,const Vec3d& c);
+// Relationship of the two actual picked triangle planes in world space.
+// Plane angle is orientation-independent; the normal angle retains direction.
+// A constant separation is reported only for genuinely parallel planes.
+struct SLAPlanePair {
+    double plane_angle_degrees=0., normal_angle_degrees=0.;
+    std::optional<double> parallel_gap_mm;
+};
+std::optional<SLAPlanePair> sla_plane_pair(const Vec3d& p0,const Vec3d& n0,const Vec3d& p1,const Vec3d& n1);
+
 enum class SurfaceFeatureType : int {
     Undef  = 0,
     Point  = 1 << 0,

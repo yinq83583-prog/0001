@@ -41730,3 +41730,24 @@ msgstr "请输入 -100 至 100 mm 的有限偏移量。"
 
 msgid "Support translation rejected: no valid non-overlapping surface contacts at these offsets."
 msgstr "平移已拒绝：指定偏移无法得到有效且不重叠的模型表面接触点。"
+
+msgid "Facet plane angle"
+msgstr "三角面平面夹角"
+
+msgid "Oriented normal angle"
+msgstr "法向夹角（含方向）"
+
+msgid "Parallel plane gap"
+msgstr "平行平面间距"
+
+msgid "Non-parallel planes have no constant gap."
+msgstr "非平行平面不存在恒定间距。"
+
+msgid "Two picked facet planes"
+msgstr "双三角面平面测量"
+
+msgid "SLA: Ctrl+Alt-click two visible facets for plane angle and parallel gap."
+msgstr "SLA：Ctrl+Alt 单击两个可见模型三角面，测量平面夹角与平行间距。"
+
+msgid "Planes: Ctrl+Alt-click two visible model facets."
+msgstr "双平面：Ctrl+Alt 单击两个可见模型三角面。"

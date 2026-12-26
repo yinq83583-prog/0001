@@ -68,6 +68,28 @@ std::optional<SLAThreePointCircle> sla_three_point_circle(const Vec3d& a,const V
        std::abs((result.center-c).stableNorm()-result.radius)>tolerance)return {};
     return result;
 }
+std::optional<SLAPlanePair> sla_plane_pair(const Vec3d& p0,const Vec3d& n0,const Vec3d& p1,const Vec3d& n1)
+{
+    if(!p0.allFinite()||!p1.allFinite()||!n0.allFinite()||!n1.allFinite())return {};
+    const double a=n0.stableNorm(),b=n1.stableNorm();
+    if(!std::isfinite(a)||!std::isfinite(b)||a<1e-10||b<1e-10)return {};
+    const Vec3d u=n0/a,v=n1/b,d=p1-p0;
+    if(!d.allFinite())return {};
+    const double sine=u.cross(v).norm(), cosine=std::clamp(u.dot(v),-1.,1.);
+    SLAPlanePair result;
+    const double degrees=180./std::acos(-1.);
+    result.normal_angle_degrees=std::atan2(sine,cosine)*degrees;
+    result.plane_angle_degrees=std::atan2(sine,std::abs(cosine))*degrees;
+    if(!std::isfinite(result.normal_angle_degrees)||!std::isfinite(result.plane_angle_degrees))return {};
+    // Parallel within numerical normal precision, not a near-parallel
+    // arbitrary distance. Average both normal projections symmetrically.
+    if(sine<=1e-5) {
+        const double gap=.5*std::abs(d.dot(u))+.5*std::abs(d.dot(v));
+        if(!std::isfinite(gap))return {};
+        result.parallel_gap_mm=gap;
+    }
+    return result;
+}
 bool get_point_projection_to_plane(const Vec3d &pt, const Vec3d &plane_origin, const Vec3d &plane_normal, Vec3d &intersection_pt)
 {
     Vec3d normal     = plane_normal.normalized();

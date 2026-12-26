@@ -9,6 +9,7 @@
 #include "GUI_Utils.hpp"
 #include "BackgroundSlicingProcess.hpp"
 #include "libslic3r/SLAPrint.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
 #include "libslic3r/Format/CTB.hpp"
@@ -1542,8 +1543,16 @@ void GUI_App::post_init()
                                collision.pad_components!=1||collision.component_pairs||collision.checked_pairs)
                                 throw std::runtime_error("Actual native print geometry component screening failed to exclude same-instance connections");
                             const auto internal=print.support_overlap_report();
-                            if(internal.checked_layers!=layers||internal.invalid||internal.limited||internal.instance_layer_pairs==0)
+                            size_t expected_pairs=0;
+                            for(const auto& actual_layer:print.print_layers())for(const auto& wrapper:actual_layer.slices()){
+                                const auto& record=wrapper.get();
+                                if(!record.get_slice(soModel).empty()&&!record.get_slice(soSupport).empty())
+                                    expected_pairs+=record.print_obj()->instances().size();
+                            }
+                            if(internal.checked_layers!=layers||internal.invalid||internal.limited||internal.instance_layer_pairs!=expected_pairs){
+                                BOOST_LOG_TRIVIAL(error)<<"Actual model/support overlap report detail: checked="<<internal.checked_layers<<"/"<<layers<<", invalid="<<internal.invalid<<", limited="<<internal.limited<<", pairs="<<internal.instance_layer_pairs<<"/"<<expected_pairs;
                                 throw std::runtime_error("Actual model/support overlap report unavailable");
+                            }
                             const auto connections=print.layer_contact_report(1.);
                             if(connections.checked_layers!=layers||connections.weak_regions==0||!connections.worst_layer)
                                 throw std::runtime_error("Actual native layer contact fixture did not expose a weak connection");
@@ -5151,6 +5160,23 @@ void GUI_App::post_init()
                             if(!object||plater_->background_process().running()||plater_->is_background_process_update_scheduled()||
                                !print.exposure_stack_ready())return;
                             if(object->sla_support_points!=*repair_points)throw std::runtime_error("Weak repair fixture changed before planning");
+                            const auto actual_overlap=print.support_overlap_report();
+                            size_t expected_pairs=0;double expected_volume=0.;
+                            for(const auto& layer:print.print_layers())for(const auto& wrapper:layer.slices()){
+                                const auto& record=wrapper.get();const auto& model=record.get_slice(soModel);const auto& supports=record.get_slice(soSupport);
+                                if(model.empty()||supports.empty())continue;
+                                const auto a=union_ex(model),b=union_ex(supports);double area=0.;
+                                for(const auto& poly:a)area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+                                for(const auto& poly:diff_ex(a,b))area-=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+                                const auto count=record.print_obj()->instances().size();expected_pairs+=count;
+                                expected_volume+=std::max(0.,area)*double(count)*record.layer_height();
+                            }
+                            if(actual_overlap.invalid||actual_overlap.limited||actual_overlap.instance_layer_pairs!=expected_pairs||
+                               std::abs(actual_overlap.overlap_volume_mm3-expected_volume)>1e-5){
+                                BOOST_LOG_TRIVIAL(error)<<"Actual two-pillar overlap detail: checked="<<actual_overlap.checked_layers<<", invalid="<<actual_overlap.invalid<<", limited="<<actual_overlap.limited<<", pairs="<<actual_overlap.instance_layer_pairs<<"/"<<expected_pairs<<", volume="<<actual_overlap.overlap_volume_mm3<<"/"<<expected_volume;
+                                throw std::runtime_error("Real two pillar native fixture did not match independent model support overlap");
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real two-pillar native model support overlap checked independently, pairs="<<actual_overlap.instance_layer_pairs<<", positive="<<actual_overlap.positive_pairs;
                             const auto report=print.layer_contact_report(1.);
                             SLAIslandSupportPlan plan;std::optional<size_t> layer;
                             for(size_t candidate:report.affected_layer_indices){

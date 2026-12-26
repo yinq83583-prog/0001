@@ -2088,7 +2088,12 @@ void GLCanvas3D::fill_sla_support_plane()
         scene.translation().z()+=volume->get_sla_shift_z();
         if(!scene.matrix().allFinite() || std::abs(scene.linear().determinant())<1e-12)return;
         const auto mesh=object->raw_mesh();
-        const auto samples=sla::support_brush_topology_samples(mesh,stroke.to_print,scene.inverse()*origin,stroke.distance,2048,200000,stroke.mode==7);
+        const auto started=std::chrono::steady_clock::now();
+        const auto samples=[&]{
+            wxBusyCursor busy;
+            return sla::support_brush_topology_samples(mesh,stroke.to_print,scene.inverse()*origin,stroke.distance,2048,200000,stroke.mode==7);
+        }();
+        const auto topology_ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-started).count();
         // Abort instead of partially filling a connected patch when either
         // the geometry scan or duplicate-distance comparisons exceed budget.
         const double comparisons=double(samples.positions.size())*(double(stroke.working.size())+double(samples.positions.size()));
@@ -2103,7 +2108,8 @@ void GLCanvas3D::fill_sla_support_plane()
         for(const auto& contact:samples.positions)
             sla::support_brush_add(stroke.working,contact,stroke.to_print,stroke.distance,stroke.tip_radius);
         BOOST_LOG_TRIVIAL(info)<<"SLA topology fill: mode="<<stroke.mode<<", connected faces="<<samples.connected_faces
-            <<", candidates="<<samples.positions.size()<<", added="<<(stroke.working.size()-stroke.original.size());
+            <<", candidates="<<samples.positions.size()<<", added="<<(stroke.working.size()-stroke.original.size())
+            <<", actual mesh faces="<<mesh.its.indices.size()<<", topology_ms="<<topology_ms;
         return;
     }
     const auto dim = get_canvas_size();

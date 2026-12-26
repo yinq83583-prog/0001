@@ -1,5 +1,7 @@
 #include <catch2/catch_all.hpp>
 #include <algorithm>
+#include <chrono>
+#include <iostream>
 #include <numeric>
 #include <utility>
 #include <vector>
@@ -4823,4 +4825,42 @@ TEST_CASE("SLA completed native plate reports actual aligned overlapping instanc
     CHECK_FALSE(clear.limited);CHECK(clear.instances==2);CHECK(clear.broadphase_rejected==1);
     CHECK(clear.checked_pairs==0);CHECK(clear.surface_pairs==0);CHECK(clear.suspect_component_pairs==0);
     CHECK(ic->get_offset().isApprox(Vec3d(175,25,0)));
+}
+
+
+TEST_CASE("SLA compact topology supports dense connected mesh beyond the old face cap", "[Model][SLA]")
+{
+    constexpr int n=400;
+    indexed_triangle_set grid;
+    grid.vertices.reserve(size_t(n+1)*(n+1));grid.indices.reserve(size_t(n)*n*2);
+    for(int y=0;y<=n;++y)for(int x=0;x<=n;++x)
+        grid.vertices.emplace_back(float(24.*x/n),float(24.*y/n),0.f);
+    for(int y=0;y<n;++y)for(int x=0;x<n;++x) {
+        const int a=y*(n+1)+x,b=a+1,c=a+n+1,d=c+1;
+        grid.indices.emplace_back(a,b,d);grid.indices.emplace_back(a,d,c);
+    }
+    const TriangleMesh mesh(std::move(grid));
+    REQUIRE(mesh.its.indices.size()==320000);
+    const Transform3d pose=Transform3d::Identity();
+    const Vec3d seed(12.,12.,0.);
+    const auto begin=std::chrono::steady_clock::now();
+    const auto plane=sla::support_brush_topology_samples(mesh,pose,seed,2.);
+    const auto mid=std::chrono::steady_clock::now();
+    const auto curved=sla::support_brush_topology_samples(mesh,pose,seed,2.,2048,200000,true);
+    const auto end=std::chrono::steady_clock::now();
+    REQUIRE(plane.evaluated);CHECK_FALSE(plane.limited);
+    REQUIRE(curved.evaluated);CHECK_FALSE(curved.limited);
+    CHECK(plane.connected_faces==mesh.its.indices.size());CHECK(curved.connected_faces==mesh.its.indices.size());
+    REQUIRE(plane.positions.size()>=140);REQUIRE(curved.positions.size()==plane.positions.size());
+    const sla::IndexedMesh surface(mesh);
+    for(size_t i=0;i<plane.positions.size();++i) {
+        CHECK(plane.positions[i].isApprox(curved.positions[i],1e-8));
+        CHECK(surface.squared_distance(plane.positions[i])<1e-8);
+        CHECK(plane.positions[i].x()>=-1e-5);CHECK(plane.positions[i].x()<=24.+1e-5);
+        CHECK(plane.positions[i].y()>=-1e-5);CHECK(plane.positions[i].y()<=24.+1e-5);
+    }
+    std::cout<<"SLA dense native topology: faces="<<mesh.its.indices.size()
+        <<", contacts="<<plane.positions.size()
+        <<", plane_ms="<<std::chrono::duration_cast<std::chrono::milliseconds>(mid-begin).count()
+        <<", curved_ms="<<std::chrono::duration_cast<std::chrono::milliseconds>(end-mid).count()<<std::endl;
 }

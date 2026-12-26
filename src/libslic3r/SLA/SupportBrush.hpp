@@ -271,7 +271,7 @@ inline SupportBrushTopologySamples support_brush_topology_samples(
     if(source.its.indices.empty() || source.its.vertices.empty() || !to_print.matrix().allFinite() ||
         std::abs(to_print.linear().determinant())<1e-12 || !local_seed.allFinite() ||
         !std::isfinite(spacing) || spacing<.2 || spacing>30. || !budget || !work_limit)return out;
-    if(source.its.indices.size()>250000 || source.its.vertices.size()>500000) {out.limited=true;return out;}
+    if(source.its.indices.size()>1000000 || source.its.vertices.size()>2000000) {out.limited=true;return out;}
     for(const auto& v:source.its.vertices)if(!v.allFinite())return out;
     for(const auto& f:source.its.indices)
         if((f.array()<0).any() || size_t(f.maxCoeff())>=source.its.vertices.size())return out;
@@ -289,22 +289,34 @@ inline SupportBrushTopologySamples support_brush_topology_samples(
     const Vec3d u=normal.unitOrthogonal(),v=normal.cross(u).normalized();
     auto project=[&](const Vec3d& p) {const Vec3d delta=p-seed;return Vec2d(delta.dot(u),delta.dot(v));};
     auto vertex=[&](int i){return mesh.its.vertices[size_t(i)].cast<double>().eval();};
-    using Edge=std::pair<int,int>;
-    auto edge=[](int a,int b) {return Edge(std::min(a,b),std::max(a,b));};
-    std::map<Edge,std::vector<size_t>> adjacency;
-    std::vector<bool> eligible(mesh.its.indices.size(),false);
+    // Compact edge incidence table. Sorting one contiguous array avoids a
+    // map node and a separate vector allocation per edge on dense meshes.
+    // Each span is indexed by face*3+side, so flood traversal does not need
+    // repeated ordered-map lookups. Face order within each group is stable.
+    struct EdgeUse { uint64_t key;uint32_t side; };
+    struct Span { uint32_t begin=0,end=0; };
+    auto edge=[](int a,int b) {
+        return (uint64_t(uint32_t(std::min(a,b)))<<32)|uint32_t(std::max(a,b));
+    };
+    const size_t face_count=mesh.its.indices.size();
+    std::vector<EdgeUse> edges;edges.reserve(face_count*3);
+    std::vector<Span> spans(face_count*3);
+    std::vector<bool> eligible(face_count,false);
     std::vector<Vec3d> normals;
-    if(curved)normals.resize(mesh.its.indices.size(),Vec3d::Zero());
+    if(curved)normals.resize(face_count,Vec3d::Zero());
     // All incident faces, including ineligible and degenerate faces, count
     // toward the curved mode manifold-edge barrier.
     constexpr double local_cos=0.8660254037844386; // 30 degrees
     constexpr double seed_cos=0.5; // 60 degrees
-    for(size_t i=0;i<mesh.its.indices.size();++i) {
+    auto add_edges=[&](size_t i,const Vec3i32& f) {
+        for(int k=0;k<3;++k)edges.push_back({edge(f[k],f[(k+1)%3]),uint32_t(i*3+size_t(k))});
+    };
+    for(size_t i=0;i<face_count;++i) {
         const auto& f=mesh.its.indices[i];
         const Vec3d a=vertex(f[0]),b=vertex(f[1]),c=vertex(f[2]);
         const Vec3d cross=(b-a).cross(c-a);
         if(curved) {
-            for(int k=0;k<3;++k)adjacency[edge(f[k],f[(k+1)%3])].push_back(i);
+            add_edges(i,f);
             if(cross.squaredNorm()<1e-16)continue;
             normals[i]=cross.normalized();
             if(normals[i].dot(normal)<seed_cos-1e-9)continue;
@@ -312,33 +324,54 @@ inline SupportBrushTopologySamples support_brush_topology_samples(
             if(cross.squaredNorm()<1e-16 || cross.normalized().dot(normal)<.9998 ||
                 std::abs((a-seed).dot(normal))>.05 || std::abs((b-seed).dot(normal))>.05 ||
                 std::abs((c-seed).dot(normal))>.05)continue;
-            for(int k=0;k<3;++k)adjacency[edge(f[k],f[(k+1)%3])].push_back(i);
+            add_edges(i,f);
         }
         eligible[i]=true;
     }
     if(!eligible[size_t(seed_face)])return out;
-    std::vector<bool> visited(eligible.size(),false);
-    std::deque<size_t> queue{size_t(seed_face)};
-    visited[size_t(seed_face)]=true;
-    std::vector<size_t> connected;
-    while(!queue.empty()) {
-        const size_t face=queue.front();queue.pop_front();connected.push_back(face);
-        const auto& f=mesh.its.indices[face];
+    std::sort(edges.begin(),edges.end(),[](const EdgeUse& a,const EdgeUse& b) {
+        return a.key<b.key||(a.key==b.key&&a.side<b.side);
+    });
+    for(size_t first=0;first<edges.size();) {
+        size_t end=first+1;
+        while(end<edges.size()&&edges[end].key==edges[first].key)++end;
+        const Span span{uint32_t(first),uint32_t(end)};
+        for(size_t i=first;i<end;++i)spans[edges[i].side]=span;
+        first=end;
+    }
+    std::vector<bool> consumed(curved?0:edges.size(),false);
+    std::vector<bool> visited(face_count,false);
+    // The connected vector doubles as the FIFO. This preserves old
+    // deterministic breadth-first ordering with one allocation.
+    std::vector<size_t> connected;connected.reserve(std::min(face_count,size_t(32768)));
+    connected.push_back(size_t(seed_face));visited[size_t(seed_face)]=true;
+    for(size_t head=0;head<connected.size();++head) {
+        const size_t face=connected[head];
         for(int k=0;k<3;++k) {
-            auto& neighbors=adjacency[edge(f[k],f[(k+1)%3])];
+            const Span span=spans[face*3+size_t(k)];
+            if(span.begin==span.end)continue;
             if(curved) {
-                // Do not jump across a boundary, branching edge or sharp fold.
-                if(neighbors.size()!=2 || neighbors[0]==neighbors[1])continue;
-                const size_t n=neighbors[0]==face?neighbors[1]:neighbors[0];
-                if(!visited[n] && eligible[n] && normals[face].dot(normals[n])>=local_cos-1e-9) {
-                    visited[n]=true;queue.push_back(n);
+                if(span.end-span.begin!=2)continue;
+                const size_t first=edges[span.begin].side/3,second=edges[span.begin+1].side/3;
+                if(first==second)continue; // degenerate repeated face edge
+                const size_t n=first==face?second:first;
+                if(!visited[n]&&eligible[n]&&normals[face].dot(normals[n])>=local_cos-1e-9) {
+                    visited[n]=true;connected.push_back(n);
                 }
             } else {
-                for(size_t n:neighbors)if(!visited[n]){visited[n]=true;queue.push_back(n);}
-                neighbors.clear(); // preserve existing plane-mode behavior
+                if(consumed[span.begin])continue;
+                consumed[span.begin]=true;
+                for(uint32_t i=span.begin;i<span.end;++i) {
+                    const size_t n=edges[i].side/3;
+                    if(!visited[n]){visited[n]=true;connected.push_back(n);}
+                }
             }
         }
     }
+    // Release heavy edge/normal buffers before potentially expensive grid
+    // projection and point insertion. The real transformed mesh is retained.
+    std::vector<EdgeUse>().swap(edges);std::vector<Span>().swap(spans);
+    std::vector<Vec3d>().swap(normals);std::vector<bool>().swap(consumed);
     out.connected_faces=connected.size();
     out.evaluated=true;
     const auto inverse=to_print.inverse();

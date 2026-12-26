@@ -2083,6 +2083,51 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     member_detail->SetValue(value);
                 }catch(const std::exception& e){member_detail->SetValue(from_u8(e.what()));}
             });
+            const auto& auxiliary=members.auxiliary_mesh_review;
+            const size_t aux_count=auxiliary.heads+auxiliary.junctions+auxiliary.pedestals+auxiliary.anchors;
+            const size_t component_count=auxiliary.straight+aux_count;
+            auto* component_scope=new wxStaticText(&dialog,wxID_ANY,
+                _L("Exact native component IDs (one-based)")+" | "+_L("Straight members")+wxString::Format(": %llu",static_cast<unsigned long long>(auxiliary.straight))+
+                " | "+_L("Generated support tip heads")+wxString::Format(": %llu",static_cast<unsigned long long>(auxiliary.heads))+
+                " | "+_L("Connection spheres")+wxString::Format(": %llu",static_cast<unsigned long long>(auxiliary.junctions))+
+                " | "+_L("Generated individual bases")+wxString::Format(": %llu",static_cast<unsigned long long>(auxiliary.pedestals))+
+                " | "+_L("Model anchors")+wxString::Format(": %llu",static_cast<unsigned long long>(auxiliary.anchors)));
+            component_scope->Wrap(FromDIP(630));layout->Add(component_scope,0,wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
+            auto* exact_component_row=new wxBoxSizer(wxHORIZONTAL);
+            const int maximum=int(std::max<size_t>(1,std::min<size_t>(10000,component_count)));
+            auto* component_first=new wxSpinCtrl(&dialog,wxID_ANY,"1",wxDefaultPosition,FromDIP(wxSize(105,-1)),wxSP_ARROW_KEYS,1,maximum,1);
+            component_first->SetName("entropy-sla-component-exact-first");
+            auto* component_second=new wxSpinCtrl(&dialog,wxID_ANY,"2",wxDefaultPosition,FromDIP(wxSize(105,-1)),wxSP_ARROW_KEYS,1,maximum,std::min(maximum,int(auxiliary.straight+1)));
+            component_second->SetName("entropy-sla-component-exact-second");
+            auto* component_exact=new wxButton(&dialog,wxID_ANY,_L("Exact native component overlap"));
+            component_exact->SetName("entropy-sla-component-exact");
+            const bool component_ready=can_overlay&&view&&component_count>1&&component_count<=10000&&aux_count>0&&members.mesh_steps>=3&&members.mesh_steps<=90;
+            component_first->Enable(component_ready);component_second->Enable(component_ready);component_exact->Enable(component_ready);
+            exact_component_row->Add(component_first,0,wxRIGHT,FromDIP(4));exact_component_row->Add(component_second,0,wxRIGHT,FromDIP(4));exact_component_row->Add(component_exact,0);
+            layout->Add(exact_component_row,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            component_exact->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                const auto* latest=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
+                if(!latest||!latest->is_step_done(slaposSupportTree)||latest->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp){
+                    member_detail->SetValue(_L("Support tree changed. Reopen the support quality report."));return;
+                }
+                const size_t a=size_t(component_first->GetValue()-1),b=size_t(component_second->GetValue()-1);
+                if(a==b||a>=component_count||b>=component_count){member_detail->SetValue(_L("Choose two different actual components."));return;}
+                try{
+                    wxBusyCursor busy;
+                    const auto exact=latest->exact_support_component_overlap(a,b);
+                    wxString value=_L("Exact intersection of selected native support components")+"\n"+
+                        wxString::Format("#%llu / #%llu | %llu ",static_cast<unsigned long long>(a+1),static_cast<unsigned long long>(b+1),static_cast<unsigned long long>(members.mesh_steps))+_L("Actual mesh facet resolution")+"\n";
+                    if(exact.limited)value+=_L("Selected meshes exceed the exact overlap work limit.")+"\n";
+                    else if(!exact.valid)value+=_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified.")+"\n";
+                    else{
+                        value+=_L("First closed solid volume")+wxString::Format(": %.4f mm³\n",exact.first_volume_mm3);
+                        value+=_L("Second closed solid volume")+wxString::Format(": %.4f mm³\n",exact.second_volume_mm3);
+                        value+=_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³\n",exact.overlap_volume_mm3);
+                    }
+                    value+=_L("Native mesh resolution is preserved. Intended support joints may overlap; this does not verify structural strength.");
+                    member_detail->SetValue(value);
+                }catch(const std::exception& e){member_detail->SetValue(from_u8(e.what()));}
+            });
             // This is an explicit object-level request to regenerate the
             // whole tree. Inspecting a member never changes its geometry.
             auto* apply_braces=new wxCheckBox(&dialog,wxID_ANY,_L("Apply crossbrace width and regenerate selected object's supports"));

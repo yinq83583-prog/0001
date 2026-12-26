@@ -156,6 +156,7 @@ public:
     virtual ~SupportTree() = default;
 
     virtual SupportMemberClearanceReport member_clearance_report() const { return {}; }
+    virtual SupportMemberExactOverlap exact_component_overlap(size_t,size_t) const { return {}; }
 
     virtual const indexed_triangle_set &retrieve_mesh(MeshType meshtype) const = 0;
 

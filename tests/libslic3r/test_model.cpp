@@ -2706,6 +2706,32 @@ TEST_CASE("SLA member inspection identifies actual source members and physical w
     CHECK(sla::exact_support_member_overlap(built.inspections[0].member,moved_member,0).limited);
 }
 
+TEST_CASE("SLA exact auxiliary component overlap uses actual cached bases", "[Model][SLA]")
+{
+    sla::SupportTreeBuilder builder;
+    for(double x:{0.,1.,20.}){
+        const long pillar=builder.add_pillar(Vec3d(x,0,0),10.,.5);
+        builder.add_pillar_base(pillar,3.,2.);
+    }
+    REQUIRE_FALSE(builder.merged_mesh(12).indices.empty());
+    REQUIRE_FALSE(builder.merge_and_cleanup().indices.empty());
+    const auto review=builder.member_clearance_report();
+    REQUIRE(review.mesh_steps>=3);REQUIRE(review.auxiliary_mesh_review.straight==3);
+    REQUIRE(review.auxiliary_mesh_review.pedestals==3);
+    REQUIRE(review.auxiliary_mesh_review.heads==0);REQUIRE(review.auxiliary_mesh_review.junctions==0);
+    const size_t bases=review.auxiliary_mesh_review.straight;
+    const auto overlap=builder.exact_component_overlap(bases,bases+1);
+    REQUIRE(overlap.valid);CHECK_FALSE(overlap.empty);CHECK(overlap.overlap_volume_mm3>0.);
+    CHECK(overlap.overlap_volume_mm3<std::min(overlap.first_volume_mm3,overlap.second_volume_mm3));
+    const auto separated=builder.exact_component_overlap(bases,bases+2);
+    REQUIRE(separated.valid);CHECK(separated.empty);CHECK(separated.overlap_volume_mm3==0.);
+    CHECK_FALSE(builder.exact_component_overlap(bases,bases).valid);
+    CHECK_FALSE(builder.exact_component_overlap(bases,100).valid);
+    const auto copied=sla::SupportTreeBuilder(builder);
+    const auto after_copy=copied.exact_component_overlap(bases,bases+1);
+    REQUIRE(after_copy.valid);CHECK(after_copy.overlap_volume_mm3==Catch::Approx(overlap.overlap_volume_mm3));
+}
+
 TEST_CASE("SLA uniquely matched pillar diameter override enlarges actual shaft without new straight-member contact", "[Model][SLA]")
 {
     const auto cube=make_cube(20,20,4);

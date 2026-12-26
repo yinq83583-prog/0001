@@ -42372,3 +42372,21 @@ msgstr "实际网格圆周分段数"
 
 msgid "Native mesh resolution is preserved. Intended support joints may overlap; this does not verify structural strength."
 msgstr "保留实际原生网格分段；正常支撑接头可能存在实体重叠，不代表结构强度验证。"
+
+msgid "Exact native component IDs (one-based)"
+msgstr "实际原生构件编号（从1开始，按以下类别顺序）"
+
+msgid "Straight members"
+msgstr "直杆构件"
+
+msgid "Connection spheres"
+msgstr "连接球"
+
+msgid "Model anchors"
+msgstr "模型锚点"
+
+msgid "Exact native component overlap"
+msgstr "精确原生构件重叠"
+
+msgid "Exact intersection of selected native support components"
+msgstr "所选真实支撑构件实体精确交集"

@@ -659,6 +659,64 @@ SupportMemberExactOverlap exact_support_member_overlap(const SupportMember& firs
     return report;
 }
 
+SupportMemberExactOverlap SupportTreeBuilder::exact_component_overlap(size_t first,size_t second) const
+{
+    SupportMemberExactOverlap report;
+    if(!m_member_metadata_ready||first==second)return report;
+    const size_t total=m_completed_members.size()+m_completed_heads.size()+m_completed_junctions.size()+
+        m_completed_pedestals.size()+m_completed_anchors.size();
+    if(first>=total||second>=total)return report;
+    if(total>10000||m_meshcache_steps<3||m_meshcache_steps>90){report.limited=true;return report;}
+    if(first<m_completed_members.size()&&second<m_completed_members.size())
+        return exact_support_member_overlap(m_completed_members[first],m_completed_members[second],m_meshcache_steps);
+    auto point_valid=[](const Vec3d& v){return v.allFinite()&&v.cwiseAbs().maxCoeff()<=1.e6;};
+    auto radius_valid=[](double r){return std::isfinite(r)&&r>EPSILON&&r<=1.e5;};
+    auto head_valid=[&](const Head& h){
+        return point_valid(h.pos)&&h.dir.allFinite()&&std::abs(h.dir.norm()-1.)<1.e-3&&
+            radius_valid(h.r_pin_mm)&&radius_valid(h.r_back_mm)&&std::isfinite(h.width_mm)&&h.width_mm>=0.&&h.width_mm<=1.e6&&
+            std::isfinite(h.penetration_mm)&&std::abs(h.penetration_mm)<=1.e6;
+    };
+    auto generate=[&](size_t id)->indexed_triangle_set{
+        const size_t steps=m_meshcache_steps;
+        if(id<m_completed_members.size()){
+            const auto& m=m_completed_members[id];const double len=(m.end-m.start).norm();
+            if(!point_valid(m.start)||!point_valid(m.end)||!radius_valid(m.start_radius)||!radius_valid(m.end_radius)||
+               !std::isfinite(len)||len<=EPSILON)return {};
+            return native_member_mesh(m,steps);
+        }
+        id-=m_completed_members.size();
+        if(id<m_completed_heads.size()){const auto& h=m_completed_heads[id];return head_valid(h)?get_mesh(h,steps):indexed_triangle_set{};}
+        id-=m_completed_heads.size();
+        if(id<m_completed_junctions.size()){
+            const auto& j=m_completed_junctions[id];return point_valid(j.pos)&&radius_valid(j.r)?get_mesh(j,steps):indexed_triangle_set{};
+        }
+        id-=m_completed_junctions.size();
+        if(id<m_completed_pedestals.size()){
+            const auto& p=m_completed_pedestals[id];
+            return point_valid(p.pos)&&radius_valid(p.height)&&radius_valid(p.r_top)&&radius_valid(p.r_bottom)?get_mesh(p,steps):indexed_triangle_set{};
+        }
+        id-=m_completed_pedestals.size();
+        const auto& a=m_completed_anchors[id];return head_valid(a)?get_mesh(a,steps):indexed_triangle_set{};
+    };
+    auto a=generate(first),b=generate(second);
+    auto valid=[](const indexed_triangle_set& mesh){
+        return !mesh.vertices.empty()&&!mesh.indices.empty()&&
+            std::none_of(mesh.vertices.begin(),mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite()||v.cwiseAbs().maxCoeff()>1.e7f;})&&
+            std::none_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();});
+    };
+    if(!valid(a)||!valid(b))return report;
+    if(a.indices.size()>250000||b.indices.size()>250000-a.indices.size()||a.vertices.size()>500000||b.vertices.size()>500000){report.limited=true;return report;}
+    // Match the actual merged mesh's exact coordinate welding, and remove
+    // only index-degenerate triangles after welding. No hole filling,
+    // approximate vertex relocation, orientation repair or source mutation.
+    its_merge_vertices(a);its_merge_vertices(b);
+    its_remove_degenerate_faces(a);its_remove_degenerate_faces(b);
+    if(!valid(a)||!valid(b))return report;
+    const auto exact=MeshBoolean::sla_validated_boolean(TriangleMesh(std::move(a)),TriangleMesh(std::move(b)),MeshBoolean::SLABooleanOperation::Intersection);
+    report.valid=exact.valid;report.empty=exact.empty;report.first_volume_mm3=exact.first_volume;
+    report.second_volume_mm3=exact.second_volume;report.overlap_volume_mm3=exact.result_volume;return report;
+}
+
 SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
 {
     if (!m_member_metadata_ready) return {};

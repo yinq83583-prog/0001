@@ -459,6 +459,7 @@ public:
     
     // Implement SupportTree interface:
     SupportMemberClearanceReport member_clearance_report() const override;
+    SupportMemberExactOverlap exact_component_overlap(size_t first,size_t second) const override;
 
     const indexed_triangle_set &add_pad(const ExPolygons &modelbase,
                                         const PadConfig & pcfg) override;

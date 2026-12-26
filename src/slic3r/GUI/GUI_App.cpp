@@ -5280,8 +5280,13 @@ void GUI_App::post_init()
                             if(report.inspections.size()<2||report.mesh_steps<3)throw std::runtime_error("Actual native support member mesh provenance unavailable");
                             const auto expected_member=sla::exact_support_member_overlap(report.inspections[0].member,report.inspections[1].member,report.mesh_steps);
                             const auto mesh_steps=report.mesh_steps;
+                            const auto& aux=report.auxiliary_mesh_review;
+                            const size_t aux_id=aux.straight;
+                            if(!aux_id||!(aux.heads+aux.junctions+aux.pedestals+aux.anchors))
+                                throw std::runtime_error("Actual native tree has no auxiliary component for exact review");
+                            const auto expected_aux=printed->exact_support_component_overlap(0,aux_id);
                             timer->Stop();auto checked=std::make_shared<bool>(false);
-                            CallAfter([checked,fi,si,ha,hb,expected_member,mesh_steps]{
+                            CallAfter([checked,fi,si,ha,hb,expected_member,mesh_steps,expected_aux,aux_id]{
                                 auto* quality_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
                                 if(!quality_dialog)return;
                                 auto* first_member=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-support-member-choice",quality_dialog));
@@ -5300,6 +5305,22 @@ void GUI_App::post_init()
                                 else matches=matches&&text.Contains(_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified."))&&!text.Contains(_L("Validated solid intersection volume"));
                                 if(!matches){quality_dialog->EndModal(wxID_CANCEL);return;}
                                 BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real support member closed-mesh exact overlap inspected, valid="<<static_cast<int>(expected_member.valid);
+                                auto* comp_first=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-component-exact-first",quality_dialog));
+                                auto* comp_second=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-component-exact-second",quality_dialog));
+                                auto* comp_action=wxWindow::FindWindowByName("entropy-sla-component-exact",quality_dialog);
+                                if(!comp_first||!comp_second||!comp_action||!comp_action->IsEnabled()){
+                                    quality_dialog->EndModal(wxID_CANCEL);return;
+                                }
+                                comp_first->SetValue(1);comp_second->SetValue(int(aux_id+1));
+                                wxCommandEvent aux_action(wxEVT_BUTTON,comp_action->GetId());aux_action.SetEventObject(comp_action);comp_action->GetEventHandler()->ProcessEvent(aux_action);
+                                const auto aux_text=result->GetValue();
+                                bool aux_matches=aux_text.Contains(_L("Exact intersection of selected native support components"))&&
+                                    aux_text.Contains(wxString::Format("#1 / #%llu",static_cast<unsigned long long>(aux_id+1)));
+                                if(expected_aux.limited)aux_matches=aux_matches&&aux_text.Contains(_L("Selected meshes exceed the exact overlap work limit."));
+                                else if(expected_aux.valid)aux_matches=aux_matches&&aux_text.Contains(_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³",expected_aux.overlap_volume_mm3));
+                                else aux_matches=aux_matches&&aux_text.Contains(_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified."))&&!aux_text.Contains(_L("Validated solid intersection volume"));
+                                if(!aux_matches){quality_dialog->EndModal(wxID_CANCEL);return;}
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real native auxiliary component exact overlap inspected, valid="<<static_cast<int>(expected_aux.valid);
                                 auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",quality_dialog);
                                 if(!button||!button->IsEnabled()){quality_dialog->EndModal(wxID_CANCEL);return;}
                                 wxGetApp().CallAfter([checked,fi,si,ha,hb]{

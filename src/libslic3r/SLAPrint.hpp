@@ -353,6 +353,7 @@ public:
     const std::vector<sla::SupportPoint>& get_support_points() const;
     // Caller must be idle; reuses the support-generation AABB cache.
     sla::SupportQualityReport support_quality() const;
+    sla::SupportMemberExactOverlap exact_support_component_overlap(size_t first,size_t second) const;
     sla::WallThicknessReport wall_thickness_report(double threshold_mm, size_t sample_limit = 40000) const;
     SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false,size_t pocket_layer = 0) const;
 

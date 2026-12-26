@@ -1157,41 +1157,63 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     static_cast<unsigned>(i + 1), double(p.pos.x()), double(p.pos.y()), double(p.pos.z()),
                     double(p.head_front_radius * 2.f)));
             }
-            wxMultiChoiceDialog dialog(this, _L("Select support points to edit (model coordinates)."),
-                _L("Edit support points"), labels);
-            dialog.SetName("entropy-sla-contact-selection");
-            if (dialog.ShowModal() != wxID_OK) return;
-            const auto selected = dialog.GetSelections();
-            if (selected.empty()) return;
+            // Present all point edits in one native dialog rather than an
+            // overlapping stack of modal dialogs. Selection and values remain
+            // provisional until the one OK action.
+            wxDialog dialog(this,wxID_ANY,_L("Edit support points"));
+            dialog.SetName("entropy-sla-contact-editor");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Select support points to edit (model coordinates).")),0,wxEXPAND|wxALL,FromDIP(8));
+            auto* list=new wxCheckListBox(&dialog,wxID_ANY,wxDefaultPosition,wxSize(FromDIP(520),FromDIP(230)),labels);
+            list->SetName("entropy-sla-contact-list");
+            layout->Add(list,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             wxArrayString operations;
             operations.Add(_L("Delete selected support points"));
             operations.Add(_L("Change selected support tip diameters"));
             operations.Add(_L("Precisely translate selected support tips"));
-            wxSingleChoiceDialog operation(this, _L("Choose an editing operation"), _L("Edit support points"), operations);
-            operation.SetName("entropy-sla-contact-operation");
-            if (operation.ShowModal() != wxID_OK) return;
-            const bool resize = operation.GetSelection() == 1;
-            const bool translate = operation.GetSelection() == 2;
-            Vec3d delta = Vec3d::Zero();
-            if (translate) {
-                wxDialog move(this,wxID_ANY,_L("Precise support tip translation"));
-                move.SetName("entropy-sla-contact-translate");
-                auto* layout=new wxBoxSizer(wxVERTICAL);
-                auto* info=new wxStaticText(&move,wxID_ANY,_L("Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."));
-                info->Wrap(FromDIP(400));layout->Add(info,0,wxEXPAND|wxALL,FromDIP(8));
-                auto* grid=new wxFlexGridSizer(3,2,FromDIP(6),FromDIP(6));
-                std::array<wxTextCtrl*,3> fields{};
-                const std::array<wxString,3> axes={_L("X offset (mm)"),_L("Y offset (mm)"),_L("Z offset (mm)")};
-                const std::array<const char*,3> names={"entropy-sla-contact-dx","entropy-sla-contact-dy","entropy-sla-contact-dz"};
-                for(size_t i=0;i<3;++i) {
-                    grid->Add(new wxStaticText(&move,wxID_ANY,axes[i]),0,wxALIGN_CENTER_VERTICAL);
-                    fields[i]=new wxTextCtrl(&move,wxID_ANY,"0");
-                    fields[i]->SetName(names[i]);grid->Add(fields[i],1,wxEXPAND);
+            auto* operation=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,operations);
+            operation->SetName("entropy-sla-contact-operation");
+            operation->SetSelection(1);
+            layout->Add(operation,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* grid=new wxFlexGridSizer(4,2,FromDIP(6),FromDIP(6));
+            grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Support tip diameter in mm (0.05 - 5.0)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* diameter_field=new wxTextCtrl(&dialog,wxID_ANY,wxString::Format("%.3f",double(points.front().head_front_radius*2.f)));
+            diameter_field->SetName("entropy-sla-contact-diameter");grid->Add(diameter_field,1,wxEXPAND);
+            std::array<wxTextCtrl*,3> fields{};
+            const std::array<wxString,3> axes={_L("X offset (mm)"),_L("Y offset (mm)"),_L("Z offset (mm)")};
+            const std::array<const char*,3> names={"entropy-sla-contact-dx","entropy-sla-contact-dy","entropy-sla-contact-dz"};
+            for(size_t i=0;i<3;++i) {
+                grid->Add(new wxStaticText(&dialog,wxID_ANY,axes[i]),0,wxALIGN_CENTER_VERTICAL);
+                fields[i]=new wxTextCtrl(&dialog,wxID_ANY,"0");
+                fields[i]->SetName(names[i]);grid->Add(fields[i],1,wxEXPAND);
+            }
+            grid->AddGrowableCol(1);layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* info=new wxStaticText(&dialog,wxID_ANY,_L("Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."));
+            info->Wrap(FromDIP(500));layout->Add(info,0,wxEXPAND|wxALL,FromDIP(8));
+            auto update=[&] {
+                const int mode=operation->GetSelection();
+                diameter_field->Enable(mode==1);
+                for(auto* field:fields)field->Enable(mode==2);
+                info->Enable(mode==2);
+            };
+            operation->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){update();});
+            list->Bind(wxEVT_CHECKLISTBOX,[&](wxCommandEvent& event) {
+                const int i=event.GetInt();
+                if(i>=0 && size_t(i)<points.size() && list->IsChecked(unsigned(i))) {
+                    size_t checked=0;for(unsigned j=0;j<list->GetCount();++j)checked+=list->IsChecked(j);
+                    if(checked==1)diameter_field->SetValue(wxString::Format("%.3f",double(points[size_t(i)].head_front_radius*2.f)));
                 }
-                grid->AddGrowableCol(1);layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
-                layout->Add(move.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
-                move.SetSizerAndFit(layout);
-                if(move.ShowModal()!=wxID_OK)return;
+            });
+            update();
+            layout->Add(dialog.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
+            dialog.SetSizerAndFit(layout);
+            if(dialog.ShowModal()!=wxID_OK)return;
+            wxArrayInt selected;for(unsigned i=0;i<list->GetCount();++i)if(list->IsChecked(i))selected.Add(int(i));
+            if(selected.empty())return;
+            const bool resize=operation->GetSelection()==1;
+            const bool translate=operation->GetSelection()==2;
+            Vec3d delta=Vec3d::Zero();
+            if(translate) {
                 for(size_t i=0;i<3;++i) {
                     double value=0.;
                     if(!fields[i]->GetValue().ToDouble(&value)||!std::isfinite(value)||std::abs(value)>100.) {
@@ -1201,15 +1223,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     delta[int(i)]=value;
                 }
             }
-            double diameter = 0.0;
-            if (resize) {
-                wxTextEntryDialog input(this, _L("Support tip diameter in mm (0.05 - 5.0)"),
-                    _L("Support tip diameter"), wxString::Format("%.3f", double(points[static_cast<size_t>(selected[0])].head_front_radius * 2.f)));
-                if (input.ShowModal() != wxID_OK) return;
-                if (!input.GetValue().ToDouble(&diameter) || !std::isfinite(diameter) || diameter < 0.05 || diameter > 5.0) {
-                    wxMessageBox(_L("Enter a valid diameter between 0.05 and 5.0 mm."), _L("Support tip diameter"), wxOK | wxICON_WARNING, this);
-                    return;
-                }
+            double diameter=0.;
+            if(resize && (!diameter_field->GetValue().ToDouble(&diameter)||!std::isfinite(diameter)||diameter<.05||diameter>5.)) {
+                wxMessageBox(_L("Enter a valid diameter between 0.05 and 5.0 mm."),_L("Support tip diameter"),wxOK|wxICON_WARNING,this);
+                return;
             }
             if (!resize && !translate && static_cast<size_t>(selected.size()) >= points.size()) {
                 wxMessageBox(_L("Keep at least one support point, or disable supports in the process settings."),

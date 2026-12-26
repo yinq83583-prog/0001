@@ -4594,37 +4594,30 @@ void GUI_App::post_init()
                             if(!button || !button->IsEnabled())throw std::runtime_error("Precise contact editor unavailable");
                             timer->Stop();
                             auto checked=std::make_shared<bool>(false);
-                            CallAfter([this,checked,delta]{
-                                auto* selection=dynamic_cast<wxMultiChoiceDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-selection"));
-                                if(!selection)return;
-                                wxArrayInt indices;indices.Add(0);indices.Add(1);selection->SetSelections(indices);
-                                CallAfter([this,checked,delta]{
-                                    auto* operation=dynamic_cast<wxSingleChoiceDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-operation"));
-                                    if(!operation)return;
+                            CallAfter([checked,delta]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-editor"));
+                                if(!dialog)return;
+                                auto* list=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-contact-list",dialog));
+                                auto* operation=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-contact-operation",dialog));
+                                bool all=list && list->GetCount()==2 && operation && operation->GetCount()==3;
+                                if(all) {
+                                    list->Check(0);list->Check(1);
                                     operation->SetSelection(2);
-                                    CallAfter([checked,delta]{
-                                        auto* move=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-translate"));
-                                        if(!move)return;
-                                        const std::array<const char*,3> names={"entropy-sla-contact-dx","entropy-sla-contact-dy","entropy-sla-contact-dz"};
-                                        bool all=true;
-                                        for(size_t i=0;i<3;++i){
-                                            auto* field=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName(names[i],move));
-                                            if(!field){all=false;break;}
-                                            field->SetValue(wxString::Format("%.6f",delta[int(i)]));
-                                        }
-                                        *checked=all;move->EndModal(all?wxID_OK:wxID_CANCEL);
-                                    });
-                                    wxWindow* dialog=operation;
-                                    if(dialog->TransferDataFromWindow())operation->EndModal(wxID_OK);
-                                    else operation->EndModal(wxID_CANCEL);
-                                });
-                                wxWindow* dialog=selection;
-                                if(dialog->TransferDataFromWindow())selection->EndModal(wxID_OK);
-                                else selection->EndModal(wxID_CANCEL);
+                                    wxCommandEvent change(wxEVT_CHOICE,operation->GetId());
+                                    change.SetEventObject(operation);change.SetInt(2);
+                                    operation->GetEventHandler()->ProcessEvent(change);
+                                    const std::array<const char*,3> names={"entropy-sla-contact-dx","entropy-sla-contact-dy","entropy-sla-contact-dz"};
+                                    for(size_t i=0;i<3;++i){
+                                        auto* field=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName(names[i],dialog));
+                                        if(!field || !field->IsEnabled()){all=false;break;}
+                                        field->SetValue(wxString::Format("%.6f",delta[int(i)]));
+                                    }
+                                }
+                                *checked=all;dialog->EndModal(all?wxID_OK:wxID_CANCEL);
                             });
                             wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);
                             button->GetEventHandler()->ProcessEvent(click);
-                            if(!*checked)throw std::runtime_error("Actual precise support translation dialogs were not exercised");
+                            if(!*checked)throw std::runtime_error("Actual precise support translation editor was not exercised");
                             *repair_stage=225;timer->Start(1800);return;
                         }
                         if(*repair_stage==225) {

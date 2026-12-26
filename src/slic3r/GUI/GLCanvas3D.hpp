@@ -801,6 +801,7 @@ private:
     GLModel m_sla_island_overlay;
     bool m_sla_island_overlay_dirty{true};
     bool m_sla_island_overlay_rendered{false};
+    bool m_sla_weak_contact_overlay{false};
     // Native printed-mesh sample coordinates, tagged with the drill step
     // revision and exact selected instance. Never reused on stale geometry.
     std::array<Pointf3s,2> m_sla_wall_points;
@@ -1186,8 +1187,9 @@ public:
     }
     void reset_clipping_planes_cache() { for (auto& cap : m_sla_caps) cap.reset(); }
     void set_use_clipping_planes(bool use) { m_use_clipping_planes = use; }
-    void set_sla_island_triangles(Pointf3s triangles);
+    void set_sla_island_triangles(Pointf3s triangles,bool weak_contact=false);
     bool sla_island_overlay_rendered() const { return m_sla_island_overlay_rendered; }
+    bool sla_weak_contact_overlay_rendered() const { return m_sla_island_overlay_rendered&&m_sla_weak_contact_overlay; }
     void set_sla_wall_risk_points(size_t object_id,size_t instance_id,size_t stamp,double threshold,
         Pointf3s severe,Pointf3s warning);
     void clear_sla_wall_risk_points();

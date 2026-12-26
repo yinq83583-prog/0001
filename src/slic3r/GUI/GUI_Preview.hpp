@@ -130,6 +130,7 @@ class Preview : public wxPanel
     wxStaticText* m_sla_island_status{nullptr};
     std::vector<size_t> m_sla_island_layers;
     double m_sla_island_min_area{0.01};
+    double m_sla_weak_contact_ratio{0.};
     size_t m_sla_overlay_layer{size_t(-1)};
     const SLAPrint* m_sla_island_print{nullptr};
     size_t m_sla_island_stamp{0};
@@ -181,7 +182,7 @@ public:
 
     //BBS: add m_loaded_print logic
     bool focus_sla_layer(size_t layer);
-    bool show_sla_island_layers(const std::vector<size_t>& layers, double min_area, size_t focus_layer);
+    bool show_sla_island_layers(const std::vector<size_t>& layers, double min_area, size_t focus_layer,double weak_ratio=0.);
     bool is_loaded() const { return (m_loaded_print != nullptr); }
     //BBS
     void on_tick_changed(CustomGCode::Type type);

@@ -13251,11 +13251,12 @@ void GLCanvas3D::_render_camera_target()
 }
 #endif // ENABLE_SHOW_CAMERA_TARGET
 
-void GLCanvas3D::set_sla_island_triangles(Pointf3s triangles)
+void GLCanvas3D::set_sla_island_triangles(Pointf3s triangles,bool weak_contact)
 {
     // Setter may be invoked by a wx event outside the GL context. Defer
     // destruction and upload of the cached mesh until the render pass.
     if (triangles.empty() && m_sla_island_triangles.empty()) return;
+    m_sla_weak_contact_overlay=weak_contact;
     m_sla_island_triangles = std::move(triangles);
     m_sla_island_overlay_dirty = true;
     m_sla_island_overlay_rendered = false;
@@ -13718,7 +13719,7 @@ void GLCanvas3D::_render_sla_island_overlay()
         if (!m_sla_island_triangles.empty()) {
             GLModel::Geometry data;
             data.format = {GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3};
-            data.color = ColorRGBA(1.f, 0.12f, 0.20f, 1.f);
+            data.color = m_sla_weak_contact_overlay ? ColorRGBA(1.f,.60f,.06f,1.f) : ColorRGBA(1.f,0.12f,0.20f,1.f);
             data.reserve_vertices(m_sla_island_triangles.size());
             data.reserve_indices(m_sla_island_triangles.size());
             for (size_t i = 0; i + 2 < m_sla_island_triangles.size(); i += 3) {

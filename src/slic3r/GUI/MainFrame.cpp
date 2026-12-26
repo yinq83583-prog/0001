@@ -3377,10 +3377,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             contact_worst->SetName("entropy-sla-contact-worst");contact_worst->Enable(false);contact_row->Add(contact_worst,0,wxALL,FromDIP(4));
             layout->Add(contact_row,0,wxEXPAND|wxALL,FromDIP(4));
             std::optional<size_t> focus_layer,peak_layer,worst_layer;
+            std::vector<size_t> weak_layers;double weak_ratio=0.;bool focus_weak=false;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
             const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
-            contact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,contact_ratio,contact_worst,&message,&worst_layer](wxCommandEvent&){
-                worst_layer.reset();contact_worst->Enable(false);
+            contact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,contact_ratio,contact_worst,&message,&worst_layer,&weak_layers,&weak_ratio](wxCommandEvent&){
+                worst_layer.reset();weak_layers.clear();weak_ratio=0.;contact_worst->Enable(false);
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
                    m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp){
                     detail->SetValue(message+"\n"+_L("Plate geometry changed. Reopen the print report."));return;
@@ -3402,7 +3403,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     text+=_L("Weak region uncovered area")+wxString::Format(": %.3f mm²\n",result.weak_uncovered_area_mm2);
                     if(result.worst_layer){
                         text+=_L("Lowest positive contact ratio")+wxString::Format(": %.2f%%\n",100.*result.minimum_positive_ratio);
-                        worst_layer=result.worst_layer-1;contact_worst->Enable(true);
+                        worst_layer=result.worst_layer-1;weak_layers=result.affected_layer_indices;weak_ratio=percent/100.;contact_worst->Enable(true);
                     }
                     for(const auto& f:result.findings){
                         text+=wxString::Format("%llu | Z %.3f mm | X %.2f Y %.2f | %.3f / %.3f mm² | %.2f%%\n",
@@ -3414,7 +3415,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
                 }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
             });
-            contact_worst->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(worst_layer){focus_layer=worst_layer;dialog.EndModal(wxID_OK);}});
+            contact_worst->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(worst_layer){focus_weak=true;focus_layer=worst_layer;dialog.EndModal(wxID_OK);}});
             overlap->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,peak,&message,&dialog,&peak_layer](wxCommandEvent&) {
                 peak_layer.reset();peak->Enable(false);
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
@@ -3517,8 +3518,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             dialog.CentreOnParent();
             dialog.ShowModal();
             if(focus_layer && exposure_ready() && m_plater->get_partplate_list().get_curr_plate_index()==report_plate &&
-               m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp==report_stamp)
-                m_plater->focus_sla_preview_layer(*focus_layer);
+               m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp==report_stamp){
+                if(focus_weak)m_plater->show_sla_island_layers(weak_layers,.01,*focus_layer,weak_ratio);
+                else m_plater->focus_sla_preview_layer(*focus_layer);
+            }
         });
 
         // Actual legacy laser-job framing inspection, deliberately separate

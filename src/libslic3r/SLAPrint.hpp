@@ -137,9 +137,10 @@ struct SLALayerContactReport {
     size_t worst_layer=0; // one-based; zero if no weak connection
     bool limited=false;
     std::vector<SLALayerContactFinding> findings;
+    std::vector<size_t> affected_layer_indices;
 };
 std::vector<SLALayerContactRegion> sla_layer_contact_coverage(const ExPolygons& section,const ExPolygons& below,
-    double min_area_mm2,size_t& work,size_t budget=10000000);
+    double min_area_mm2,size_t& work,size_t budget=10000000,ExPolygons* reviewed_geometry=nullptr);
 
 // Immutable analytic snapshot of a completed plate. Areas are merged
 // model/support/pad polygon areas, not anti-aliased pixel counts.
@@ -783,6 +784,7 @@ public:
     void export_exposure_stack(Zipper &zipper) const;
     SLAIslandReport island_report(double min_area_mm2 = 0.01) const;
     SLALayerContactReport layer_contact_report(double minimum_ratio=.20,double min_area_mm2=.01) const;
+    ExPolygons weak_contact_layer_polygons(size_t layer,double minimum_ratio=.20,double min_area_mm2=.01) const;
     SLAPrintReport print_report(double min_area_mm2 = 0.01) const;
     SLALaserVectorPlan laser_vector_layer(size_t index,double spacing_mm,double angle_degrees) const;
     SLALaserVectorStackSummary export_laser_vector_stack(Zipper& zip,double spacing_mm,double base_angle_degrees,

@@ -805,8 +805,9 @@ std::vector<SLAIslandRegion> find_sla_layer_islands(const ExPolygons &section,
 }
 
 std::vector<SLALayerContactRegion> sla_layer_contact_coverage(const ExPolygons& section,const ExPolygons& below,
-    double min_area_mm2,size_t& work,size_t budget)
+    double min_area_mm2,size_t& work,size_t budget,ExPolygons* reviewed_geometry)
 {
+    if(reviewed_geometry)reviewed_geometry->clear();
     if(!std::isfinite(min_area_mm2)||min_area_mm2<0.||work>budget)
         throw SlicingError(L("Invalid layer contact analysis parameters."));
     auto consume=[&](size_t n){
@@ -850,6 +851,7 @@ std::vector<SLALayerContactRegion> sla_layer_contact_coverage(const ExPolygons& 
             throw SlicingError(L("Invalid layer contact analysis geometry."));
         const Point center=bounds.center();
         result.push_back({area,std::clamp(covered,0.,area),unscaled<double>(center.x()),unscaled<double>(center.y())});
+        if(reviewed_geometry)reviewed_geometry->push_back(region);
     }
     return result;
 }
@@ -881,9 +883,49 @@ SLALayerContactReport SLAPrint::layer_contact_report(double minimum_ratio,double
             if(ratio<report.minimum_positive_ratio){report.minimum_positive_ratio=ratio;report.worst_layer=i+1;}
             if(report.findings.size()<200)report.findings.push_back({i,top-thickness*.5,region});
         }
-        if(affected)++report.affected_layers;
+        if(affected){++report.affected_layers;report.affected_layer_indices.push_back(i);}
     }
     return report;
+}
+
+ExPolygons SLAPrint::weak_contact_layer_polygons(size_t i,double minimum_ratio,double min_area_mm2) const
+{
+    if(!std::isfinite(minimum_ratio)||minimum_ratio<=0.||minimum_ratio>1.||
+       !std::isfinite(min_area_mm2)||min_area_mm2<0.)
+        throw SlicingError(L("Invalid layer contact analysis parameters."));
+    if(!exposure_stack_ready()||i>=m_printer_input.size())return {};
+    const auto& layer=m_printer_input[i];
+    if(i==0||layer.slices().empty())return {};
+    const double bottom=unscaled<double>(layer.level())-layer.slices().front().get().layer_height();
+    if(std::abs(unscaled<double>(m_printer_input[i-1].level())-bottom)>1e-5)return {};
+    const auto& below=m_printer_input[i-1].transformed_slices();
+    size_t work=0,vertices=0;ExPolygons reviewed,weak;
+    const auto regions=sla_layer_contact_coverage(layer.transformed_slices(),below,min_area_mm2,work,10000000,&reviewed);
+    for(size_t j=0;j<regions.size();++j){
+        const auto& r=regions[j];const double ratio=r.covered_mm2/r.area_mm2;
+        if(ratio<=0.||ratio+1.e-10>=minimum_ratio)continue;
+        // The orange overlay is the actual portion of a weakly connected
+        // exposure region NOT covered by the preceding layer, not its box
+        // or the entire component.
+        auto count=[&](const ExPolygon& p){
+            size_t n=p.contour.size();for(const auto& h:p.holes)n+=h.size();return n;
+        };
+        size_t n=count(reviewed[j]);if(n>10000000-work)throw SlicingError(L("Layer contact analysis exceeds its work limit."));work+=n;
+        ExPolygons local_below;
+        const auto bounds=reviewed[j].contour.bounding_box();
+        for(const auto& p:below){
+            if(work>=10000000)throw SlicingError(L("Layer contact analysis exceeds its work limit."));++work;
+            if(p.contour.points.empty()||!bounds.overlap(p.contour.bounding_box()))continue;
+            n=count(p);if(n>10000000-work)throw SlicingError(L("Layer contact analysis exceeds its work limit."));work+=n;
+            local_below.push_back(p);
+        }
+        const auto pieces=diff_ex(reviewed[j],union_ex(local_below));
+        for(const auto& piece:pieces){
+            n=count(piece);if(n>100000-vertices)throw SlicingError(L("Weak contact overlay exceeds its display limit."));
+            vertices+=n;weak.push_back(piece);
+        }
+    }
+    return weak;
 }
 
 SLAIslandReport SLAPrint::island_report(double min_area_mm2) const

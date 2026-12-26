@@ -1582,6 +1582,7 @@ void GUI_App::post_init()
                                         *checked=result.Contains(_L("Contact analysis layers")+wxString::Format(": %llu",static_cast<unsigned long long>(connections.checked_layers)))&&
                                             result.Contains(_L("Weakly connected regions")+wxString::Format(": %llu",static_cast<unsigned long long>(connections.weak_regions)))&&
                                             result.Contains(_L("Fully disconnected regions")+wxString::Format(": %llu",static_cast<unsigned long long>(connections.disconnected_regions)))&&worst->IsEnabled();
+                                        if(*checked){wxCommandEvent jump(wxEVT_BUTTON,worst->GetId());jump.SetEventObject(worst);worst->GetEventHandler()->ProcessEvent(jump);return;}
                                     }else *checked=false;
                                 }
                                 dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
@@ -1592,6 +1593,16 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA plate geometry review presented model, support and pad, excluded own contacts";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native layer overlap dialog excluded same-instance model and supports";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual weak layer contacts classified real merged regions, weak="<<connections.weak_regions;
+                            if(!plater_->render_sla_weak_contact_preview())throw std::runtime_error("Actual weak contact overlay not rendered after report jump");
+                            auto* show_weak=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-show-islands",mainframe));
+                            auto* next_weak=wxWindow::FindWindowByName("entropy-sla-next-island",mainframe);
+                            if(!show_weak||!show_weak->GetValue()||show_weak->GetLabel()!=_L("Show orange weak contacts")||!next_weak||!next_weak->IsEnabled())
+                                throw std::runtime_error("Actual weak contact navigation controls unavailable");
+                            wxCommandEvent next(wxEVT_BUTTON,next_weak->GetId());next.SetEventObject(next_weak);next_weak->GetEventHandler()->ProcessEvent(next);
+                            if(!plater_->render_sla_weak_contact_preview())throw std::runtime_error("Actual weak contact layer navigation did not render");
+                            show_weak->SetValue(false);wxCommandEvent hide(wxEVT_CHECKBOX,show_weak->GetId());hide.SetEventObject(show_weak);show_weak->GetEventHandler()->ProcessEvent(hide);
+                            if(plater_->render_sla_weak_contact_preview())throw std::runtime_error("Hidden weak contact overlay still rendered");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real orange weak contact overlay rendered and navigated, hidden on request";
                             timer->Start(1800);
                             sl1_preview_bytes->clear();
                             uint64_t total_bytes=0;

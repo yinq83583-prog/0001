@@ -42087,3 +42087,21 @@ msgstr "显示前 200 个弱连接区域；统计包含所有已检查区域。"
 
 msgid "Contact coverage is the positive polygon intersection with the immediately preceding layer. Weak connections are not disconnected islands. Geometry alone does not guarantee support strength or print success."
 msgstr "接触覆盖率是与紧邻前一层的真实多边形正面积交集。弱连接与完全断开的孤岛不同。几何分析不保证支撑强度或打印成功。"
+
+msgid "Weak contact overlay exceeds its display limit."
+msgstr "弱连接显示超过几何显示限制。"
+
+msgid "Show orange weak contacts"
+msgstr "显示橙色弱连接"
+
+msgid "Previous weak contact layer"
+msgstr "上一弱连接层"
+
+msgid "Next weak contact layer"
+msgstr "下一弱连接层"
+
+msgid "Weak contact layer %llu / %llu"
+msgstr "弱连接层 %llu / %llu"
+
+msgid "No weak contact region on this layer"
+msgstr "本层无弱连接区域"

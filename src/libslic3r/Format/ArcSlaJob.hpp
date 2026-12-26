@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -12,6 +13,7 @@ namespace Slic3r {
 struct ArcSlaLayerInfo {
     uint32_t layer=0;
     uint64_t xy_records=0,partial_xy_records=0,type_groups=0;
+    uint64_t start_offset=0,end_offset=0,fingerprint=14695981039346656037ULL;
 };
 struct ArcSlaFirstGroup {
     std::string type;
@@ -23,6 +25,7 @@ struct ArcSlaJobInspection {
     uint32_t declared_layers=0;
     uint64_t file_size=0,lines=0,commands=0,layer_xy_records=0,partial_xy_records=0,unlayered_xy_records=0;
     bool canceled=false,has_xy=false;
+    std::filesystem::file_time_type modified;
     double min_x=0.,min_y=0.,max_x=0.,max_y=0.;
     std::vector<ArcSlaLayerInfo> layers;
     std::vector<ArcSlaFirstGroup> first_groups;
@@ -30,4 +33,19 @@ struct ArcSlaJobInspection {
 };
 ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,
     const std::function<bool(uint64_t,uint64_t)>& progress={});
+// Original bounded layer window, with raw explicit XY records only.
+// A segment is connected only across adjacent complete XY records with no
+// intervening non-XY command. Record colors are not laser-state semantics.
+struct ArcSlaXYRecord {
+    double x=0.,y=0.;
+    size_t group=0;
+    bool g1=false,connected_to_previous=false;
+};
+struct ArcSlaLayerPath {
+    uint32_t layer=0;
+    std::vector<std::string> groups;
+    std::vector<ArcSlaXYRecord> records;
+    uint64_t partial_xy_records=0;
+};
+ArcSlaLayerPath read_arc_sla_layer(const std::string& filename,const ArcSlaJobInspection& inspected,size_t layer);
 } // namespace Slic3r

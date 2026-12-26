@@ -3507,13 +3507,87 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 detail+="\n"+_L("Observed command tags (no execution semantics)")+"\n";
                 for(const auto& item:result.command_counts)detail+=from_u8(item.first)+wxString::Format(": %llu\n",static_cast<unsigned long long>(item.second));
                 detail+="\n"+_L("Read-only structural comparison. XY coordinates are recorded values, not verified machine motion or laser state. Source job and current project are unchanged.");
-                wxDialog dialog(this,wxID_ANY,_L("Legacy laser SLA job inspection"),wxDefaultPosition,FromDIP(wxSize(640,550)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                wxDialog dialog(this,wxID_ANY,_L("Legacy laser SLA job inspection"),wxDefaultPosition,FromDIP(wxSize(1040,650)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 dialog.SetName("entropy-sla-arc-dialog");
                 auto* layout=new wxBoxSizer(wxVERTICAL);
-                auto* box=new wxTextCtrl(&dialog,wxID_ANY,detail,wxDefaultPosition,wxDefaultSize,wxTE_MULTILINE|wxTE_READONLY);
-                box->SetName("entropy-sla-arc-detail");layout->Add(box,1,wxEXPAND|wxALL,FromDIP(8));
+                auto* columns=new wxBoxSizer(wxHORIZONTAL);
+                auto* box=new wxTextCtrl(&dialog,wxID_ANY,detail,wxDefaultPosition,FromDIP(wxSize(345,-1)),wxTE_MULTILINE|wxTE_READONLY);
+                box->SetName("entropy-sla-arc-detail");columns->Add(box,1,wxEXPAND|wxALL,FromDIP(8));
+                auto* right=new wxBoxSizer(wxVERTICAL);
+                auto* controls=new wxBoxSizer(wxHORIZONTAL);
+                auto* prev=new wxButton(&dialog,wxID_ANY,_L("Previous layer"));prev->SetName("entropy-sla-arc-prev");
+                auto* layer=new wxSpinCtrl(&dialog,wxID_ANY,"1",wxDefaultPosition,FromDIP(wxSize(80,-1)),wxSP_ARROW_KEYS,1,int(result.layers.size()),1);
+                layer->SetName("entropy-sla-arc-layer");
+                auto* next=new wxButton(&dialog,wxID_ANY,_L("Next layer"));next->SetName("entropy-sla-arc-next");
+                auto* load_layer=new wxButton(&dialog,wxID_ANY,_L("Load original layer"));load_layer->SetName("entropy-sla-arc-load");
+                for(auto* control:std::array<wxWindow*,4>{prev,layer,next,load_layer})controls->Add(control,0,wxALL,FromDIP(3));
+                right->Add(controls,0,wxEXPAND|wxALL,FromDIP(4));
+                auto* group=new wxChoice(&dialog,wxID_ANY);group->SetName("entropy-sla-arc-group");
+                right->Add(group,0,wxEXPAND|wxALL,FromDIP(5));
+                auto* leg=new wxStaticText(&dialog,wxID_ANY,_L("Orange: G0 XY records; cyan: G1 XY records. Missing coordinates and intervening commands break the trace. Colors do not indicate laser state."));
+                leg->Wrap(FromDIP(575));right->Add(leg,0,wxEXPAND|wxALL,FromDIP(6));
+                auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);
+                preview->SetName("entropy-sla-arc-preview");right->Add(preview,0,wxALIGN_CENTER|wxALL,FromDIP(6));
+                auto* status=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(590,75)),wxTE_MULTILINE|wxTE_READONLY);
+                status->SetName("entropy-sla-arc-layer-detail");right->Add(status,1,wxEXPAND|wxALL,FromDIP(5));
+                columns->Add(right,0,wxEXPAND|wxALL,FromDIP(4));layout->Add(columns,1,wxEXPAND);
                 layout->Add(dialog.CreateSeparatedButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
-                dialog.SetSizer(layout);dialog.CentreOnParent();dialog.ShowModal();
+                dialog.SetSizer(layout);
+                std::optional<ArcSlaLayerPath> current;
+                auto render=[&]{
+                    try{
+                        if(!current)return;
+                        const int selected=group->GetSelection();
+                        constexpr int w=590,h=350;
+                        wxBitmap bitmap(w,h,24);if(!bitmap.IsOk())throw std::runtime_error("Cannot allocate legacy layer preview.");
+                        const double width=std::max(.001,result.max_x-result.min_x),height=std::max(.001,result.max_y-result.min_y);
+                        const double scale=std::min((w-32.)/width,(h-32.)/height);
+                        auto screen=[&](const ArcSlaXYRecord& p){
+                            return wxPoint(int(std::lround(w*.5+(p.x-(result.min_x+result.max_x)*.5)*scale)),
+                                int(std::lround(h*.5-(p.y-(result.min_y+result.max_y)*.5)*scale)));
+                        };
+                        size_t visible=0,segments=0;
+                        {
+                            wxMemoryDC dc(bitmap);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
+                            for(size_t i=0;i<current->records.size();++i){
+                                const auto& record=current->records[i];
+                                if(selected>0&&record.group!=size_t(selected))continue;
+                                ++visible;const wxColour color=record.g1?wxColour(56,216,237):wxColour(255,165,65);
+                                dc.SetPen(wxPen(color,1));dc.SetBrush(wxBrush(color));
+                                const auto point=screen(record);
+                                if(i&&record.connected_to_previous){const auto before=screen(current->records[i-1]);dc.DrawLine(before,point);++segments;}
+                                else dc.DrawCircle(point,2);
+                            }
+                            dc.SelectObject(wxNullBitmap);
+                        }
+                        preview->SetBitmap(bitmap);
+                        status->SetValue(_L("Original layer")+wxString::Format(": %u\n",current->layer)+
+                            _L("Visible explicit XY records")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(visible),static_cast<unsigned long long>(current->records.size()))+
+                            _L("Connected XY trace segments")+wxString::Format(": %llu\n",static_cast<unsigned long long>(segments))+
+                            _L("Partial XY records (not reconstructed)")+wxString::Format(": %llu",static_cast<unsigned long long>(current->partial_xy_records)));
+                    }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);status->SetValue(from_u8(e.what()));}
+                    dialog.Layout();
+                };
+                auto refresh=[&]{
+                    current.reset();preview->SetBitmap(wxNullBitmap);group->Clear();group->Enable(false);
+                    const int selected=layer->GetValue();
+                    prev->Enable(selected>1);next->Enable(selected<int(result.layers.size()));
+                    try{
+                        wxBusyCursor busy;
+                        current=read_arc_sla_layer(path,result,size_t(selected-1));
+                        group->Append(_L("All path groups"));
+                        for(size_t i=0;i<current->groups.size();++i)group->Append(wxString::Format("%llu: ",static_cast<unsigned long long>(i+1))+from_u8(current->groups[i]));
+                        group->SetSelection(0);group->Enable(true);render();
+                    }catch(const std::exception& e){status->SetValue(from_u8(e.what()));dialog.Layout();}
+                };
+                prev->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(layer->GetValue()>1){layer->SetValue(layer->GetValue()-1);refresh();}});
+                next->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(layer->GetValue()<int(result.layers.size())){layer->SetValue(layer->GetValue()+1);refresh();}});
+                load_layer->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){refresh();});
+                group->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){render();});
+                auto invalidate=[&]{if(current&&current->layer==uint32_t(layer->GetValue()))return;current.reset();preview->SetBitmap(wxNullBitmap);group->Enable(false);status->SetValue(_L("Load the selected original layer to refresh the preview."));prev->Enable(layer->GetValue()>1);next->Enable(layer->GetValue()<int(result.layers.size()));};
+                layer->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){invalidate();});
+                layer->Bind(wxEVT_TEXT,[&](wxCommandEvent&){invalidate();});
+                refresh();dialog.CentreOnParent();dialog.ShowModal();
             }catch(const std::exception& e){
                 wxMessageBox(from_u8(e.what()),_L("Legacy laser SLA job inspection"),wxOK|wxICON_ERROR,this);
             }

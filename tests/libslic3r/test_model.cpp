@@ -4964,9 +4964,27 @@ TEST_CASE("Legacy ARC SLA job inspection preserves actual layer framing and type
     CHECK(inspected.first_groups[3].previous_group==2);CHECK_FALSE(inspected.first_groups[3].same_ordered_xy);
     for(const auto& g:inspected.first_groups)CHECK(g.xy_records==2);
     CHECK(inspected.command_counts.at("G6")==1);CHECK(inspected.type_counts.at("FILL")==2);
+    const auto first=read_arc_sla_layer(path.string(),inspected,0);
+    REQUIRE(first.groups.size()==4);REQUIRE(first.records.size()==8);
+    CHECK(first.layer==1);CHECK(first.records[0].g1==false);CHECK_FALSE(first.records[0].connected_to_previous);
+    CHECK(first.records[1].g1);CHECK(first.records[1].connected_to_previous);
+    CHECK(first.records[2].group==2);CHECK(first.records[2].connected_to_previous);
+    const auto second=read_arc_sla_layer(path.string(),inspected,1);
+    REQUIRE(second.records.size()==2);REQUIRE(second.groups.size()==1);
+    CHECK(second.layer==2);CHECK(second.partial_xy_records==1);
+    CHECK_FALSE(second.records[0].connected_to_previous);CHECK(second.records[1].connected_to_previous);
+    CHECK(second.records[1].x==Catch::Approx(10.));CHECK(second.records[1].y==Catch::Approx(11.));
+    CHECK_THROWS(read_arc_sla_layer(path.string(),inspected,2));
     std::ifstream original(std::filesystem::u8path(path.string()),std::ios::binary);
     CHECK(std::string((std::istreambuf_iterator<char>(original)),std::istreambuf_iterator<char>())==job);original.close();
     CHECK(inspect_arc_sla_job(path.string(),[](uint64_t,uint64_t){return false;}).canceled);
+    const auto canceled=inspect_arc_sla_job(path.string(),[](uint64_t,uint64_t){return false;});
+    CHECK_THROWS(read_arc_sla_layer(path.string(),canceled,0));
+    auto changed=job;changed.replace(changed.find("X10"),3,"X09");
+    write(changed);
+    std::filesystem::last_write_time(std::filesystem::u8path(path.string()),inspected.modified);
+    CHECK_THROWS(read_arc_sla_layer(path.string(),inspected,1)); // exact-length and timestamp change fingerprint
+    write(job);
     auto omit=job;omit.replace(omit.find(";LAYER:2"),8,";LAYER:3");
     write(omit);CHECK_THROWS(inspect_arc_sla_job(path.string()));
     auto duplicate=job;duplicate.replace(duplicate.find(";LAYER:2"),8,";LAYER:1");

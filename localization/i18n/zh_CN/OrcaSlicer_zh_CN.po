@@ -41961,3 +41961,24 @@ msgstr "原始值（含未知枚举）保持不变。数值相等并不证明具
 
 msgid "ARC configuration source inspection"
 msgstr "ARC 配置来源只读检查"
+
+msgid "Load original layer"
+msgstr "读取原始层"
+
+msgid "Orange: G0 XY records; cyan: G1 XY records. Missing coordinates and intervening commands break the trace. Colors do not indicate laser state."
+msgstr "橙色：G0 XY 记录；青色：G1 XY 记录。缺失坐标或非 XY 命令会中断轨迹。颜色不代表激光状态。"
+
+msgid "Original layer"
+msgstr "原始层"
+
+msgid "Visible explicit XY records"
+msgstr "可见完整 XY 记录"
+
+msgid "Connected XY trace segments"
+msgstr "连续 XY 记录线段"
+
+msgid "All path groups"
+msgstr "所有路径类型组"
+
+msgid "Load the selected original layer to refresh the preview."
+msgstr "请读取所选原始层以刷新预览。"

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
@@ -13,6 +14,8 @@ namespace Slic3r {
 namespace {
 constexpr uint64_t max_file=256ull*1024*1024,max_lines=5000000,max_first_records=500000;
 constexpr size_t max_layers=20000,max_line=4096,max_groups=4096,max_tags=256;
+constexpr uint64_t max_preview_bytes=32ull*1024*1024,max_preview_records=200000;
+void hash_byte(uint64_t& hash,unsigned char ch){hash^=ch;hash*=1099511628211ULL;}
 void require(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
 bool whitespace(char c){return c==' '||c=='\t'||c=='\r';}
 std::string_view trim(std::string_view s){while(!s.empty()&&whitespace(s.front()))s.remove_prefix(1);while(!s.empty()&&whitespace(s.back()))s.remove_suffix(1);return s;}
@@ -47,7 +50,7 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
     const auto path=std::filesystem::u8path(filename);
     ArcSlaJobInspection report;
     report.file_size=std::filesystem::file_size(path);
-    const auto stamp=std::filesystem::last_write_time(path);
+    const auto stamp=std::filesystem::last_write_time(path);report.modified=stamp;
     require(report.file_size>0&&report.file_size<=max_file,"Legacy SLA job is empty or exceeds inspection limit.");
     std::ifstream in(path,std::ios::binary);require(bool(in),"Cannot open legacy SLA job.");
     std::string line;uint64_t consumed=0,first_count=0;
@@ -56,7 +59,8 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
     auto canceled=[&]{return progress&&!progress(std::min(consumed,report.file_size),report.file_size);};
     if(canceled()){report.canceled=true;return report;}
     while(std::getline(in,line)) {
-        consumed+=line.size()+(in.eof()?0:1);++report.lines;
+        const uint64_t start=consumed;const bool newline=!in.eof();
+        consumed+=line.size()+(newline?1:0);++report.lines;
         require(report.lines<=max_lines&&line.size()<=max_line&&consumed<=report.file_size,"Legacy SLA file exceeds line or byte limit.");
         std::string_view v=line;
         if(report.lines==1&&v.size()>=3&&v.substr(0,3)=="\xef\xbb\xbf")v.remove_prefix(3);
@@ -66,7 +70,8 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
             const auto num=integer(trim(v.substr(7)));
             require(report.declared_layers&&num==report.layers.size()+1&&num<=report.declared_layers,"Legacy SLA layer markers are missing, duplicated or out of order.");
             require(report.layers.size()<max_layers,"Legacy SLA layer count exceeds limit.");
-            report.layers.push_back({num,0,0,0});first_index=size_t(-1);
+            if(!report.layers.empty())report.layers.back().end_offset=start;
+            report.layers.push_back({num,0,0,0});report.layers.back().start_offset=start;first_index=size_t(-1);
         }else if(v.substr(0,6)==";TYPE:"){
             require(!report.layers.empty(),"Legacy SLA path type precedes the first layer.");
             const auto type=trim(v.substr(6));
@@ -113,8 +118,13 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
                 }
             }
         }
+        if(!report.layers.empty()){
+            auto& hash=report.layers.back().fingerprint;
+            for(unsigned char c:line)hash_byte(hash,c);if(newline)hash_byte(hash,'\n');
+        }
         if((report.lines&65535)==0&&canceled()){report.canceled=true;return report;}
     }
+    if(!report.layers.empty())report.layers.back().end_offset=consumed;
     require(!in.bad()&&consumed==report.file_size&&std::filesystem::file_size(path)==report.file_size&&
         std::filesystem::last_write_time(path)==stamp,"Legacy SLA job changed or could not be fully read.");
     require(report.declared_layers&&report.layers.size()==report.declared_layers&&report.has_xy,"Incomplete legacy SLA layer framing or no explicit layer XY records.");
@@ -129,5 +139,60 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
     }
     if(canceled())report.canceled=true;
     return report;
+}
+ArcSlaLayerPath read_arc_sla_layer(const std::string& filename,const ArcSlaJobInspection& inspected,size_t layer)
+{
+    require(!inspected.canceled&&inspected.layers.size()==inspected.declared_layers&&layer<inspected.layers.size(),
+        "Reinspect the complete legacy SLA job before selecting a layer.");
+    const auto path=std::filesystem::u8path(filename);
+    require(std::filesystem::file_size(path)==inspected.file_size&&std::filesystem::last_write_time(path)==inspected.modified,
+        "Legacy SLA source changed. Inspect it again.");
+    const auto& expected=inspected.layers[layer];
+    require(expected.layer==layer+1&&expected.start_offset<expected.end_offset&&expected.end_offset<=inspected.file_size&&
+        expected.end_offset-expected.start_offset<=max_preview_bytes&&expected.xy_records<=max_preview_records,
+        "Legacy SLA layer exceeds the bounded preview limit.");
+    const size_t length=size_t(expected.end_offset-expected.start_offset);
+    std::ifstream source(path,std::ios::binary);require(bool(source),"Cannot open legacy SLA job.");
+    source.seekg(std::streamoff(expected.start_offset));
+    std::string bytes(length,'\0');source.read(bytes.data(),std::streamsize(length));
+    require(source&&size_t(source.gcount())==length&&std::filesystem::file_size(path)==inspected.file_size&&
+        std::filesystem::last_write_time(path)==inspected.modified,"Legacy SLA layer could not be read unchanged.");
+    uint64_t hash=14695981039346656037ULL;for(unsigned char c:bytes)hash_byte(hash,c);
+    // Change fingerprint, not a vendor authentication or safety checksum.
+    require(hash==expected.fingerprint,"Legacy SLA layer fingerprint changed. Inspect it again.");
+    ArcSlaLayerPath result;result.layer=expected.layer;result.records.reserve(size_t(expected.xy_records));
+    std::istringstream input(bytes);std::string line;bool first=true,previous=false;size_t group=0;
+    while(std::getline(input,line)){
+        std::string_view v=trim(line);require(line.size()<=max_line,"Invalid legacy SLA preview line.");
+        if(first){
+            require(v.substr(0,7)==";LAYER:"&&integer(trim(v.substr(7)))==expected.layer,"Legacy SLA preview layer header changed.");
+            first=false;continue;
+        }
+        if(v.substr(0,7)==";LAYER:")throw std::runtime_error("Unexpected layer marker in legacy SLA preview.");
+        if(v.substr(0,6)==";TYPE:"){
+            require(result.groups.size()<max_groups,"Legacy SLA layer has too many type groups for preview.");
+            result.groups.emplace_back(trim(v.substr(6)));group=result.groups.size();continue;
+        }
+        if(v.empty()||v.front()==';')continue;
+        v=trim(v.substr(0,v.find(';')));const auto code=next_token(v);
+        if(code!="G0"&&code!="G1"){previous=false;continue;}
+        bool has_x=false,has_y=false;double x=0.,y=0.;
+        while(!v.empty()){
+            const auto token=next_token(v);if(token.empty())break;
+            if(token.front()=='X'){require(!has_x,"Duplicate legacy SLA X record.");has_x=true;x=coordinate(token.substr(1));}
+            else if(token.front()=='Y'){require(!has_y,"Duplicate legacy SLA Y record.");has_y=true;y=coordinate(token.substr(1));}
+        }
+        if(has_x&&has_y){
+            require(result.records.size()<max_preview_records,"Legacy SLA layer exceeds preview record limit.");
+            result.records.push_back({x,y,group,code=="G1",previous});previous=true;
+        }else{
+            if(has_x||has_y)++result.partial_xy_records;
+            previous=false; // do not reconstruct missing coordinates or unknown motion
+        }
+    }
+    require(!first&&!input.bad()&&result.records.size()==expected.xy_records&&
+        result.partial_xy_records==expected.partial_xy_records&&result.groups.size()==expected.type_groups,
+        "Legacy SLA original layer records disagree with inspection.");
+    return result;
 }
 } // namespace Slic3r

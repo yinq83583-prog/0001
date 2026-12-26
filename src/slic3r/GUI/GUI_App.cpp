@@ -2546,6 +2546,33 @@ void GUI_App::post_init()
                                         text.Contains(_L("First-layer type groups")+": 4")&&
                                         text.Contains(_L("Same ordered XY and record type"))&&text.Contains(_L("Different ordered XY or record type"));
                                 }
+                                auto* bitmap=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-arc-preview",dialog));
+                                auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-layer",dialog));
+                                auto* group=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-arc-group",dialog));
+                                auto* next=wxWindow::FindWindowByName("entropy-sla-arc-next",dialog);
+                                auto* layer_detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-layer-detail",dialog));
+                                auto visible_colors=[&]{
+                                    if(!bitmap||!bitmap->GetBitmap().IsOk())return false;
+                                    const auto im=bitmap->GetBitmap().ConvertToImage();if(!im.IsOk())return false;
+                                    size_t cyan=0,orange=0;
+                                    for(int y=0;y<im.GetHeight();++y)for(int x=0;x<im.GetWidth();++x){
+                                        if(im.GetRed(x,y)==56&&im.GetGreen(x,y)==216&&im.GetBlue(x,y)==237)++cyan;
+                                        if(im.GetRed(x,y)==255&&im.GetGreen(x,y)==165&&im.GetBlue(x,y)==65)++orange;
+                                    }
+                                    return cyan>0&&orange>0;
+                                };
+                                if(*arc_checked&&layer&&layer->GetValue()==1&&group&&group->GetCount()==5&&next&&layer_detail&&visible_colors()&&
+                                   layer_detail->GetValue().Contains(_L("Visible explicit XY records")+": 8 / 8")){
+                                    group->SetSelection(1);wxCommandEvent select(wxEVT_CHOICE,group->GetId());select.SetEventObject(group);
+                                    group->GetEventHandler()->ProcessEvent(select);
+                                    *arc_checked=layer_detail->GetValue().Contains(_L("Visible explicit XY records")+": 2 / 8")&&visible_colors();
+                                    wxCommandEvent advance(wxEVT_BUTTON,next->GetId());advance.SetEventObject(next);
+                                    next->GetEventHandler()->ProcessEvent(advance);
+                                    *arc_checked=*arc_checked&&layer->GetValue()==2&&group->GetCount()==2&&visible_colors()&&
+                                        layer_detail->GetValue().Contains(_L("Visible explicit XY records")+": 2 / 2")&&
+                                        layer_detail->GetValue().Contains(_L("Partial XY records (not reconstructed)")+": 1")&&
+                                        layer_detail->GetValue().Contains(_L("Connected XY trace segments")+": 1");
+                                }else *arc_checked=false;
                                 dialog->EndModal(*arc_checked?wxID_OK:wxID_CANCEL);
                             });
                             wxCommandEvent arc_click(wxEVT_BUTTON,arc->GetId());arc_click.SetEventObject(arc);
@@ -2556,6 +2583,7 @@ void GUI_App::post_init()
                                plater_->model().objects.size()!=count_before||plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
                                 throw std::runtime_error("Actual legacy laser inspection did not preserve source/project or compare first-layer path groups");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real legacy ARC SLA job inspection checked layer order and distinct first-layer repeats";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real original ARC SLA layer preview drew two record colors and switched layers and groups";
                             const auto factory_file=file.parent_path()/"workspace-arc-factory.cfg";
                             const auto controller_file=file.parent_path()/"workspace-arc-controller.gcode";
                             const std::string factory="[default]\nbuildareax=100\nbuildareay=101\nbuildareaz=200\nPumpingenable=2\nresintemperature=17\n";

@@ -758,9 +758,9 @@ CrossbraceModelRepairReport propose_crossbrace_model_repairs(const TriangleMesh&
             ++report.exact_attempts;spent+=faces;
             auto exact=MeshBoolean::sla_validated_boolean(model,brace,MeshBoolean::SLABooleanOperation::Intersection);
             if(!exact.valid)exact=MeshBoolean::sla_exact_construction_intersection_volume(model,brace);
-            if(exact.valid&&std::isfinite(exact.overlap_volume_mm3)){
-                if(exact.overlap_volume_mm3>1.e-6){c.positive=true;c.volume=exact.overlap_volume_mm3;++report.positive;}
-                else if(exact.empty||exact.overlap_volume_mm3==0.){c.clear=true;++report.verified_zero;}
+            if(exact.valid&&std::isfinite(exact.result_volume)){
+                if(exact.result_volume>1.e-6){c.positive=true;c.volume=exact.result_volume;++report.positive;}
+                else if(exact.empty||exact.result_volume==0.){c.clear=true;++report.verified_zero;}
                 else ++report.unverified;
             }else ++report.unverified;
         }

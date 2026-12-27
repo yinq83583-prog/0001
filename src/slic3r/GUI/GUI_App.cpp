@@ -4191,8 +4191,11 @@ void GUI_App::post_init()
                             if (!button || !button->IsEnabled())
                                 throw std::runtime_error("Real cavity analysis button unavailable");
                             timer->Stop();
-                            auto checked=std::make_shared<bool>(false);
-                            CallAfter([checked,count=cavity.outline_sections,volumes=cavity.volume_components,triangles=cavity.volume_triangle_count,selected_layer=selected_section.selected_cavity_layer,selected_z=selected_section.selected_cavity_z_mm,selected_area=selected_section.selected_cavity_area_mm2,selected_count=selected_section.selected_cavity_outlines.size(),wall_length=selected_section.selected_cavity_wall_path.material_length_mm,ray_length=selected_section.selected_cavity_wall_ray.wall_mm,ray_angle=selected_section.selected_cavity_wall_ray.angle_deg,middle_layer,bore_depth=bore_expected.selected_cavity_bore.required_depth_mm,bore_rays=bore_expected.selected_cavity_bore.rays_valid,bore_ext=bore_expected.selected_cavity_bore.outer_extension_mm,bore_inner_volume=bore_expected.selected_cavity_bore_solid.inscribed_material_mm3,bore_outer_volume=bore_expected.selected_cavity_bore_solid.circumscribed_material_mm3,canvas=plater_->get_view3D_canvas3D(),selected_object=object->id().id,selected_instance=object->instances.front()->id().id] {
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            const auto proposed=plater_->sla_print().prepare_cavity_bore_placement(object->id(),object->instances.front()->id().id,1,middle_layer,2.);
+                            if(!proposed.valid||proposed.actual_outer_extension_mm<.9)throw std::runtime_error("Actual candidate native cutter plan unavailable");
+                            auto checked=std::make_shared<bool>(false),placed=std::make_shared<bool>(false);
+                            CallAfter([this,checked,placed,expected_extension=proposed.actual_outer_extension_mm,count=cavity.outline_sections,volumes=cavity.volume_components,triangles=cavity.volume_triangle_count,selected_layer=selected_section.selected_cavity_layer,selected_z=selected_section.selected_cavity_z_mm,selected_area=selected_section.selected_cavity_area_mm2,selected_count=selected_section.selected_cavity_outlines.size(),wall_length=selected_section.selected_cavity_wall_path.material_length_mm,ray_length=selected_section.selected_cavity_wall_ray.wall_mm,ray_angle=selected_section.selected_cavity_wall_ray.angle_deg,middle_layer,bore_depth=bore_expected.selected_cavity_bore.required_depth_mm,bore_rays=bore_expected.selected_cavity_bore.rays_valid,bore_ext=bore_expected.selected_cavity_bore.outer_extension_mm,bore_inner_volume=bore_expected.selected_cavity_bore_solid.inscribed_material_mm3,bore_outer_volume=bore_expected.selected_cavity_bore_solid.circumscribed_material_mm3,canvas=plater_->get_view3D_canvas3D(),selected_object=object->id().id,selected_instance=object->instances.front()->id().id] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));
                                 if (!dialog) return;
                                 auto* show=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-cavity-outlines",dialog));
@@ -4237,20 +4240,37 @@ void GUI_App::post_init()
                                         component->SetValue(0);layer->SetValue(0);request();const bool restore_ok=!chart->IsShown()&&detail->GetValue().Contains(_L("Available cavity peak outlines")+wxString::Format(": %llu",static_cast<unsigned long long>(count)));
                                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: candidate bore check details section="<<section_ok<<", zero="<<zero_ok<<", restore="<<restore_ok<<", bore="<<bore_ok<<", cleared="<<(canvas&&!canvas->has_sla_bore_preview());
                                         *checked=*checked&&section_ok&&zero_ok&&restore_ok&&bore_ok&&canvas&&!canvas->has_sla_bore_preview();
+                                        if(*checked){
+                                            canvas->render(false);
+                                            *checked=canvas->sla_cavity_rendered_count()==count&&canvas->sla_cavity_volume_rendered_count()==volumes;
+                                        }
+                                        if(*checked&&bore&&diameter){
+                                            auto* place=wxWindow::FindWindowByName("entropy-sla-cavity-bore-place",dialog);
+                                            auto* confirm=wxWindow::FindWindowByName("entropy-sla-candidate-drain-confirm",dialog);
+                                            auto* cancel=wxWindow::FindWindowByName("entropy-sla-candidate-drain-cancel",dialog);
+                                            component->SetValue(1);layer->SetValue(int(middle_layer));diameter->SetValue("2.0");bore->SetValue(true);request();
+                                            auto click=[&](wxWindow* button){wxCommandEvent e(wxEVT_BUTTON,button->GetId());e.SetEventObject(button);button->GetEventHandler()->ProcessEvent(e);};
+                                            if(place&&confirm&&cancel&&place->IsEnabled()){
+                                                click(place);
+                                                const bool staged=confirm->IsEnabled()&&cancel->IsEnabled()&&detail->GetValue().Contains(wxString::Format("%.3f",expected_extension));
+                                                if(staged){click(cancel);const auto& objects=plater_->model().objects;
+                                                    const bool canceled=objects.size()==1&&objects.front()->sla_drain_holes.empty()&&!confirm->IsEnabled()&&place->IsEnabled();
+                                                    if(canceled){click(place);const bool ready=confirm->IsEnabled()&&detail->GetValue().Contains(wxString::Format("%.3f",expected_extension));
+                                                        if(ready){click(confirm);*placed=true;}
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }else *checked=false;
 
                                 }
-                                dialog->EndModal(wxID_OK);
+                                if(dialog->IsModal())dialog->EndModal(wxID_OK);
                             });
                             wxCommandEvent click(wxEVT_BUTTON,button->GetId());
                             click.SetEventObject(button);
                             button->GetEventHandler()->ProcessEvent(click);
-                            auto* view=plater_->get_view3D_canvas3D();
-                            if (!*checked || !view) throw std::runtime_error("Real cavity outline checkbox did not receive native peak geometry");
-                            view->enable_render(true); view->render(true);
-                            if (view->sla_cavity_rendered_count()!=cavity.outline_sections)
-                                throw std::runtime_error("Actual GL cavity outline pass did not render the enclosed section");
-                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real enclosed SLA cavity outlines presented, sections=" << view->sla_cavity_rendered_count();
+                            if(!*checked)throw std::runtime_error("Actual cavity outlines and complete volume did not render in native dialog");
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real enclosed SLA cavity outlines presented, sections=" << cavity.outline_sections;
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected enclosed cavity layer section and chart verified then restored original outlines";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected cavity planar material crossing reported verified external boundary";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected cavity wall centerline verified original 3D entry and shell exit";
@@ -4259,57 +4279,8 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected bore shell solid volumes and both cap slabs verified";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected bore same-plate other-instance envelope report verified";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual candidate bore wireframe rendered 97 lines and cleared edited or restored geometry";
-                            if(view->sla_cavity_volume_rendered_count()!=cavity.volume_components)
-                                throw std::runtime_error("Actual GL complete cavity volume pass did not render the enclosed component");
-                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real enclosed SLA cavity volume presented, components=" << view->sla_cavity_volume_rendered_count()
+                            BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real enclosed SLA cavity volume presented, components=" << cavity.volume_components
                                 << ", triangles=" << cavity.volume_triangle_count;
-                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
-                            const auto proposed=plater_->sla_print().prepare_cavity_bore_placement(object->id(),object->instances.front()->id().id,1,middle_layer,2.);
-                            if(!proposed.valid||proposed.actual_outer_extension_mm<.9)throw std::runtime_error("Actual candidate native cutter plan unavailable");
-                            auto placed=std::make_shared<bool>(false);
-                            wxTimer placement_route_timer;int placement_route_ticks=0;
-                            placement_route_timer.Bind(wxEVT_TIMER,[this,placed,middle_layer,expected_extension=proposed.actual_outer_extension_mm,&placement_route_timer,&placement_route_ticks](wxTimerEvent&){
-                                ++placement_route_ticks;auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));
-                                if(!dialog||!dialog->IsModal()){if(placement_route_ticks>100){placement_route_timer.Stop();BOOST_LOG_TRIVIAL(error)<<"Workspace smoke diagnostic: second actual cavity dialog not found";if(dialog&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);}return;}
-                                placement_route_timer.Stop();BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: actual second cavity dialog opened for candidate placement";
-                                auto* component=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-cavity-component",dialog));
-                                auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-pocket-layer",dialog));
-                                auto* bore=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-cavity-bore-check",dialog));
-                                auto* diameter=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-cavity-bore-diameter",dialog));
-                                auto* apply=wxWindow::FindWindowByName("entropy-sla-pocket-layer-apply",dialog);
-                                auto* place=wxWindow::FindWindowByName("entropy-sla-cavity-bore-place",dialog);
-                                if(!component||!layer||!bore||!diameter||!apply||!place){dialog->EndModal(wxID_CANCEL);return;}
-                                component->SetValue(1);layer->SetValue(int(middle_layer));diameter->SetValue("2.0");bore->SetValue(true);
-                                auto click=[&](wxWindow* b){wxCommandEvent e(wxEVT_BUTTON,b->GetId());e.SetEventObject(b);b->GetEventHandler()->ProcessEvent(e);};
-                                click(apply);if(!place->IsEnabled()){dialog->EndModal(wxID_CANCEL);return;}
-                                auto canceled=std::make_shared<bool>(false);
-                                // A CallAfter queued inside this modal handler can run before the
-                                // child confirmation opens. Drive the actual nested dialog with
-                                // its own bounded timer instead.
-                                wxTimer cancel_timer;int cancel_ticks=0;
-                                cancel_timer.Bind(wxEVT_TIMER,[&cancel_timer,&cancel_ticks,canceled,dialog](wxTimerEvent&){
-                                    ++cancel_ticks;
-                                    auto* confirm=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-candidate-drain-confirm"));
-                                    if(confirm&&confirm->IsModal()){*canceled=true;cancel_timer.Stop();BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: candidate drain actual confirmation canceled";confirm->EndModal(wxID_CANCEL);}
-                                    else if(cancel_ticks>100){cancel_timer.Stop();BOOST_LOG_TRIVIAL(error)<<"Workspace smoke diagnostic: candidate cancel confirmation not found";if(dialog->IsModal())dialog->EndModal(wxID_CANCEL);}
-                                });cancel_timer.Start(100);BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: opening actual candidate drain cancel confirmation";
-                                click(place);cancel_timer.Stop();
-                                const auto& objects=plater_->model().objects;
-                                if(!*canceled||objects.size()!=1||!objects.front()->sla_drain_holes.empty()){dialog->EndModal(wxID_CANCEL);return;}
-                                auto confirmed=std::make_shared<bool>(false);wxTimer confirm_timer;int confirm_ticks=0;
-                                confirm_timer.Bind(wxEVT_TIMER,[&confirm_timer,&confirm_ticks,confirmed,expected_extension,dialog](wxTimerEvent&){
-                                    ++confirm_ticks;auto* confirm=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-candidate-drain-confirm"));
-                                    if(confirm&&confirm->IsModal()){confirm_timer.Stop();auto* summary=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-candidate-drain-summary",confirm));
-                                        *confirmed=summary&&summary->GetLabel().Contains(wxString::Format("%.3f",expected_extension));BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: candidate actual confirmation geometry matches="<<*confirmed;confirm->EndModal(*confirmed?wxID_OK:wxID_CANCEL);}
-                                    else if(confirm_ticks>100){confirm_timer.Stop();BOOST_LOG_TRIVIAL(error)<<"Workspace smoke diagnostic: candidate confirm dialog not found";if(dialog->IsModal())dialog->EndModal(wxID_CANCEL);}
-                                });confirm_timer.Start(100);BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: opening actual candidate drain approval";
-                                click(place);confirm_timer.Stop();
-                                *placed=*confirmed;
-                                if(!*placed&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
-                            });
-                            placement_route_timer.Start(100);
-                            wxCommandEvent place_click(wxEVT_BUTTON,button->GetId());place_click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(place_click);
-                            placement_route_timer.Stop();
                             object=find_object();
                             if(!*placed||!object||object->sla_drain_holes.size()!=1||object->sla_drain_holes.front()!=proposed.hole)throw std::runtime_error("Actual explicitly confirmed candidate drain hole not saved");
                             *repair_stage=2040;timer->Start(1800);return;

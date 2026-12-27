@@ -43660,3 +43660,11 @@ msgstr "保留现有排液孔与镂空设置。将重新切片模型，请随后
 
 msgid "The verified candidate changed before confirmation. No drain hole was added."
 msgstr "确认前已验证候选孔发生变化，未添加排液孔。"
+
+
+msgid "Confirm placement"
+msgstr "确认放置"
+
+
+msgid "Cancel candidate placement"
+msgstr "取消候选孔放置"

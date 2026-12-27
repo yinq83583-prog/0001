@@ -22537,7 +22537,7 @@ bool Plater::apply_sla_orientation_option(size_t object_index,size_t instance_in
     get_current_canvas3D()->requires_check_outside_state();
     if(!is_loading_project()){
         LifecycleEventContext ctx;ctx.name=object.name;ctx.id=std::to_string(object.id().id);ctx.source="geometry";
-        fire_lifecycle_event(LifecycleEventType::ObjectChanged,ctx);
+        fire_lifecycle_event(LifecycleEvent::ObjectChanged,ctx);
     }
     return true;
 }

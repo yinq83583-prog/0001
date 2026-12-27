@@ -2637,6 +2637,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 box->Add(scale_subtree,0,wxALL|wxEXPAND,FromDIP(4));
                 auto* reanchor=new wxCheckBox(&edit,wxID_ANY,_L("Re-anchor external end of selected dependent subtree"));
                 reanchor->SetName("entropy-sla-manual-reanchor-external");reanchor->SetValue(false);
+                reanchor->SetToolTip(_L("External re-anchoring may reposition descendant attachments along their same physical anchors to remain clear. Review the actual preview and maximum adjustment before applying."));
                 box->Add(reanchor,0,wxALL|wxEXPAND,FromDIP(4));
                 auto* preview_link=new wxButton(&edit,wxID_ANY,_L("Preview actual connection geometry"));
                 preview_link->SetName("entropy-sla-manual-preview");box->Add(preview_link,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
@@ -2646,7 +2647,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* preview_bitmap=new wxStaticBitmap(&edit,wxID_ANY,wxNullBitmap,wxDefaultPosition,FromDIP(wxSize(300,112)));
                 preview_bitmap->SetName("entropy-sla-manual-preview-bitmap");preview_row->Add(preview_bitmap,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
                 box->Add(preview_row,0,wxEXPAND|wxALL,FromDIP(4));
-                auto clear_preview=[&]{preview_details->ChangeValue("");preview_bitmap->SetBitmap(wxNullBitmap);};
+                std::string verified_reanchor_payload;
+                auto clear_preview=[&]{verified_reanchor_payload.clear();preview_details->ChangeValue("");preview_bitmap->SetBitmap(wxNullBitmap);};
                 auto read_preview_spec=[&]()->std::optional<sla::ManualCrossbraceLink>{
                     const int a=first->GetSelection(),b=second->GetSelection();
                     long ha=0,hb=0,d=0,jp=0,n=0;double jx=0.,jy=0.,jz=0.;
@@ -2706,6 +2708,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                 static_cast<unsigned long long>(subtree.adjusted_descendants),subtree.max_anchor_adjustment_percent);
                             if(scale_subtree->GetValue())detail+=_L("Scaled descendant diameters")+wxString::Format(": %llu | %.2f%%\n",static_cast<unsigned long long>(subtree.scaled_descendants),subtree.diameter_scale*100.);
                             if(reanchor->GetValue())detail+=_L("Verified external anchor replaced; manual parent retained.")+"\n";
+                            if(reanchor->GetValue())detail+=_L("External re-anchoring may reposition descendant attachments along their same physical anchors to remain clear. Review the actual preview and maximum adjustment before applying.")+"\n";
 
                         }
 
@@ -2723,6 +2726,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             detail+=_L("Proposed joint XYZ")+wxString::Format(": %.3f, %.3f, %.3f mm\n",joint.x(),joint.y(),joint.z());
                         }
                         detail+=_L("Profile projection and model-envelope check only; the final native rebuild still checks other members and bridge clearance.");
+                        if(moving&&reanchor->GetValue()&&subtree.valid)verified_reanchor_payload=sla::serialize_manual_crossbrace_links(subtree.links);
                         preview_details->ChangeValue(detail);
                         constexpr int w=300,h=112;
                         wxBitmap bmp(w,h,24);
@@ -2902,7 +2906,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         const sla::IndexedMesh indexed(latest->get_mesh_to_print().its);
                         auto plan=sla::plan_manual_subtree_relocation(manual_links,*moving,*spec,dependency_graph,inspected_members,indexed,
                             config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm,scale_subtree->GetValue(),reanchor->GetValue());
-                        if(plan.valid){next=std::move(plan.links);valid=true;}
+                        if(plan.valid&&(!reanchor->GetValue()||(!verified_reanchor_payload.empty()&&verified_reanchor_payload==sla::serialize_manual_crossbrace_links(plan.links)))){next=std::move(plan.links);valid=true;}
                     }
                 }
                 else if(op>2*count&&size_t(op-2*count-1)<cascades.size()){

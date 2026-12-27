@@ -1308,6 +1308,18 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
                 for(int n=1;n<=15;++n){shifts.emplace_back(n,0);shifts.emplace_back(-n,0);}
                 for(int n=1;n<=8;++n){shifts.emplace_back(0,n);shifts.emplace_back(0,-n);}
                 for(int a:{-8,-6,-4,-2,2,4,6,8})for(int b:{-4,-2,2,4})shifts.emplace_back(a,b);
+                if(reanchor_external){
+                    // Replacing the external anchor can move the actual support
+                    // axis much farther than the small relocation adjustment.
+                    // Keep descendant anchor identities fixed, but search a
+                    // bounded 5-point grid across the legal physical percentages.
+                    const int on_parent=spec.first_manual?spec.first_height:spec.second_height;
+                    const int on_external=spec.first_manual?spec.second_height:spec.first_height;
+                    for(int pa=10;pa<=90;pa+=5)for(int ex=10;ex<=90;ex+=5){
+                        const std::pair<int,int> shift{pa-on_parent,ex-on_external};
+                        if(std::find(shifts.begin(),shifts.end(),shift)==shifts.end())shifts.push_back(shift);
+                    }
+                }
                 std::stable_sort(shifts.begin()+1,shifts.end(),[](const auto& a,const auto& b){
                     // Prefer movement along the moving manual parent to
                     // changes of the stable external attachment.

@@ -42762,3 +42762,6 @@ msgstr "重新挂接选中依附子树的外端锚点"
 
 msgid "Verified external anchor replaced; manual parent retained."
 msgstr "已验证外端锚点替换，手动父杆保留。"
+
+msgid "External re-anchoring may reposition descendant attachments along their same physical anchors to remain clear. Review the actual preview and maximum adjustment before applying."
+msgstr "重新挂接外端可能在后代原有物理锚杆上调整连接位置以满足净空。应用前请检查真实预览和最大调整比例。"

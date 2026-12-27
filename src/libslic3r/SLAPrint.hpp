@@ -137,6 +137,18 @@ struct SLAPlateOverlapReport {
 // Within each native physical instance, intersections between actual model
 // and actual support/pad slices are measured separately from cross-instance
 // overlap. Intended head penetration may be included.
+struct SLASupportChainStep {
+    ExPolygons reachable;
+    size_t regions=0,unlinked_regions=0;
+    double area_mm2=0.,unlinked_area_mm2=0.;
+    bool limited=false,invalid=false;
+};
+SLASupportChainStep sla_support_chain_step(const ExPolygons& section,const ExPolygons& previous_reachable,bool first_plate_layer,size_t& vertex_budget,size_t& pair_budget);
+struct SLASupportChainReport {
+    size_t checked_layers=0,instance_layer_pairs=0,regions=0,unlinked_regions=0,affected_layers=0,peak_layer=0;
+    double volume_mm3=0.,unlinked_volume_mm3=0.,peak_area_mm2=0.;
+    bool invalid=false,limited=false;
+};
 struct SLASupportOverlapReport {
     size_t total_layers=0,checked_layers=0,affected_layers=0,instance_layer_pairs=0,positive_pairs=0,peak_layer=0;
     double overlap_volume_mm3=0.,peak_area_mm2=0.;
@@ -890,6 +902,7 @@ public:
     SLAExactPlateReport plate_exact_collision_report(bool try_shell_union=false,size_t pair_budget=32,size_t face_budget=1000000) const;
     SLAPlateOverlapReport plate_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
     SLASupportOverlapReport support_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
+    SLASupportChainReport support_chain_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
     void export_geometry_components(Zipper &zipper) const;
 
     void set_printer(SLAArchive *archiver);

@@ -2165,6 +2165,11 @@ TEST_CASE("Native SLA island repair proposes real contacts and preserves manual 
     CHECK(inside.instance_layer_pairs>0);
     CHECK(inside.positive_pairs>0);
     CHECK(print.support_overlap_report(0,10).limited);
+    const auto support_chain=print.support_chain_report();REQUIRE_FALSE(support_chain.invalid);CHECK_FALSE(support_chain.limited);CHECK(support_chain.checked_layers==print.print_layers().size());CHECK(support_chain.regions>0);
+    CHECK(support_chain.unlinked_regions<=support_chain.regions);CHECK(support_chain.unlinked_volume_mm3<=support_chain.volume_mm3+1.e-6);
+    double support_volume=0.;for(const auto& layer:print.print_layers())for(const auto& wrapper:layer.slices()){
+        const auto& record=wrapper.get();for(const auto& poly:union_ex(record.get_slice(soSupport)))support_volume+=poly.area()*SCALING_FACTOR*SCALING_FACTOR*record.layer_height()*record.print_obj()->instances().size();}
+    CHECK(support_chain.volume_mm3==Catch::Approx(support_volume).margin(1.e-5));CHECK(print.support_chain_report(0,10).limited);
     const auto coverage=print.layer_contact_report(1.);
     CHECK(coverage.checked_layers==before.checked_layers);
     CHECK(coverage.disconnected_regions==before.disconnected_regions);
@@ -6284,4 +6289,15 @@ TEST_CASE("SLA bore monotone free regions cannot jump between disconnected compo
     const std::vector<SLADrainOpenLayer> connected{{1,{a}},{2,{a,b}},{3,{a}}};auto pass=analyze_sla_bore_connectivity(connected,contour,pairs);REQUIRE(pass.evaluated);CHECK(pass.continuous);CHECK(pass.minimum_transition_mm2==Catch::Approx(4.));
     const std::vector<SLADrainOpenLayer> gap{{1,{a}},{3,{a}}};auto unverified=analyze_sla_bore_connectivity(gap,contour,pairs);CHECK_FALSE(unverified.evaluated);CHECK(unverified.gaps==1);CHECK_FALSE(unverified.continuous);
     size_t zero=0;CHECK(analyze_sla_bore_connectivity(connected,contour,zero).limited);
+}
+
+TEST_CASE("SLA support-only reachability preserves component identity across layers", "[Model][SLA]")
+{
+    auto rect=[](double x){return ExPolygon{Point(scaled(x),0),Point(scaled(x+2.),0),Point(scaled(x+2.),scaled(2.)),Point(scaled(x),scaled(2.))};};
+    const auto a=rect(0.),b=rect(10.);size_t vertices=10000,pairs=100;
+    auto seed=sla_support_chain_step({a},{},true,vertices,pairs);REQUIRE(seed.reachable.size()==1);CHECK(seed.unlinked_regions==0);
+    auto middle=sla_support_chain_step({a,b},seed.reachable,false,vertices,pairs);CHECK(middle.regions==2);CHECK(middle.unlinked_regions==1);CHECK(middle.unlinked_area_mm2==Catch::Approx(4.));
+    auto high=sla_support_chain_step({b},middle.reachable,false,vertices,pairs);CHECK(high.unlinked_regions==1);CHECK(high.reachable.empty());
+    auto absent=sla_support_chain_step({a},{},false,vertices,pairs);CHECK(absent.unlinked_regions==1);
+    size_t no_pairs=0;CHECK(sla_support_chain_step({a},seed.reachable,false,vertices,no_pairs).limited);
 }

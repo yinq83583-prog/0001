@@ -319,6 +319,7 @@ try {
                 $log -notmatch 'Workspace smoke: real SLA plate geometry review presented model, support and pad, excluded own contacts' -or
                 $log -notmatch 'Workspace smoke: actual native layer overlap dialog excluded same-instance model and supports' -or
                 $log -notmatch 'Workspace smoke: real same-instance model support overlap review, pairs=[0-9]' -or
+                $log -notmatch 'Workspace smoke: actual support-only first plate layer reachability reviewed native sections' -or
                 $log -notmatch 'Workspace smoke: real two-pillar native model support overlap checked independently, pairs=[0-9]' -or
                 $log -notmatch 'Workspace smoke: actual selected model pad exact Boolean overlap inspected, valid=([01]|true|false)' -or
                 $log -notmatch 'Workspace smoke: actual full plate exact overlap review excluded same-instance components, pairs=0' -or

@@ -42912,3 +42912,45 @@ msgstr "未发现递增层间连续采样通道"
 
 msgid "Only sampled internal core connectivity, not exterior vent, liquid flow or print guarantee."
 msgstr "仅孔内采样连通性，不代表外部通气、液体流动或打印保证。"
+
+msgid "Review support-only layer connectivity"
+msgstr "检查纯支撑层间连通性"
+
+msgid "Go to peak unlinked support layer"
+msgstr "定位未连通支撑峰值层"
+
+msgid "Support-only connectivity incomplete; no partial classification."
+msgstr "纯支撑连通性检查未完成，不显示部分分类。"
+
+msgid "Native support/raft reachability from first plate layer"
+msgstr "从平台首层出发的实际支撑/底筏可达性"
+
+msgid "Support-only reviewed plate layers"
+msgstr "纯支撑检查层数"
+
+msgid "Support-only instance-layer comparisons"
+msgstr "纯支撑实例层检查次数"
+
+msgid "Actual support/raft regions"
+msgstr "实际支撑/底筏截面区域"
+
+msgid "Regions not reached through support alone"
+msgstr "仅沿支撑无法到达的截面区域"
+
+msgid "Layers with unlinked support-only regions"
+msgstr "含未连通纯支撑区域的层数"
+
+msgid "Total support/raft slice volume"
+msgstr "支撑/底筏切片总体积"
+
+msgid "Unlinked support-only slice volume"
+msgstr "未连通纯支撑切片体积"
+
+msgid "Peak unlinked support-only area"
+msgstr "纯支撑未连通峰值面积"
+
+msgid "Peak unlinked support-only layer"
+msgstr "纯支撑未连通峰值层"
+
+msgid "Tracks positive-area reachability through consecutive support/raft sections separately for each physical instance. Model anchors may intentionally connect via model geometry; this is not a defect or strength verdict."
+msgstr "按各物理实例分别沿连续支撑/底筏截面正面积传播可达性。模型锚点可能有意通过模型连接；不是缺陷或强度结论。"

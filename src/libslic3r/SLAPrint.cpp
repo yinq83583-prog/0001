@@ -1,3 +1,4 @@
+#include <map>
 #include "SLAPrint.hpp"
 #include "PrintConfig.hpp"
 #include "SLA/SupportTree.hpp"
@@ -2167,6 +2168,58 @@ SLAPlateOverlapReport SLAPrint::plate_overlap_report(size_t vertex_budget,size_t
         ++report.checked_layers;
     }
     return report;
+}
+
+SLASupportChainStep sla_support_chain_step(const ExPolygons& section,const ExPolygons& previous_reachable,bool first_plate_layer,size_t& vertex_budget,size_t& pair_budget)
+{
+    SLASupportChainStep result;const double scale=SCALING_FACTOR*SCALING_FACTOR;
+    auto vertices=[](const ExPolygon& p){size_t n=p.contour.size();for(const auto& h:p.holes)n+=h.size();return n;};
+    for(const auto& region:section){const double area=region.area()*scale;
+        if(!std::isfinite(area)||area<0.){SLASupportChainStep bad;bad.invalid=true;return bad;}if(area<=1.e-10)continue;
+        const size_t n=vertices(region);if(n>vertex_budget){SLASupportChainStep bad;bad.limited=true;return bad;}vertex_budget-=n;
+        ++result.regions;result.area_mm2+=area;bool reachable=first_plate_layer;
+        if(!reachable)for(const auto& old:previous_reachable){const size_t m=vertices(old);
+            if(!pair_budget||n>vertex_budget||m>vertex_budget-n){SLASupportChainStep bad;bad.limited=true;return bad;}--pair_budget;vertex_budget-=n+m;
+            double shared=0.;for(const auto& overlap:intersection_ex(ExPolygons{region},ExPolygons{old}))shared+=overlap.area()*scale;
+            if(!std::isfinite(shared)||shared<0.){SLASupportChainStep bad;bad.invalid=true;return bad;}
+            if(shared>1.e-10){reachable=true;break;}}
+        if(reachable)result.reachable.push_back(region);else{++result.unlinked_regions;result.unlinked_area_mm2+=area;}
+    }
+    return result;
+}
+
+SLASupportChainReport SLAPrint::support_chain_report(size_t vertex_budget,size_t pair_budget) const
+{
+    if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));
+    SLASupportChainReport result;
+    auto denied=[](bool limited){SLASupportChainReport bad;bad.limited=limited;bad.invalid=!limited;return bad;};
+    if(m_printer_input.size()>20000)return denied(true);
+    struct State{size_t last=std::numeric_limits<size_t>::max();ExPolygons reachable;};
+    std::map<const SLAPrintObject*,State> states;
+    const ExPolygons empty;
+    auto spend=[&](const ExPolygons& polygons){for(const auto& p:polygons){size_t n=p.contour.size();for(const auto& h:p.holes)n+=h.size();if(n>vertex_budget)return false;vertex_budget-=n;}return true;};
+    for(size_t li=0;li<m_printer_input.size();++li){const auto& layer=m_printer_input[li];if(layer.slices().empty())return denied(false);
+        const double thickness=layer.slices().front().get().layer_height();if(!(thickness>0.)||!std::isfinite(thickness))return denied(false);
+        double layer_unlinked=0.;size_t instances=0;
+        for(const auto& wrapper:layer.slices()){const auto& record=wrapper.get();const auto* object=record.print_obj();
+            if(!object||std::abs(double(record.layer_height())-thickness)>1.e-6)return denied(false);
+            const size_t count=object->instances().size();if(!count)continue;if(count>64-instances)return denied(true);instances+=count;
+            if(states.find(object)==states.end()&&states.size()>=64)return denied(true);
+            auto& state=states[object];if(state.last==li)return denied(false);
+            const auto& section=record.get_slice(soSupport);
+            const bool adjacent=li>0&&state.last==li-1;
+            if(!spend(section))return denied(true);const auto merged=union_ex(section);
+            const auto step=sla_support_chain_step(merged,adjacent?state.reachable:empty,li==0,vertex_budget,pair_budget);
+            if(step.limited||step.invalid)return denied(step.limited);
+            state.last=li;state.reachable=step.reachable;
+            if(!step.regions)continue;result.instance_layer_pairs+=count;result.regions+=step.regions*count;result.unlinked_regions+=step.unlinked_regions*count;
+            result.volume_mm3+=step.area_mm2*count*thickness;layer_unlinked+=step.unlinked_area_mm2*count;
+        }
+        if(layer_unlinked>1.e-10){++result.affected_layers;result.unlinked_volume_mm3+=layer_unlinked*thickness;
+            if(layer_unlinked>result.peak_area_mm2){result.peak_area_mm2=layer_unlinked;result.peak_layer=li+1;}}
+        ++result.checked_layers;
+    }
+    return result;
 }
 
 SLASupportOverlapReport SLAPrint::support_overlap_report(size_t vertex_budget,size_t pair_budget) const

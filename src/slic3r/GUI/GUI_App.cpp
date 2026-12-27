@@ -1577,6 +1577,9 @@ void GUI_App::post_init()
                                 BOOST_LOG_TRIVIAL(error)<<"Actual model/support overlap report detail: checked="<<internal.checked_layers<<"/"<<layers<<", invalid="<<internal.invalid<<", limited="<<internal.limited<<", pairs="<<internal.instance_layer_pairs<<"/"<<expected_pairs;
                                 throw std::runtime_error("Actual model/support overlap report unavailable");
                             }
+                            const auto chain=print.support_chain_report();
+                            if(chain.invalid||chain.limited||chain.checked_layers!=layers||chain.regions==0||chain.unlinked_regions>chain.regions)
+                                throw std::runtime_error("Actual support-only connectivity was not reviewed");
                             const auto connections=print.layer_contact_report(1.);
                             if(connections.checked_layers!=layers||connections.weak_regions==0||!connections.worst_layer)
                                 throw std::runtime_error("Actual native layer contact fixture did not expose a weak connection");
@@ -1585,7 +1588,7 @@ void GUI_App::post_init()
                             if(!report_button||!report_button->IsEnabled())throw std::runtime_error("Plate collision review entry unavailable");
                             timer->Stop();
                             auto checked=std::make_shared<bool>(false);
-                            CallAfter([checked,connections,internal,exact,exact_union,exact_batch]{
+                            CallAfter([checked,connections,internal,exact,exact_union,exact_batch,chain]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));
                                 if(!dialog)return;
                                 auto* action=wxWindow::FindWindowByName("entropy-sla-plate-collision",dialog);
@@ -1651,6 +1654,14 @@ void GUI_App::post_init()
                                             text.Contains(_L("Exact Boolean attempts")+wxString::Format(": %llu",static_cast<unsigned long long>(exact_batch.exact_attempts)))&&
                                             text.Contains(_L("Unverified component pairs")+wxString::Format(": %llu",static_cast<unsigned long long>(exact_batch.unverified_pairs)));
                                     }else *checked=false;
+                                    auto* chain_action=wxWindow::FindWindowByName("entropy-sla-support-chain",dialog);
+                                    auto* chain_peak=wxWindow::FindWindowByName("entropy-sla-support-chain-peak",dialog);
+                                    if(*checked&&chain_action&&chain_peak){wxCommandEvent press(wxEVT_BUTTON,chain_action->GetId());press.SetEventObject(chain_action);chain_action->GetEventHandler()->ProcessEvent(press);
+                                        const auto text=detail->GetValue();*checked=text.Contains(_L("Support-only reviewed plate layers")+wxString::Format(": %llu",static_cast<unsigned long long>(chain.checked_layers)))&&
+                                            text.Contains(_L("Regions not reached through support alone")+wxString::Format(": %llu",static_cast<unsigned long long>(chain.unlinked_regions)))&&
+                                            text.Contains(_L("Total support/raft slice volume")+wxString::Format(": %.3f mm³",chain.volume_mm3))&&
+                                            text.Contains(_L("Peak unlinked support-only area")+wxString::Format(": %.3f mm²",chain.peak_area_mm2))&&chain_peak->IsEnabled()==(chain.peak_layer>0);
+                                    }else *checked=false;
                                     auto* coverage=wxWindow::FindWindowByName("entropy-sla-layer-contact-check",dialog);
                                     auto* ratio=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-contact-ratio",dialog));
                                     auto* worst=wxWindow::FindWindowByName("entropy-sla-contact-worst",dialog);
@@ -1673,6 +1684,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA plate geometry review presented model, support and pad, excluded own contacts";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native layer overlap dialog excluded same-instance model and supports";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real same-instance model support overlap review, pairs="<<internal.instance_layer_pairs<<", positive="<<internal.positive_pairs;
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual support-only first plate layer reachability reviewed native sections";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected model pad exact Boolean overlap inspected, valid="<<exact.valid;
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual full plate exact overlap review excluded same-instance components, pairs="<<exact_batch.cross_instance_pairs;
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual optional closed shell overlap analysis checked, attempted="<<exact_union.shell_union_attempted<<", valid="<<exact_union.valid;

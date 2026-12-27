@@ -1968,8 +1968,10 @@ void GUI_App::post_init()
                                 if(!sections.evaluated)throw std::runtime_error("Actual closed cup section comparison unavailable");
                                 const auto profile=sla::analyze_orientation_layer_profile(object->raw_mesh(),object->instances.front()->get_matrix(),expected,.1);
                                 if(!profile.evaluated||profile.layers.size()<2)throw std::runtime_error("Actual SLA nominal orientation layer profile unavailable");
+                                const auto comparison=sla::compare_orientation_layer_risks(object->raw_mesh(),object->instances.front()->get_matrix(),advice,.1);
+                                if(!comparison.evaluated)throw std::runtime_error("Actual SLA complete model-only orientation comparison unavailable");
                                 timer->Stop();auto checked=std::make_shared<bool>(false);
-                                CallAfter([checked,expected,sections,profile]{
+                                CallAfter([checked,expected,sections,profile,comparison]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-orientation-advice-dialog"));
                                     if(!dialog)return;
                                     auto* option=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-orientation-option",dialog));
@@ -2021,6 +2023,14 @@ void GUI_App::post_init()
                                             *checked=*checked&&profile.connectivity_evaluated&&detail->GetValue().Contains(_L("Model-only isolated regions | affected layers | peak isolated area (mm²)")+wxString::Format(": %llu | %llu | %.3f",static_cast<unsigned long long>(profile.island_regions),static_cast<unsigned long long>(profile.island_layers),profile.peak_island_mm2))&&
                                                 detail->GetValue().Contains(_L("Peak area without previous-layer overlap (mm²)")+wxString::Format(": %.3f",profile.peak_uncovered_mm2));
                                             if(*checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected SLA orientation reviewed real model-only contour connectivity";
+                                            auto* compare_risks=wxWindow::FindWindowByName("entropy-sla-orientation-risk-comparison",dialog);
+                                            if(*checked&&compare_risks){wxCommandEvent compare_all(wxEVT_BUTTON,compare_risks->GetId());compare_all.SetEventObject(compare_risks);compare_risks->GetEventHandler()->ProcessEvent(compare_all);
+                                                const auto& o=comparison.options[4];
+                                                *checked=detail->GetValue().Contains(_L("Example 30° tilt around X")+wxString::Format(": %llu | %llu | %.3f | %.3f | %.3f",static_cast<unsigned long long>(o.layer_count),static_cast<unsigned long long>(o.island_regions),o.peak_island_mm2,o.peak_uncovered_mm2,o.peak_mm2))&&
+                                                    detail->GetValue().Contains(_L("Recommended model-only orientation")+": "+option->GetString(unsigned(comparison.best_option)))&&section_chart->IsShown()&&section_chart->GetBitmap().IsOk();
+                                                if(*checked){auto pixels=section_chart->GetBitmap().ConvertToImage();size_t green=0;for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x)if(pixels.GetRed(x,y)==92&&pixels.GetGreen(x,y)==214&&pixels.GetBlue(x,y)==143)++green;*checked=green>0;}
+                                                if(*checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual full nominal layer risk comparison ranked five physical orientations";
+                                            }else *checked=false;
                                         }else *checked=false;
                                     }
                                     dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);

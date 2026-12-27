@@ -6080,3 +6080,24 @@ TEST_CASE("SLA nominal orientation layer profile detects true disconnected model
     REQUIRE(limited.evaluated);CHECK_FALSE(limited.connectivity_evaluated);CHECK(limited.connectivity_limited);CHECK(limited.island_regions==0);
     for(const auto& layer:limited.layers){CHECK(layer.island_mm2==0.);CHECK(layer.uncovered_mm2==0.);}
 }
+
+TEST_CASE("SLA automatic nominal orientation comparison ranks only complete physical layer risks", "[Model][SLA]")
+{
+    const auto box=make_cube(10,20,30);const auto advice=sla::analyze_orientation_options(box,Transform3d::Identity());REQUIRE(advice.evaluated);
+    const auto result=sla::compare_orientation_layer_risks(box,Transform3d::Identity(),advice,.5);
+    REQUIRE(result.evaluated);CHECK(result.options[0].layer_count==60);CHECK(result.options[0].peak_mm2==Catch::Approx(200.).margin(.02));
+    CHECK(result.options[0].island_regions==0);CHECK(result.options[0].peak_uncovered_mm2==Catch::Approx(0.).margin(.02));
+    CHECK(result.options[1].layer_count==20);CHECK(result.options[1].peak_mm2==Catch::Approx(600.).margin(.03));
+    for(size_t i=0;i<advice.options.size();++i){
+        const auto independent=sla::analyze_orientation_layer_profile(box,Transform3d::Identity(),advice.options[i],.5);
+        REQUIRE(independent.evaluated);REQUIRE(independent.connectivity_evaluated);
+        CHECK(result.options[i].peak_mm2==Catch::Approx(independent.peak_mm2));CHECK(result.options[i].island_regions==independent.island_regions);
+    }
+    CHECK(result.options[result.best_option].peak_island_mm2==Catch::Approx(0.).margin(.01));
+    CHECK(result.options[result.best_option].peak_uncovered_mm2==Catch::Approx(0.).margin(.01));
+    CHECK(result.options[result.best_option].peak_mm2<=result.options[0].peak_mm2+.01);
+    const auto limited=sla::compare_orientation_layer_risks(box,Transform3d::Identity(),advice,.5,5,2000000);
+    CHECK_FALSE(limited.evaluated);CHECK(limited.limited);CHECK(limited.options[0].layer_count==0);
+    const auto contour_limited=sla::compare_orientation_layer_risks(box,Transform3d::Identity(),advice,.5,12000000,5);
+    CHECK_FALSE(contour_limited.evaluated);CHECK(contour_limited.limited);
+}

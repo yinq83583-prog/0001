@@ -110,6 +110,20 @@ struct OrientationLayerProfile {
 OrientationLayerProfile analyze_orientation_layer_profile(const TriangleMesh& mesh,const Transform3d& instance,
     const OrientationOption& option,double pitch_mm,size_t work_budget=12000000,size_t contour_budget=2000000);
 
+// Compare complete nominal layer profiles for all five physical orientations.
+// All candidates must be evaluated; no claim about actual support/raft or exposure.
+struct OrientationLayerRiskSummary {
+    size_t layer_count=0,island_layers=0,island_regions=0;
+    double peak_island_mm2=0.,peak_uncovered_mm2=0.,peak_mm2=0.;
+};
+struct OrientationLayerRiskComparison {
+    std::array<OrientationLayerRiskSummary,5> options;
+    size_t best_option=0;
+    bool evaluated=false,limited=false;
+};
+OrientationLayerRiskComparison compare_orientation_layer_risks(const TriangleMesh& mesh,const Transform3d& instance,
+    const OrientationAdvice& advice,double pitch_mm,size_t work_budget=12000000,size_t contour_budget=2000000);
+
 } // namespace sla
 } // namespace Slic3r
 

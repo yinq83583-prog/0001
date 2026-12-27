@@ -42732,3 +42732,21 @@ msgstr "品红色：模型独立孤岛面积。排除名义首层，不含支撑
 
 msgid "Model-only connectivity could not be fully checked; area profile remains available."
 msgstr "模型层连通性未能完整检查，面积曲线仍可使用。"
+
+msgid "Compare all orientations at nominal layer pitch"
+msgstr "按指定层厚比较所有朝向"
+
+msgid "Not every orientation completed its model-only layer connectivity check. No recommendation."
+msgstr "并非所有朝向都完成模型层连通性检查，无法提供建议。"
+
+msgid "Complete model-only nominal layer risk comparison"
+msgstr "完整模型名义层风险对比"
+
+msgid "Layers | isolated regions | peak island area | peak uncovered area | peak section area (mm²)"
+msgstr "层数｜孤岛数量｜孤岛峰值面积｜未覆盖峰值面积｜截面峰值面积（mm²）"
+
+msgid "Recommended model-only orientation"
+msgstr "仅按模型几何推荐朝向"
+
+msgid "Magenta: peak isolated area. Cyan: peak uncovered area. Green marker: lowest island peak, then island count, uncovered peak and section peak. Not actual supports or device exposure."
+msgstr "品红：孤岛峰值面积。青色：未覆盖峰值面积。绿色标记：依次比较孤岛峰值、孤岛数量、未覆盖峰值及截面峰值。不代表实际支撑或设备曝光。"

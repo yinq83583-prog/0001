@@ -707,4 +707,27 @@ OrientationLayerProfile analyze_orientation_layer_profile(const TriangleMesh& me
     out.largest_change_mm2=change;out.largest_change_layer=change_layer;out.volume_mm3=volume;out.evaluated=true;return out;
 }
 
+OrientationLayerRiskComparison compare_orientation_layer_risks(const TriangleMesh& mesh,const Transform3d& instance,
+    const OrientationAdvice& advice,double pitch_mm,size_t work_budget,size_t contour_budget)
+{
+    OrientationLayerRiskComparison out;if(!advice.evaluated)return out;
+    std::array<OrientationLayerRiskSummary,5> checked;
+    // Divide work evenly; every option must meet its full independent geometry budget.
+    for(size_t i=0;i<checked.size();++i){
+        const auto detail=analyze_orientation_layer_profile(mesh,instance,advice.options[i],pitch_mm,
+            work_budget/checked.size(),contour_budget/checked.size());
+        if(!detail.evaluated||!detail.connectivity_evaluated){out.limited=detail.limited||detail.connectivity_limited;return out;}
+        checked[i]={detail.layers.size(),detail.island_layers,detail.island_regions,detail.peak_island_mm2,detail.peak_uncovered_mm2,detail.peak_mm2};
+    }
+    // Deliberately lexicographic: prioritize isolated geometry, then uncovered
+    // area, finally peak nominal exposure area; do not combine unlike units.
+    const auto best=std::min_element(checked.begin(),checked.end(),[](const auto& x,const auto& y){
+        if(x.peak_island_mm2!=y.peak_island_mm2)return x.peak_island_mm2<y.peak_island_mm2;
+        if(x.island_regions!=y.island_regions)return x.island_regions<y.island_regions;
+        if(x.peak_uncovered_mm2!=y.peak_uncovered_mm2)return x.peak_uncovered_mm2<y.peak_uncovered_mm2;
+        return x.peak_mm2<y.peak_mm2;
+    });
+    out.best_option=size_t(std::distance(checked.begin(),best));out.options=checked;out.evaluated=true;return out;
+}
+
 }} // namespace Slic3r::sla

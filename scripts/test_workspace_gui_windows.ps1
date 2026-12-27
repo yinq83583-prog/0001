@@ -165,6 +165,7 @@ try {
                 $log -notmatch 'Workspace smoke: real SLA orientation sampled actual closed model sections and charted peak areas' -or
                 $log -notmatch 'Workspace smoke: actual selected SLA orientation evaluated nominal physical layers and area profile' -or
                 $log -notmatch 'Workspace smoke: actual selected SLA orientation reviewed real model-only contour connectivity' -or
+                $log -notmatch 'Workspace smoke: actual full nominal layer risk comparison ranked five physical orientations' -or
                 $log -notmatch 'Workspace smoke: one undo restored exact original SLA orientation after advice' -or
                 $log -notmatch 'Workspace smoke: actual orientation changed only selected scaled mirrored instance, sibling untouched' -or
                 $log -notmatch 'Workspace smoke: one undo restored both exact original SLA instance transforms' -or

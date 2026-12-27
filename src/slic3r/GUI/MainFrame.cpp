@@ -1002,6 +1002,44 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         }
                     }catch(const std::exception& ex){details->ChangeValue(info+"\n"+from_u8(ex.what()));dialog.Layout();}
                 });
+                auto* compare_risks=new wxButton(&dialog,wxID_ANY,_L("Compare all orientations at nominal layer pitch"));
+                compare_risks->SetName("entropy-sla-orientation-risk-comparison");layout->Add(compare_risks,0,wxALL|wxEXPAND,FromDIP(4));
+                compare_risks->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    section_chart->SetBitmap(wxNullBitmap);section_chart->Hide();details->ChangeValue(info);
+                    const auto& current=m_plater->model().objects;
+                    if(idx>=current.size()||current[idx]->id()!=object_id||instance_index>=current[idx]->instances.size()||
+                       current[idx]->instances[instance_index]->id()!=instance_id||
+                       !current[idx]->instances[instance_index]->get_matrix().matrix().isApprox(before.matrix(),1.e-8)){
+                        details->ChangeValue(info+"\n"+_L("Selected instance changed. Reopen orientation comparison."));dialog.Layout();return;
+                    }
+                    const std::array<double,4> pitches{.05,.1,.2,.5};const int selected=layer_pitch->GetSelection();
+                    if(selected<0||selected>=int(pitches.size()))return;
+                    try{
+                        sla::OrientationLayerRiskComparison comparison;
+                        {wxBusyCursor busy;comparison=sla::compare_orientation_layer_risks(current[idx]->raw_mesh(),before,report,pitches[size_t(selected)]);}
+                        if(!comparison.evaluated){details->ChangeValue(info+"\n"+_L("Not every orientation completed its model-only layer connectivity check. No recommendation."));dialog.Layout();return;}
+                        wxString result=info+"\n"+_L("Complete model-only nominal layer risk comparison")+wxString::Format(" (%.2f mm)\n",pitches[size_t(selected)])+
+                            _L("Layers | isolated regions | peak island area | peak uncovered area | peak section area (mm²)")+"\n";
+                        for(size_t j=0;j<names.size();++j){const auto& o=comparison.options[j];
+                            result+=names[j]+wxString::Format(": %llu | %llu | %.3f | %.3f | %.3f\n",static_cast<unsigned long long>(o.layer_count),static_cast<unsigned long long>(o.island_regions),o.peak_island_mm2,o.peak_uncovered_mm2,o.peak_mm2);}
+                        result+=_L("Recommended model-only orientation")+": "+names[comparison.best_option]+"\n"+
+                            _L("Magenta: peak isolated area. Cyan: peak uncovered area. Green marker: lowest island peak, then island count, uncovered peak and section peak. Not actual supports or device exposure.");
+                        details->ChangeValue(result);
+                        constexpr int rw=630,rh=100;wxBitmap bm(rw,rh,24);
+                        if(bm.IsOk()){
+                            double max_risk=0.;for(const auto& o:comparison.options)max_risk=std::max(max_risk,o.peak_uncovered_mm2);
+                            {wxMemoryDC dc(bm);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();dc.SetPen(*wxTRANSPARENT_PEN);dc.SetTextForeground(wxColour(219,230,238));
+                            for(size_t j=0;j<names.size();++j){const auto& o=comparison.options[j];const int x=20+int(j)*120,bottom=rh-18;
+                                const int island=int(std::lround((rh-35.)*o.peak_island_mm2/std::max(1.e-9,max_risk))),uncovered=int(std::lround((rh-35.)*o.peak_uncovered_mm2/std::max(1.e-9,max_risk)));
+                                dc.SetBrush(wxBrush(wxColour(220,76,189)));if(island>0)dc.DrawRectangle(x,bottom-island,32,island);
+                                dc.SetBrush(wxBrush(wxColour(56,216,237)));if(uncovered>0)dc.DrawRectangle(x+36,bottom-uncovered,32,uncovered);
+                                if(j==comparison.best_option){dc.SetBrush(wxBrush(wxColour(92,214,143)));dc.DrawRectangle(x,4,68,5);}
+                                dc.DrawText(wxString::Format("%llu",static_cast<unsigned long long>(j+1)),x+28,bottom+2);}
+                            dc.SelectObject(wxNullBitmap);}
+                            section_chart->SetBitmap(bm);section_chart->Show();dialog.Layout();
+                        }
+                    }catch(const std::exception& ex){details->ChangeValue(info+"\n"+from_u8(ex.what()));dialog.Layout();}
+                });
                 layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));dialog.SetSizer(layout);dialog.CentreOnParent();
                 if(dialog.ShowModal()!=wxID_OK||!orientation_ready())return;
                 const int choice=options->GetSelection();

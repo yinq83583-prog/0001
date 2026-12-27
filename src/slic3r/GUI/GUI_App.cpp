@@ -6267,6 +6267,12 @@ void GUI_App::post_init()
                             const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
                             if(!saved||saved->value!=*dependency_expected)throw std::runtime_error("Connected subtree undo did not restore exact v6 original");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original multi-level subtree geometry request";
+                            // Add a real third contact to the isolated test cube,
+                            // outside the original pair's automatic-link radius.
+                            const auto bb=object->raw_mesh().bounding_box();const auto center=(bb.min+bb.max)*.5;
+                            auto expanded=*repair_points;expanded.emplace_back(Vec3f(float(center.x()),float(center.y()+.45*(bb.max.y()-bb.min.y())),float(bb.min.z())),.4f,false);
+                            object->replace_sla_support_points(expanded);
+                            object->config.set_key_value("support_max_pillar_link_distance",new ConfigOptionFloat(5.01));
                             *repair_stage=320;plater_->reslice_SLA_supports(*object);return;
                         }
                         if(*repair_stage==320){
@@ -6282,8 +6288,9 @@ void GUI_App::post_init()
                             for(const auto& m:all)if(m.kind==sla::SupportMemberKind::Pillar)ground=std::min({ground,m.start.z(),m.end.z()});
                             const sla::IndexedMesh indexed(printed->get_mesh_to_print().its);
                             const auto graph=sla::analyze_manual_support_dependencies(requests,all,config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm);
+                            if(!graph.complete||report.pillars<3||report.manual_crossbridges!=4||report.manual_links_applied!=3)throw std::runtime_error("Actual added third support contact did not preserve the original complete dependency tree");
                             const auto root=requests[1];const auto old_external=root.first_manual?root.second:root.first;
-                            sla::ManualSubtreeRelocationPlan plan;size_t target_index=0;auto proposal=root;bool pillar=false;
+                            sla::ManualSubtreeRelocationPlan plan;size_t target_index=0;auto proposal=root;bool pillar=false;std::map<std::string,size_t> reanchor_rejections;
                             for(const auto& row:report.inspections){
                                 if(plan.valid||(row.member.kind!=sla::SupportMemberKind::Pillar&&row.member.kind!=sla::SupportMemberKind::Crossbridge))continue;
                                 const auto key=sla::crossbrace_axis_key(row.member.start,row.member.end);if(!key||*key==old_external)continue;
@@ -6291,9 +6298,11 @@ void GUI_App::post_init()
                                     proposal=root;auto& external=proposal.first_manual?proposal.second:proposal.first;external=*key;proposal.first_height=a;proposal.second_height=b;
                                     plan=sla::plan_manual_subtree_relocation(requests,1,proposal,graph,all,indexed,config.bridge_slope,config.max_bridge_length_mm,
                                         ground+config.base_height_mm,config.safety_distance_mm,false,true);
+                                    if(!plan.valid)++reanchor_rejections[plan.failure_reason+" #"+std::to_string(plan.blocked_request)];
                                 }
                                 if(plan.valid){target_index=row.index+1;pillar=row.member.kind==sla::SupportMemberKind::Pillar;}
                             }
+                            if(!plan.valid)for(const auto& [why,n]:reanchor_rejections)BOOST_LOG_TRIVIAL(error)<<"Actual three-contact reanchor candidate rejected: "<<why<<" count="<<n;
                             if(!plan.valid||plan.moved_requests!=2||plan.proposed_rods!=2)throw std::runtime_error("Actual v6 has no verified alternate external support anchor");
                             *subtree_expected=sla::serialize_manual_crossbrace_links(plan.links);
                             const int ha=proposal.first_height,hb=proposal.second_height;const bool parent_first=root.first_manual;
@@ -6338,7 +6347,7 @@ void GUI_App::post_init()
                             const auto report=printed->support_quality().member_clearance;const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
                             std::vector<sla::ManualCrossbraceLink> prior,now;
                             if(!saved||saved->value!=*subtree_expected||!sla::parse_manual_crossbrace_links(*dependency_expected,prior)||!sla::parse_manual_crossbrace_links(saved->value,now)||prior.size()!=3||now.size()!=3||
-                               report.manual_links_applied!=3||report.manual_crossbridges!=4||object->sla_support_points!=*repair_points)
+                               report.manual_links_applied!=3||report.manual_crossbridges!=4||object->sla_support_points.size()!=repair_points->size()+1||!std::equal(repair_points->begin(),repair_points->end(),object->sla_support_points.begin()))
                                 throw std::runtime_error("Actual reanchored subtree did not preserve four rods and contacts");
                             const auto& a=prior[1];const auto& b=now[1];
                             if((a.first_manual?a.first:a.second)!=(b.first_manual?b.first:b.second)||(a.first_manual?a.second:a.first)==(b.first_manual?b.second:b.first)||
@@ -6354,10 +6363,11 @@ void GUI_App::post_init()
                             *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=322;plater_->undo();return;
                         }
                         if(*repair_stage==322){
-                            auto* object=find_object();if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("External reanchor undo changed contacts");
+                            auto* object=find_object();if(!object||object->sla_support_points.size()!=repair_points->size()+1||!std::equal(repair_points->begin(),repair_points->end(),object->sla_support_points.begin()))throw std::runtime_error("External reanchor undo changed contacts");
                             const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
                             if(!saved||saved->value!=*dependency_expected)throw std::runtime_error("External reanchor undo did not restore original v6");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original external subtree anchor";
+                            object->replace_sla_support_points(*repair_points);object->config.set_key_value("support_max_pillar_link_distance",new ConfigOptionFloat(10.));
                             *repair_stage=307;plater_->reslice_SLA_supports(*object);return;
                         }
                         if(*repair_stage==302){

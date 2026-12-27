@@ -3485,25 +3485,37 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     const auto scaled_report=scaled_tree->member_clearance_report();CHECK(scaled_report.manual_links_applied==3);CHECK(scaled_report.manual_crossbridges==4);
     std::vector<SupportMember> scaled_members;for(const auto& row:scaled_report.inspections)scaled_members.push_back(row.member);
     CHECK(sla::analyze_manual_support_dependencies(scaled_subtree.links,scaled_members,PI/4,20.,-17.).complete);
-    sla::ManualSubtreeRelocationPlan reanchored;
+    // The earlier two-contact fixture has no clearance-proven alternate external
+    // route. Add a real third support contact away from the existing pair, with
+    // automatic linking radius between the existing pair's and the new distances.
+    auto reanchor_contacts=contacts;reanchor_contacts.emplace_back(Vec3f(9,18,0),.4f,false);
+    auto extra_cfg=chain_cfg;extra_cfg.max_pillar_link_distance_mm=7.;
+    const auto extra_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,reanchor_contacts,extra_cfg));REQUIRE(extra_tree);
+    const auto extra_report=extra_tree->member_clearance_report();REQUIRE(extra_report.pillars>=3);REQUIRE(extra_report.manual_links_applied==3);REQUIRE(extra_report.manual_crossbridges==4);
+    std::vector<SupportMember> extra_members;for(const auto& row:extra_report.inspections)extra_members.push_back(row.member);
+    const auto extra_graph=sla::analyze_manual_support_dependencies(chain_cfg.manual_crossbrace_links,extra_members,PI/4,20.,-17.);
+    REQUIRE(extra_graph.complete);
+    sla::ManualSubtreeRelocationPlan reanchored;std::map<std::string,size_t> reanchor_rejections;
     const auto external_before=middle.first_manual?middle.second:middle.first;
     const auto parent_before=middle.first_manual?middle.first:middle.second;
-    for(const auto& candidate_member:chain_members){
+    for(const auto& candidate_member:extra_members){
         if(reanchored.valid||(candidate_member.kind!=SupportMemberKind::Pillar&&candidate_member.kind!=SupportMemberKind::Crossbridge))continue;
         const auto key=sla::crossbrace_axis_key(candidate_member.start,candidate_member.end);if(!key||*key==external_before)continue;
         for(int a=10;a<=90&&!reanchored.valid;a+=5)for(int b=10;b<=90&&!reanchored.valid;b+=5){
             auto proposal=middle;auto& external=proposal.first_manual?proposal.second:proposal.first;external=*key;
             proposal.first_height=a;proposal.second_height=b;
-            reanchored=sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,proposal,graph,chain_members,mesh,PI/4,20.,-17.,.5,false,true);
+            reanchored=sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,proposal,extra_graph,extra_members,mesh,PI/4,20.,-17.,.5,false,true);
+            if(!reanchored.valid)++reanchor_rejections[reanchored.failure_reason+" #"+std::to_string(reanchored.blocked_request)];
         }
     }
+    std::string reanchor_details;for(const auto& [why,n]:reanchor_rejections)reanchor_details+=why+"="+std::to_string(n)+"; ";INFO("Actual three-contact reanchor candidates: " << reanchor_details);
     REQUIRE(reanchored.valid);REQUIRE(reanchored.links.size()==3);CHECK(reanchored.moved_requests==2);CHECK(reanchored.proposed_rods==2);
     const auto& changed=reanchored.links[1];
     CHECK((changed.first_manual?changed.first:changed.second)==parent_before);
     CHECK((changed.first_manual?changed.second:changed.first)!=external_before);
     CHECK(sla::serialize_manual_crossbrace_links({reanchored.links[0]})==sla::serialize_manual_crossbrace_links({chain_cfg.manual_crossbrace_links[0]}));
-    auto reanchored_cfg=chain_cfg;reanchored_cfg.manual_crossbrace_links=reanchored.links;
-    const auto reanchored_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,reanchored_cfg));REQUIRE(reanchored_tree);
+    auto reanchored_cfg=extra_cfg;reanchored_cfg.manual_crossbrace_links=reanchored.links;
+    const auto reanchored_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,reanchor_contacts,reanchored_cfg));REQUIRE(reanchored_tree);
     const auto reanchored_report=reanchored_tree->member_clearance_report();CHECK(reanchored_report.manual_links_applied==3);CHECK(reanchored_report.manual_crossbridges==4);
     std::vector<SupportMember> reanchored_members;for(const auto& row:reanchored_report.inspections)reanchored_members.push_back(row.member);
     CHECK(sla::analyze_manual_support_dependencies(reanchored.links,reanchored_members,PI/4,20.,-17.).complete);

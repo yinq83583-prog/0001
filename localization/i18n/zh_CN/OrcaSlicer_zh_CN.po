@@ -43257,3 +43257,36 @@ msgstr "PWS 已保存，原像素与模板设置均已验证；仍需验证目�
 
 msgid "PWS conversion canceled. No output created."
 msgstr "PWS 转换已取消，未生成文件。"
+
+msgid "Check CTB / CBDDLP / Photon / PWS / PW0"
+msgstr "检查 CTB / CBDDLP / Photon / PWS / PW0"
+
+msgid "Inspect original CTB, CBDDLP, Photon, PWS and PW0 exposures. Device output requires a compatible verified template."
+msgstr "检查 CTB、CBDDLP、Photon、PWS 与 PW0 原始曝光；设备文件输出需兼容并验证的模板。"
+
+msgid "Select CTB, CBDDLP, Photon, PWS or PW0 exposure archive"
+msgstr "选择 CTB、CBDDLP、Photon、PWS 或 PW0 曝光文件"
+
+msgid "CTB / CBDDLP / Photon / PWS / PW0 archive integrity"
+msgstr "CTB / CBDDLP / Photon / PWS / PW0 文件完整性检查"
+
+msgid "Photon Workshop PW0 v1 direct 4-bit exposure (read-only)"
+msgstr "Photon Workshop PW0 v1 原始4位曝光（只读）"
+
+msgid "Recorded header AA setting"
+msgstr "文件头记录抗锯齿设置"
+
+msgid "Stored checksum verified layers"
+msgstr "已核对存储校验码的层数"
+
+msgid "All stored checksums match."
+msgstr "全部已存储校验码匹配。"
+
+msgid "This original file does not store layer checksums."
+msgstr "此原始文件未存储逐层校验码。"
+
+msgid "Exact original 4-bit levels are expanded to 8-bit by multiplying by 17; no printer compatibility or absolute Z is inferred."
+msgstr "原始4位亮度按17倍精确展开为8位，不推断设备兼容性或绝对Z。"
+
+msgid "PW0 v1 is read-only. Save exact original exposure PNG/ZIP; no printer file is generated."
+msgstr "PW0 v1 为只读检查，可保存原始精确曝光 PNG/ZIP，不生成打印文件。"

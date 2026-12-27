@@ -6476,3 +6476,32 @@ TEST_CASE("Photon Workshop PWS v1 preserves original single-plane binary exposur
     bytes[data]=9;save();CHECK_THROWS(inspect_pws_v1(path.string()));bytes[data]=8;
     u(104,2);save();CHECK_THROWS(inspect_pws_v1(path.string()));u(104,8);save();CHECK_THROWS(inspect_pws_v1(path.string()));u(104,3);save();CHECK_THROWS(inspect_pws_v1(path.string()));
 }
+
+TEST_CASE("PW0 v1 direct four-bit original masks distinguish raw and stored-checksum variants", "[Model][SLA]")
+{
+    constexpr uint32_t table=174,data=258;
+    std::vector<uint8_t> header(data,0);auto u=[](std::vector<uint8_t>& b,size_t at,uint32_t v){for(size_t i=0;i<4;++i)b[at+i]=uint8_t(v>>(8*i));};
+    auto f=[&](size_t at,float v){uint32_t b=0;std::memcpy(&b,&v,4);u(header,at,b);};
+    auto mark=[&](size_t at,const char* name){std::copy(name,name+std::strlen(name),header.begin()+at);};
+    mark(0,"ANYCUBIC");u(header,12,1);u(header,16,4);u(header,20,48);u(header,28,144);u(header,36,table);u(header,44,data);
+    mark(48,"HEADER");u(header,60,80);f(64,1000.f);f(68,.05f);f(72,4.f);f(76,1.f);f(80,60.f);f(84,1.f);f(88,6.f);f(92,3.f);f(96,3.f);u(header,104,1);u(header,108,4);u(header,112,2);
+    mark(144,"PREVIEW");u(header,156,14);u(header,160,1);u(header,164,'*');u(header,168,1);
+    mark(table,"LAYERDEF");u(header,table+12,68);u(header,table+16,2);
+    for(size_t i=0;i<2;++i){const size_t at=table+20+i*32;f(at+8,6.f);f(at+12,3.f);f(at+16,i?4.f:60.f);}
+    const std::array<std::vector<uint8_t>,2> raw{{{0x00,2,0x83,0xf0,3},{0xf0,2,0x14,0x00,2}}};
+    const std::array<std::vector<uint8_t>,2> checked{{{0x00,2,0x83,0xf0,3,0x6b,0x41},{0xf0,2,0x14,0x00,2,0x00,0x01}}};
+    auto write_variant=[&](const std::string& path,const std::array<std::vector<uint8_t>,2>& layers){auto b=header;for(size_t i=0;i<2;++i){size_t at=table+20+i*32;u(b,at,uint32_t(b.size()));u(b,at+4,uint32_t(layers[i].size()));b.insert(b.end(),layers[i].begin(),layers[i].end());}std::ofstream out(std::filesystem::u8path(path),std::ios::binary);out.write(reinterpret_cast<const char*>(b.data()),b.size());REQUIRE(bool(out));return b;};
+    ScopedTemporaryFile path(".pw0");const auto bytes=write_variant(path.string(),raw);const auto r=inspect_pw0_v1(path.string());
+    REQUIRE(r.pw0);CHECK(r.raster.layer_count==2);CHECK(r.raster.plane_count==1);CHECK(r.reported_aa==1);CHECK(r.checksum_layers==0);CHECK(r.raster.black==4);CHECK(r.raster.gray==7);CHECK(r.raster.white==5);CHECK(std::isnan(r.raster.layers[0].z));
+    const std::vector<uint8_t> first{0,0,136,136,136,255,255,255},second{255,255,17,17,17,17,0,0};
+    CHECK(read_pw0_v1_layer(path.string(),r,0).pixels==first);CHECK(read_pw0_v1_layer(path.string(),r,1).pixels==second);
+    CHECK_THROWS(read_pws_v1_layer(path.string(),r,0));CHECK_THROWS(inspect_pws_v1(path.string()));
+    ScopedTemporaryFile png(".png"),zip(".zip");std::filesystem::remove(std::filesystem::u8path(png.string()));std::filesystem::remove(std::filesystem::u8path(zip.string()));
+    save_pw0_v1_layer_png(path.string(),r,1,png.string());REQUIRE(export_pw0_v1_exposure_zip(path.string(),r,zip.string()));
+    std::ifstream in(std::filesystem::u8path(path.string()),std::ios::binary);const std::vector<uint8_t> unchanged((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());in.close();CHECK(unchanged==bytes);
+    write_variant(path.string(),checked);const auto crc=inspect_pw0_v1(path.string());CHECK(crc.checksum_layers==2);CHECK(read_pw0_v1_layer(path.string(),crc,0).pixels==first);CHECK(read_pw0_v1_layer(path.string(),crc,1).pixels==second);
+    auto bad=checked;bad[0].back()^=1;write_variant(path.string(),bad);CHECK_THROWS(inspect_pw0_v1(path.string()));
+    bad=checked;bad[0]=raw[0];write_variant(path.string(),bad);CHECK_THROWS(inspect_pw0_v1(path.string()));
+    bad=raw;bad[0].push_back(0);write_variant(path.string(),bad);CHECK_THROWS(inspect_pw0_v1(path.string()));
+    bad=raw;bad[0][1]=9;write_variant(path.string(),bad);CHECK_THROWS(inspect_pw0_v1(path.string()));
+}

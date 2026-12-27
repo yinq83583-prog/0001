@@ -57,7 +57,8 @@ bool export_photon_v1_with_template(const std::string& sl1_source,const std::str
 // Absolute physical Z is not encoded by the older per-layer table.
 struct PwsInspection {
     CtbInspection raster;
-    uint32_t image_offset=0;
+    uint32_t image_offset=0,reported_aa=0,checksum_layers=0;
+    bool pw0=false;
     float pixel_size_um=0.f;
     uint64_t header_fingerprint=0;
     std::vector<CtbLayerInfo> physical_records;
@@ -68,4 +69,10 @@ void save_pws_v1_layer_png(const std::string& source,const PwsInspection& inspec
 bool export_pws_v1_exposure_zip(const std::string& source,const PwsInspection& inspected,const std::string& destination,const std::function<bool(int)>& progress={});
 // Matching-target template only; exact single-plane binary masks, no raster transform or synthesized motion settings.
 bool export_pws_v1_with_template(const std::string& sl1_source,const std::string& pws_template,const std::string& destination,const std::function<bool(int)>& progress={});
+// Legacy PW0 v1 direct 4-bit raster (expanded nibble values exactly).
+// Raw manufacturer form without checksum and a documented checked variant.
+PwsInspection inspect_pw0_v1(const std::string& filename,const std::function<bool(size_t,size_t)>& progress={});
+CtbLayerImage read_pw0_v1_layer(const std::string& filename,const PwsInspection& inspected,size_t layer);
+void save_pw0_v1_layer_png(const std::string& source,const PwsInspection& inspected,size_t layer,const std::string& destination);
+bool export_pw0_v1_exposure_zip(const std::string& source,const PwsInspection& inspected,const std::string& destination,const std::function<bool(int)>& progress={});
 } // namespace Slic3r

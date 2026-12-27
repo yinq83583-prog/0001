@@ -178,6 +178,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLAPrint.hpp"
+#include "libslic3r/SLA/Rotfinder.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
@@ -22513,6 +22514,32 @@ void Plater::changed_mesh(int obj_idx)
     update();
     p->object_list_changed();
     p->schedule_background_process();
+}
+
+bool Plater::apply_sla_orientation_option(size_t object_index,size_t instance_index,const sla::OrientationOption& option,const Transform3d& expected_before)
+{
+    if(printer_technology()!=ptSLA||background_process().running()||is_background_process_update_scheduled()||
+       is_export_gcode_scheduled()||!get_ui_job_worker().is_idle()||object_index>=p->model.objects.size())return false;
+    auto& object=*p->model.objects[object_index];
+    if(instance_index>=object.instances.size()||!object.instances[instance_index]->get_matrix().matrix().isApprox(expected_before.matrix(),1.e-8))return false;
+    auto* instance=object.instances[instance_index];
+    const auto before=instance->get_transformation();
+    if(!sla::apply_orientation_option_to_instance(object,instance_index,option,expected_before))return false;
+    const auto after=instance->get_transformation();
+    instance->set_transformation(before);object.invalidate_bounding_box();
+    take_snapshot("SLA orientation comparison");
+    instance->set_transformation(after);object.invalidate_bounding_box();
+    // Unlike changed_object(), do not translate every sibling to the bed.
+    // Only the explicitly selected instance was rotated and dropped.
+    p->partplate_list.invalidate_exclusion_volume_previews();
+    p->update_restart_background_process(true,false);
+    p->schedule_background_process();
+    get_current_canvas3D()->requires_check_outside_state();
+    if(!is_loading_project()){
+        LifecycleEventContext ctx;ctx.name=object.name;ctx.id=std::to_string(object.id().id);ctx.source="geometry";
+        fire_lifecycle_event(LifecycleEventType::ObjectChanged,ctx);
+    }
+    return true;
 }
 
 void Plater::changed_object(ModelObject &object){

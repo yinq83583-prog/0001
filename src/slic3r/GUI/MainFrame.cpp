@@ -841,7 +841,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(!points_ready()||!m_plater->get_selection().is_single_full_instance())return false;
             const int i=m_plater->get_selection().get_object_idx();
             const auto& objects=m_plater->model().objects;
-            return i>=0&&size_t(i)<objects.size()&&objects[size_t(i)]->instances.size()==1;
+            const int instance=m_plater->get_selection().get_instance_idx();
+            return i>=0&&size_t(i)<objects.size()&&instance>=0&&size_t(instance)<objects[size_t(i)]->instances.size();
         };
         orientation_advice->Bind(wxEVT_UPDATE_UI,[this,workspace,orientation_advice,orientation_ready](wxUpdateUIEvent& evt){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
@@ -852,8 +853,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(!orientation_ready())return;
             const size_t idx=size_t(m_plater->get_selection().get_object_idx());
             auto* original=m_plater->model().objects[idx];
-            const auto object_id=original->id();const auto instance_id=original->instances.front()->id();
-            const Transform3d before=original->instances.front()->get_matrix();
+            const size_t instance_index=size_t(m_plater->get_selection().get_instance_idx());
+            const auto object_id=original->id();const auto instance_id=original->instances[instance_index]->id();
+            const Transform3d before=original->instances[instance_index]->get_matrix();
             try{
                 sla::OrientationAdvice report;
                 {wxBusyCursor busy;report=sla::analyze_orientation_options(original->raw_mesh(),before);}
@@ -863,7 +865,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxDialog dialog(this,wxID_ANY,_L("SLA orientation comparison"),wxDefaultPosition,FromDIP(wxSize(760,560)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 dialog.SetName("entropy-sla-orientation-advice-dialog");
                 auto* layout=new wxBoxSizer(wxVERTICAL);
-                auto* intro=new wxStaticText(&dialog,wxID_ANY,_L("Compare the actual single selected instance in its current physical scale and mirror. Downward-facing area above 45° is a geometric screening proxy, not generated support or suction analysis."));
+                auto* intro=new wxStaticText(&dialog,wxID_ANY,_L("Compare only the selected physical instance with its scale and mirror. Other copies stay unchanged. Downward-facing area above 45° is a geometric proxy, not generated support or suction analysis."));
                 intro->Wrap(FromDIP(700));layout->Add(intro,0,wxALL|wxEXPAND,FromDIP(8));
                 const std::array<wxString,5> names{_L("Current orientation"),_L("Lowest model height"),_L("Lowest downward-facing area"),_L("Balanced height and downward area"),_L("Example 30° tilt around X")};
                 auto* options=new wxChoice(&dialog,wxID_ANY);options->SetName("entropy-sla-orientation-option");
@@ -907,14 +909,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(choice<=0||choice>=int(report.options.size()))return;
                 const auto& proposal=report.options[size_t(choice)];if(std::abs(proposal.radians)<1.e-10)return;
                 const auto& objects=m_plater->model().objects;
-                if(idx>=objects.size()||objects[idx]->id()!=object_id||objects[idx]->instances.size()!=1||
-                   objects[idx]->instances.front()->id()!=instance_id||
-                   !objects[idx]->instances.front()->get_matrix().matrix().isApprox(before.matrix(),1.e-8)||
-                   m_plater->get_selection().get_object_idx()!=int(idx))return;
-                m_plater->take_snapshot("SLA orientation comparison");
-                auto* target=objects[idx];
-                target->instances.front()->rotate(Eigen::AngleAxisd(proposal.radians,proposal.axis).toRotationMatrix());
-                m_plater->changed_object(*target);
+                if(idx>=objects.size()||objects[idx]->id()!=object_id||instance_index>=objects[idx]->instances.size()||
+                   objects[idx]->instances[instance_index]->id()!=instance_id||
+                   !objects[idx]->instances[instance_index]->get_matrix().matrix().isApprox(before.matrix(),1.e-8)||
+                   m_plater->get_selection().get_object_idx()!=int(idx)||m_plater->get_selection().get_instance_idx()!=int(instance_index))return;
+                if(!m_plater->apply_sla_orientation_option(idx,instance_index,proposal,before))
+                    wxMessageBox(_L("Selected instance orientation could not be validated. Other copies were not changed."),_L("SLA orientation comparison"),wxOK|wxICON_WARNING,this);
             }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("SLA orientation comparison"),wxOK|wxICON_ERROR,this);}
         });
         auto* precise_cut=new wxButton(workspace,wxID_ANY,_L("Precise SLA cut"));

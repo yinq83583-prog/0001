@@ -117,7 +117,7 @@ function Read-WorkspaceLog {
 }
 try {
     $proc = Start-Process -FilePath $exePath -WorkingDirectory (Split-Path $exePath) -ArgumentList @('--datadir', ('"' + $data + '"')) -PassThru
-    $deadline = (Get-Date).AddMinutes(6)
+    $deadline = (Get-Date).AddMinutes(7)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 2
         $log = Read-WorkspaceLog
@@ -163,6 +163,8 @@ try {
                 $log -notmatch 'Workspace smoke: one undo restored actual SLA surface orientation' -or
                 $log -notmatch 'Workspace smoke: real SLA orientation comparison chart applied chosen physical tilt and placed on bed' -or
                 $log -notmatch 'Workspace smoke: one undo restored exact original SLA orientation after advice' -or
+                $log -notmatch 'Workspace smoke: actual orientation changed only selected scaled mirrored instance, sibling untouched' -or
+                $log -notmatch 'Workspace smoke: one undo restored both exact original SLA instance transforms' -or
                 $log -notmatch 'Workspace smoke: real elevated SLA surface measurement distance=3\.[0-9]+' -or
                 $log -notmatch 'Workspace smoke: real SLA three-point angle degrees=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA three-point fitted circle radius=[1-9]' -or

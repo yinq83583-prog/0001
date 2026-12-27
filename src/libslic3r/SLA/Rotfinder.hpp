@@ -80,6 +80,10 @@ struct OrientationAdvice {
 };
 OrientationAdvice analyze_orientation_options(const TriangleMesh& mesh,const Transform3d& instance,
     size_t work_budget=40000000);
+// Apply exactly one selected instance, leaving every sibling transform intact.
+// Caller owns the editor snapshot and background refresh.
+bool apply_orientation_option_to_instance(ModelObject& object,size_t instance_index,const OrientationOption& option,
+    const Transform3d& expected_before);
 
 } // namespace sla
 } // namespace Slic3r

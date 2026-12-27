@@ -1296,6 +1296,7 @@ void GUI_App::post_init()
         auto drain_surface_outward=std::make_shared<Vec3d>(Vec3d::Zero());
         auto through_depth = std::make_shared<double>(0.);
         auto face_pose_before=std::make_shared<Transform3d>(Transform3d::Identity());
+        auto orientation_sibling_before=std::make_shared<Transform3d>(Transform3d::Identity());
         auto individual_brace_axis=std::make_shared<std::optional<sla::CrossbraceAxisKey>>();
         auto sl1_preview_bytes=std::make_shared<std::vector<std::vector<uint8_t>>>();
         auto repair_object_id = std::make_shared<size_t>(0);
@@ -1309,7 +1310,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, dependency_original, dependency_expected, subtree_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -1949,7 +1950,7 @@ void GUI_App::post_init()
                             if(!plater_->can_undo())throw std::runtime_error("Actual SLA face alignment is not undoable");
                             *repair_stage=210;plater_->undo();return;
                         }
-                        if(*repair_stage==210||*repair_stage==308) {
+                        if(*repair_stage==210||*repair_stage==308||*repair_stage==313) {
                             auto* object=find_object();
                             if(!object || object->instances.size()!=1 ||
                                !object->instances.front()->get_matrix().matrix().isApprox(face_pose_before->matrix(),1.e-6))
@@ -1995,6 +1996,16 @@ void GUI_App::post_init()
                                 *repair_stage=308;plater_->undo();timer->Start(1800);return;
                             }
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored exact original SLA orientation after advice";
+                            if(*repair_stage==308){
+                                plater_->take_snapshot("SLA sibling orientation test fixture");
+                                auto* sibling=object->add_instance(*object->instances.front());
+                                sibling->set_offset(sibling->get_offset()+Vec3d(25,0,0));
+                                sibling->set_scaling_factor(Vec3d(1.2,1,1));sibling->set_mirror(Vec3d(-1,1,1));
+                                object->invalidate_bounding_box();
+                                object->translate_instance(1,Vec3d(0,0,-object->instance_bounding_box(1).min.z()));
+                                plater_->changed_object(*object);*repair_stage=309;return;
+                            }
+
 
                             // Elevate the actual cup on native supports. The
                             // measuring raycaster must match the rendered SLA
@@ -2008,6 +2019,58 @@ void GUI_App::post_init()
                             const auto* before=plater_->sla_print().get_print_object_by_model_object_id(object->id());
                             *repair_stamp=before?before->step_state_with_timestamp(slaposSupportTree).timestamp:0;
                             *repair_stage=211;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==309){
+                            auto* object=find_object();auto* view=plater_->get_view3D_canvas3D();
+                            if(!object||object->instances.size()!=2||!view)return;
+                            const auto& objects=plater_->model().objects;
+                            const auto pos=std::find(objects.begin(),objects.end(),object);if(pos==objects.end())return;
+                            const size_t idx=size_t(std::distance(objects.begin(),pos));
+                            view->get_selection().add_instance(unsigned(idx),1,true);
+                            if(!view->get_selection().is_single_full_instance()||view->get_selection().get_instance_idx()!=1)return;
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-orientation-advice",mainframe);
+                            if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                            if(!object->instances[0]->get_matrix().matrix().isApprox(face_pose_before->matrix(),1.e-6))
+                                throw std::runtime_error("Multi-instance orientation fixture moved original copy");
+                            *orientation_sibling_before=object->instances[1]->get_matrix();
+                            const auto advice=sla::analyze_orientation_options(object->raw_mesh(),*orientation_sibling_before);
+                            if(!advice.evaluated)throw std::runtime_error("Selected scaled mirror instance advice unavailable");
+                            const auto expected=advice.options[4];
+                            timer->Stop();auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked,expected]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-orientation-advice-dialog"));
+                                if(!dialog)return;
+                                auto* option=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-orientation-option",dialog));
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-orientation-detail",dialog));
+                                if(option&&option->GetCount()==5&&detail){
+                                    *checked=detail->GetValue().Contains(_L("Example 30° tilt around X")+wxString::Format(": %.3f | %.3f | %.3f",
+                                        expected.height_mm,expected.downward_area_mm2,expected.xy_box_area_mm2));option->SetSelection(4);
+                                }
+                                dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                            object=find_object();
+                            if(!*checked||!object||object->instances.size()!=2||
+                               !object->instances[0]->get_matrix().matrix().isApprox(face_pose_before->matrix(),1.e-6)||
+                               object->instances[1]->get_matrix().matrix().isApprox(orientation_sibling_before->matrix(),1.e-6)||
+                               std::abs(object->instance_bounding_box(1).size().z()-expected.height_mm)>1.e-3||
+                               std::abs(object->instance_bounding_box(1).min.z())>1.e-3||
+                               (object->instances[1]->get_scaling_factor()-Vec3d(1.2,1,1)).norm()>1.e-6||
+                               (object->instances[1]->get_mirror()-Vec3d(-1,1,1)).norm()>1.e-6)
+                                throw std::runtime_error("Actual selected scaled mirror copy orientation did not preserve sibling");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual orientation changed only selected scaled mirrored instance, sibling untouched";
+                            if(!plater_->can_undo())throw std::runtime_error("Selected copy orientation not undoable");
+                            *repair_stage=310;plater_->undo();timer->Start(1800);return;
+                        }
+                        if(*repair_stage==310){
+                            auto* object=find_object();
+                            if(!object||object->instances.size()!=2||
+                               !object->instances[0]->get_matrix().matrix().isApprox(face_pose_before->matrix(),1.e-6)||
+                               !object->instances[1]->get_matrix().matrix().isApprox(orientation_sibling_before->matrix(),1.e-6))
+                                throw std::runtime_error("One undo did not restore both original instance matrices");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored both exact original SLA instance transforms";
+                            if(!plater_->can_undo())throw std::runtime_error("Orientation sibling fixture not undoable");
+                            *repair_stage=313;plater_->undo();return;
                         }
                         if(*repair_stage==211) {
                             auto* object=find_object();

@@ -556,4 +556,33 @@ OrientationAdvice analyze_orientation_options(const TriangleMesh& mesh,const Tra
     out.evaluated=true;return out;
 }
 
+bool apply_orientation_option_to_instance(ModelObject& object,size_t instance_index,const OrientationOption& option,
+    const Transform3d& expected_before)
+{
+    if(instance_index>=object.instances.size()||!expected_before.matrix().allFinite()||!option.axis.allFinite()||
+       !std::isfinite(option.radians)||std::abs(option.radians)<1.e-10||std::abs(option.radians)>PI+1.e-8||
+       std::abs(option.axis.norm()-1.)>1.e-7||!std::isfinite(option.height_mm)||option.height_mm<=0.)return false;
+    auto* instance=object.instances[instance_index];
+    if(!instance||!instance->get_matrix().matrix().isApprox(expected_before.matrix(),1.e-8))return false;
+    const auto original=instance->get_transformation();
+    auto rollback=[&](){instance->set_transformation(original);object.invalidate_bounding_box();};
+    try{
+        instance->rotate(Eigen::AngleAxisd(option.radians,option.axis).toRotationMatrix());
+        object.invalidate_bounding_box();
+        const auto bounds=object.instance_bounding_box(instance_index);
+        const double height=bounds.size().z();
+        if(!bounds.min.allFinite()||!bounds.max.allFinite()||!std::isfinite(height)||
+           std::abs(height-option.height_mm)>std::max(1.e-4,1.e-6*option.height_mm)){
+            rollback();return false;
+        }
+        object.translate_instance(instance_index,Vec3d(0.,0.,-bounds.min.z()));
+        const auto placed=object.instance_bounding_box(instance_index);
+        if(!placed.min.allFinite()||std::abs(placed.min.z())>1.e-5||
+           std::abs(placed.size().z()-option.height_mm)>std::max(1.e-4,1.e-6*option.height_mm)){
+            rollback();return false;
+        }
+        return true;
+    }catch(const std::exception&){rollback();return false;}
+}
+
 }} // namespace Slic3r::sla

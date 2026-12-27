@@ -77,6 +77,7 @@ class ModelObject;
 class ModelInstance;
 class Print;
 class SLAPrint;
+namespace sla { struct OrientationOption; }
 //BBS: add partplatelist and SlicingStatusEvent
 class PartPlateList;
 class SlicingStatusEvent;
@@ -617,6 +618,7 @@ public:
     void notify_painting_removed();
     void changed_mesh(int obj_idx);
 
+    bool apply_sla_orientation_option(size_t object_index,size_t instance_index,const sla::OrientationOption& option,const Transform3d& expected_before);
     void changed_object(ModelObject &object);
     void changed_object(int obj_idx);
     void changed_objects(const std::vector<size_t>& object_idxs);

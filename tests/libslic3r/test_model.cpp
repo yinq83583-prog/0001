@@ -5986,3 +5986,31 @@ TEST_CASE("SLA orientation comparison uses real physical instance geometry and b
     const auto denied=sla::analyze_orientation_options(box,Transform3d::Identity(),7*work);
     CHECK(denied.limited);CHECK_FALSE(denied.evaluated);
 }
+
+TEST_CASE("SLA orientation applies only selected physical instance without moving siblings", "[Model][SLA]")
+{
+    Model model;auto* object=model.add_object("orientation fixtures","",make_cube(10,20,30));
+    auto* sibling=object->add_instance();
+    sibling->set_offset(Vec3d(4,10,3));sibling->set_rotation(Vec3d(.1,.2,.3));
+    auto* picked=object->add_instance();picked->set_offset(Vec3d(80,20,7));
+    picked->set_scaling_factor(Vec3d(2,1,1));picked->set_mirror(Vec3d(-1,1,1));
+    const Transform3d sibling_before=sibling->get_matrix(),picked_before=picked->get_matrix();
+    const auto report=sla::analyze_orientation_options(object->raw_mesh(),picked_before);
+    REQUIRE(report.evaluated);
+    const auto option=report.options[4];
+    REQUIRE(sla::apply_orientation_option_to_instance(*object,1,option,picked_before));
+    CHECK(sibling->get_matrix().matrix().isApprox(sibling_before.matrix(),1.e-10));
+    CHECK((picked->get_scaling_factor()-Vec3d(2,1,1)).norm()<1.e-10);
+    CHECK((picked->get_mirror()-Vec3d(-1,1,1)).norm()<1.e-10);
+    CHECK(picked->get_offset().x()==Catch::Approx(80.));CHECK(picked->get_offset().y()==Catch::Approx(20.));
+    CHECK(object->instance_bounding_box(1).min.z()==Catch::Approx(0.).margin(1.e-5));
+    CHECK(object->instance_bounding_box(1).size().z()==Catch::Approx(option.height_mm).margin(1.e-5));
+    const Transform3d moved=picked->get_matrix();
+    CHECK_FALSE(sla::apply_orientation_option_to_instance(*object,1,option,picked_before));
+    CHECK(picked->get_matrix().matrix().isApprox(moved.matrix(),1.e-10));
+    auto invalid=option;invalid.height_mm+=1.;
+    CHECK_FALSE(sla::apply_orientation_option_to_instance(*object,1,invalid,moved));
+    CHECK(picked->get_matrix().matrix().isApprox(moved.matrix(),1.e-10));
+    CHECK(sibling->get_matrix().matrix().isApprox(sibling_before.matrix(),1.e-10));
+}
+

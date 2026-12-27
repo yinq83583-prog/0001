@@ -42672,3 +42672,9 @@ msgstr "青色：相对模型高度；橙色：相对朝下表面积。两系列
 
 msgid "Automatically adjusted descendant anchors"
 msgstr "自动微调的后代锚点数量｜最大百分比偏移"
+
+msgid "Compare only the selected physical instance with its scale and mirror. Other copies stay unchanged. Downward-facing area above 45° is a geometric proxy, not generated support or suction analysis."
+msgstr "仅比较选中实例的真实物理缩放及镜像；其他副本不变。超过45°的朝下表面积是几何代理，并非实际支撑或吸杯分析。"
+
+msgid "Selected instance orientation could not be validated. Other copies were not changed."
+msgstr "无法验证选中实例朝向；其他副本未改变。"

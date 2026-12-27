@@ -42720,3 +42720,15 @@ msgstr "模型截面积分体积（mm³）"
 
 msgid "Cyan: maximum model area per chart column. Orange: peak area layer. Nominal mid-layer sections, not actual printer exposure, supports, or separation force."
 msgstr "青色：每图列最大模型面积；橙色：峰值面积层。为名义层中面截面，不代表实际打印曝光、支撑或剥离力。"
+
+msgid "Model-only isolated regions | affected layers | peak isolated area (mm²)"
+msgstr "模型孤岛数量｜影响层数｜最大孤岛面积（mm²）"
+
+msgid "Peak area without previous-layer overlap (mm²)"
+msgstr "最大与前一层无重叠面积（mm²）"
+
+msgid "Magenta: isolated model-only area. First nominal layer excluded. Supports and raft not included; screening is not final print viability."
+msgstr "品红色：模型独立孤岛面积。排除名义首层，不含支撑及底筏；不能代替最终打印可行性验证。"
+
+msgid "Model-only connectivity could not be fully checked; area profile remains available."
+msgstr "模型层连通性未能完整检查，面积曲线仍可使用。"

@@ -29,6 +29,7 @@
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleMeshSlicer.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 
 namespace Slic3r { namespace sla {
 
@@ -641,7 +642,7 @@ OrientationSectionAdvice analyze_orientation_sections(const TriangleMesh& mesh,c
 }
 
 OrientationLayerProfile analyze_orientation_layer_profile(const TriangleMesh& mesh,const Transform3d& instance,
-    const OrientationOption& option,double pitch_mm,size_t work_budget)
+    const OrientationOption& option,double pitch_mm,size_t work_budget,size_t contour_budget)
 {
     OrientationLayerProfile out;
     if(mesh.its.indices.empty()||mesh.its.vertices.empty()||!instance.matrix().allFinite()||
@@ -676,6 +677,32 @@ OrientationLayerProfile analyze_orientation_layer_profile(const TriangleMesh& me
         if(i){const double delta=std::abs(area-profile[i-1].area_mm2);if(delta>change){change=delta;change_layer=i;}}
     }
     if(peak<=0.||!std::isfinite(volume))return out;
+    // Model-only connectivity: compare every current region against the immediate
+    // previous physical mid-layer; the first layer is the nominal bed contact.
+    // Track conservative input contour work, and discard partial risk findings on limit.
+    auto vertices=[](const ExPolygon& poly){size_t total=poly.contour.points.size();for(const auto& hole:poly.holes)total+=hole.points.size();return total;};
+    size_t remaining=contour_budget,island_layers=0,island_regions=0,peak_island_layer=0;
+    double peak_island=0.,peak_uncovered=0.;bool connectivity_ok=true;
+    for(size_t i=1;i<n&&connectivity_ok;++i){
+        size_t below_vertices=0;for(const auto& poly:sections[i-1])below_vertices+=vertices(poly);
+        for(const auto& region:sections[i]){
+            const size_t own=vertices(region);
+            if(own>remaining||below_vertices>remaining-own){connectivity_ok=false;break;}
+            remaining-=own+below_vertices;
+            const double area=region.area()*area_scale;
+            double connected=0.;
+            if(!sections[i-1].empty())for(const auto& overlap:intersection_ex(region,sections[i-1]))connected+=overlap.area()*area_scale;
+            if(!std::isfinite(connected)||connected<0.||connected>area+1.e-5*std::max(1.,area)){connectivity_ok=false;break;}
+            profile[i].uncovered_mm2+=std::max(0.,area-connected);
+            if(area>0.&&connected<=0.){++profile[i].islands;profile[i].island_mm2+=area;}
+        }
+        if(profile[i].islands){++island_layers;island_regions+=profile[i].islands;}
+        if(profile[i].island_mm2>peak_island){peak_island=profile[i].island_mm2;peak_island_layer=i;}
+        peak_uncovered=std::max(peak_uncovered,profile[i].uncovered_mm2);
+    }
+    if(connectivity_ok){out.connectivity_evaluated=true;out.island_layers=island_layers;out.island_regions=island_regions;
+        out.peak_island_layer=peak_island_layer;out.peak_island_mm2=peak_island;out.peak_uncovered_mm2=peak_uncovered;}
+    else{out.connectivity_limited=true;for(auto& layer:profile){layer.uncovered_mm2=0.;layer.island_mm2=0.;layer.islands=0;}}
     out.layers=std::move(profile);out.peak_mm2=peak;out.peak_layer=peak_layer;
     out.largest_change_mm2=change;out.largest_change_layer=change_layer;out.volume_mm3=volume;out.evaluated=true;return out;
 }

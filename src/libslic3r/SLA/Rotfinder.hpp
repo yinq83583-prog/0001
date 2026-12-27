@@ -98,15 +98,17 @@ OrientationSectionAdvice analyze_orientation_sections(const TriangleMesh& mesh,c
 
 // Complete model-only mid-layer sections for a selected physical orientation.
 // Nominal pitch and the truncated final interval are independent of printer settings.
-struct OrientationLayerSection { double z_mm=0.,thickness_mm=0.,area_mm2=0.; };
+struct OrientationLayerSection { double z_mm=0.,thickness_mm=0.,area_mm2=0.,uncovered_mm2=0.,island_mm2=0.; size_t islands=0; };
 struct OrientationLayerProfile {
     std::vector<OrientationLayerSection> layers;
     size_t peak_layer=0,largest_change_layer=0;
     double peak_mm2=0.,largest_change_mm2=0.,volume_mm3=0.;
-    bool evaluated=false,limited=false,open_mesh=false;
+    size_t island_layers=0,island_regions=0,peak_island_layer=0;
+    double peak_island_mm2=0.,peak_uncovered_mm2=0.;
+    bool evaluated=false,limited=false,open_mesh=false,connectivity_evaluated=false,connectivity_limited=false;
 };
 OrientationLayerProfile analyze_orientation_layer_profile(const TriangleMesh& mesh,const Transform3d& instance,
-    const OrientationOption& option,double pitch_mm,size_t work_budget=12000000);
+    const OrientationOption& option,double pitch_mm,size_t work_budget=12000000,size_t contour_budget=2000000);
 
 } // namespace sla
 } // namespace Slic3r

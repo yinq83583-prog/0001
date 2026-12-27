@@ -977,6 +977,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             _L("Largest adjacent area change (mm²)")+wxString::Format(": %.3f\n",profile.largest_change_mm2)+
                             _L("Integrated model section volume (mm³)")+wxString::Format(": %.3f\n",profile.volume_mm3)+
                             _L("Cyan: maximum model area per chart column. Orange: peak area layer. Nominal mid-layer sections, not actual printer exposure, supports, or separation force.");
+                        result+="\n"+(profile.connectivity_evaluated?
+                            _L("Model-only isolated regions | affected layers | peak isolated area (mm²)")+wxString::Format(": %llu | %llu | %.3f\n",static_cast<unsigned long long>(profile.island_regions),static_cast<unsigned long long>(profile.island_layers),profile.peak_island_mm2)+
+                            _L("Peak area without previous-layer overlap (mm²)")+wxString::Format(": %.3f\n",profile.peak_uncovered_mm2)+
+                            _L("Magenta: isolated model-only area. First nominal layer excluded. Supports and raft not included; screening is not final print viability.")
+                            :_L("Model-only connectivity could not be fully checked; area profile remains available."));
                         details->ChangeValue(result);
                         constexpr int pw=630,ph=100;wxBitmap bm(pw,ph,24);
                         if(bm.IsOk()){
@@ -986,6 +991,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             for(size_t j=0;j<profile.layers.size();++j){const size_t x=j*columns/profile.layers.size();heights[x]=std::max(heights[x],profile.layers[j].area_mm2);}
                             dc.SetBrush(wxBrush(wxColour(56,216,237)));
                             for(size_t x=0;x<heights.size();++x){const int height=int(std::lround((ph-16.)*heights[x]/profile.peak_mm2));if(height>0)dc.DrawRectangle(15+int(x),bottom-height,1,height);}
+                            if(profile.connectivity_evaluated){std::array<double,columns> risks{};
+                                for(size_t j=0;j<profile.layers.size();++j){const size_t x=j*columns/profile.layers.size();risks[x]=std::max(risks[x],profile.layers[j].island_mm2);}
+                                dc.SetBrush(wxBrush(wxColour(220,76,189)));
+                                for(size_t x=0;x<risks.size();++x)if(risks[x]>0.)dc.DrawRectangle(15+int(x),bottom-std::max(1,int(std::lround((ph-16.)*risks[x]/profile.peak_mm2))),1,std::max(1,int(std::lround((ph-16.)*risks[x]/profile.peak_mm2))));
+                            }
                             dc.SetBrush(wxBrush(wxColour(244,123,61)));const int peak_x=15+int(profile.peak_layer*columns/profile.layers.size());dc.DrawRectangle(peak_x,bottom-(ph-16),2,ph-16);
                             dc.SelectObject(wxNullBitmap);}
                             section_chart->SetBitmap(bm);section_chart->Show();dialog.Layout();

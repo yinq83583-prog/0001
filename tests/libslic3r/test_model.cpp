@@ -6062,3 +6062,21 @@ TEST_CASE("SLA orientation full model-only layer profile uses nominal physical p
     CHECK_FALSE(invalid.evaluated);CHECK(invalid.open_mesh);CHECK(invalid.layers.empty());
     CHECK_FALSE(sla::analyze_orientation_layer_profile(box,Transform3d::Identity(),advice.options[0],0.).evaluated);
 }
+
+TEST_CASE("SLA nominal orientation layer profile detects true disconnected model-only regions and area gaps", "[Model][SLA]")
+{
+    auto first=make_cube(10,10,1);auto floating=make_cube(4,5,1);floating.translate(0.f,0.f,2.f);first.merge(floating);
+    const auto advice=sla::analyze_orientation_options(first,Transform3d::Identity());REQUIRE(advice.evaluated);
+    const auto profile=sla::analyze_orientation_layer_profile(first,Transform3d::Identity(),advice.options[0],.5);
+    REQUIRE(profile.evaluated);REQUIRE(profile.connectivity_evaluated);REQUIRE(profile.layers.size()==6);
+    CHECK(profile.island_layers==1);CHECK(profile.island_regions==1);CHECK(profile.peak_island_layer==4);
+    CHECK(profile.peak_island_mm2==Catch::Approx(20.).margin(.01));CHECK(profile.peak_uncovered_mm2==Catch::Approx(20.).margin(.01));
+    CHECK(profile.layers[0].islands==0);CHECK(profile.layers[4].islands==1);CHECK(profile.layers[5].islands==0);
+    auto stepped=make_cube(10,10,1);auto above=make_cube(10,10,1);above.translate(5.f,0.f,1.f);stepped.merge(above);
+    const auto contact=sla::analyze_orientation_layer_profile(stepped,Transform3d::Identity(),advice.options[0],.5);
+    REQUIRE(contact.evaluated);REQUIRE(contact.connectivity_evaluated);CHECK(contact.island_regions==0);
+    CHECK(contact.peak_uncovered_mm2==Catch::Approx(50.).margin(.02));
+    const auto limited=sla::analyze_orientation_layer_profile(first,Transform3d::Identity(),advice.options[0],.5,12000000,1);
+    REQUIRE(limited.evaluated);CHECK_FALSE(limited.connectivity_evaluated);CHECK(limited.connectivity_limited);CHECK(limited.island_regions==0);
+    for(const auto& layer:limited.layers){CHECK(layer.island_mm2==0.);CHECK(layer.uncovered_mm2==0.);}
+}

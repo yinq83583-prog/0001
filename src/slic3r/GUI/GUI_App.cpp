@@ -2018,6 +2018,9 @@ void GUI_App::post_init()
                                                 *checked=cyan>0&&amber>0;
                                             }
                                             if(*checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected SLA orientation evaluated nominal physical layers and area profile";
+                                            *checked=*checked&&profile.connectivity_evaluated&&detail->GetValue().Contains(_L("Model-only isolated regions | affected layers | peak isolated area (mm²)")+wxString::Format(": %llu | %llu | %.3f",static_cast<unsigned long long>(profile.island_regions),static_cast<unsigned long long>(profile.island_layers),profile.peak_island_mm2))&&
+                                                detail->GetValue().Contains(_L("Peak area without previous-layer overlap (mm²)")+wxString::Format(": %.3f",profile.peak_uncovered_mm2));
+                                            if(*checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected SLA orientation reviewed real model-only contour connectivity";
                                         }else *checked=false;
                                     }
                                     dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);

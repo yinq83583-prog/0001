@@ -4318,6 +4318,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                         else message+=_L("Requested diameter did not verify all sampled crossings and a shared free inner endpoint.")+"\n";
                                         if(bore.limited)message+=_L("Finite bore sampling exceeded a mesh or ray limit.")+"\n";
                                         if(bore.valid){
+                                            const auto& solid=report.selected_cavity_bore_solid;
+                                            message+=_L("Actual shell solid bore review")+"\n";
+                                            if(solid.valid){
+                                                message+=_L("Inscribed polygon material volume")+wxString::Format(": %.3f mm³\n",solid.inscribed_material_mm3);
+                                                message+=_L("Circumscribed polygon material volume")+wxString::Format(": %.3f mm³\n",solid.circumscribed_material_mm3);
+                                                message+=_L("Outer cap slab")+": "+(solid.outer_cap_clear?_L("Verified empty"):_L("Actual material overlap"))+wxString::Format(" (%.3f mm³)\n",solid.outer_cap_overlap_mm3);
+                                                message+=_L("Inner cap slab")+": "+(solid.inner_cap_clear?_L("Verified empty"):_L("Actual material overlap"))+wxString::Format(" (%.3f mm³)\n",solid.inner_cap_overlap_mm3);
+                                            }else message+=_L("Actual shell solid intersection unverified")+"\n";
+                                            if(solid.limited)message+=_L("Solid bore review exceeded its mesh limit.")+"\n";
+                                            message+=_L("Polygonal volumes and end slabs are actual solid intersections, not a fluid-flow or complete wall-breakthrough guarantee.")+"\n";
                                             const auto& obstacles=report.selected_cavity_bore_clearance;
                                             const auto describe=[&](const wxString& label,const SLABoreObstacleReview& member){
                                                 wxString state;
@@ -4335,7 +4345,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                             describe(_L("Support envelope status"),obstacles.support);describe(_L("Pad envelope status"),obstacles.pad);
                                             message+=_L("Bore envelope obstacle result")+": "+(obstacles.evaluated&&obstacles.clear?_L("No enabled obstacle within envelope"):_L("Not cleared"))+"\n";
                                         }
-                                        message+=_L("The wall is still verified by finite rays only. A 32-sided conservative envelope with a 0.05 mm margin reviews this object's support and pad; other instances, full cylinder wall and fluid drainage are not proven. No hole is created.")+"\n";
+                                        message+=_L("A 32-sided conservative envelope with a 0.05 mm margin reviews this object's support and pad. The shell review uses polygonal volume and end slabs; other instances and fluid drainage are not proven. No hole is created.")+"\n";
                                     }
                                 }
                             }

@@ -297,6 +297,16 @@ struct SLACavityBoreClearance {
 };
 SLACavityBoreClearance review_sla_bore_clearance(const SLACavityWallRayReview& center,const SLACavityBoreReview& bore,
     bool supports_enabled,const TriangleMesh* supports,bool pad_enabled,const TriangleMesh* pad);
+// Actual closed-solid shell intersection with inner/outer polygonal bore
+// approximations and conservative end-cap slabs. Not a fluid flow guarantee.
+struct SLACavityBoreSolidReview {
+    bool evaluated=false,valid=false,limited=false;
+    bool outer_cap_clear=false,inner_cap_clear=false;
+    double inscribed_material_mm3=0.,circumscribed_material_mm3=0.;
+    double outer_cap_overlap_mm3=0.,inner_cap_overlap_mm3=0.;
+};
+SLACavityBoreSolidReview review_sla_bore_solid(const TriangleMesh& shell,const SLACavityWallRayReview& center,
+    const SLACavityBoreReview& bore);
 struct SLACavityReport {
     size_t layers = 0, checked_layers = 0, void_sections = 0, inner_void_sections = 0;
     size_t pair_checks = 0, exterior_connected_inner_sections = 0, enclosed_components = 0;
@@ -346,6 +356,7 @@ struct SLACavityReport {
     SLACavityWallRayReview selected_cavity_wall_ray;
     SLACavityBoreReview selected_cavity_bore;
     SLACavityBoreClearance selected_cavity_bore_clearance;
+    SLACavityBoreSolidReview selected_cavity_bore_solid;
 };
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,
     size_t pair_limit = 500000, bool include_volume = false, size_t pocket_layer = 0,double vent_area_threshold_mm2=0.,size_t cavity_component=0,size_t cavity_layer=0);

@@ -43520,3 +43520,47 @@ msgstr "未确认净空"
 
 msgid "The wall is still verified by finite rays only. A 32-sided conservative envelope with a 0.05 mm margin reviews this object's support and pad; other instances, full cylinder wall and fluid drainage are not proven. No hole is created."
 msgstr "壁体仍仅由有限射线验证。采用32边、0.05 mm 余量的保守包络体复核本对象支撑和底筏；尚未证明其他实例、完整圆柱壁体及液体排出。不会创建排液孔。"
+
+
+msgid "Actual shell solid bore review"
+msgstr "实际壳体排液孔实体复核"
+
+
+msgid "Inscribed polygon material volume"
+msgstr "内接多边形内材料体积"
+
+
+msgid "Circumscribed polygon material volume"
+msgstr "外接多边形内材料体积"
+
+
+msgid "Outer cap slab"
+msgstr "外侧端盖薄层"
+
+
+msgid "Inner cap slab"
+msgstr "内侧端盖薄层"
+
+
+msgid "Verified empty"
+msgstr "已验证为空"
+
+
+msgid "Actual material overlap"
+msgstr "实际材料重叠"
+
+
+msgid "Actual shell solid intersection unverified"
+msgstr "实际壳体实体交集未验证"
+
+
+msgid "Solid bore review exceeded its mesh limit."
+msgstr "实体孔径检查超出网格限制。"
+
+
+msgid "Polygonal volumes and end slabs are actual solid intersections, not a fluid-flow or complete wall-breakthrough guarantee."
+msgstr "多边形体积及端盖薄层为真实实体交集，不保证液体流动或整孔壁完全贯通。"
+
+
+msgid "A 32-sided conservative envelope with a 0.05 mm margin reviews this object's support and pad. The shell review uses polygonal volume and end slabs; other instances and fluid drainage are not proven. No hole is created."
+msgstr "采用32边、0.05 mm余量的保守包络体复核本对象支撑与底筏。壳体复核使用多边形体积和端盖薄层；尚未证明其他实例净空和液体排出。不会创建排液孔。"

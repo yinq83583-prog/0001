@@ -4174,6 +4174,7 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(actual_bore.selected_cavity_bore.rays_expected==49);CHECK(actual_bore.selected_cavity_bore.rays_checked==49);CHECK(actual_bore.selected_cavity_bore.rays_valid==49);
     CHECK(actual_bore.selected_cavity_bore.minimum_wall_mm==Catch::Approx(2.).margin(.05));CHECK(actual_bore.selected_cavity_bore.maximum_wall_mm==Catch::Approx(2.).margin(.05));
     CHECK(actual_bore.selected_cavity_bore.required_depth_mm==Catch::Approx(2.2).margin(.05));CHECK(actual_bore.selected_cavity_bore.outer_extension_mm==Catch::Approx(.2).margin(.05));
+    REQUIRE(actual_bore.selected_cavity_bore_solid.valid);CHECK(actual_bore.selected_cavity_bore_solid.outer_cap_clear);CHECK(actual_bore.selected_cavity_bore_solid.inner_cap_clear);CHECK(actual_bore.selected_cavity_bore_solid.inscribed_material_mm3<6.4);CHECK(actual_bore.selected_cavity_bore_solid.inscribed_material_mm3>6.0);CHECK(actual_bore.selected_cavity_bore_solid.circumscribed_material_mm3>6.2);
     REQUIRE(actual_bore.selected_cavity_bore_clearance.evaluated);CHECK(actual_bore.selected_cavity_bore_clearance.clear);CHECK(actual_bore.selected_cavity_bore_clearance.support.status==SLABoreObstacleStatus::Disabled);CHECK(actual_bore.selected_cavity_bore_clearance.pad.status==SLABoreObstacleStatus::Disabled);
 
 
@@ -6597,6 +6598,18 @@ TEST_CASE("SLA planar cavity path verifies true original entry and shell exit in
     const auto bore=verify_sla_cavity_bore_rays(original,shell,verified,2.);
     REQUIRE(bore.evaluated);REQUIRE(bore.valid);CHECK(bore.rays_expected==49);CHECK(bore.rays_valid==49);
     CHECK(bore.minimum_wall_mm==Catch::Approx(2.));CHECK(bore.maximum_wall_mm==Catch::Approx(2.));CHECK(bore.required_depth_mm==Catch::Approx(2.2));CHECK(bore.outer_extension_mm==Catch::Approx(.2));
+    const auto solid=review_sla_bore_solid(shell,verified,bore);
+    REQUIRE(solid.evaluated);REQUIRE(solid.valid);CHECK(solid.outer_cap_clear);CHECK(solid.inner_cap_clear);
+    CHECK(solid.inscribed_material_mm3<2.*PI);CHECK(solid.inscribed_material_mm3>6.1);
+    CHECK(solid.circumscribed_material_mm3>2.*PI);CHECK(solid.circumscribed_material_mm3<6.5);
+    CHECK(solid.outer_cap_overlap_mm3==0.);CHECK(solid.inner_cap_overlap_mm3==0.);
+    TriangleMesh cap_obstacle=make_cube(.12,.25,.25);cap_obstacle.translate(2.14f,4.875f,4.875f);
+    TriangleMesh obstructed=shell;its_merge(obstructed.its,cap_obstacle.its);
+    const auto cap_blocked=review_sla_bore_solid(obstructed,verified,bore);
+    REQUIRE(cap_blocked.valid);CHECK(cap_blocked.outer_cap_clear);CHECK_FALSE(cap_blocked.inner_cap_clear);CHECK(cap_blocked.inner_cap_overlap_mm3>0.);
+    CHECK_FALSE(review_sla_bore_solid(TriangleMesh{},verified,bore).evaluated);
+    TriangleMesh open=shell;open.its.indices.pop_back();
+    const auto invalid_solid=review_sla_bore_solid(open,verified,bore);CHECK(invalid_solid.evaluated);CHECK_FALSE(invalid_solid.valid);
     const auto disabled=review_sla_bore_clearance(verified,bore,false,nullptr,false,nullptr);
     REQUIRE(disabled.evaluated);CHECK(disabled.clear);CHECK(disabled.support.status==SLABoreObstacleStatus::Disabled);CHECK(disabled.pad.status==SLABoreObstacleStatus::Disabled);
     TriangleMesh obstacle=make_cube(.5,.5,.5);obstacle.translate(-.15f,4.75f,4.75f);

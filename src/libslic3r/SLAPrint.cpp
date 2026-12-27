@@ -1470,6 +1470,46 @@ SLACavityBoreClearance review_sla_bore_clearance(const SLACavityWallRayReview& c
     out.clear=clear(out.support.status)&&clear(out.pad.status);return out;
 }
 
+SLACavityBoreSolidReview review_sla_bore_solid(const TriangleMesh& shell,const SLACavityWallRayReview& center,const SLACavityBoreReview& bore)
+{
+    SLACavityBoreSolidReview out;
+    if(!center.valid||!center.axis_eligible||!bore.valid||!center.entry.allFinite()||!center.inward_axis.allFinite()||
+       center.entry.cwiseAbs().maxCoeff()>10000.||std::abs(center.inward_axis.norm()-1.)>1.e-6||shell.empty()||
+       !std::isfinite(bore.diameter_mm)||bore.diameter_mm<.5||bore.diameter_mm>30.||
+       !std::isfinite(bore.required_depth_mm)||bore.required_depth_mm<=0.||bore.required_depth_mm>100.||
+       !std::isfinite(bore.outer_extension_mm)||bore.outer_extension_mm<.1||bore.outer_extension_mm>50.)return out;
+    // Four bounded exact native intersections; reject expensive or unavailable
+    // meshes rather than presenting an apparent zero material volume.
+    if(shell.its.indices.size()>100000||shell.its.vertices.size()>200000){out.limited=true;return out;}
+    constexpr int sides=32;constexpr double slack=.002,cap_margin=.05;
+    const Vec3d axis=center.inward_axis,reference=std::abs(axis.z())<.9?Vec3d::UnitZ():Vec3d::UnitX();
+    const Vec3d u=axis.cross(reference).normalized(),v=axis.cross(u).normalized();
+    const double radius=bore.diameter_mm*.5;
+    auto prism=[&](double low,double high,double r){
+        indexed_triangle_set its;
+        for(int ring=0;ring<2;++ring)for(int k=0;k<sides;++k){
+            const double t=2.*PI*k/sides;const Vec3d point=center.entry+axis*(ring?high:low)+r*(std::cos(t)*u+std::sin(t)*v);
+            its.vertices.push_back(point.cast<float>());
+        }
+        for(int k=0;k<sides;++k){const int l=(k+1)%sides;its.indices.emplace_back(k,l,sides+l);its.indices.emplace_back(k,sides+l,sides+k);}
+        for(int k=1;k<sides-1;++k){its.indices.emplace_back(0,k+1,k);its.indices.emplace_back(sides,sides+k,sides+k+1);}
+        return TriangleMesh(std::move(its));
+    };
+    const double low=-bore.outer_extension_mm,high=bore.required_depth_mm;
+    const auto inner=prism(low,high,radius-slack),outer=prism(low,high,(radius+slack)/std::cos(PI/sides));
+    const auto outer_cap=prism(low-cap_margin,low+cap_margin,(radius+cap_margin)/std::cos(PI/sides));
+    const auto inner_cap=prism(high-cap_margin,high+cap_margin,(radius+cap_margin)/std::cos(PI/sides));
+    auto overlap=[&](const TriangleMesh& operand){return MeshBoolean::sla_validated_boolean(operand,shell,MeshBoolean::SLABooleanOperation::Intersection);};
+    out.evaluated=true;
+    const auto a=overlap(inner),b=overlap(outer),c=overlap(outer_cap),d=overlap(inner_cap);
+    auto usable=[](const auto& result){return result.valid&&std::isfinite(result.result_volume)&&result.result_volume>=0.;};
+    if(!usable(a)||!usable(b)||!usable(c)||!usable(d)||a.result_volume<=0.||a.result_volume>b.result_volume+1.e-5)return out;
+    out.inscribed_material_mm3=a.result_volume;out.circumscribed_material_mm3=b.result_volume;
+    out.outer_cap_overlap_mm3=c.result_volume;out.inner_cap_overlap_mm3=d.result_volume;
+    out.outer_cap_clear=c.empty;out.inner_cap_clear=d.empty;out.valid=true;
+    return out;
+}
+
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2,size_t cavity_component,size_t cavity_layer)
 {
     SLACavityReport report;
@@ -3327,6 +3367,8 @@ SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_vol
     if(bore_diameter_mm>0.&&report.selected_cavity_wall_ray.valid&&!report.selected_cavity_wall_ray.geometry_unavailable)
         report.selected_cavity_bore=verify_sla_cavity_bore_rays(transformed_mesh(),get_mesh_to_print(),report.selected_cavity_wall_ray,bore_diameter_mm);
     else report.selected_cavity_bore.diameter_mm=bore_diameter_mm;
+    if(report.selected_cavity_bore.valid)
+        report.selected_cavity_bore_solid=review_sla_bore_solid(get_mesh_to_print(),report.selected_cavity_wall_ray,report.selected_cavity_bore);
     if(report.selected_cavity_bore.valid)
         report.selected_cavity_bore_clearance=review_sla_bore_clearance(report.selected_cavity_wall_ray,report.selected_cavity_bore,
             m_config.supports_enable.getBool(),is_step_done(slaposSupportTree)?&support_mesh():nullptr,

@@ -3467,18 +3467,18 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     // Strengthening the selected root also proportionally updates its actual
     // descendants only, with the same original clearance and rebuild gates.
     sla::ManualSubtreeRelocationPlan scaled_subtree;
-    const int desired=middle.diameter_percent<100?middle.diameter_percent+1:middle.diameter_percent-1;
+    const int desired_diameter=middle.diameter_percent<100?middle.diameter_percent+1:middle.diameter_percent-1;
     for(int offset=0;offset<=15&&!scaled_subtree.valid;++offset)
         for(int a=-offset;a<=offset&&!scaled_subtree.valid;++a)
             for(int b=-offset;b<=offset&&!scaled_subtree.valid;++b){
                 if(std::max(std::abs(a),std::abs(b))!=offset)continue;
-                auto proposal=middle;proposal.first_height+=a;proposal.second_height+=b;proposal.diameter_percent=desired;
+                auto proposal=middle;proposal.first_height+=a;proposal.second_height+=b;proposal.diameter_percent=desired_diameter;
                 if(proposal.first_height<10||proposal.first_height>90||proposal.second_height<10||proposal.second_height>90)continue;
                 scaled_subtree=sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,proposal,graph,chain_members,mesh,PI/4,20.,-17.,.5,true);
             }
     REQUIRE(scaled_subtree.valid);CHECK(scaled_subtree.scaled_descendants==1);REQUIRE(scaled_subtree.links.size()==3);
     CHECK(scaled_subtree.links[0].diameter_percent==chain_cfg.manual_crossbrace_links[0].diameter_percent);
-    CHECK(scaled_subtree.links[1].diameter_percent==desired);
+    CHECK(scaled_subtree.links[1].diameter_percent==desired_diameter);
     CHECK(scaled_subtree.links[2].diameter_percent==int(std::lround(chain_cfg.manual_crossbrace_links[2].diameter_percent*scaled_subtree.diameter_scale)));
     auto scaled_cfg=chain_cfg;scaled_cfg.manual_crossbrace_links=scaled_subtree.links;
     const auto scaled_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,scaled_cfg));REQUIRE(scaled_tree);

@@ -43290,3 +43290,24 @@ msgstr "原始4位亮度按17倍精确展开为8位，不推断设备兼容性�
 
 msgid "PW0 v1 is read-only. Save exact original exposure PNG/ZIP; no printer file is generated."
 msgstr "PW0 v1 为只读检查，可保存原始精确曝光 PNG/ZIP，不生成打印文件。"
+
+msgid "Original PW0 inspection is read-only. Separate template export requires verified target and exact 4-bit levels."
+msgstr "PW0 原始曝光检查为只读；独立模板导出需验证目标打印机并匹配精确4位灰阶。"
+
+msgid "Convert SL1 using verified PW0 template"
+msgstr "使用已验证 PW0 模板转换 SL1"
+
+msgid "Use a verified PW0 target template with identical unmirrored raster orientation and exact 4-bit values. PW0 v1 has no printer identity or absolute Z. Verify the resulting file before printing."
+msgstr "请使用已验证的目标 PW0 模板、相同的无镜像曝光方向及精确4位灰阶。PW0 v1 不含设备身份或绝对Z；打印前验证输出。"
+
+msgid "Confirm verified PW0 target template"
+msgstr "确认已验证 PW0 目标设备模板"
+
+msgid "Save PW0 with template settings"
+msgstr "按模板设置保存 PW0"
+
+msgid "PW0 saved with exact verified pixels and original checksum convention. Target printer and raster orientation still require verification."
+msgstr "PW0 已保存，原像素及原校验码约定均已验证；仍需验证目标打印机与曝光方向。"
+
+msgid "PW0 conversion canceled. No output created."
+msgstr "PW0 转换已取消，未生成文件。"

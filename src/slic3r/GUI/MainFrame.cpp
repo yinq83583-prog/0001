@@ -3346,7 +3346,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT");
                 const auto fixture=into_path(requested);
                 if(fixture.parent_path()==into_path(model_path).parent_path() &&
-                   (fixture.filename()=="workspace-ctb-smoke.ctb"||fixture.filename()=="workspace-cbddlp-smoke.cbddlp"||fixture.filename()=="workspace-cbddlp-aa-smoke.cbddlp"||fixture.filename()=="workspace-photon-v1-smoke.photon"||fixture.filename()=="workspace-photon-v1-template.photon"||fixture.filename()=="workspace-pws-v1-smoke.pws"||fixture.filename()=="workspace-pws-v1-aa-smoke.pws"||fixture.filename()=="workspace-pws-v1-template.pws"||fixture.filename()=="workspace-pw0-v1-smoke.pw0")){path=into_u8(requested);smoke_mode=true;}
+                   (fixture.filename()=="workspace-ctb-smoke.ctb"||fixture.filename()=="workspace-cbddlp-smoke.cbddlp"||fixture.filename()=="workspace-cbddlp-aa-smoke.cbddlp"||fixture.filename()=="workspace-photon-v1-smoke.photon"||fixture.filename()=="workspace-photon-v1-template.photon"||fixture.filename()=="workspace-pws-v1-smoke.pws"||fixture.filename()=="workspace-pws-v1-aa-smoke.pws"||fixture.filename()=="workspace-pws-v1-template.pws"||fixture.filename()=="workspace-pw0-v1-smoke.pw0"||fixture.filename()=="workspace-pw0-v1-template.pw0")){path=into_u8(requested);smoke_mode=true;}
             }
             if(path.empty()) {
                 wxFileDialog file(this,_L("Select CTB, CBDDLP, Photon, PWS or PW0 exposure archive"),"","","CTB/CBDDLP/Photon/PWS/PW0 (*.ctb;*.cbddlp;*.photon;*.pws;*.pw0)|*.ctb;*.cbddlp;*.photon;*.pws;*.pw0",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
@@ -3414,33 +3414,34 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 convert->SetName("entropy-sla-ctb-convert");convert->Enable(!is_anycubic&&(legacy_schedule||(inspected.version==2&&!inspected.machine.empty()))&&inspected.plane_count==1);
                 layout->Add(convert,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* conversion_status=new wxStaticText(&dialog,wxID_ANY,
-                    is_pw0?_L("PW0 v1 is read-only. Save exact original exposure PNG/ZIP; no printer file is generated."):is_pws?(inspected.plane_count==1?_L("Original PWS inspection is read-only. Separate single-plane template export requires explicit target-printer verification."):_L("PWS v1 is read-only. Original exposure PNG/ZIP can be saved; no printer file is generated.")):legacy?(legacy_schedule?_L("Only an exact binary exposure and a matching, user-verified target printer template are supported. Machine identity and motion are not stored."):_L("Legacy Photon v1 is read-only. Original exposure PNG/ZIP can be saved; no printer file is generated.")):inspected.plane_count>1?_L("Multi-plane CBDDLP is inspection-only. Original individual planes are displayed without combining them."):(inspected.cbddlp?_L("Only exact binary exposure (0 or 255) and matching CBDDLP template settings are supported; no thresholding or gray rounding."):_L("Only exact 7-bit exposure values and matching template settings are supported; no gray rounding.")));
+                    is_pw0?_L("Original PW0 inspection is read-only. Separate template export requires verified target and exact 4-bit levels."):is_pws?(inspected.plane_count==1?_L("Original PWS inspection is read-only. Separate single-plane template export requires explicit target-printer verification."):_L("PWS v1 is read-only. Original exposure PNG/ZIP can be saved; no printer file is generated.")):legacy?(legacy_schedule?_L("Only an exact binary exposure and a matching, user-verified target printer template are supported. Machine identity and motion are not stored."):_L("Legacy Photon v1 is read-only. Original exposure PNG/ZIP can be saved; no printer file is generated.")):inspected.plane_count>1?_L("Multi-plane CBDDLP is inspection-only. Original individual planes are displayed without combining them."):(inspected.cbddlp?_L("Only exact binary exposure (0 or 255) and matching CBDDLP template settings are supported; no thresholding or gray rounding."):_L("Only exact 7-bit exposure values and matching template settings are supported; no gray rounding.")));
                 conversion_status->SetName("entropy-sla-ctb-conversion-status");
                 conversion_status->Wrap(FromDIP(800));layout->Add(conversion_status,0,wxEXPAND|wxALL,FromDIP(4));
-                if(is_pws&&inspected.plane_count==1){
-                    auto* pws_convert=new wxButton(&dialog,wxID_ANY,_L("Convert SL1 using verified PWS template"));
-                    pws_convert->SetName("entropy-sla-pws-convert");layout->Add(pws_convert,0,wxEXPAND|wxALL,FromDIP(4));
+                if(is_anycubic&&inspected.plane_count==1){
+                    auto* pws_convert=new wxButton(&dialog,wxID_ANY,is_pw0?_L("Convert SL1 using verified PW0 template"):_L("Convert SL1 using verified PWS template"));
+                    pws_convert->SetName(is_pw0?"entropy-sla-pw0-convert":"entropy-sla-pws-convert");layout->Add(pws_convert,0,wxEXPAND|wxALL,FromDIP(4));
                     pws_convert->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                         try{
                             std::string source_path,destination;bool conversion_smoke=false;wxString source_fixture,target_fixture;
-                            if(smoke_mode&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_PWS_SOURCE",&source_fixture)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_PWS_OUTPUT",&target_fixture)){
-                                wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_PWS_SOURCE");wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_PWS_OUTPUT");
+                            const char* source_env=is_pw0?"ENTROPY_WORKSPACE_SMOKE_PW0_SOURCE":"ENTROPY_WORKSPACE_SMOKE_PWS_SOURCE";const char* output_env=is_pw0?"ENTROPY_WORKSPACE_SMOKE_PW0_OUTPUT":"ENTROPY_WORKSPACE_SMOKE_PWS_OUTPUT";
+                            if(smoke_mode&&wxGetEnv(source_env,&source_fixture)&&wxGetEnv(output_env,&target_fixture)){
+                                wxUnsetEnv(source_env);wxUnsetEnv(output_env);
                                 const auto template_path=std::filesystem::u8path(path),src=std::filesystem::u8path(into_u8(source_fixture)),dst=std::filesystem::u8path(into_u8(target_fixture));
-                                if(template_path.filename()=="workspace-pws-v1-template.pws"&&src.parent_path()==template_path.parent_path()&&dst.parent_path()==template_path.parent_path()&&src.filename()=="workspace-pws-source.sl1"&&dst.filename()=="workspace-pws-converted.pws"){
+                                if(template_path.filename()==(is_pw0?"workspace-pw0-v1-template.pw0":"workspace-pws-v1-template.pws")&&src.parent_path()==template_path.parent_path()&&dst.parent_path()==template_path.parent_path()&&src.filename()==(is_pw0?"workspace-pw0-source.sl1":"workspace-pws-source.sl1")&&dst.filename()==(is_pw0?"workspace-pw0-converted.pw0":"workspace-pws-converted.pws")){
                                     source_path=into_u8(source_fixture);destination=into_u8(target_fixture);conversion_smoke=true;}
                             }
                             if(source_path.empty()){
-                                if(wxMessageBox(_L("Use a PWS template already verified on the intended printer and an identical unmirrored raw raster orientation. PWS v1 does not encode printer identity or absolute Z. Verify the resulting file before printing."),_L("Confirm verified PWS target template"),wxYES_NO|wxNO_DEFAULT|wxICON_WARNING,&dialog)!=wxYES)return;
+                                if(wxMessageBox(is_pw0?_L("Use a verified PW0 target template with identical unmirrored raster orientation and exact 4-bit values. PW0 v1 has no printer identity or absolute Z. Verify the resulting file before printing."):_L("Use a PWS template already verified on the intended printer and an identical unmirrored raw raster orientation. PWS v1 does not encode printer identity or absolute Z. Verify the resulting file before printing."),is_pw0?_L("Confirm verified PW0 target template"):_L("Confirm verified PWS target template"),wxYES_NO|wxNO_DEFAULT|wxICON_WARNING,&dialog)!=wxYES)return;
                                 wxFileDialog source_file(&dialog,_L("Choose native SL1 exposure archive"),"","","SL1 (*.sl1)|*.sl1",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                                 if(source_file.ShowModal()!=wxID_OK)return;source_path=into_u8(source_file.GetPath());
-                                wxFileDialog target_file(&dialog,_L("Save PWS with template settings"),"","result.pws","PWS (*.pws)|*.pws",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                                wxFileDialog target_file(&dialog,is_pw0?_L("Save PW0 with template settings"):_L("Save PWS with template settings"),"",is_pw0?"result.pw0":"result.pws",is_pw0?"PW0 (*.pw0)|*.pw0":"PWS (*.pws)|*.pws",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                                 if(target_file.ShowModal()!=wxID_OK)return;destination=into_u8(target_file.GetPath());
                             }
                             bool saved=false;
-                            if(conversion_smoke)saved=export_pws_v1_with_template(source_path,path,destination);
-                            else{wxProgressDialog progress(_L("Convert SL1 using verified PWS template"),_L("Validating template and verifying all converted exposure pixels..."),100,&dialog,wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);
-                                saved=export_pws_v1_with_template(source_path,path,destination,[&](int n){return progress.Update(n);});}
-                            conversion_status->SetLabel(saved?_L("PWS saved with exact verified pixels and preserved template settings. Target printer and raster orientation still require verification."):_L("PWS conversion canceled. No output created."));
+                            if(conversion_smoke)saved=is_pw0?export_pw0_v1_with_template(source_path,path,destination):export_pws_v1_with_template(source_path,path,destination);
+                            else{wxProgressDialog progress(is_pw0?_L("Convert SL1 using verified PW0 template"):_L("Convert SL1 using verified PWS template"),_L("Validating template and verifying all converted exposure pixels..."),100,&dialog,wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);
+                                saved=is_pw0?export_pw0_v1_with_template(source_path,path,destination,[&](int n){return progress.Update(n);}):export_pws_v1_with_template(source_path,path,destination,[&](int n){return progress.Update(n);});}
+                            conversion_status->SetLabel(is_pw0?(saved?_L("PW0 saved with exact verified pixels and original checksum convention. Target printer and raster orientation still require verification."):_L("PW0 conversion canceled. No output created.")):(saved?_L("PWS saved with exact verified pixels and preserved template settings. Target printer and raster orientation still require verification."):_L("PWS conversion canceled. No output created.")));
                         }catch(const std::exception& e){conversion_status->SetLabel(from_u8(e.what()));}
                         conversion_status->Wrap(FromDIP(800));dialog.Layout();
                     });

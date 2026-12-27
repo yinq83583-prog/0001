@@ -487,27 +487,47 @@ struct CtbPreviewTemplate {
         header(h),header_field(field),projection(le32(h.data()),le32(h.data()+4),w,ht){}
 };
 }
-bool export_pws_v1_with_template(const std::string& sl1_source,const std::string& pws_template,const std::string& destination,const std::function<bool(int)>& progress)
+namespace {
+// Only already representable direct PW0 levels are written. The original
+// template's checksum convention is retained, never inferred from a name.
+std::vector<uint8_t> encode_pw0_exact(const std::vector<uint8_t>& pixels,bool checksum){
+    require(!pixels.empty()&&pixels.size()<=max_pixels,"PW0 exposure pixel count exceeds limits.");
+    std::vector<uint8_t> out;
+    for(size_t i=0;i<pixels.size();){
+        const uint8_t value=pixels[i];require(value%17==0,"PW0 source contains nonrepresentable 4-bit grayscale values; no rounding was performed.");
+        const unsigned code=value/17,limit=(code==0||code==15)?4095u:15u;size_t end=i+1;
+        while(end<pixels.size()&&pixels[end]==value&&end-i<limit)++end;
+        const unsigned count=unsigned(end-i);
+        if(code==0||code==15){out.push_back(uint8_t((code<<4)|(count>>8)));out.push_back(uint8_t(count));}
+        else out.push_back(uint8_t((code<<4)|count));
+        require(out.size()<=max_payload-2,"PW0 encoded layer exceeds limit.");i=end;
+    }
+    if(checksum){const uint16_t value=pw0_checksum(out,out.size());out.push_back(uint8_t(value>>8));out.push_back(uint8_t(value));}
+    CtbLayerInfo checked;require(decode_pw0_direct(out,pixels.size(),checked,nullptr)==checksum,"PW0 encoded checksum variant mismatch.");
+    return out;
+}
+}
+static bool export_anycubic_v1_with_template(const std::string& sl1_source,const std::string& pws_template,const std::string& destination,const std::function<bool(int)>& progress,bool pw0)
 {
     // Only the proven legacy one-plane layout. A user must verify the actual
     // target machine and raw raster orientation; v1 does not encode those.
     auto proceed=[&](int n){return !progress||progress(n);};
     const auto dest=std::filesystem::u8path(destination),source_path=std::filesystem::u8path(sl1_source),template_path=std::filesystem::u8path(pws_template);
     auto ext=dest.extension().string();std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return char(std::tolower(c));});
-    require(ext==".pws"&&!std::filesystem::exists(dest),"Choose a new PWS output filename.");
+    require(ext==(pw0?".pw0":".pws")&&!std::filesystem::exists(dest),"Choose a new matching Anycubic output filename.");
     const auto source_size=std::filesystem::file_size(source_path);const auto source_stamp=std::filesystem::last_write_time(source_path);
     auto source_same=[&]{return std::filesystem::file_size(source_path)==source_size&&std::filesystem::last_write_time(source_path)==source_stamp;};
     const auto source=inspect_sl1_archive(sl1_source,[&](size_t i,size_t n){return proceed(int(15*i/n));});
     if(source.canceled)return false;
-    const auto inspected=inspect_pws_v1(pws_template,[&](size_t i,size_t n){return proceed(15+int(15*i/n));});
+    const auto inspected=inspect_anycubic_v1(pws_template,[&](size_t i,size_t n){return proceed(15+int(15*i/n));},pw0);
     const auto& r=inspected.raster;if(r.canceled)return false;
     auto compatible=[](double a,double b){return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=1.e-4*std::max(1.,std::abs(a));};
-    require(r.plane_count==1&&r.bottom_layers>0&&r.common_exposure>0&&r.bottom_exposure>0&&source.gray_pixels==0&&
+    require(r.plane_count==1&&r.bottom_layers>0&&r.common_exposure>0&&r.bottom_exposure>0&&(pw0||source.gray_pixels==0)&&
         !source.portrait&&!source.mirror_x&&!source.mirror_y&&source.width==r.width&&source.height==r.height&&
         compatible(source.display_width_mm,r.platform_x)&&compatible(source.display_height_mm,r.platform_y)&&
         compatible(source.layer_height,r.layer_height)&&compatible(source.initial_layer_height_mm,source.layer_height)&&
         source.expected_layers==r.layer_count&&compatible(source.exposure_seconds,r.common_exposure)&&compatible(source.initial_exposure_seconds,r.bottom_exposure),
-        "PWS template requires an identical unmirrored landscape binary raster, dimensions, layer count, thickness and exposure schedule.");
+        "Anycubic template requires an identical unmirrored landscape raster, dimensions, layer count, thickness and exposure schedule.");
     auto template_same=[&]{return std::filesystem::file_size(template_path)==r.file_size&&std::filesystem::last_write_time(template_path)==r.modified;};
     require(template_same(),"PWS template changed after inspection.");
     std::ifstream in(template_path,std::ios::binary);require(bool(in),"Cannot open PWS template.");
@@ -538,7 +558,7 @@ bool export_pws_v1_with_template(const std::string& sl1_source,const std::string
     const auto converted=inspect_sl1_archive(sl1_source,[&](size_t i,size_t n){return proceed(30+int(35*i/n));},[&](size_t i,const std::vector<uint8_t>& png_bytes){
         require(i==visited++&&i<r.layer_count,"SL1 layer order changed during PWS conversion.");
         png::ImageGreyscale image{};require(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},image)&&image.cols==r.width&&image.rows==r.height,"Cannot decode original SL1 exposure.");
-        const auto payload=encode_cbddlp_v2_exposure(image.buf);projection.accumulate(image.buf,r.width,r.height);
+        const auto payload=pw0?encode_pw0_exact(image.buf,inspected.checksum_layers==r.layer_count):encode_cbddlp_v2_exposure(image.buf);projection.accumulate(image.buf,r.width,r.height);
         const auto offset=out.tellp();require(offset>=0&&uint64_t(offset)<=max_file&&payload.size()<=max_file-uint64_t(offset),"PWS output exceeds limit.");
         auto* d=metadata.data()+r.layer_table+i*32;put32(d,uint32_t(offset));put32(d+4,uint32_t(payload.size()));write(payload.data(),payload.size());
     });
@@ -546,18 +566,18 @@ bool export_pws_v1_with_template(const std::string& sl1_source,const std::string
     require(visited==r.layer_count&&converted.archive_size==source.archive_size&&converted.archive_write_stamp==source.archive_write_stamp&&template_same(),"PWS source or template changed during conversion.");
     // PWS PREVIEW is raw RGB565; no RLE is used in this section. Binary
     // black/white projection represents only the actual supplied layer masks.
-    for(size_t i=0;i<projection.values.size();++i){const uint8_t color=projection.values[i]?255:0;metadata[172+i*2]=color;metadata[173+i*2]=color;}
+    for(size_t i=0;i<projection.values.size();++i){const unsigned v=projection.values[i];const uint16_t color=uint16_t(((v>>3)<<11)|((v>>2)<<5)|(v>>3));metadata[172+i*2]=uint8_t(color);metadata[173+i*2]=uint8_t(color>>8);}
     out.seekp(0);write(metadata.data(),metadata.size());out.close();require(bool(out),"Cannot finish temporary PWS output.");
     if(!proceed(65))return false;
-    const auto tmp=ctb_utf8(temp.path);const auto checked=inspect_pws_v1(tmp,[&](size_t i,size_t n){return proceed(65+int(15*i/n));});
+    const auto tmp=ctb_utf8(temp.path);const auto checked=inspect_anycubic_v1(tmp,[&](size_t i,size_t n){return proceed(65+int(15*i/n));},pw0);
     if(checked.raster.canceled)return false;
     require(checked.raster.layer_count==r.layer_count&&checked.raster.plane_count==1&&checked.image_offset==inspected.image_offset&&
-        checked.raster.width==r.width&&checked.raster.height==r.height&&checked.raster.gray==0&&checked.pixel_size_um==inspected.pixel_size_um,"PWS output metadata mismatch.");
+        checked.raster.width==r.width&&checked.raster.height==r.height&&(pw0||checked.raster.gray==0)&&checked.pixel_size_um==inspected.pixel_size_um&&checked.reported_aa==inspected.reported_aa&&checked.checksum_layers==inspected.checksum_layers,"PWS output metadata mismatch.");
     std::ifstream staged(temp.path,std::ios::binary);require(bool(staged),"Cannot reopen staged PWS output.");
     std::vector<uint8_t> actual_meta(metadata.size());read_at(staged,0,actual_meta.data(),actual_meta.size(),checked.raster.file_size);require(actual_meta==metadata,"PWS output template, record or preview data changed.");
     const auto verified=inspect_sl1_archive(sl1_source,[&](size_t i,size_t n){return proceed(80+int(19*i/n));},[&](size_t i,const std::vector<uint8_t>& png_bytes){
         png::ImageGreyscale image{};require(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},image),"Cannot verify original SL1 exposure.");
-        const auto actual=read_pws_v1_layer(tmp,checked,i);require(actual.pixels==image.buf,"PWS output changed original exposure values.");
+        const auto actual=read_anycubic_v1_layer(tmp,checked,i,0);require(actual.pixels==image.buf,"Anycubic output changed original exposure values.");
         std::array<uint8_t,32> original_record{};read_at(in,uint64_t(r.layer_table)+i*32,original_record.data(),original_record.size(),r.file_size);
         require(std::equal(original_record.begin()+8,original_record.end(),actual_meta.begin()+r.layer_table+i*32+8),"PWS output changed template layer settings.");
     });
@@ -567,6 +587,8 @@ bool export_pws_v1_with_template(const std::string& sl1_source,const std::string
     require(source_same()&&template_same()&&std::filesystem::file_size(temp.path)==checked.raster.file_size&&std::filesystem::last_write_time(temp.path)==checked.raster.modified,"PWS source or staged output changed.");
     staged.close();in.close();commit_ctb_new_file(temp.path,dest);return true;
 }
+bool export_pws_v1_with_template(const std::string& source,const std::string& templ,const std::string& dest,const std::function<bool(int)>& progress){return export_anycubic_v1_with_template(source,templ,dest,progress,false);}
+bool export_pw0_v1_with_template(const std::string& source,const std::string& templ,const std::string& dest,const std::function<bool(int)>& progress){return export_anycubic_v1_with_template(source,templ,dest,progress,true);}
 static bool export_ctb_family_impl(const std::string& sl1_source,const std::string& ctb_template,
     const std::string& destination,const std::function<bool(int)>& progress,bool cbddlp,bool legacy=false)
 {

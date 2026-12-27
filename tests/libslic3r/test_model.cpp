@@ -6499,7 +6499,26 @@ TEST_CASE("PW0 v1 direct four-bit original masks distinguish raw and stored-chec
     ScopedTemporaryFile png(".png"),zip(".zip");std::filesystem::remove(std::filesystem::u8path(png.string()));std::filesystem::remove(std::filesystem::u8path(zip.string()));
     save_pw0_v1_layer_png(path.string(),r,1,png.string());REQUIRE(export_pw0_v1_exposure_zip(path.string(),r,zip.string()));
     std::ifstream in(std::filesystem::u8path(path.string()),std::ios::binary);const std::vector<uint8_t> unchanged((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());in.close();CHECK(unchanged==bytes);
-    write_variant(path.string(),checked);const auto crc=inspect_pw0_v1(path.string());CHECK(crc.checksum_layers==2);CHECK(read_pw0_v1_layer(path.string(),crc,0).pixels==first);CHECK(read_pw0_v1_layer(path.string(),crc,1).pixels==second);
+    const auto crc_template=write_variant(path.string(),checked);const auto crc=inspect_pw0_v1(path.string());CHECK(crc.checksum_layers==2);CHECK(read_pw0_v1_layer(path.string(),crc,0).pixels==first);CHECK(read_pw0_v1_layer(path.string(),crc,1).pixels==second);
+    // Matching user-target conversion retains the original checksum variant
+    // and every exactly representable level without any pixel quantization.
+    const std::array<std::array<uint8_t,8>,2> masks{{{{0,17,34,51,68,85,102,119}},{{136,153,170,187,204,221,238,255}}}};
+    ScopedTemporaryFile source(".sl1"),bad_source(".sl1"),out_crc(".pw0"),out_raw(".pw0"),refused(".pw0");
+    auto write_source=[&](const std::string& filename,bool lossy,bool mirrored){
+        Zipper zip(filename,Zipper::NO_COMPRESSION);zip.add_entry("config.ini");zip<<"jobDir = pw0_source\nnumFast = 1\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 4\nexpTimeFirst = 60\n";
+        zip.add_entry("prusaslicer.ini");zip<<"display_pixels_x = 4\ndisplay_pixels_y = 2\ndisplay_width = 4\ndisplay_height = 2\ndisplay_orientation = landscape\ndisplay_mirror_x = "<<(mirrored?1:0)<<"\ndisplay_mirror_y = 0\nlayer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 4\ninitial_exposure_time = 60\n";
+        for(size_t i=0;i<masks.size();++i){auto pixels=masks[i];if(lossy&&i==0)pixels[1]=16;const auto png=sla::PNGRasterEncoder{}(pixels.data(),4,2,1);REQUIRE(png.size()>0);zip.add_entry("pw0_source0000"+std::to_string(i)+".png",png.data(),png.size());}zip.finalize();
+    };
+    write_source(source.string(),false,false);REQUIRE(export_pw0_v1_with_template(source.string(),path.string(),out_crc.string()));
+    const auto converted_crc=inspect_pw0_v1(out_crc.string());CHECK(converted_crc.checksum_layers==2);CHECK(converted_crc.raster.black==1);CHECK(converted_crc.raster.gray==14);CHECK(converted_crc.raster.white==1);
+    for(size_t i=0;i<2;++i){const auto image=read_pw0_v1_layer(out_crc.string(),converted_crc,i);CHECK(std::equal(image.pixels.begin(),image.pixels.end(),masks[i].begin(),masks[i].end()));}
+    std::ifstream crc_source(std::filesystem::u8path(path.string()),std::ios::binary);const std::vector<uint8_t> crc_unchanged((std::istreambuf_iterator<char>(crc_source)),std::istreambuf_iterator<char>());crc_source.close();CHECK(crc_unchanged==crc_template);
+    write_variant(path.string(),raw);REQUIRE(export_pw0_v1_with_template(source.string(),path.string(),out_raw.string()));const auto converted_raw=inspect_pw0_v1(out_raw.string());CHECK(converted_raw.checksum_layers==0);CHECK(converted_raw.raster.gray==14);
+    for(size_t i=0;i<2;++i){const auto image=read_pw0_v1_layer(out_raw.string(),converted_raw,i);CHECK(std::equal(image.pixels.begin(),image.pixels.end(),masks[i].begin(),masks[i].end()));}
+    std::ifstream output(std::filesystem::u8path(out_raw.string()),std::ios::binary);const std::vector<uint8_t> converted_bytes((std::istreambuf_iterator<char>(output)),std::istreambuf_iterator<char>());output.close();REQUIRE(converted_bytes.size()>=258);CHECK(converted_bytes[172]==0x7d);CHECK(converted_bytes[173]==0xef);
+    CHECK_THROWS(export_pw0_v1_with_template(source.string(),path.string(),out_raw.string()));CHECK_FALSE(export_pw0_v1_with_template(source.string(),path.string(),refused.string(),[](int n){return n<65;}));CHECK_FALSE(boost::filesystem::exists(refused.path()));
+    write_source(bad_source.string(),true,false);CHECK_THROWS(export_pw0_v1_with_template(bad_source.string(),path.string(),refused.string()));CHECK_FALSE(boost::filesystem::exists(refused.path()));
+    std::filesystem::remove(std::filesystem::u8path(bad_source.string()));write_source(bad_source.string(),false,true);CHECK_THROWS(export_pw0_v1_with_template(bad_source.string(),path.string(),refused.string()));CHECK_FALSE(boost::filesystem::exists(refused.path()));
     auto bad=checked;bad[0].back()^=1;write_variant(path.string(),bad);CHECK_THROWS(inspect_pw0_v1(path.string()));
     bad=checked;bad[0]=raw[0];write_variant(path.string(),bad);CHECK_THROWS(inspect_pw0_v1(path.string()));
     bad=raw;bad[0].push_back(0);write_variant(path.string(),bad);CHECK_THROWS(inspect_pw0_v1(path.string()));

@@ -75,4 +75,6 @@ PwsInspection inspect_pw0_v1(const std::string& filename,const std::function<boo
 CtbLayerImage read_pw0_v1_layer(const std::string& filename,const PwsInspection& inspected,size_t layer);
 void save_pw0_v1_layer_png(const std::string& source,const PwsInspection& inspected,size_t layer,const std::string& destination);
 bool export_pw0_v1_exposure_zip(const std::string& source,const PwsInspection& inspected,const std::string& destination,const std::function<bool(int)>& progress={});
+// Exact 4-bit direct exposure, matching verified target template and original CRC convention.
+bool export_pw0_v1_with_template(const std::string& source,const std::string& templ,const std::string& dest,const std::function<bool(int)>& progress={});
 } // namespace Slic3r

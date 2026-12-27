@@ -3993,6 +3993,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(!points_ready()){detail->SetValue(_L("Wait for native SLA processing to finish and check again."));return;}
                 const auto* po=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
                 if(!po){detail->SetValue(_L("Process the selected SLA model before checking walls."));return;}
+                // A hollow/drain edit can stop native processing at ObjectSlice. Do not silently treat missing support slices as empty.
+                if(!po->is_step_done(slaposObjectSlice)||!po->is_step_done(slaposSliceSupports)){
+                    for(auto* object:m_plater->model().objects)if(object&&object->id()==object_id){
+                        m_plater->reslice_SLA_until_step(slaposSliceSupports,*object);
+                        detail->SetValue(_L("Native model and support slicing requested; check again when processing finishes."));return;}
+                    detail->SetValue(_L("Process the selected SLA model before checking walls."));return;
+                }
                 try{
                     SLADrainCoreReport report;{wxBusyCursor busy;report=po->drain_core_report();}
                     if(!report.evaluated){detail->SetValue(report.limited?_L("Drain core review exceeded its geometry budget; no partial result."):_L("Drain core review requires complete native model and support slices."));return;}

@@ -42843,3 +42843,6 @@ msgstr "青色：原壳体交集。橙色：模型残留。品红：支撑／底
 
 msgid "Actual drain core volumes (first 30 holes, mm³)"
 msgstr "实际排液孔内部通道体积（前30孔，mm³）"
+
+msgid "Native model and support slicing requested; check again when processing finishes."
+msgstr "已请求原生模型与支撑切片，请等待处理完成后再次检查。"

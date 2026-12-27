@@ -4765,7 +4765,12 @@ void GUI_App::post_init()
                                 entry|=near_entry;exit|=near_exit;++checked;
                             }
                             if(!entry || !exit || checked<2)throw std::runtime_error("Automatic taper did not verify both real end sections");
-                            if(!printed->is_step_done(slaposSliceSupports)||plater_->background_process().running()||plater_->is_background_process_update_scheduled()||!plater_->get_ui_job_worker().is_idle())return;
+                            if(plater_->background_process().running()||plater_->is_background_process_update_scheduled()||!plater_->get_ui_job_worker().is_idle())return;
+                            // The drain-placement gizmo normally stops at ObjectSlice. Explicitly request native support/pad sections.
+                            if(!printed->is_step_done(slaposSliceSupports)){
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: requesting completed native support slices for bore review";
+                                plater_->reslice_SLA_until_step(slaposSliceSupports,*object);return;
+                            }
                             const auto bore=printed->drain_core_report();if(!bore.evaluated||bore.holes.size()!=1||bore.holes[0].original_shell_layers==0||
                                 bore.holes[0].original_core_mm3<=0.||bore.holes[0].model_residual_mm3>.01||bore.holes[0].support_residual_mm3>.01)
                                 throw std::runtime_error("Actual tilted drain core residual review did not match native drilled sections");

@@ -4267,8 +4267,11 @@ void GUI_App::post_init()
                             const auto proposed=plater_->sla_print().prepare_cavity_bore_placement(object->id(),object->instances.front()->id().id,1,middle_layer,2.);
                             if(!proposed.valid||proposed.actual_outer_extension_mm<.9)throw std::runtime_error("Actual candidate native cutter plan unavailable");
                             auto placed=std::make_shared<bool>(false);
-                            CallAfter([this,placed,middle_layer,expected_extension=proposed.actual_outer_extension_mm](){
-                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));if(!dialog)return;
+                            wxTimer placement_route_timer;int placement_route_ticks=0;
+                            placement_route_timer.Bind(wxEVT_TIMER,[this,placed,middle_layer,expected_extension=proposed.actual_outer_extension_mm,&placement_route_timer,&placement_route_ticks](wxTimerEvent&){
+                                ++placement_route_ticks;auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));
+                                if(!dialog||!dialog->IsModal()){if(placement_route_ticks>100){placement_route_timer.Stop();BOOST_LOG_TRIVIAL(error)<<"Workspace smoke diagnostic: second actual cavity dialog not found";if(dialog&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);}return;}
+                                placement_route_timer.Stop();BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: actual second cavity dialog opened for candidate placement";
                                 auto* component=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-cavity-component",dialog));
                                 auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-pocket-layer",dialog));
                                 auto* bore=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-cavity-bore-check",dialog));
@@ -4304,7 +4307,9 @@ void GUI_App::post_init()
                                 *placed=*confirmed;
                                 if(!*placed&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
                             });
+                            placement_route_timer.Start(100);
                             wxCommandEvent place_click(wxEVT_BUTTON,button->GetId());place_click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(place_click);
+                            placement_route_timer.Stop();
                             object=find_object();
                             if(!*placed||!object||object->sla_drain_holes.size()!=1||object->sla_drain_holes.front()!=proposed.hole)throw std::runtime_error("Actual explicitly confirmed candidate drain hole not saved");
                             *repair_stage=2040;timer->Start(1800);return;

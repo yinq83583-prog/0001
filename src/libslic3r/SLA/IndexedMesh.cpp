@@ -1214,7 +1214,7 @@ bool remove_manual_subtree(std::vector<ManualCrossbraceLink>& entries,size_t sou
 
 ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<ManualCrossbraceLink>& entries,size_t source_index,
     const ManualCrossbraceLink& root_proposal,const ManualSupportDependencyGraph& graph,const std::vector<SupportMember>& members,
-    const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm,bool scale_descendant_diameters,bool reanchor_external)
+    const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm,bool scale_descendant_diameters,bool reanchor_external,bool reanchor_parent)
 {
     ManualSubtreeRelocationPlan report;
     auto reject=[&](const char* why,size_t index){report.failure_reason=why;report.blocked_request=index+1;return report;};
@@ -1226,16 +1226,26 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
     if(scale_descendant_diameters&&(old_root.diameter_percent<50||old_root.diameter_percent>100||
        root_proposal.diameter_percent<50||root_proposal.diameter_percent>100))return reject("diameter scale range",source_index);
     const double diameter_scale=scale_descendant_diameters?double(root_proposal.diameter_percent)/old_root.diameter_percent:1.;
-    if(reanchor_external){
+    std::optional<size_t> new_parent_request;
+    if(reanchor_external||reanchor_parent){
         if(old_root.first_manual==old_root.second_manual||root_proposal.first_manual==root_proposal.second_manual||
-           old_root.chain_anchor!=root_proposal.chain_anchor||old_root.joint_percent||root_proposal.joint_percent)
-            return reject("external reanchor requires a single dependent rod",source_index);
+           old_root.joint_percent||root_proposal.joint_percent)
+            return reject("reanchor requires a single dependent rod",source_index);
         const auto& old_parent=old_root.first_manual?old_root.first:old_root.second;
         const auto& new_parent=root_proposal.first_manual?root_proposal.first:root_proposal.second;
         const auto& old_external=old_root.first_manual?old_root.second:old_root.first;
         const auto& new_external=root_proposal.first_manual?root_proposal.second:root_proposal.first;
-        if(old_parent!=new_parent||old_external==new_external||!graph.parent[source_index])
-            return reject("external reanchor changed parent or did not change external anchor",source_index);
+        if((old_parent!=new_parent)!=reanchor_parent||(old_external!=new_external)!=reanchor_external||!graph.parent[source_index])
+            return reject("requested reanchor identity mismatch",source_index);
+        if(reanchor_parent){
+            for(size_t i=0;i<entries.size();++i)if(graph.output_axes[i]&&
+                 std::find(graph.output_axes[i]->begin(),graph.output_axes[i]->end(),new_parent)!=graph.output_axes[i]->end()){
+                if(new_parent_request)return reject("ambiguous parent anchor",source_index);
+                new_parent_request=i;
+            }
+            if(!new_parent_request||root_proposal.chain_anchor!=graph.parent[*new_parent_request].has_value())
+                return reject("new parent provenance mismatch",source_index);
+        }else if(old_root.chain_anchor!=root_proposal.chain_anchor)return reject("external reanchor changed parent provenance",source_index);
     }else if(root_proposal.first!=old_root.first||root_proposal.second!=old_root.second||
        root_proposal.first_manual!=old_root.first_manual||root_proposal.second_manual!=old_root.second_manual||
        root_proposal.chain_anchor!=old_root.chain_anchor||(root_proposal.joint_percent!=0)!=(old_root.joint_percent!=0))return reject("root identity",source_index);
@@ -1248,6 +1258,7 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
         }
         if(!changed)break;
     }
+    if(new_parent_request&&affected[*new_parent_request])return reject("new parent is in affected subtree",source_index);
     const size_t count=size_t(std::count(affected.begin(),affected.end(),true));
     if(count<2)return reject("no descendants",source_index);
     std::vector<CrossbraceAxisKey> old_axes;
@@ -1309,8 +1320,8 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
                 for(int n=1;n<=15;++n){shifts.emplace_back(n,0);shifts.emplace_back(-n,0);}
                 for(int n=1;n<=8;++n){shifts.emplace_back(0,n);shifts.emplace_back(0,-n);}
                 for(int a:{-8,-6,-4,-2,2,4,6,8})for(int b:{-4,-2,2,4})shifts.emplace_back(a,b);
-                if(reanchor_external){
-                    // Replacing the external anchor can move the actual support
+                if(reanchor_external||reanchor_parent){
+                    // Replacing an anchor can move the actual support
                     // axis much farther than the small relocation adjustment.
                     // Keep descendant anchor identities fixed, but search a
                     // bounded 5-point grid across the legal physical percentages.

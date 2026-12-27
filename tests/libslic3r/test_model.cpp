@@ -3532,6 +3532,34 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     const auto reanchored_report=reanchored_tree->member_clearance_report();CHECK(reanchored_report.manual_links_applied==3);CHECK(reanchored_report.manual_crossbridges==4);
     std::vector<SupportMember> reanchored_members;for(const auto& row:reanchored_report.inspections)reanchored_members.push_back(row.member);
     CHECK(sla::analyze_manual_support_dependencies(reanchored.links,reanchored_members,PI/4,20.,-17.).complete);
+    const auto reparent_graph=sla::analyze_manual_support_dependencies(reanchored.links,reanchored_members,PI/4,20.,-17.);REQUIRE(reparent_graph.complete);
+    const auto reparent_source=reanchored.links[1];const auto old_parent_axis=reparent_source.first_manual?reparent_source.first:reparent_source.second;
+    const auto stable_external=reparent_source.first_manual?reparent_source.second:reparent_source.first;
+    sla::ManualSubtreeRelocationPlan reparented;
+    REQUIRE(reparent_graph.output_axes[0]);
+    for(const auto& parent_axis:*reparent_graph.output_axes[0]){
+        if(reparented.valid||parent_axis==old_parent_axis)continue;
+        for(const auto& member:reanchored_members){
+            if(reparented.valid||(member.kind!=SupportMemberKind::Pillar&&member.kind!=SupportMemberKind::Crossbridge))continue;
+            const auto external=sla::crossbrace_axis_key(member.start,member.end);if(!external)continue;
+            for(int a=10;a<=90&&!reparented.valid;a+=5)for(int b=10;b<=90&&!reparented.valid;b+=5){
+                auto proposal=reparent_source;auto& pa=proposal.first_manual?proposal.first:proposal.second;pa=parent_axis;
+                auto& ex=proposal.first_manual?proposal.second:proposal.first;ex=*external;proposal.first_height=a;proposal.second_height=b;
+                reparented=sla::plan_manual_subtree_relocation(reanchored.links,1,proposal,reparent_graph,reanchored_members,mesh,PI/4,20.,-17.,.5,false,*external!=stable_external,true);
+            }
+        }
+    }
+    REQUIRE(reparented.valid);REQUIRE(reparented.links.size()==3);CHECK(reparented.moved_requests==2);CHECK(reparented.proposed_rods==2);
+    const auto& parent_changed=reparented.links[1];CHECK((parent_changed.first_manual?parent_changed.first:parent_changed.second)!=old_parent_axis);
+    auto reparented_cfg=reanchored_cfg;reparented_cfg.manual_crossbrace_links=reparented.links;
+    const auto reparented_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,reanchor_contacts,reparented_cfg));REQUIRE(reparented_tree);
+    const auto reparented_report=reparented_tree->member_clearance_report();CHECK(reparented_report.manual_links_applied==3);CHECK(reparented_report.manual_crossbridges==4);
+    std::vector<SupportMember> reparented_members;for(const auto& row:reparented_report.inspections)reparented_members.push_back(row.member);
+    CHECK(sla::analyze_manual_support_dependencies(reparented.links,reparented_members,PI/4,20.,-17.).complete);
+    REQUIRE(reparent_graph.output_axes[2]);auto cyclic=reparent_source;auto& cycle_parent=cyclic.first_manual?cyclic.first:cyclic.second;cycle_parent=reparent_graph.output_axes[2]->front();cyclic.chain_anchor=true;
+    const auto rejected_cycle=sla::plan_manual_subtree_relocation(reanchored.links,1,cyclic,reparent_graph,reanchored_members,mesh,PI/4,20.,-17.,.5,false,false,true);
+    CHECK_FALSE(rejected_cycle.valid);CHECK(rejected_cycle.failure_reason=="new parent is in affected subtree");
+
     CHECK_FALSE(sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,middle,graph,chain_members,mesh,PI/4,20.,-17.,.5,false,true).valid);
     auto invalid_diameter=middle;invalid_diameter.diameter_percent=101;
     const auto rejected_scale=sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,invalid_diameter,graph,chain_members,mesh,PI/4,20.,-17.,.5,true);

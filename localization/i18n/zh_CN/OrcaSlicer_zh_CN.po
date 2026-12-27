@@ -42810,3 +42810,12 @@ msgstr "按原始标签统计轨迹长度"
 
 msgid "Raw trace length by observed label (top five)"
 msgstr "按原始标签统计轨迹长度（前五）"
+
+msgid "Re-anchor manual parent of selected dependent subtree"
+msgstr "重新挂接选中依附子树的手动父杆"
+
+msgid "Select a verified manual rod outside this subtree. Parent attachment provenance and all descendants are rechecked."
+msgstr "选择该子树之外已验证的实际手动杆，重新检查父杆来源及全部后代。"
+
+msgid "Verified manual parent replaced; descendants remapped without cycles."
+msgstr "手动父杆已验证替换，后代重新映射且无循环。"

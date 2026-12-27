@@ -4422,7 +4422,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         // Native plate report. Save the immutable snapshot shown, not a
         // potentially changed plate after a file dialog.
-        auto requested_origin_repair=std::make_shared<std::optional<size_t>>();
+        auto requested_origin_repair=std::make_shared<std::vector<size_t>>();
         auto run_origin_repair=std::make_shared<std::function<void()>>();
         auto* print_report = new wxButton(workspace, wxID_ANY, _L("SLA print report"));
         print_report->SetName("entropy-sla-print-report");
@@ -4514,7 +4514,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* origin_layer=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(85,-1)),wxSP_ARROW_KEYS,0,int(std::min<size_t>(report.layers.size(),20000)),0);origin_layer->SetName("entropy-sla-origin-layer");origin_row->Add(origin_layer,0,wxALL,FromDIP(4));
             auto* origin_check=new wxButton(&dialog,wxID_ANY,_L("Trace inherited risk origins"));origin_check->SetName("entropy-sla-origin-check");origin_row->Add(origin_check,0,wxALL,FromDIP(4));
             auto* origin_jump=new wxButton(&dialog,wxID_ANY,_L("Go to earliest origin layer"));origin_jump->SetName("entropy-sla-origin-jump");origin_jump->Enable(false);origin_row->Add(origin_jump,0,wxALL,FromDIP(4));
-            auto* origin_repair=new wxButton(&dialog,wxID_ANY,_L("Plan supports at earliest origin"));origin_repair->SetName("entropy-sla-origin-repair");origin_repair->Enable(false);origin_row->Add(origin_repair,0,wxALL,FromDIP(4));layout->Add(origin_row,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* origin_repair=new wxButton(&dialog,wxID_ANY,_L("Plan supports at earliest origin"));origin_repair->SetName("entropy-sla-origin-repair");origin_repair->Enable(false);origin_row->Add(origin_repair,0,wxALL,FromDIP(4));
+            auto* origin_all=new wxButton(&dialog,wxID_ANY,_L("Plan supports at all listed origins"));origin_all->SetName("entropy-sla-origin-all");origin_all->Enable(false);origin_row->Add(origin_all,0,wxALL,FromDIP(4));layout->Add(origin_row,0,wxEXPAND|wxALL,FromDIP(4));
             std::vector<SLAExactComponentChoice> exact_choices;
             auto* exact_row=new wxBoxSizer(wxHORIZONTAL);
             auto* exact_first=new wxChoice(&dialog,wxID_ANY);exact_first->SetName("entropy-sla-exact-first");
@@ -4538,7 +4539,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* exact_all=new wxButton(&dialog,wxID_ANY,_L("Review all cross-instance exact overlaps"));
             exact_all->SetName("entropy-sla-exact-all");exact_all->Enable(!exact_choices.empty());layout->Add(exact_all,0,wxEXPAND|wxALL,FromDIP(4));
             std::optional<size_t> focus_layer,peak_layer,worst_layer,inner_peak_layer,chain_peak_layer,merged_peak_layer;
-            std::vector<size_t> weak_layers,chain_unlinked_layers,chain_reachable_layers,merged_unlinked_layers,merged_inherited_layers,source_layers;double weak_ratio=0.;bool focus_weak=false,focus_origin=false,repair_origin=false;int focus_support=0;
+            std::vector<size_t> weak_layers,chain_unlinked_layers,chain_reachable_layers,merged_unlinked_layers,merged_inherited_layers,source_layers;double weak_ratio=0.;bool focus_weak=false,focus_origin=false,repair_origin=false,repair_all_origins=false;int focus_support=0;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
             const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
             exact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,exact_first,exact_second,exact_union,&message](wxCommandEvent&){
@@ -4671,8 +4672,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             });
             merged_peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(merged_peak_layer){focus_layer=merged_peak_layer;focus_weak=false;focus_support=4;dialog.EndModal(wxID_OK);}});
             inherited_show->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!merged_inherited_layers.empty()){focus_layer=merged_inherited_layers.front();focus_weak=false;focus_support=3;dialog.EndModal(wxID_OK);}});
-            origin_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,origin_layer,origin_jump,origin_repair,&message,&source_layers](wxCommandEvent&){
-                source_layers.clear();origin_jump->Enable(false);origin_repair->Enable(false);
+            origin_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,origin_layer,origin_jump,origin_repair,origin_all,&message,&source_layers](wxCommandEvent&){
+                source_layers.clear();origin_jump->Enable(false);origin_repair->Enable(false);origin_all->Enable(false);
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp){detail->SetValue(message+"\n"+_L("Plate geometry changed. Reopen the print report."));return;}
                 try{wxBusyCursor busy;const auto& print=m_plater->sla_print();size_t layer=size_t(origin_layer->GetValue());
                     if(!layer){const auto base=print.merged_chain_report();if(base.limited||base.invalid){detail->SetValue(message+"\n"+_L("Origin trace incomplete; no verified ancestor result."));return;}
@@ -4686,11 +4687,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         if(i<200)text+=wxString::Format("#%llu | %llu / #%llu | Z %.3f mm | %.3f / %.3f mm²\n",static_cast<unsigned long long>(i+1),static_cast<unsigned long long>(origin.source_layer),static_cast<unsigned long long>(origin.source_region),origin.source_z_mm,origin.source_area_mm2,origin.current_area_mm2);}
                     std::sort(source_layers.begin(),source_layers.end());source_layers.erase(std::unique(source_layers.begin(),source_layers.end()),source_layers.end());
                     text+=_L("Earliest source exposure layer")+wxString::Format(": %llu\n",static_cast<unsigned long long>(source_layers.front()+1));
-                    text+=_L("Columns: current region, source layer and region, source Z, source/current area. Earliest positive-area ancestor only; later reconnection and physical success are not guaranteed.");origin_jump->Enable(true);origin_repair->Enable(true);detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
+                    text+=_L("Columns: current region, source layer and region, source Z, source/current area. Earliest positive-area ancestor only; later reconnection and physical success are not guaranteed.");origin_jump->Enable(true);origin_repair->Enable(true);origin_all->Enable(source_layers.size()>1&&source_layers.size()<=200);detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
                 }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
             });
             origin_jump->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!source_layers.empty()){focus_layer=source_layers.front();focus_weak=false;focus_origin=true;dialog.EndModal(wxID_OK);}});
             origin_repair->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!source_layers.empty()){focus_layer=source_layers.front();focus_origin=true;repair_origin=true;dialog.EndModal(wxID_OK);}});
+            origin_all->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(source_layers.size()>1&&source_layers.size()<=200){focus_layer=source_layers.front();focus_origin=true;repair_origin=true;repair_all_origins=true;dialog.EndModal(wxID_OK);}});
             contact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,contact_ratio,contact_worst,&message,&worst_layer,&weak_layers,&weak_ratio](wxCommandEvent&){
                 worst_layer.reset();weak_layers.clear();weak_ratio=0.;contact_worst->Enable(false);
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
@@ -4832,7 +4834,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(focus_layer && exposure_ready() && m_plater->get_partplate_list().get_curr_plate_index()==report_plate &&
                m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp==report_stamp){
                 if(focus_origin){m_plater->show_sla_island_layers(source_layers,0.,*focus_layer);
-                    if(repair_origin&&*run_origin_repair){*requested_origin_repair=*focus_layer;(*run_origin_repair)();}}
+                    if(repair_origin&&*run_origin_repair){*requested_origin_repair=repair_all_origins?source_layers:std::vector<size_t>{*focus_layer};(*run_origin_repair)();}}
                 else if(focus_support)m_plater->show_sla_island_layers(focus_support==1?chain_unlinked_layers:focus_support==2?chain_reachable_layers:focus_support==3?merged_inherited_layers:merged_unlinked_layers,0.,*focus_layer,0.,focus_support);
                 else if(focus_weak)m_plater->show_sla_island_layers(weak_layers,.01,*focus_layer,weak_ratio);
                 else m_plater->focus_sla_preview_layer(*focus_layer);
@@ -5456,7 +5458,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             evt.Enable(exposure_ready());
         });
         *run_origin_repair=[this,exposure_ready,requested_origin_repair](){
-            const auto initial_source=*requested_origin_repair;requested_origin_repair->reset();
+            const auto requested_sources=*requested_origin_repair;requested_origin_repair->clear();
+            const std::optional<size_t> initial_source=requested_sources.size()==1?std::optional<size_t>(requested_sources.front()):std::nullopt;
+            const auto initial_batch=requested_sources.size()>1?requested_sources:std::vector<size_t>{};
             if (!exposure_ready()) return;
             const auto* print = &m_plater->sla_print();
             const auto stamp = print->step_state_with_timestamp(slapsRasterize).timestamp;
@@ -5464,12 +5468,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             SLAIslandSupportPlan plan;
             try {
                 wxBusyCursor busy;
-                plan = print->island_support_plan(.01,1,1.5,{},.20,initial_source);
+                plan = print->island_support_plan(.01,1,1.5,{},.20,initial_source,initial_batch);
             } catch (const std::exception& e) {
                 wxMessageBox(from_u8(e.what()), _L("Add island supports"), wxOK | wxICON_ERROR, this);
                 return;
             }
-            std::optional<size_t> prepared_weak_layer,prepared_source_layer=initial_source;double prepared_ratio=.20;
+            std::optional<size_t> prepared_weak_layer,prepared_source_layer=initial_source;std::vector<size_t> prepared_batch=initial_batch;double prepared_ratio=.20;
             auto summarize=[&] {
                 wxString text=(prepared_weak_layer?_L("Uncovered weak regions"):_L("Disconnected regions"))+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.regions))+
                     _L("New surface contacts")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.added_points))+
@@ -5477,6 +5481,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     _L("Requested geometric contacts")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.requested_contacts))+
                     _L("Regions reaching requested contact count")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.fully_sampled_regions));
                 if(prepared_source_layer)text+="\n"+_L("Selected isolated source layer")+wxString::Format(": %llu",static_cast<unsigned long long>(*prepared_source_layer+1));
+                if(!prepared_batch.empty()){text+="\n"+_L("Selected isolated source layers")+wxString::Format(": %llu | ",static_cast<unsigned long long>(prepared_batch.size()));for(size_t i=0;i<std::min(size_t(20),prepared_batch.size());++i){if(i)text+=", ";text+=wxString::Format("%llu",static_cast<unsigned long long>(prepared_batch[i]+1));}if(prepared_batch.size()>20)text+="…";}
                 if(plan.limited)text+="\n"+_L("Island repair exceeded its work limit. No partial edits will be applied.");
                 else if(plan.edits.empty())text+="\n"+_L("No new contact was found. Enable supports on affected models, or place supports manually.");
                 return text+"\n"+_L("Existing contacts will be retained. Affected automatic contacts become editable manual contacts; instances of the same model share contacts.")+
@@ -5491,7 +5496,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             content->Add(summary,1,wxEXPAND|wxALL,FromDIP(12));
             auto* weak_mode=new wxCheckBox(&confirm,wxID_ANY,_L("Plan contacts for a weak contact layer instead of disconnected islands"));
             weak_mode->SetName("entropy-sla-repair-weak");content->Add(weak_mode,0,wxEXPAND|wxALL,FromDIP(8));
-            auto* settings=new wxFlexGridSizer(5,2,FromDIP(6),FromDIP(6));
+            auto* settings=new wxFlexGridSizer(6,2,FromDIP(6),FromDIP(6));
             settings->Add(new wxStaticText(&confirm,wxID_ANY,_L("Weak contact layer number")),0,wxALIGN_CENTER_VERTICAL);
             const size_t available_layers=std::min<size_t>(print->print_layers().size(),20000);
             auto* weak_layer=new wxSpinCtrl(&confirm,wxID_ANY,"1",wxDefaultPosition,wxDefaultSize,wxSP_ARROW_KEYS,1,int(std::max<size_t>(available_layers,1)),1);
@@ -5502,7 +5507,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             settings->Add(new wxStaticText(&confirm,wxID_ANY,_L("Isolated source layer (0 = all islands)")),0,wxALIGN_CENTER_VERTICAL);
             auto* source_layer=new wxSpinCtrl(&confirm,wxID_ANY,"0",wxDefaultPosition,wxDefaultSize,wxSP_ARROW_KEYS,0,int(available_layers),initial_source?int(*initial_source+1):0);
             source_layer->SetName("entropy-sla-repair-source-layer");source_layer->SetValue(initial_source?int(*initial_source+1):0);settings->Add(source_layer,1,wxEXPAND);
-            weak_mode->Bind(wxEVT_CHECKBOX,[weak_mode,weak_layer,weak_ratio,source_layer](wxCommandEvent&){weak_layer->Enable(weak_mode->GetValue());weak_ratio->Enable(weak_mode->GetValue());source_layer->Enable(!weak_mode->GetValue());});
+            settings->Add(new wxStaticText(&confirm,wxID_ANY,_L("Multiple source layers (comma separated)")),0,wxALIGN_CENTER_VERTICAL);
+            wxString initial_list;for(size_t i=0;i<initial_batch.size();++i){if(i)initial_list+=",";initial_list+=wxString::Format("%llu",static_cast<unsigned long long>(initial_batch[i]+1));}
+            auto* batch_layers=new wxTextCtrl(&confirm,wxID_ANY,initial_list);batch_layers->SetName("entropy-sla-repair-source-batch");settings->Add(batch_layers,1,wxEXPAND);
+            weak_mode->Bind(wxEVT_CHECKBOX,[weak_mode,weak_layer,weak_ratio,source_layer,batch_layers](wxCommandEvent&){weak_layer->Enable(weak_mode->GetValue());weak_ratio->Enable(weak_mode->GetValue());source_layer->Enable(!weak_mode->GetValue());batch_layers->Enable(!weak_mode->GetValue());});
             settings->Add(new wxStaticText(&confirm,wxID_ANY,_L("Maximum contacts per island (1–8)")),0,wxALIGN_CENTER_VERTICAL);
             auto* contact_count=new wxSpinCtrl(&confirm,wxID_ANY,"1",wxDefaultPosition,wxDefaultSize,wxSP_ARROW_KEYS,1,8,1);
             contact_count->SetName("entropy-sla-island-contact-count");settings->Add(contact_count,1,wxEXPAND);
@@ -5525,9 +5533,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 layer=size_t(weak_layer->GetValue()-1);ratio=percent/100.;return true;
             };
             auto read_source=[&]()->std::optional<size_t>{return !weak_mode->GetValue()&&source_layer->GetValue()>0?std::optional<size_t>(size_t(source_layer->GetValue()-1)):std::nullopt;};
+            auto read_batch=[&](std::vector<size_t>& result){result.clear();if(weak_mode->GetValue())return true;
+                wxString raw=batch_layers->GetValue();raw.Trim(true).Trim(false);if(raw.empty())return true;raw.Replace(wxString::FromUTF8("，"),",");if(read_source()||raw.length()>2000)return false;
+                while(!raw.empty()){const int comma=raw.Find(',');wxString token=comma==wxNOT_FOUND?raw:raw.Left(size_t(comma));token.Trim(true).Trim(false);unsigned long long n=0;
+                    if(token.empty()||!token.ToULongLong(&n)||!n||n>available_layers||result.size()>=200)return false;result.push_back(size_t(n-1));
+                    if(comma==wxNOT_FOUND)break;raw=raw.Mid(size_t(comma)+1);if(raw.empty())return false;}
+                std::sort(result.begin(),result.end());return std::adjacent_find(result.begin(),result.end())==result.end();};
             yes->Enable(!plan.edits.empty()&&!plan.limited);
             recalc->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
-                double value=0.,ratio=.20;std::optional<size_t> layer;
+                double value=0.,ratio=.20;std::optional<size_t> layer;std::vector<size_t> batch;
+                if(!read_batch(batch)){summary->SetLabel(_L("Choose up to 200 distinct source layers, without a single-layer selection."));yes->Enable(false);confirm.Layout();return;}
                 if(!read_weak(layer,ratio)){summary->SetLabel(_L("Select a valid completed weak contact layer and percentage."));yes->Enable(false);confirm.Layout();return;}
                 if(!spacing->GetValue().ToDouble(&value)||!std::isfinite(value)||value<.5||value>20.){
                     summary->SetLabel(_L("Enter XY spacing between 0.5 and 20 mm."));yes->Enable(false);confirm.Layout();return;
@@ -5538,15 +5553,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 try{
                     wxBusyCursor busy;
-                    const auto source=read_source();plan=print->island_support_plan(.01,size_t(contact_count->GetValue()),value,layer,ratio,source);
-                    prepared_count=contact_count->GetValue();prepared_spacing=value;prepared_weak_layer=layer;prepared_ratio=ratio;prepared_source_layer=source;
+                    const auto source=read_source();plan=print->island_support_plan(.01,size_t(contact_count->GetValue()),value,layer,ratio,source,batch);
+                    prepared_count=contact_count->GetValue();prepared_spacing=value;prepared_weak_layer=layer;prepared_ratio=ratio;prepared_source_layer=source;prepared_batch=batch;
                     summary->SetLabel(summarize());summary->Wrap(FromDIP(510));
                     yes->Enable(!plan.edits.empty()&&!plan.limited);confirm.Layout();confirm.Fit();
                 }catch(const std::exception& e){summary->SetLabel(from_u8(e.what()));yes->Enable(false);confirm.Layout();}
             });
             yes->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
-                double value=0.,ratio=.20;std::optional<size_t> layer;
-                if(!read_weak(layer,ratio)||layer!=prepared_weak_layer||read_source()!=prepared_source_layer||std::abs(ratio-prepared_ratio)>1e-9||contact_count->GetValue()!=prepared_count||!spacing->GetValue().ToDouble(&value)||
+                double value=0.,ratio=.20;std::optional<size_t> layer;std::vector<size_t> batch;
+                if(!read_batch(batch)||batch!=prepared_batch||!read_weak(layer,ratio)||layer!=prepared_weak_layer||read_source()!=prepared_source_layer||std::abs(ratio-prepared_ratio)>1e-9||contact_count->GetValue()!=prepared_count||!spacing->GetValue().ToDouble(&value)||
                    std::abs(value-prepared_spacing)>1e-9||plan.edits.empty()||plan.limited){
                     summary->SetLabel(_L("Recalculate verified contacts before applying changed settings."));confirm.Layout();return;
                 }

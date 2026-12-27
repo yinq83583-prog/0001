@@ -7217,6 +7217,17 @@ void GUI_App::post_init()
                             wxCommandEvent scoped_click(wxEVT_BUTTON,button->GetId());scoped_click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(scoped_click);
                             if(!*scope_checked||object->sla_support_points!=*repair_points)throw std::runtime_error("Actual scoped source repair preview did not preserve original contacts on cancel");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual isolated source layer support plan scoped contacts and cancelled without mutation";
+                            if(print.print_layers().size()<2)throw std::runtime_error("Actual source fixture needs two layers");
+                            std::vector<size_t> batch_layers{source_layer-1,source_layer<print.print_layers().size()?source_layer:source_layer-2};std::sort(batch_layers.begin(),batch_layers.end());
+                            const auto batch_plan=print.island_support_plan(.01,3,1.0,{},.20,{},batch_layers);if(batch_plan.limited||batch_plan.edits.empty())throw std::runtime_error("Actual source-layer batch did not yield contacts");
+                            auto batch_checked=std::make_shared<bool>(false);CallAfter([batch_checked,batch_layers,batch_plan]{auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-island-repair-confirm"));if(!dialog)return;
+                                auto* batch=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-repair-source-batch",dialog));auto* count=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-island-contact-count",dialog));auto* spacing=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-island-contact-spacing",dialog));
+                                auto* recalc=wxWindow::FindWindowByName("entropy-sla-island-recalculate",dialog);auto* summary=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-island-plan-summary",dialog));auto* yes=dialog->FindWindow(wxID_YES);
+                                if(batch&&count&&spacing&&recalc&&summary&&yes){batch->SetValue(wxString::Format("%llu,%llu",static_cast<unsigned long long>(batch_layers[0]+1),static_cast<unsigned long long>(batch_layers[1]+1)));count->SetValue(3);spacing->SetValue("1.0");wxCommandEvent regen(wxEVT_BUTTON,recalc->GetId());regen.SetEventObject(recalc);recalc->GetEventHandler()->ProcessEvent(regen);
+                                    *batch_checked=yes->IsEnabled()&&summary->GetLabel().Contains(_L("Selected isolated source layers")+": 2")&&summary->GetLabel().Contains(_L("New surface contacts")+wxString::Format(": %llu",static_cast<unsigned long long>(batch_plan.added_points)));}
+                                dialog->EndModal(wxID_NO);});
+                            button->GetEventHandler()->ProcessEvent(scoped_click);if(!*batch_checked||object->sla_support_points!=*repair_points)throw std::runtime_error("Actual batch source repair preview did not preserve original contacts on cancel");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual batch source layer plan matches verified contact count";
                             auto confirmed = std::make_shared<bool>(false);
                             CallAfter([confirmed,expected=plan.added_points] {
                                 auto* dialog = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-island-repair-confirm"));

@@ -43086,3 +43086,21 @@ msgstr "孤立来源层（0 = 全部孤岛）"
 
 msgid "Plan supports at earliest origin"
 msgstr "为最早来源规划支撑"
+
+msgid "Choose only one repair scope."
+msgstr "只能选择一种支撑修复范围。"
+
+msgid "Select up to 200 unique completed isolated source layers."
+msgstr "请选择最多200个不重复且已完成的孤立来源层。"
+
+msgid "Selected isolated source layers"
+msgstr "所选孤立来源层集合"
+
+msgid "Multiple source layers (comma separated)"
+msgstr "多个来源层（逗号分隔）"
+
+msgid "Plan supports at all listed origins"
+msgstr "为所有已列来源规划支撑"
+
+msgid "Choose up to 200 distinct source layers, without a single-layer selection."
+msgstr "请选择最多200个不同来源层，并将单层选择设为0。"

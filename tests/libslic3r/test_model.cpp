@@ -2238,6 +2238,11 @@ TEST_CASE("Native SLA island repair proposes real contacts and preserves manual 
     const sla::IndexedMesh target_surface(mesh);for(size_t i=1;i<targeted.edits.front().points.size();++i){const auto& point=targeted.edits.front().points[i];CHECK(point.is_new_island);CHECK(target_surface.squared_distance(point.pos.cast<double>())<1.e-8);}
     CHECK_THROWS_AS(print.island_support_plan(.01,2,1.5,*weak_layer,1.,source_layer),SlicingError);
     CHECK_THROWS_AS(print.island_support_plan(.01,2,1.5,{},.20,before.checked_layers),SlicingError);
+    auto batch_layers=std::vector<size_t>{*source_layer,(*source_layer+1<before.checked_layers)?*source_layer+1:*source_layer-1};std::sort(batch_layers.begin(),batch_layers.end());
+    const auto batch=print.island_support_plan(.01,2,1.5,{},.20,{},batch_layers);REQUIRE_FALSE(batch.limited);REQUIRE_FALSE(batch.edits.empty());
+    CHECK(batch.regions==print.island_layer_polygons(batch_layers[0],.01).size()+print.island_layer_polygons(batch_layers[1],.01).size());CHECK(batch.edits.front().points.front()==existing);
+    CHECK_THROWS_AS(print.island_support_plan(.01,2,1.5,{},.20,{},std::vector<size_t>{*source_layer,*source_layer}),SlicingError);
+    CHECK_THROWS_AS(print.island_support_plan(.01,2,1.5,{},.20,*source_layer,batch_layers),SlicingError);
     object->replace_sla_support_points(targeted.edits.front().points);process();CHECK(print.island_report().disconnected_regions<before.disconnected_regions);
     object->replace_sla_support_points({existing});process();CHECK(print.island_report().disconnected_regions==before.disconnected_regions);
     const auto plan = print.island_support_plan();
@@ -6331,4 +6336,22 @@ TEST_CASE("SLA support-only reachability preserves component identity across lay
     auto high=sla_support_chain_step({b},middle.reachable,false,vertices,pairs);CHECK(high.unlinked_regions==1);CHECK(high.reachable.empty());
     auto absent=sla_support_chain_step({a},{},false,vertices,pairs);CHECK(absent.unlinked_regions==1);
     size_t no_pairs=0;CHECK(sla_support_chain_step({a},seed.reachable,false,vertices,no_pairs).limited);
+}
+
+TEST_CASE("SLA batch source-layer repair verifies two real disconnected model origins", "[Model][SLA]")
+{
+    Model model;auto* object=model.add_object();TriangleMesh mesh=make_cube(8,8,4);
+    TriangleMesh upper=make_cube(6,6,3);upper.translate(12.f,0.f,4.f);mesh.merge(upper);
+    TriangleMesh higher=make_cube(6,6,3);higher.translate(24.f,0.f,8.f);mesh.merge(higher);
+    object->add_volume(mesh,false);object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    const sla::SupportPoint existing(Vec3f(4.f,4.f,0.f),.4f,false);object->replace_sla_support_points({existing});
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;options.supports_enable.value=true;options.support_object_elevation.value=5.;options.support_head_front_diameter.value=.8;
+    options.pad_enable.value=false;options.hollowing_enable.value=false;options.layer_height.value=.25;options.initial_layer_height.value=.25;options.display_width.value=100.;options.display_height.value=80.;options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.display_mirror_x.value=false;options.display_mirror_y.value=false;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);auto process=[&]{print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));print.set_task(PrintBase::TaskParams());print.process();print.finalize();REQUIRE(print.exposure_stack_ready());};process();
+    const auto before=print.island_report();std::vector<size_t> selected;
+    for(size_t layer:before.affected_layer_indices){const auto plan=print.island_support_plan(.01,2,1.5,{},.20,layer);if(!plan.limited&&plan.added_points)selected.push_back(layer);}REQUIRE(selected.size()>=2);
+    const auto plan=print.island_support_plan(.01,2,1.5,{},.20,{},selected);REQUIRE_FALSE(plan.limited);REQUIRE(plan.edits.size()==1);CHECK(plan.edits.front().points.front()==existing);CHECK(object->sla_support_points.size()==1);
+    bool first=false,second=false;const sla::IndexedMesh real(mesh);for(size_t i=1;i<plan.edits.front().points.size();++i){const auto& point=plan.edits.front().points[i];CHECK(real.squared_distance(point.pos.cast<double>())<1e-8);first|=point.pos.x()>12.f&&point.pos.x()<18.f&&std::abs(point.pos.z()-4.f)<1e-4f;second|=point.pos.x()>24.f&&point.pos.x()<30.f&&std::abs(point.pos.z()-8.f)<1e-4f;}CHECK(first);CHECK(second);
+    object->replace_sla_support_points(plan.edits.front().points);process();CHECK(print.island_report().disconnected_regions<before.disconnected_regions);CHECK(object->sla_support_points.front()==existing);
 }

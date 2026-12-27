@@ -1633,7 +1633,7 @@ ExPolygons SLAPrint::island_layer_polygons(size_t i, double min_area_mm2) const
 }
 
 SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2,size_t max_contacts_per_region,double xy_spacing_mm,
-    std::optional<size_t> weak_layer,double weak_ratio,std::optional<size_t> island_layer) const
+    std::optional<size_t> weak_layer,double weak_ratio,std::optional<size_t> island_layer,const std::vector<size_t>& island_layers) const
 {
     // Work in the exact merged exposure regions, not their bounding-box centers.
     // Some disconnected regions contain only support/pad material; these cannot
@@ -1642,7 +1642,7 @@ SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2,size_t ma
         throw SlicingError(L("Invalid island contact count or spacing."));
     SLAIslandSupportPlan plan;
     std::vector<size_t> layers;ExPolygons weak_regions;
-    if(weak_layer&&island_layer)throw SlicingError(L("Choose either a weak contact layer or an isolated source layer."));
+    if((weak_layer&&island_layer)||(!island_layers.empty()&&(weak_layer||island_layer)))throw SlicingError(L("Choose only one repair scope."));
     if(weak_layer){
         if(!exposure_stack_ready()||*weak_layer>=m_printer_input.size())throw SlicingError(L("Select a valid completed weak contact layer."));
         weak_regions=weak_contact_layer_polygons(*weak_layer,weak_ratio,min_area_mm2);
@@ -1651,6 +1651,10 @@ SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2,size_t ma
     }else if(island_layer){
         if(!exposure_stack_ready()||*island_layer>=m_printer_input.size())throw SlicingError(L("Select a valid completed isolated source layer."));
         plan.regions=island_layer_polygons(*island_layer,min_area_mm2).size();layers.push_back(*island_layer);
+    }else if(!island_layers.empty()){
+        if(!exposure_stack_ready()||island_layers.size()>200||!std::is_sorted(island_layers.begin(),island_layers.end())||std::adjacent_find(island_layers.begin(),island_layers.end())!=island_layers.end()||island_layers.back()>=m_printer_input.size())
+            throw SlicingError(L("Select up to 200 unique completed isolated source layers."));
+        layers=island_layers;for(size_t layer:layers){const size_t n=island_layer_polygons(layer,min_area_mm2).size();if(n>10000-plan.regions){SLAIslandSupportPlan denied;denied.limited=true;return denied;}plan.regions+=n;}
     }else{
         const auto report=island_report(min_area_mm2);plan.regions=report.disconnected_regions;layers=report.affected_layer_indices;
     }

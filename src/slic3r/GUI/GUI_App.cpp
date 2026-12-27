@@ -4280,13 +4280,27 @@ void GUI_App::post_init()
                                 auto click=[&](wxWindow* b){wxCommandEvent e(wxEVT_BUTTON,b->GetId());e.SetEventObject(b);b->GetEventHandler()->ProcessEvent(e);};
                                 click(apply);if(!place->IsEnabled()){dialog->EndModal(wxID_CANCEL);return;}
                                 auto canceled=std::make_shared<bool>(false);
-                                CallAfter([canceled](){auto* confirm=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-candidate-drain-confirm"));if(confirm){*canceled=true;confirm->EndModal(wxID_CANCEL);}});
-                                click(place);
+                                // A CallAfter queued inside this modal handler can run before the
+                                // child confirmation opens. Drive the actual nested dialog with
+                                // its own bounded timer instead.
+                                wxTimer cancel_timer;int cancel_ticks=0;
+                                cancel_timer.Bind(wxEVT_TIMER,[&cancel_timer,&cancel_ticks,canceled,dialog](wxTimerEvent&){
+                                    ++cancel_ticks;
+                                    auto* confirm=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-candidate-drain-confirm"));
+                                    if(confirm&&confirm->IsModal()){*canceled=true;cancel_timer.Stop();BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: candidate drain actual confirmation canceled";confirm->EndModal(wxID_CANCEL);}
+                                    else if(cancel_ticks>100){cancel_timer.Stop();BOOST_LOG_TRIVIAL(error)<<"Workspace smoke diagnostic: candidate cancel confirmation not found";if(dialog->IsModal())dialog->EndModal(wxID_CANCEL);}
+                                });cancel_timer.Start(100);BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: opening actual candidate drain cancel confirmation";
+                                click(place);cancel_timer.Stop();
                                 const auto& objects=plater_->model().objects;
                                 if(!*canceled||objects.size()!=1||!objects.front()->sla_drain_holes.empty()){dialog->EndModal(wxID_CANCEL);return;}
-                                auto confirmed=std::make_shared<bool>(false);
-                                CallAfter([confirmed,expected_extension](){auto* confirm=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-candidate-drain-confirm"));if(!confirm)return;auto* summary=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-candidate-drain-summary",confirm));*confirmed=summary&&summary->GetLabel().Contains(wxString::Format("%.3f",expected_extension));confirm->EndModal(*confirmed?wxID_OK:wxID_CANCEL);});
-                                click(place);
+                                auto confirmed=std::make_shared<bool>(false);wxTimer confirm_timer;int confirm_ticks=0;
+                                confirm_timer.Bind(wxEVT_TIMER,[&confirm_timer,&confirm_ticks,confirmed,expected_extension,dialog](wxTimerEvent&){
+                                    ++confirm_ticks;auto* confirm=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-candidate-drain-confirm"));
+                                    if(confirm&&confirm->IsModal()){confirm_timer.Stop();auto* summary=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-candidate-drain-summary",confirm));
+                                        *confirmed=summary&&summary->GetLabel().Contains(wxString::Format("%.3f",expected_extension));BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: candidate actual confirmation geometry matches="<<*confirmed;confirm->EndModal(*confirmed?wxID_OK:wxID_CANCEL);}
+                                    else if(confirm_ticks>100){confirm_timer.Stop();BOOST_LOG_TRIVIAL(error)<<"Workspace smoke diagnostic: candidate confirm dialog not found";if(dialog->IsModal())dialog->EndModal(wxID_CANCEL);}
+                                });confirm_timer.Start(100);BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: opening actual candidate drain approval";
+                                click(place);confirm_timer.Stop();
                                 *placed=*confirmed;
                                 if(!*placed&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
                             });

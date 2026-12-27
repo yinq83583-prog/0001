@@ -42678,3 +42678,27 @@ msgstr "仅比较选中实例的真实物理缩放及镜像；其他副本不变
 
 msgid "Selected instance orientation could not be validated. Other copies were not changed."
 msgstr "无法验证选中实例朝向；其他副本未改变。"
+
+msgid "Compare actual sampled layer areas"
+msgstr "比较真实采样层截面积"
+
+msgid "Selected instance changed. Reopen orientation comparison."
+msgstr "选中实例已变化，请重新打开朝向对比。"
+
+msgid "Section sampling requires a closed input mesh."
+msgstr "截面采样要求闭合输入网格。"
+
+msgid "Section sampling unavailable or exceeded its work budget."
+msgstr "截面采样不可用或超出几何计算预算。"
+
+msgid "Physical sections sampled per orientation"
+msgstr "每个朝向采样的真实截面数"
+
+msgid "Sampled peak area (mm²) | mean area (mm²) | peak height above model bottom (mm)"
+msgstr "采样峰值面积（mm²）｜平均面积（mm²）｜峰值距模型底面高度（mm）"
+
+msgid "Lowest sampled peak area"
+msgstr "采样峰值面积最小的朝向"
+
+msgid "Real model-only section samples; not every print layer, supports, suction force or actual separation load."
+msgstr "真实模型独立截面采样；不是所有实际打印层，不含支撑，不等于吸杯力或真实剥离载荷。"

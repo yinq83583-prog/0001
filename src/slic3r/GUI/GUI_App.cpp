@@ -1964,8 +1964,10 @@ void GUI_App::post_init()
                                 const auto advice=sla::analyze_orientation_options(object->raw_mesh(),object->instances.front()->get_matrix());
                                 if(!advice.evaluated)throw std::runtime_error("Actual SLA model orientation advice geometry unavailable");
                                 const auto expected=advice.options[4];
+                                const auto sections=sla::analyze_orientation_sections(object->raw_mesh(),object->instances.front()->get_matrix(),advice);
+                                if(!sections.evaluated)throw std::runtime_error("Actual closed cup section comparison unavailable");
                                 timer->Stop();auto checked=std::make_shared<bool>(false);
-                                CallAfter([checked,expected]{
+                                CallAfter([checked,expected,sections]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-orientation-advice-dialog"));
                                     if(!dialog)return;
                                     auto* option=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-orientation-option",dialog));
@@ -1980,6 +1982,24 @@ void GUI_App::post_init()
                                             if(image.GetRed(x,y)==244&&image.GetGreen(x,y)==123&&image.GetBlue(x,y)==61)++amber;
                                         }
                                         *checked=*checked&&cyan>0&&amber>0;
+                                        auto* compare=wxWindow::FindWindowByName("entropy-sla-orientation-sections",dialog);
+                                        auto* section_chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-orientation-section-chart",dialog));
+                                        if(*checked&&compare&&section_chart){
+                                            wxCommandEvent sample(wxEVT_BUTTON,compare->GetId());sample.SetEventObject(compare);compare->GetEventHandler()->ProcessEvent(sample);
+                                            const auto& tilt=sections.options[4];
+                                            *checked=detail->GetValue().Contains(_L("Physical sections sampled per orientation")+wxString::Format(": %llu",static_cast<unsigned long long>(sections.samples_per_option)))&&
+                                                detail->GetValue().Contains(_L("Example 30° tilt around X")+wxString::Format(": %.3f | %.3f | %.3f",tilt.peak_mm2,tilt.mean_mm2,tilt.peak_z_mm))&&
+                                                section_chart->IsShown()&&section_chart->GetBitmap().IsOk();
+                                            if(*checked){
+                                                const wxImage pixels=section_chart->GetBitmap().ConvertToImage();size_t purple=0,green=0;
+                                                for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x){
+                                                    if(pixels.GetRed(x,y)==172&&pixels.GetGreen(x,y)==125&&pixels.GetBlue(x,y)==255)++purple;
+                                                    if(pixels.GetRed(x,y)==92&&pixels.GetGreen(x,y)==214&&pixels.GetBlue(x,y)==143)++green;
+                                                }
+                                                *checked=purple>0&&green>0;
+                                            }
+                                            if(*checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA orientation sampled actual closed model sections and charted peak areas";
+                                        }else *checked=false;
                                         option->SetSelection(4);
                                     }
                                     dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);

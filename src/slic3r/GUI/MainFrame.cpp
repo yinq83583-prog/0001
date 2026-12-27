@@ -862,7 +862,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(!report.evaluated){
                     wxMessageBox(_L("Orientation comparison unavailable: invalid mesh or geometry work limit."),_L("SLA orientation comparison"),wxOK|wxICON_WARNING,this);return;
                 }
-                wxDialog dialog(this,wxID_ANY,_L("SLA orientation comparison"),wxDefaultPosition,FromDIP(wxSize(760,560)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                wxDialog dialog(this,wxID_ANY,_L("SLA orientation comparison"),wxDefaultPosition,FromDIP(wxSize(790,700)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 dialog.SetName("entropy-sla-orientation-advice-dialog");
                 auto* layout=new wxBoxSizer(wxVERTICAL);
                 auto* intro=new wxStaticText(&dialog,wxID_ANY,_L("Compare only the selected physical instance with its scale and mirror. Other copies stay unchanged. Downward-facing area above 45° is a geometric proxy, not generated support or suction analysis."));
@@ -903,6 +903,52 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 layout->Add(bitmap,0,wxALIGN_CENTER|wxALL,FromDIP(6));
                 auto* key=new wxStaticText(&dialog,wxID_ANY,_L("Cyan: relative model height. Orange: relative downward-facing area. Each series has its own scale."));
                 key->Wrap(FromDIP(700));layout->Add(key,0,wxALL|wxEXPAND,FromDIP(4));
+                auto* compare_sections=new wxButton(&dialog,wxID_ANY,_L("Compare actual sampled layer areas"));
+                compare_sections->SetName("entropy-sla-orientation-sections");layout->Add(compare_sections,0,wxALL|wxEXPAND,FromDIP(6));
+                auto* section_chart=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);section_chart->SetName("entropy-sla-orientation-section-chart");
+                layout->Add(section_chart,0,wxALIGN_CENTER|wxALL,FromDIP(4));section_chart->Hide();
+                compare_sections->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    section_chart->SetBitmap(wxNullBitmap);section_chart->Hide();details->ChangeValue(info);
+                    const auto& current=m_plater->model().objects;
+                    if(idx>=current.size()||current[idx]->id()!=object_id||instance_index>=current[idx]->instances.size()||
+                       current[idx]->instances[instance_index]->id()!=instance_id||
+                       !current[idx]->instances[instance_index]->get_matrix().matrix().isApprox(before.matrix(),1.e-8)){
+                        details->ChangeValue(info+"\n"+_L("Selected instance changed. Reopen orientation comparison."));dialog.Layout();return;
+                    }
+                    try{
+                        sla::OrientationSectionAdvice sections;
+                        {wxBusyCursor busy;sections=sla::analyze_orientation_sections(current[idx]->raw_mesh(),before,report);}
+                        if(!sections.evaluated){
+                            details->ChangeValue(info+"\n"+(sections.open_mesh?_L("Section sampling requires a closed input mesh."):_L("Section sampling unavailable or exceeded its work budget.")));dialog.Layout();return;
+                        }
+                        wxString result=info+"\n"+_L("Physical sections sampled per orientation")+wxString::Format(": %llu\n",static_cast<unsigned long long>(sections.samples_per_option))+
+                            _L("Sampled peak area (mm²) | mean area (mm²) | peak height above model bottom (mm)")+"\n";
+                        for(size_t i=0;i<names.size();++i){
+                            const auto& option=sections.options[i];
+                            result+=names[i]+wxString::Format(": %.3f | %.3f | %.3f\n",option.peak_mm2,option.mean_mm2,option.peak_z_mm);
+                        }
+                        result+=_L("Lowest sampled peak area")+": "+names[sections.best_option]+"\n"+
+                            _L("Real model-only section samples; not every print layer, supports, suction force or actual separation load.");
+                        details->ChangeValue(result);
+                        constexpr int sw=630,sh=100;wxBitmap bm(sw,sh,24);
+                        if(bm.IsOk()){
+                            double max_area=0.;for(const auto& option:sections.options)max_area=std::max(max_area,option.peak_mm2);
+                            {
+                                wxMemoryDC dc(bm);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
+                                dc.SetPen(*wxTRANSPARENT_PEN);dc.SetTextForeground(wxColour(219,230,238));
+                                for(size_t i=0;i<names.size();++i){
+                                    const auto& o=sections.options[i];const int x=28+int(i)*120,bottom=sh-18;
+                                    const int height=int(std::lround((sh-26.)*o.peak_mm2/std::max(1.e-9,max_area)));
+                                    dc.SetBrush(wxBrush(i==sections.best_option?wxColour(92,214,143):wxColour(172,125,255)));
+                                    if(height>0)dc.DrawRectangle(x,bottom-height,55,height);
+                                    dc.DrawText(wxString::Format("%llu",static_cast<unsigned long long>(i+1)),x+22,bottom+2);
+                                }
+                                dc.SelectObject(wxNullBitmap);
+                            }
+                            section_chart->SetBitmap(bm);section_chart->Show();dialog.Layout();
+                        }
+                    }catch(const std::exception& ex){details->ChangeValue(info+"\n"+from_u8(ex.what()));dialog.Layout();}
+                });
                 layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));dialog.SetSizer(layout);dialog.CentreOnParent();
                 if(dialog.ShowModal()!=wxID_OK||!orientation_ready())return;
                 const int choice=options->GetSelection();

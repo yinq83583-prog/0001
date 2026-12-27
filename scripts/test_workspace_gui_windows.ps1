@@ -162,6 +162,7 @@ try {
                 $log -notmatch 'Workspace smoke: real SLA recessed surface oriented down, lowest point on bed' -or
                 $log -notmatch 'Workspace smoke: one undo restored actual SLA surface orientation' -or
                 $log -notmatch 'Workspace smoke: real SLA orientation comparison chart applied chosen physical tilt and placed on bed' -or
+                $log -notmatch 'Workspace smoke: real SLA orientation sampled actual closed model sections and charted peak areas' -or
                 $log -notmatch 'Workspace smoke: one undo restored exact original SLA orientation after advice' -or
                 $log -notmatch 'Workspace smoke: actual orientation changed only selected scaled mirrored instance, sibling untouched' -or
                 $log -notmatch 'Workspace smoke: one undo restored both exact original SLA instance transforms' -or

@@ -84,6 +84,16 @@ OrientationAdvice analyze_orientation_options(const TriangleMesh& mesh,const Tra
 // Caller owns the editor snapshot and background refresh.
 bool apply_orientation_option_to_instance(ModelObject& object,size_t instance_index,const OrientationOption& option,
     const Transform3d& expected_before);
+// Compare real horizontal model-only section areas at sampled physical heights.
+// Finite sampling does not establish the global peak or a separation force.
+struct OrientationSectionOption { double peak_mm2=0.,mean_mm2=0.,peak_z_mm=0.; };
+struct OrientationSectionAdvice {
+    std::array<OrientationSectionOption,5> options;
+    size_t samples_per_option=0,best_option=0;
+    bool evaluated=false,limited=false,open_mesh=false;
+};
+OrientationSectionAdvice analyze_orientation_sections(const TriangleMesh& mesh,const Transform3d& instance,
+    const OrientationAdvice& advice,size_t work_budget=12000000);
 
 } // namespace sla
 } // namespace Slic3r

@@ -6014,3 +6014,31 @@ TEST_CASE("SLA orientation applies only selected physical instance without movin
     CHECK(sibling->get_matrix().matrix().isApprox(sibling_before.matrix(),1.e-10));
 }
 
+
+
+TEST_CASE("SLA orientation section advice uses actual model-only contours at physical sampled heights", "[Model][SLA]")
+{
+    const auto box=make_cube(10,20,30);
+    const auto advice=sla::analyze_orientation_options(box,Transform3d::Identity());
+    REQUIRE(advice.evaluated);
+    const auto sections=sla::analyze_orientation_sections(box,Transform3d::Identity(),advice);
+    REQUIRE(sections.evaluated);CHECK(sections.samples_per_option==24);
+    CHECK(sections.options[0].peak_mm2==Catch::Approx(200.).margin(.01));
+    CHECK(sections.options[0].mean_mm2==Catch::Approx(200.).margin(.01));
+    CHECK(sections.options[1].peak_mm2==Catch::Approx(600.).margin(.03));
+    CHECK(sections.options[1].mean_mm2==Catch::Approx(600.).margin(.03));
+    CHECK(sections.options[0].peak_z_mm>0.);CHECK(sections.options[0].peak_z_mm<30.);
+    CHECK(sections.options[sections.best_option].peak_mm2<=sections.options[0].peak_mm2);
+    Transform3d mirrored=Transform3d::Identity();mirrored.linear()=Vec3d(-2,1,1).asDiagonal();mirrored.translation()=Vec3d(10,20,50);
+    const auto physical=sla::analyze_orientation_options(box,mirrored);
+    REQUIRE(physical.evaluated);
+    const auto mirror_sections=sla::analyze_orientation_sections(box,mirrored,physical);
+    REQUIRE(mirror_sections.evaluated);CHECK(mirror_sections.options[0].peak_mm2==Catch::Approx(400.).margin(.02));
+    auto open=box;open.its.indices.pop_back();
+    const auto denied=sla::analyze_orientation_sections(open,Transform3d::Identity(),advice);
+    CHECK_FALSE(denied.evaluated);CHECK(denied.open_mesh);
+    const auto limited=sla::analyze_orientation_sections(box,Transform3d::Identity(),advice,5*box.its.indices.size()*7);
+    CHECK_FALSE(limited.evaluated);CHECK(limited.limited);
+    const auto coarse=sla::analyze_orientation_sections(box,Transform3d::Identity(),advice,5*box.its.indices.size()*8);
+    REQUIRE(coarse.evaluated);CHECK(coarse.samples_per_option==8);CHECK(coarse.options[0].peak_mm2==Catch::Approx(200.).margin(.01));
+}

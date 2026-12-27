@@ -28,6 +28,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleMeshSlicer.hpp"
 
 namespace Slic3r { namespace sla {
 
@@ -583,6 +584,60 @@ bool apply_orientation_option_to_instance(ModelObject& object,size_t instance_in
         }
         return true;
     }catch(const std::exception&){rollback();return false;}
+}
+
+OrientationSectionAdvice analyze_orientation_sections(const TriangleMesh& mesh,const Transform3d& instance,
+    const OrientationAdvice& advice,size_t work_budget)
+{
+    OrientationSectionAdvice report;
+    if(!advice.evaluated||mesh.its.indices.empty()||mesh.its.vertices.empty()||
+       !instance.matrix().allFinite()||std::abs(instance.linear().determinant())<1.e-12)return report;
+    if(mesh.its.indices.size()>1000000||mesh.its.vertices.size()>1000000){report.limited=true;return report;}
+    const size_t samples=std::min(size_t(24),work_budget/5/mesh.its.indices.size());
+    if(samples<8){report.limited=true;return report;}
+    for(const auto& triangle:mesh.its.indices)for(int k=0;k<3;++k)
+        if(triangle[k]<0||size_t(triangle[k])>=mesh.its.vertices.size())return report;
+    if(its_num_open_edges(mesh.its)!=0){report.open_mesh=true;return report;}
+    TriangleMesh physical=mesh;
+    Transform3d physical_transform=Transform3d::Identity();physical_transform.linear()=instance.linear();
+    // Physical mirror reverses winding; use the same left-handed correction
+    // as the native triangle-mesh transform rather than guessing contour signs.
+    physical.transform(physical_transform,true);
+    const auto& its=physical.its;
+    constexpr double mm2_scale=SCALING_FACTOR*SCALING_FACTOR;
+    for(size_t index=0;index<advice.options.size();++index){
+        const auto& option=advice.options[index];
+        if(!option.axis.allFinite()||!std::isfinite(option.radians)||std::abs(option.axis.norm()-1.)>1.e-7)return report;
+        const Matrix3d r=Eigen::AngleAxisd(option.radians,option.axis).toRotationMatrix();
+        double lo=std::numeric_limits<double>::infinity(),hi=-lo;
+        for(const auto& p:its.vertices){
+            if(!p.allFinite())return report;
+            const double z=(r*p.cast<double>()).z();
+            lo=std::min(lo,z);hi=std::max(hi,z);
+        }
+        if(!std::isfinite(lo)||!std::isfinite(hi)||hi-lo<=1.e-6)return report;
+        std::vector<float> levels;levels.reserve(samples);
+        for(size_t i=0;i<samples;++i)levels.push_back(float(lo+(double(i)+.5)*(hi-lo)/double(samples)));
+        if(std::adjacent_find(levels.begin(),levels.end(),std::greater_equal<float>())!=levels.end())return report;
+        MeshSlicingParamsEx params;params.trafo.linear()=r;
+        const auto slices=slice_mesh_ex(its,levels,params);
+        if(slices.size()!=samples)return report;
+        auto& result=report.options[index];
+        for(size_t i=0;i<slices.size();++i){
+            double area=0.;for(const auto& poly:slices[i])area+=poly.area()*mm2_scale;
+            if(!std::isfinite(area)||area<0.)return report;
+            result.mean_mm2+=area;
+            if(area>result.peak_mm2){result.peak_mm2=area;result.peak_z_mm=double(levels[i])-lo;}
+        }
+        if(result.peak_mm2<=0.)return report;
+        result.mean_mm2/=double(samples);
+    }
+    report.samples_per_option=samples;
+    report.best_option=size_t(std::distance(report.options.begin(),
+        std::min_element(report.options.begin(),report.options.end(),[](const auto& a,const auto& b){
+            return a.peak_mm2!=b.peak_mm2?a.peak_mm2<b.peak_mm2:a.mean_mm2<b.mean_mm2;
+        })));
+    report.evaluated=true;return report;
 }
 
 }} // namespace Slic3r::sla

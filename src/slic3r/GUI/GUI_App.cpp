@@ -4264,6 +4264,53 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real enclosed SLA cavity volume presented, components=" << view->sla_cavity_volume_rendered_count()
                                 << ", triangles=" << cavity.volume_triangle_count;
                             *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            const auto proposed=plater_->sla_print().prepare_cavity_bore_placement(object->id(),object->instances.front()->id().id,1,middle_layer,2.);
+                            if(!proposed.valid||proposed.actual_outer_extension_mm<.9)throw std::runtime_error("Actual candidate native cutter plan unavailable");
+                            auto placed=std::make_shared<bool>(false);
+                            CallAfter([this,placed,middle_layer,expected_extension=proposed.actual_outer_extension_mm](){
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));if(!dialog)return;
+                                auto* component=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-cavity-component",dialog));
+                                auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-pocket-layer",dialog));
+                                auto* bore=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-cavity-bore-check",dialog));
+                                auto* diameter=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-cavity-bore-diameter",dialog));
+                                auto* apply=wxWindow::FindWindowByName("entropy-sla-pocket-layer-apply",dialog);
+                                auto* place=wxWindow::FindWindowByName("entropy-sla-cavity-bore-place",dialog);
+                                if(!component||!layer||!bore||!diameter||!apply||!place){dialog->EndModal(wxID_CANCEL);return;}
+                                component->SetValue(1);layer->SetValue(int(middle_layer));diameter->SetValue("2.0");bore->SetValue(true);
+                                auto click=[&](wxWindow* b){wxCommandEvent e(wxEVT_BUTTON,b->GetId());e.SetEventObject(b);b->GetEventHandler()->ProcessEvent(e);};
+                                click(apply);if(!place->IsEnabled()){dialog->EndModal(wxID_CANCEL);return;}
+                                auto canceled=std::make_shared<bool>(false);
+                                CallAfter([canceled](){auto* confirm=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-candidate-drain-confirm"));if(confirm){*canceled=true;confirm->EndModal(wxID_CANCEL);}});
+                                click(place);
+                                const auto& objects=plater_->model().objects;
+                                if(!*canceled||objects.size()!=1||!objects.front()->sla_drain_holes.empty()){dialog->EndModal(wxID_CANCEL);return;}
+                                auto confirmed=std::make_shared<bool>(false);
+                                CallAfter([confirmed,expected_extension](){auto* confirm=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-candidate-drain-confirm"));if(!confirm)return;auto* summary=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-candidate-drain-summary",confirm));*confirmed=summary&&summary->GetLabel().Contains(wxString::Format("%.3f",expected_extension));confirm->EndModal(*confirmed?wxID_OK:wxID_CANCEL);});
+                                click(place);
+                                *placed=*confirmed;
+                                if(!*placed&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
+                            });
+                            wxCommandEvent place_click(wxEVT_BUTTON,button->GetId());place_click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(place_click);
+                            object=find_object();
+                            if(!*placed||!object||object->sla_drain_holes.size()!=1||object->sla_drain_holes.front()!=proposed.hole)throw std::runtime_error("Actual explicitly confirmed candidate drain hole not saved");
+                            *repair_stage=2040;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==2040){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposObjectSlice)||printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp)return;
+                            const auto after=printed->cavity_report();
+                            if(!after.evaluated||after.enclosed_components!=0||object->sla_drain_holes.size()!=1)throw std::runtime_error("Actual confirmed candidate did not connect closed cavity on reslice");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            if(!plater_->can_undo())throw std::runtime_error("Candidate drain placement not undoable");
+                            *repair_stage=2041;plater_->undo();return;
+                        }
+                        if(*repair_stage==2041){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposObjectSlice)||printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp)return;
+                            const auto restored=printed->cavity_report();
+                            if(!restored.evaluated||restored.enclosed_components!=1||!object->sla_drain_holes.empty())throw std::runtime_error("One undo did not restore actual closed cavity and hole metadata");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual candidate drain canceled then confirmed native extended cutter resliced and undo restored closed cavity";
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
                             // Test a real watertight open cup before returning to
                             // the original solid fixture. Native layer regions
                             // must distinguish it from the enclosed shell.

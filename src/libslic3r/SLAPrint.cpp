@@ -2255,6 +2255,49 @@ SLABorePlateReview SLAPrint::review_bore_plate_obstacles(ObjectID selected_objec
     return out;
 }
 
+SLABorePlacementPlan SLAPrint::prepare_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm) const
+{
+    SLABorePlacementPlan plan;
+    if(!component||!selected_instance||!std::isfinite(diameter_mm)||diameter_mm<.5||diameter_mm>30.)return plan;
+    const auto* object=get_print_object_by_model_object_id(selected_object);
+    if(!object||!object->model_object()||object->model_object()->instances.size()!=1||object->instances().size()!=1||
+       object->instances().front().instance_id.id!=selected_instance||!object->is_step_done(slaposObjectSlice))return plan;
+    // Recompute against the current slice, not an earlier GUI preview.
+    const auto report=object->cavity_report(500000,false,0,0.,component,layer,diameter_mm);
+    const auto& center=report.selected_cavity_wall_ray;const auto& bore=report.selected_cavity_bore;
+    const auto& solid=report.selected_cavity_bore_solid;
+    if(!report.evaluated||!center.valid||!center.axis_eligible||!bore.valid||!solid.valid||!solid.inner_cap_clear||!solid.outer_cap_clear||
+       !report.selected_cavity_bore_clearance.evaluated||!report.selected_cavity_bore_clearance.clear)return plan;
+    const auto& tr=object->trafo();
+    if(!tr.matrix().allFinite()||std::abs(tr.linear().determinant())<1.e-12)return plan;
+    Vec3d local_axis=tr.linear().transpose()*center.inward_axis;
+    const Vec3d local_pos=tr.inverse()*center.entry;
+    if(!local_pos.allFinite()||!local_axis.allFinite()||local_axis.squaredNorm()<1.e-12)return plan;
+    local_axis.normalize();
+    sla::DrainHole hole(local_pos.cast<float>(),local_axis.cast<float>(),float(diameter_mm*.5),float(bore.required_depth_mm));
+    // Validate using the same float transform and extension as native drilling.
+    const Transform3f tf=tr.cast<float>();if(!tf.matrix().allFinite()||std::abs(tf.linear().determinant())<1.e-12f)return plan;
+    const Vec3f normal=(tf.linear().inverse().transpose()*hole.normal).normalized();
+    const Vec3f pos=tf*hole.pos;
+    if(!normal.allFinite()||!pos.allFinite()||(pos.cast<double>()-center.entry).norm()>.002||normal.cast<double>().dot(center.inward_axis)<.99999)return plan;
+    sla::DrainHole physical(pos,normal,hole.radius,hole.height);
+    const sla::IndexedMesh source(object->transformed_mesh());
+    const double extension=float(sla::drain_hole_entry_extension(source,physical));
+    if(!std::isfinite(extension)||extension<.1||extension>50.||extension+.002<bore.outer_extension_mm)return plan;
+    auto extended=bore;extended.outer_extension_mm=extension;
+    const auto extended_solid=review_sla_bore_solid(object->get_mesh_to_print(),center,extended);
+    if(!extended_solid.valid||!extended_solid.outer_cap_clear||!extended_solid.inner_cap_clear||
+       std::abs(extended_solid.circumscribed_material_mm3-solid.circumscribed_material_mm3)>.02)return plan;
+    const auto obstacles=review_sla_bore_clearance(center,extended,object->config().supports_enable.value,
+        object->is_step_done(slaposSupportTree)?&object->support_mesh():nullptr,object->config().pad_enable.value,
+        object->is_step_done(slaposPad)?&object->pad_mesh():nullptr);
+    const auto peers=review_bore_plate_obstacles(selected_object,selected_instance,center,extended);
+    if(!obstacles.evaluated||!obstacles.clear||!peers.evaluated||!peers.clear)return plan;
+    for(const auto& existing:object->model_object()->sla_drain_holes)
+        if((tr*existing.pos.cast<double>()-center.entry).squaredNorm()<.25)return plan;
+    plan.valid=true;plan.hole=hole;plan.actual_outer_extension_mm=extension;plan.inner_depth_mm=hole.height;plan.diameter_mm=2.*hole.radius;return plan;
+}
+
 SLAGeometryComponents SLAPrint::geometry_components() const
 {
     if (!exposure_stack_ready())

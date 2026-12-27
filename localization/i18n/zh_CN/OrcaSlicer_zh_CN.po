@@ -43632,3 +43632,31 @@ msgstr "绿色：采样及实体障碍检查已通过"
 
 msgid "Amber: incomplete or obstructed geometry checks"
 msgstr "黄色：几何检查未完成或存在障碍"
+
+
+msgid "Place verified candidate drain hole"
+msgstr "放置已验证候选排液孔"
+
+
+msgid "Actual native cutter extension or obstacle clearance could not be verified. No drain hole was added."
+msgstr "实际原生刀具外侧延伸或障碍净空未能验证，未添加排液孔。"
+
+
+msgid "Confirm candidate drain hole"
+msgstr "确认候选排液孔"
+
+
+msgid "Place one cylindrical drain hole using the verified physical geometry?"
+msgstr "是否使用已验证的物理几何放置一个圆柱形排液孔？"
+
+
+msgid "Diameter | inward depth | actual native outer extension (mm)"
+msgstr "直径 | 向内深度 | 实际原生外侧延伸（mm）"
+
+
+msgid "Existing holes and hollowing settings are preserved. The model will be resliced; verify drainage afterwards. No printer job is started."
+msgstr "保留现有排液孔与镂空设置。将重新切片模型，请随后复核排液情况。不会启动打印任务。"
+
+
+msgid "The verified candidate changed before confirmation. No drain hole was added."
+msgstr "确认前已验证候选孔发生变化，未添加排液孔。"

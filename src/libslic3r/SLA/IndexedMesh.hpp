@@ -321,7 +321,8 @@ bool remove_manual_subtree(std::vector<ManualCrossbraceLink>& entries,size_t sou
 // Only actual old subtree rods are excluded from conservative clearance.
 struct ManualSubtreeRelocationPlan {
     std::vector<ManualCrossbraceLink> links;
-    size_t moved_requests=0,proposed_rods=0;
+    size_t moved_requests=0,proposed_rods=0,blocked_request=0;
+    std::string failure_reason;
     bool valid=false;
 };
 ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<ManualCrossbraceLink>& entries,size_t source_index,

@@ -23,6 +23,7 @@
 #include "libslic3r/MeshBoolean.hpp"
 #include "libslic3r/Measure.hpp"
 #include "libslic3r/SLAPrint.hpp"
+#include <map>
 #include "libslic3r/SLA/Hollowing.hpp"
 #include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/SLA/SupportBrush.hpp"
@@ -3431,15 +3432,23 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     CHECK(graph.output_axes[0]->size()==2);CHECK(graph.output_axes[1]->size()==1);CHECK(graph.output_axes[2]->size()==1);
     CHECK(graph.output_axes[0].value()==root_keys.value());CHECK(graph.output_axes[1]->front()==*child_key);CHECK(graph.output_axes[2]->front()==*chain_key);
     const auto middle=chain_cfg.manual_crossbrace_links[1];
+    const auto unchanged_subtree=sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,middle,graph,chain_members,mesh,PI/4,20.,-17.,.5);
+    INFO("Unchanged geometry check: " << unchanged_subtree.failure_reason << " row " << unchanged_subtree.blocked_request);
+    CHECK_FALSE(unchanged_subtree.valid);CHECK(unchanged_subtree.failure_reason=="unchanged");
     sla::ManualSubtreeRelocationPlan moved_subtree;
-    for(int offset=1;offset<=15&&!moved_subtree.valid;++offset)for(int sign:{-1,1}){
-        auto proposal=middle;proposal.first_height+=sign*offset;
-        if(proposal.first_height>=10&&proposal.first_height<=90)moved_subtree=sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,proposal,graph,chain_members,mesh,PI/4,20.,-17.,.5);
-        if(moved_subtree.valid)break;
-        proposal=middle;proposal.second_height+=sign*offset;
-        if(proposal.second_height>=10&&proposal.second_height<=90)moved_subtree=sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,proposal,graph,chain_members,mesh,PI/4,20.,-17.,.5);
-        if(moved_subtree.valid)break;
-    }
+    std::map<std::string,size_t> blocked_reasons;
+    for(int offset=1;offset<=15&&!moved_subtree.valid;++offset)
+        for(int a=-offset;a<=offset&&!moved_subtree.valid;++a)
+            for(int b=-offset;b<=offset&&!moved_subtree.valid;++b){
+                if(std::max(std::abs(a),std::abs(b))!=offset)continue;
+                auto proposal=middle;proposal.first_height+=a;proposal.second_height+=b;
+                if(proposal.first_height<10||proposal.first_height>90||proposal.second_height<10||proposal.second_height>90)continue;
+                moved_subtree=sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,proposal,graph,chain_members,mesh,PI/4,20.,-17.,.5);
+                if(!moved_subtree.valid)++blocked_reasons[moved_subtree.failure_reason+" #"+std::to_string(moved_subtree.blocked_request)];
+            }
+    std::string blocked_details;
+    for(const auto& [why,n]:blocked_reasons)blocked_details+=why+"="+std::to_string(n)+"; ";
+    INFO("Relocation candidates: " << blocked_details);
     REQUIRE(moved_subtree.valid);CHECK(moved_subtree.moved_requests==2);CHECK(moved_subtree.proposed_rods==2);
     REQUIRE(moved_subtree.links.size()==3);
     CHECK(sla::serialize_manual_crossbrace_links({moved_subtree.links[0]})==sla::serialize_manual_crossbrace_links({chain_cfg.manual_crossbrace_links[0]}));

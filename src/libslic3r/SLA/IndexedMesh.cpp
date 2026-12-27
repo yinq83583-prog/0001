@@ -1217,32 +1217,33 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
     const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm)
 {
     ManualSubtreeRelocationPlan report;
+    auto reject=[&](const char* why,size_t index){report.failure_reason=why;report.blocked_request=index+1;return report;};
     if(!graph.complete||graph.source_metadata!=serialize_manual_crossbrace_links(entries)||entries.size()>32||
        source_index>=entries.size()||members.size()>50000||graph.parent.size()!=entries.size()||
        graph.output_axes.size()!=entries.size()||graph.verified_outputs!=entries.size()||
-       !std::isfinite(safety_mm)||safety_mm<0.)return report;
+       !std::isfinite(safety_mm)||safety_mm<0.)return reject("source graph",source_index);
     const auto& old_root=entries[source_index];
     if(root_proposal.first!=old_root.first||root_proposal.second!=old_root.second||
        root_proposal.first_manual!=old_root.first_manual||root_proposal.second_manual!=old_root.second_manual||
-       root_proposal.chain_anchor!=old_root.chain_anchor||(root_proposal.joint_percent!=0)!=(old_root.joint_percent!=0))return report;
+       root_proposal.chain_anchor!=old_root.chain_anchor||(root_proposal.joint_percent!=0)!=(old_root.joint_percent!=0))return reject("root identity",source_index);
     std::vector<bool> affected(entries.size(),false);affected[source_index]=true;
     for(size_t pass=0;pass<entries.size();++pass){
         bool changed=false;
         for(size_t i=0;i<entries.size();++i)if(graph.parent[i]){
-            const auto p=*graph.parent[i];if(p>=entries.size()||p==i)return report;
+            const auto p=*graph.parent[i];if(p>=entries.size()||p==i)return reject("invalid parent",i);
             if(affected[p]&&!affected[i]){affected[i]=true;changed=true;}
         }
         if(!changed)break;
     }
     const size_t count=size_t(std::count(affected.begin(),affected.end(),true));
-    if(count<2)return report;
+    if(count<2)return reject("no descendants",source_index);
     std::vector<CrossbraceAxisKey> old_axes;
     for(size_t i=0;i<entries.size();++i)if(affected[i]){
-        if(!graph.output_axes[i]||graph.output_axes[i]->empty())return report;
+        if(!graph.output_axes[i]||graph.output_axes[i]->empty())return reject("missing old outputs",i);
         old_axes.insert(old_axes.end(),graph.output_axes[i]->begin(),graph.output_axes[i]->end());
     }
     std::sort(old_axes.begin(),old_axes.end());
-    if(std::adjacent_find(old_axes.begin(),old_axes.end())!=old_axes.end())return report;
+    if(std::adjacent_find(old_axes.begin(),old_axes.end())!=old_axes.end())return reject("duplicate old outputs",source_index);
     auto unique=[&](const std::vector<SupportMember>& source,const CrossbraceAxisKey& key,bool manual)->const SupportMember*{
         const SupportMember* found=nullptr;
         for(const auto& m:source)if(crossbrace_axis_key(m.start,m.end)==std::optional<CrossbraceAxisKey>{key}){
@@ -1253,11 +1254,11 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
         return (manual?found->kind==SupportMemberKind::ManualCrossbridge:
             found->kind==SupportMemberKind::Pillar||found->kind==SupportMemberKind::Crossbridge)?found:nullptr;
     };
-    for(const auto& key:old_axes)if(!unique(members,key,true))return report;
+    for(const auto& key:old_axes)if(!unique(members,key,true))return reject("missing actual old rod",source_index);
     std::vector<SupportMember> working;working.reserve(members.size()+64);
     for(const auto& m:members){
         const auto key=crossbrace_axis_key(m.start,m.end);
-        if(!key)return report;
+        if(!key)return reject("invalid actual axis",source_index);
         if(!std::binary_search(old_axes.begin(),old_axes.end(),*key))working.push_back(m);
     }
     struct Remap { CrossbraceAxisKey old_axis,new_axis;bool reverse=false; };
@@ -1277,24 +1278,27 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
                 auto& key=spec.first_manual?spec.first:spec.second;
                 auto& height=spec.first_manual?spec.first_height:spec.second_height;
                 auto mapped=std::find_if(remaps.begin(),remaps.end(),[&](const Remap& row){return row.old_axis==key;});
-                if(mapped==remaps.end())return report;
+                if(mapped==remaps.end())return reject("unmapped parent",i);
                 key=mapped->new_axis;if(mapped->reverse)height=100-height;
             }
             std::vector<ManualCrossbraceLink> normalized;
-            if(!add_manual_crossbrace_link(normalized,spec))return report;
+            if(!add_manual_crossbrace_link(normalized,spec))return reject("invalid candidate metadata",i);
             spec=normalized.front();
             const auto* first=unique(working,spec.first,spec.first_manual);const auto* second=unique(working,spec.second,spec.second_manual);
-            if(!first||!second)return report;
+            if(!first||!second)return reject("missing candidate anchor",i);
             const auto preview=preview_manual_crossbrace(spec,*first,*second,model,slope_rad,max_length,minimum_z,safety_mm);
-            if(!preview.geometry_valid||!preview.model_clear||preview.sections.size()!=graph.output_axes[i]->size())return report;
+            if(!preview.geometry_valid)return reject("native geometry limits",i);
+            if(!preview.model_clear)return reject("model envelope",i);
+            if(preview.sections.size()!=graph.output_axes[i]->size())return reject("different segment count",i);
             std::vector<Remap> next;
             for(size_t k=0;k<preview.sections.size();++k){
                 const auto& leg=preview.sections[k];
                 const auto new_axis=crossbrace_axis_key(leg.start,leg.end);
-                if(!new_axis||!manual_branch_clear(leg,working,spec.first,spec.second)||
-                   std::any_of(working.begin(),working.end(),[&](const auto& m){return crossbrace_axis_key(m.start,m.end)==new_axis;}))return report;
+                if(!new_axis)return reject("invalid candidate axis",i);
+                if(!manual_branch_clear(leg,working,spec.first,spec.second))return reject("other support clearance",i);
+                if(std::any_of(working.begin(),working.end(),[&](const auto& m){return crossbrace_axis_key(m.start,m.end)==new_axis;}))return reject("duplicate candidate axis",i);
                 const auto& old_axis=(*graph.output_axes[i])[k];const auto* old=unique(members,old_axis,true);
-                if(!old)return report;
+                if(!old)return reject("old axis missing",i);
                 next.push_back({old_axis,*new_axis,is_start(*old,old_axis)!=is_start(leg,*new_axis)});
             }
             remaps.insert(remaps.end(),next.begin(),next.end());
@@ -1303,10 +1307,10 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
         }
         if(moved==count||moved==before)break;
     }
-    if(moved!=count)return report;
+    if(moved!=count)return reject("unresolved descendants",source_index);
     std::vector<ManualCrossbraceLink> verified;verified.reserve(plans.size());
-    for(const auto& spec:plans)if(!add_manual_crossbrace_link(verified,spec))return report;
-    if(serialize_manual_crossbrace_links(verified)==graph.source_metadata)return report;
+    for(const auto& spec:plans)if(!add_manual_crossbrace_link(verified,spec))return reject("duplicate candidate request",source_index);
+    if(serialize_manual_crossbrace_links(verified)==graph.source_metadata)return reject("unchanged",source_index);
     report.links=std::move(verified);report.moved_requests=moved;report.proposed_rods=rods;report.valid=true;return report;
 }
 

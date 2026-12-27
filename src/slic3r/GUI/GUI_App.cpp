@@ -5956,16 +5956,18 @@ void GUI_App::post_init()
                                 if(!graph.complete)throw std::runtime_error("Actual v6 dependency graph is not complete for subtree relocation");
                                 const auto root=requests[1];
                                 auto candidate=root;sla::ManualSubtreeRelocationPlan plan;
-                                for(int offset=1;offset<=15&&!plan.valid;++offset)for(int sign:{-1,1}){
-                                    candidate=root;candidate.first_height+=sign*offset;
-                                    if(candidate.first_height>=10&&candidate.first_height<=90)plan=sla::plan_manual_subtree_relocation(requests,1,candidate,graph,all,indexed,
-                                        config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
-                                    if(plan.valid)break;
-                                    candidate=root;candidate.second_height+=sign*offset;
-                                    if(candidate.second_height>=10&&candidate.second_height<=90)plan=sla::plan_manual_subtree_relocation(requests,1,candidate,graph,all,indexed,
-                                        config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
-                                    if(plan.valid)break;
-                                }
+                                std::map<std::string,size_t> blocked_reasons;
+                                for(int offset=1;offset<=15&&!plan.valid;++offset)
+                                    for(int a=-offset;a<=offset&&!plan.valid;++a)
+                                        for(int b=-offset;b<=offset&&!plan.valid;++b){
+                                            if(std::max(std::abs(a),std::abs(b))!=offset)continue;
+                                            candidate=root;candidate.first_height+=a;candidate.second_height+=b;
+                                            if(candidate.first_height<10||candidate.first_height>90||candidate.second_height<10||candidate.second_height>90)continue;
+                                            plan=sla::plan_manual_subtree_relocation(requests,1,candidate,graph,all,indexed,
+                                                config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
+                                            if(!plan.valid)++blocked_reasons[plan.failure_reason+" #"+std::to_string(plan.blocked_request)];
+                                        }
+                                if(!plan.valid)for(const auto& [reason,count]:blocked_reasons)BOOST_LOG_TRIVIAL(error)<<"Subtree relocation candidate rejected: "<<reason<<" count="<<count;
                                 if(!plan.valid||plan.moved_requests!=2||plan.proposed_rods!=2)throw std::runtime_error("Actual v6 has no verified two-request subtree relocation");
                                 const int ha=candidate.first_height,hb=candidate.second_height;
                                 *dependency_expected=saved->value;*subtree_expected=sla::serialize_manual_crossbrace_links(plan.links);

@@ -1350,6 +1350,75 @@ SLACavityWallRayReview verify_sla_cavity_wall_ray(const TriangleMesh& original,c
     return out;
 }
 
+SLACavityBoreReview verify_sla_cavity_bore_rays(const TriangleMesh& original,const TriangleMesh& shell,
+    const SLACavityWallRayReview& center,double diameter_mm,double tolerance_mm)
+{
+    SLACavityBoreReview out;out.diameter_mm=diameter_mm;
+    if(!center.valid||!center.axis_eligible||!center.entry.allFinite()||!center.exit.allFinite()||!center.inward_axis.allFinite()||
+        !std::isfinite(center.wall_mm)||center.wall_mm<=.02||!std::isfinite(center.angle_deg)||center.angle_deg<0.||center.angle_deg>60.||
+        !std::isfinite(diameter_mm)||diameter_mm<.5||diameter_mm>30.||!std::isfinite(tolerance_mm)||tolerance_mm<=0.||tolerance_mm>.25||
+        original.empty()||shell.empty()||std::abs(center.inward_axis.norm()-1.)>1.e-6)return out;
+    if(original.its.indices.size()>500000||shell.its.indices.size()>500000||original.its.vertices.size()>1000000||shell.its.vertices.size()>1000000){
+        out.limited=true;return out;
+    }
+    const Vec3d axis=center.inward_axis;const double radius=diameter_mm*.5;
+    const Vec3d reference=std::abs(axis.z())<.9?Vec3d::UnitZ():Vec3d::UnitX();
+    const Vec3d u=axis.cross(reference).normalized(),v=axis.cross(u).normalized();
+    const double start_offset=1.+radius*std::tan(center.angle_deg*PI/180.);
+    const double max_depth=center.wall_mm+2.*radius+1.;
+    if(!std::isfinite(start_offset)||start_offset>50.||max_depth>130.){out.limited=true;return out;}
+    std::vector<Vec3d> offsets{Vec3d::Zero()};
+    for(int ring=1;ring<=2;++ring){
+        const int count=ring==1?16:32;const double radial=radius*ring*.5;
+        for(int i=0;i<count;++i){const double theta=2.*PI*i/count;offsets.push_back(radial*(std::cos(theta)*u+std::sin(theta)*v));}
+    }
+    out.rays_expected=offsets.size();
+    const sla::IndexedMesh original_index(original),shell_index(shell);
+    struct Hit{double t;int sign;Vec3d normal;};struct Sample{double entry,exit,next;};
+    std::vector<Sample> samples;samples.reserve(offsets.size());
+    auto collect=[&](const sla::IndexedMesh& index,const Vec3d& start,std::vector<Hit>& hits){
+        const auto raw=index.query_ray_hits(start,axis);
+        if(raw.size()>2048){out.limited=true;return false;}
+        for(const auto& x:raw){
+            if(!x.is_hit()||!std::isfinite(x.distance())||x.distance()<0.)continue;
+            if(x.distance()>start_offset+max_depth)break;
+            if(!x.normal().allFinite()||x.normal().squaredNorm()<1.e-12)return false;
+            const Vec3d n=x.normal().normalized();const double dot=n.dot(axis);
+            if(std::abs(dot)<.1)return false;const int sign=dot>0.?1:-1;
+            if(!hits.empty()&&std::abs(x.distance()-hits.back().t)<=1.e-4){
+                if(sign!=hits.back().sign||n.dot(hits.back().normal)<.98)return false;continue;
+            }
+            hits.push_back({x.distance(),sign,n});
+        }
+        return true;
+    };
+    out.evaluated=true;
+    double minimum_wall=std::numeric_limits<double>::infinity(),maximum_wall=0.,min_entry=0.,max_exit=0.;
+    for(const Vec3d& offset:offsets){
+        ++out.rays_checked;const Vec3d start=center.entry-axis*start_offset+offset;
+        std::vector<Hit> raw,actual;
+        if(!collect(original_index,start,raw)||!collect(shell_index,start,actual))return out;
+        if(raw.empty()||actual.size()<2||raw.front().sign!=-1||actual[0].sign!=-1||actual[1].sign!=1||
+            std::abs(raw[0].t-actual[0].t)>tolerance_mm||raw[0].normal.dot(actual[0].normal)<.8||
+            raw[0].normal.dot(axis)>-.5+1.e-6||actual[1].t-actual[0].t<.02)return out;
+        if(actual.size()>2&&actual[2].sign!=-1)return out;
+        const double entry=actual[0].t-start_offset,exit=actual[1].t-start_offset,
+            next=actual.size()>2?actual[2].t-start_offset:std::numeric_limits<double>::infinity();
+        if(!std::isfinite(entry)||!std::isfinite(exit)||exit<=0.||exit>100.)return out;
+        if(samples.empty()&&(std::abs(entry)>tolerance_mm||std::abs((exit-entry)-center.wall_mm)>2*tolerance_mm))return out;
+        min_entry=std::min(min_entry,entry);max_exit=std::max(max_exit,exit);
+        minimum_wall=std::min(minimum_wall,exit-entry);maximum_wall=std::max(maximum_wall,exit-entry);
+        samples.push_back({entry,exit,next});++out.rays_valid;
+    }
+    const double depth=max_exit+.2,extension=-min_entry+.2;
+    if(depth>100.||extension>50.||depth+.05>max_depth){out.limited=true;return out;}
+    // Every sampled ray must reach void and remain free to the same inner
+    // cap. A third entry at or before that cap invalidates the proposal.
+    for(const auto& sample:samples)if(sample.exit>=depth||sample.next<=depth+.05)return out;
+    out.valid=true;out.minimum_wall_mm=minimum_wall;out.maximum_wall_mm=maximum_wall;out.required_depth_mm=depth;out.outer_extension_mm=extension;
+    return out;
+}
+
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2,size_t cavity_component,size_t cavity_layer)
 {
     SLACavityReport report;
@@ -3179,7 +3248,7 @@ SLADrainCoreReport SLAPrintObject::drain_core_report(size_t selected_hole,size_t
     return analyze_sla_drain_cores(transformed_mesh(),holes,layers,12000000,2000000,selected_hole,selected_record,check_connectivity);
 }
 
-SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2,size_t cavity_component,size_t cavity_layer) const
+SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2,size_t cavity_component,size_t cavity_layer,double bore_diameter_mm) const
 {
     // Use the native model sections after actual hollow/drain subtraction
     // and printer corrections, not the preview mesh or support/raft areas.
@@ -3204,6 +3273,9 @@ SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_vol
         else report.selected_cavity_wall_ray=verify_sla_cavity_wall_ray(transformed_mesh(),get_mesh_to_print(),
             report.selected_cavity_wall_path,report.selected_cavity_z_mm);
     }
+    if(bore_diameter_mm>0.&&report.selected_cavity_wall_ray.valid&&!report.selected_cavity_wall_ray.geometry_unavailable)
+        report.selected_cavity_bore=verify_sla_cavity_bore_rays(transformed_mesh(),get_mesh_to_print(),report.selected_cavity_wall_ray,bore_diameter_mm);
+    else report.selected_cavity_bore.diameter_mm=bore_diameter_mm;
     return report;
 }
 

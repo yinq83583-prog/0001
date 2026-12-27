@@ -274,6 +274,15 @@ struct SLACavityWallRayReview {
 };
 SLACavityWallRayReview verify_sla_cavity_wall_ray(const TriangleMesh& original,const TriangleMesh& shell,
     const SLACavityWallPath& path,double z_mm,double tolerance_mm=.15);
+// Sampled finite-diameter center/annulus ray bundle, not a proof that
+// the complete cylinder or the future liquid path is clear.
+struct SLACavityBoreReview {
+    bool evaluated=false,valid=false,limited=false;
+    size_t rays_expected=0,rays_checked=0,rays_valid=0;
+    double diameter_mm=0.,minimum_wall_mm=0.,maximum_wall_mm=0.,required_depth_mm=0.,outer_extension_mm=0.;
+};
+SLACavityBoreReview verify_sla_cavity_bore_rays(const TriangleMesh& original,const TriangleMesh& shell,
+    const SLACavityWallRayReview& center,double diameter_mm,double tolerance_mm=.15);
 struct SLACavityReport {
     size_t layers = 0, checked_layers = 0, void_sections = 0, inner_void_sections = 0;
     size_t pair_checks = 0, exterior_connected_inner_sections = 0, enclosed_components = 0;
@@ -321,6 +330,7 @@ struct SLACavityReport {
     ExPolygons selected_cavity_outlines;
     SLACavityWallPath selected_cavity_wall_path;
     SLACavityWallRayReview selected_cavity_wall_ray;
+    SLACavityBoreReview selected_cavity_bore;
 };
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,
     size_t pair_limit = 500000, bool include_volume = false, size_t pocket_layer = 0,double vent_area_threshold_mm2=0.,size_t cavity_component=0,size_t cavity_layer=0);
@@ -467,7 +477,7 @@ public:
     sla::SupportQualityReport support_quality() const;
     sla::SupportMemberExactOverlap exact_support_component_overlap(size_t first,size_t second) const;
     sla::WallThicknessReport wall_thickness_report(double threshold_mm, size_t sample_limit = 40000) const;
-    SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false,size_t pocket_layer = 0,double vent_area_threshold_mm2=0.,size_t cavity_component=0,size_t cavity_layer=0) const;
+    SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false,size_t pocket_layer = 0,double vent_area_threshold_mm2=0.,size_t cavity_component=0,size_t cavity_layer=0,double bore_diameter_mm=0.) const;
     SLADrainCoreReport drain_core_report(size_t selected_hole=0,size_t selected_record=0,bool check_connectivity=false) const;
 
     // The public Slice record structure. It corresponds to one printable layer.

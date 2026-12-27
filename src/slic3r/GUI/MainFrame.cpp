@@ -4020,6 +4020,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             cavity_select->Add(new wxStaticText(&dialog,wxID_ANY,_L("Enclosed component (0 = all peaks)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
             auto* cavity_component=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(90,-1)),wxSP_ARROW_KEYS,0,100,0);
             cavity_component->SetName("entropy-sla-cavity-component");cavity_select->Add(cavity_component,0,wxALL,FromDIP(4));layout->Add(cavity_select,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
+            auto* bore_row=new wxBoxSizer(wxHORIZONTAL);auto* bore_check=new wxCheckBox(&dialog,wxID_ANY,_L("Sample requested drain diameter"));bore_check->SetName("entropy-sla-cavity-bore-check");bore_check->SetValue(false);bore_row->Add(bore_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            bore_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Diameter (mm)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));auto* bore_diameter=new wxTextCtrl(&dialog,wxID_ANY,"2.0",wxDefaultPosition,FromDIP(wxSize(75,-1)));bore_diameter->SetName("entropy-sla-cavity-bore-diameter");bore_row->Add(bore_diameter,0,wxALL,FromDIP(4));layout->Add(bore_row,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
             auto* browse=new wxBoxSizer(wxHORIZONTAL);
             browse->Add(new wxStaticText(&dialog,wxID_ANY,_L("Model layer (0 = peak)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
             auto* pocket_layer=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(90,-1)),wxSP_ARROW_KEYS,0,20000,0);
@@ -4225,12 +4227,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 else if (m_plater) if (auto* canvas=m_plater->get_view3D_canvas3D()) canvas->clear_sla_wall_risk_points();
             });
             auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,show_pocket,show_vent,pocket_layer,
-                                pocket_prev,pocket_next,affected,peak_layer,detail,vent_threshold,vent_chart,vent_chart_label,cavity_component,cavity_chart,cavity_chart_label,clear_vent_chart,&dialog]() {
+                                pocket_prev,pocket_next,affected,peak_layer,detail,vent_threshold,vent_chart,vent_chart_label,cavity_component,cavity_chart,cavity_chart_label,bore_check,bore_diameter,clear_vent_chart,&dialog]() {
                 clear_vent_chart();
                 affected->clear(); *peak_layer=0;
                 pocket_prev->Enable(false); pocket_next->Enable(false);
                 const size_t requested_layer=size_t(pocket_layer->GetValue()),requested_component=size_t(cavity_component->GetValue());
-                double min_vent=0.;
+                double min_vent=0.,requested_diameter=0.;
+                if(bore_check->GetValue()&&(!requested_component||!bore_diameter->GetValue().ToDouble(&requested_diameter)||!std::isfinite(requested_diameter)||requested_diameter<.5||requested_diameter>30.)){
+                    detail->SetValue(_L("Select an enclosed component and enter a drain diameter from 0.5 to 30 mm."));if(m_plater)if(auto* v=m_plater->get_view3D_canvas3D())v->clear_sla_cavity_outlines();return;
+                }
                 if(!vent_threshold->GetValue().ToDouble(&min_vent)||!std::isfinite(min_vent)||min_vent<0.||min_vent>1000.){
                     detail->SetValue(_L("Enter a vent opening area from 0 to 1000 mm²."));return;
                 }
@@ -4247,7 +4252,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 SLACavityReport report;
                 try {
                     wxBusyCursor busy;
-                    report=po->cavity_report(500000,show_volume->GetValue(),requested_layer,min_vent,requested_component,requested_layer);
+                    report=po->cavity_report(500000,show_volume->GetValue(),requested_layer,min_vent,requested_component,requested_layer,requested_diameter);
                 } catch (const std::exception& e) {
                     detail->SetValue(from_u8(e.what())); return;
                 }
@@ -4304,7 +4309,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                     }else if(ray.geometry_unavailable)message+=_L("Current native shell geometry is unavailable; no solid fallback is assumed.")+"\n";
                                     else if(ray.limited)message+=_L("3D wall verification reached its mesh or ray limit.")+"\n";
                                     else message+=_L("The original surface and current shell did not verify an unambiguous entry and exit.")+"\n";
-                                    message+=_L("Only the centerline is checked. Drill diameter, nearby support clearance and drainage path still require verification.")+"\n";
+                                    message+=_L("Only the centerline is checked unless a diameter sample is requested. Nearby support clearance and drainage path still require verification.")+"\n";
+                                    if(requested_diameter>0.){
+                                        const auto& bore=report.selected_cavity_bore;message+="\n"+_L("Requested diameter ray bundle screening")+wxString::Format(": %.3f mm\n",bore.diameter_mm);
+                                        count(_L("Expected finite bore rays"),bore.rays_expected);count(_L("Finite bore rays checked"),bore.rays_checked);count(_L("Finite bore rays passing"),bore.rays_valid);
+                                        if(bore.valid){message+=_L("Sampled wall thickness min / max")+wxString::Format(": %.3f / %.3f mm\n",bore.minimum_wall_mm,bore.maximum_wall_mm);
+                                            message+=_L("Sampled common inner depth")+wxString::Format(": %.3f mm\n",bore.required_depth_mm);message+=_L("Sampled needed outer extension")+wxString::Format(": %.3f mm\n",bore.outer_extension_mm);}
+                                        else message+=_L("Requested diameter did not verify all sampled crossings and a shared free inner endpoint.")+"\n";
+                                        if(bore.limited)message+=_L("Finite bore sampling exceeded a mesh or ray limit.")+"\n";
+                                        message+=_L("The center and two sampled rings are checked only. Full cylinder volume, surrounding supports and fluid drainage are not proven; no hole is created.")+"\n";
+                                    }
                                 }
                             }
 
@@ -4460,6 +4474,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             };
             cavities->Bind(wxEVT_BUTTON,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_cavity->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
+            bore_check->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_volume->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_pocket->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_vent->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});

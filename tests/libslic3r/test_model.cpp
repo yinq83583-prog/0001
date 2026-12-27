@@ -4168,6 +4168,13 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(actual_last.selected_cavity_wall_ray.wall_mm==Catch::Approx(2.).margin(.05));
     CHECK(actual_last.selected_cavity_wall_ray.shell_hits==2);CHECK(actual_last.selected_cavity_wall_ray.original_hits==1);
     CHECK(actual_last.selected_cavity_wall_ray.outward_normal.dot(actual_last.selected_cavity_wall_ray.inward_axis)<-.9);
+    const size_t middle=(selected_actual.selected_cavity_first_layer+selected_actual.selected_cavity_last_layer)/2;
+    const auto actual_bore=print.objects().front()->cavity_report(500000,false,0,0.,1,middle,2.);
+    REQUIRE(actual_bore.selected_cavity_bore.evaluated);REQUIRE(actual_bore.selected_cavity_bore.valid);
+    CHECK(actual_bore.selected_cavity_bore.rays_expected==49);CHECK(actual_bore.selected_cavity_bore.rays_checked==49);CHECK(actual_bore.selected_cavity_bore.rays_valid==49);
+    CHECK(actual_bore.selected_cavity_bore.minimum_wall_mm==Catch::Approx(2.).margin(.05));CHECK(actual_bore.selected_cavity_bore.maximum_wall_mm==Catch::Approx(2.).margin(.05));
+    CHECK(actual_bore.selected_cavity_bore.required_depth_mm==Catch::Approx(2.2).margin(.05));CHECK(actual_bore.selected_cavity_bore.outer_extension_mm==Catch::Approx(.2).margin(.05));
+
 
 
     const auto actual_clear=print.objects().front()->cavity_report(500000,false,0,0.,1,1);
@@ -6586,6 +6593,13 @@ TEST_CASE("SLA planar cavity path verifies true original entry and shell exit in
     REQUIRE(verified.evaluated);REQUIRE(verified.valid);CHECK(verified.axis_eligible);CHECK(verified.wall_mm==Catch::Approx(2.));CHECK(verified.angle_deg==Catch::Approx(0.).margin(.001));
     CHECK((verified.entry-Vec3d(0.,5.,5.)).norm()<1.e-5);CHECK((verified.exit-Vec3d(2.,5.,5.)).norm()<1.e-5);
     CHECK(verified.original_hits==1);CHECK(verified.shell_hits==2);CHECK(verified.outward_normal.dot(verified.inward_axis)==Catch::Approx(-1.));
+    const auto bore=verify_sla_cavity_bore_rays(original,shell,verified,2.);
+    REQUIRE(bore.evaluated);REQUIRE(bore.valid);CHECK(bore.rays_expected==49);CHECK(bore.rays_valid==49);
+    CHECK(bore.minimum_wall_mm==Catch::Approx(2.));CHECK(bore.maximum_wall_mm==Catch::Approx(2.));CHECK(bore.required_depth_mm==Catch::Approx(2.2));CHECK(bore.outer_extension_mm==Catch::Approx(.2));
+    const auto too_wide=verify_sla_cavity_bore_rays(original,shell,verified,8.);CHECK(too_wide.evaluated);CHECK_FALSE(too_wide.valid);
+    CHECK_FALSE(verify_sla_cavity_bore_rays(original,shell,verified,.1).evaluated);
+    CHECK_FALSE(verify_sla_cavity_bore_rays(original,shell,verified,std::numeric_limits<double>::infinity()).evaluated);
+
     auto shifted=path;shifted.exterior_boundary=Vec2d(.4,5.);shifted.material_length_mm=1.6;
     CHECK_FALSE(verify_sla_cavity_wall_ray(original,shell,shifted,5.).valid);
     CHECK_FALSE(verify_sla_cavity_wall_ray(original,original,path,5.).valid);

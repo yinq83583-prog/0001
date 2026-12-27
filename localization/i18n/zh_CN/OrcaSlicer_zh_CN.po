@@ -43416,3 +43416,59 @@ msgstr "原始表面和当前外壳未能验证唯一明确的进入、退出交
 
 msgid "Only the centerline is checked. Drill diameter, nearby support clearance and drainage path still require verification."
 msgstr "仅验证中心线；孔径、附近支撑净距及排液路径仍需验证。"
+
+
+msgid "Sample requested drain diameter"
+msgstr "采样验证指定排液孔径"
+
+
+msgid "Diameter (mm)"
+msgstr "直径（mm）"
+
+
+msgid "Select an enclosed component and enter a drain diameter from 0.5 to 30 mm."
+msgstr "请选择封闭空腔，并输入 0.5 至 30 mm 的排液孔径。"
+
+
+msgid "Only the centerline is checked unless a diameter sample is requested. Nearby support clearance and drainage path still require verification."
+msgstr "未启用孔径采样时仅验证中心线。周边支撑净距和排液通路仍需验证。"
+
+
+msgid "Requested diameter ray bundle screening"
+msgstr "指定孔径多束射线筛查"
+
+
+msgid "Expected finite bore rays"
+msgstr "预期孔径采样射线数"
+
+
+msgid "Finite bore rays checked"
+msgstr "已检查孔径采样射线数"
+
+
+msgid "Finite bore rays passing"
+msgstr "通过孔径采样射线数"
+
+
+msgid "Sampled wall thickness min / max"
+msgstr "采样壁厚最小值 / 最大值"
+
+
+msgid "Sampled common inner depth"
+msgstr "采样共同内侧深度"
+
+
+msgid "Sampled needed outer extension"
+msgstr "采样所需外侧延伸"
+
+
+msgid "Requested diameter did not verify all sampled crossings and a shared free inner endpoint."
+msgstr "指定孔径未通过全部采样穿越及共同空腔端点验证。"
+
+
+msgid "Finite bore sampling exceeded a mesh or ray limit."
+msgstr "有限孔径采样超过网格或射线限制。"
+
+
+msgid "The center and two sampled rings are checked only. Full cylinder volume, surrounding supports and fluid drainage are not proven; no hole is created."
+msgstr "仅检查中心及两圈采样点。未证明完整圆柱体积、周边支撑净距或液体排出；不会创建排液孔。"

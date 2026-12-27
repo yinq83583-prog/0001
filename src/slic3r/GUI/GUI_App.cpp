@@ -5995,7 +5995,8 @@ void GUI_App::post_init()
                                             op->SetSelection(10);wxCommandEvent choose(wxEVT_CHOICE,op->GetId());choose.SetEventObject(op);choose.SetInt(10);op->GetEventHandler()->ProcessEvent(choose);
                                             h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));
                                             wxCommandEvent draw(wxEVT_BUTTON,preview->GetId());draw.SetEventObject(preview);preview->GetEventHandler()->ProcessEvent(draw);
-                                            *checked=!first->IsEnabled()&&!second->IsEnabled()&&detail->GetValue().Contains(_L("Verified remapped subtree requests and rods")+": 2 | 2");
+                                            *checked=!first->IsEnabled()&&!second->IsEnabled()&&detail->GetValue().Contains(_L("Verified remapped subtree requests and rods")+": 2 | 2")&&
+                                                detail->GetValue().Contains(_L("Automatically adjusted descendant anchors"));
                                         }
                                         edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
                                     });

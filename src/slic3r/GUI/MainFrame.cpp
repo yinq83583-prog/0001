@@ -2473,8 +2473,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         wxString detail=_L("Proposed physical sections")+wxString::Format(": %llu\n",static_cast<unsigned long long>(report.sections.size()))+
                             _L("Total proposed rod length")+wxString::Format(": %.3f mm\n",report.total_length_mm);
                         detail+=_L("Model envelope screening")+": "+(report.model_clear?_L("Envelope clear"):_L("Envelope obstructed"))+"\n";
-                        if(moving)detail+=_L("Verified remapped subtree requests and rods")+wxString::Format(": %llu | %llu\n",
-                            static_cast<unsigned long long>(subtree.moved_requests),static_cast<unsigned long long>(subtree.proposed_rods));
+                        if(moving){
+                            detail+=_L("Verified remapped subtree requests and rods")+wxString::Format(": %llu | %llu\n",
+                                static_cast<unsigned long long>(subtree.moved_requests),static_cast<unsigned long long>(subtree.proposed_rods));
+                            detail+=_L("Automatically adjusted descendant anchors")+wxString::Format(": %llu | %d%%\n",
+                                static_cast<unsigned long long>(subtree.adjusted_descendants),subtree.max_anchor_adjustment_percent);
+                        }
 
                         if(relocating)detail+=_L("Other member clearance for relocation")+": "+
                             (relocation.other_members_clear?_L("Other members clear"):_L("Other members obstructed"))+"\n";

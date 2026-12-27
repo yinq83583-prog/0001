@@ -42633,3 +42633,6 @@ msgstr "连接子树重定位受阻、未发生变化或无法保留全部已验
 
 msgid "Verified remapped subtree requests and rods"
 msgstr "已验证重映射的子树请求数及实际杆数"
+
+msgid "Automatically adjusted descendant anchors"
+msgstr "自动微调的后代锚点数量｜最大百分比偏移"

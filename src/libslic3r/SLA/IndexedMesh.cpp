@@ -1264,7 +1264,7 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
     struct Remap { CrossbraceAxisKey old_axis,new_axis;bool reverse=false; };
     std::vector<Remap> remaps;
     auto plans=entries;std::vector<bool> done(entries.size(),false);
-    size_t moved=0,rods=0;
+    size_t moved=0,rods=0,adjusted=0;int max_adjustment=0;
     auto is_start=[&](const SupportMember& member,const CrossbraceAxisKey& key){
         return std::array<int,3>{int(std::llround(member.start.x()*1000.)),int(std::llround(member.start.y()*1000.)),
             int(std::llround(member.start.z()*1000.))}==std::array<int,3>{key[0],key[1],key[2]};
@@ -1281,29 +1281,60 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
                 if(mapped==remaps.end())return reject("unmapped parent",i);
                 key=mapped->new_axis;if(mapped->reverse)height=100-height;
             }
-            std::vector<ManualCrossbraceLink> normalized;
-            if(!add_manual_crossbrace_link(normalized,spec))return reject("invalid candidate metadata",i);
-            spec=normalized.front();
-            const auto* first=unique(working,spec.first,spec.first_manual);const auto* second=unique(working,spec.second,spec.second_manual);
-            if(!first||!second)return reject("missing candidate anchor",i);
-            const auto preview=preview_manual_crossbrace(spec,*first,*second,model,slope_rad,max_length,minimum_z,safety_mm);
-            if(!preview.geometry_valid)return reject("native geometry limits",i);
-            if(!preview.model_clear)return reject("model envelope",i);
-            if(preview.sections.size()!=graph.output_axes[i]->size())return reject("different segment count",i);
-            std::vector<Remap> next;
-            for(size_t k=0;k<preview.sections.size();++k){
-                const auto& leg=preview.sections[k];
-                const auto new_axis=crossbrace_axis_key(leg.start,leg.end);
-                if(!new_axis)return reject("invalid candidate axis",i);
-                if(!manual_branch_clear(leg,working,spec.first,spec.second))return reject("other support clearance",i);
-                if(std::any_of(working.begin(),working.end(),[&](const auto& m){return crossbrace_axis_key(m.start,m.end)==new_axis;}))return reject("duplicate candidate axis",i);
-                const auto& old_axis=(*graph.output_axes[i])[k];const auto* old=unique(members,old_axis,true);
-                if(!old)return reject("old axis missing",i);
-                next.push_back({old_axis,*new_axis,is_start(*old,old_axis)!=is_start(leg,*new_axis)});
+            // Preserve the original mapped percentage first. If the parent's
+            // new geometry makes that attachment physically impossible,
+            // search bounded nearby positions on the same two real anchors.
+            // The selected request itself is never automatically adjusted.
+            std::vector<std::pair<int,int>> shifts{{0,0}};
+            if(i!=source_index){
+                for(int n=1;n<=15;++n){shifts.emplace_back(n,0);shifts.emplace_back(-n,0);}
+                for(int n=1;n<=8;++n){shifts.emplace_back(0,n);shifts.emplace_back(0,-n);}
+                for(int a:{-8,-6,-4,-2,2,4,6,8})for(int b:{-4,-2,2,4})shifts.emplace_back(a,b);
+                std::stable_sort(shifts.begin()+1,shifts.end(),[](const auto& a,const auto& b){
+                    // Prefer movement along the moving manual parent to
+                    // changes of the stable external attachment.
+                    return std::abs(a.first)+2*std::abs(a.second)<std::abs(b.first)+2*std::abs(b.second);
+                });
             }
-            remaps.insert(remaps.end(),next.begin(),next.end());
-            working.insert(working.end(),preview.sections.begin(),preview.sections.end());
-            plans[i]=spec;done[i]=true;++moved;rods+=preview.sections.size();
+            ManualCrossbracePreview chosen;std::vector<Remap> chosen_remaps;bool accepted=false;
+            const char* why="invalid candidate metadata";int chosen_adjustment=0;
+            for(const auto& [parent_shift,external_shift]:shifts){
+                auto candidate=spec;
+                if(i!=source_index){
+                    auto& on_parent=candidate.first_manual?candidate.first_height:candidate.second_height;
+                    auto& on_external=candidate.first_manual?candidate.second_height:candidate.first_height;
+                    on_parent+=parent_shift;on_external+=external_shift;
+                }
+                std::vector<ManualCrossbraceLink> normalized;
+                if(!add_manual_crossbrace_link(normalized,candidate)){why="invalid candidate metadata";continue;}
+                candidate=normalized.front();
+                const auto* first=unique(working,candidate.first,candidate.first_manual);const auto* second=unique(working,candidate.second,candidate.second_manual);
+                if(!first||!second){why="missing candidate anchor";continue;}
+                auto preview=preview_manual_crossbrace(candidate,*first,*second,model,slope_rad,max_length,minimum_z,safety_mm);
+                if(!preview.geometry_valid){why="native geometry limits";continue;}
+                if(!preview.model_clear){why="model envelope";continue;}
+                if(preview.sections.size()!=graph.output_axes[i]->size()){why="different segment count";continue;}
+                std::vector<Remap> next;bool clear=true;
+                for(size_t k=0;k<preview.sections.size();++k){
+                    const auto& leg=preview.sections[k];
+                    const auto new_axis=crossbrace_axis_key(leg.start,leg.end);
+                    if(!new_axis){why="invalid candidate axis";clear=false;break;}
+                    if(!manual_branch_clear(leg,working,candidate.first,candidate.second)){why="other support clearance";clear=false;break;}
+                    if(std::any_of(working.begin(),working.end(),[&](const auto& m){return crossbrace_axis_key(m.start,m.end)==new_axis;})){
+                        why="duplicate candidate axis";clear=false;break;}
+                    const auto& old_axis=(*graph.output_axes[i])[k];const auto* old=unique(members,old_axis,true);
+                    if(!old){why="old axis missing";clear=false;break;}
+                    next.push_back({old_axis,*new_axis,is_start(*old,old_axis)!=is_start(leg,*new_axis)});
+                }
+                if(!clear)continue;
+                spec=candidate;chosen=std::move(preview);chosen_remaps=std::move(next);
+                chosen_adjustment=std::max(std::abs(parent_shift),std::abs(external_shift));accepted=true;break;
+            }
+            if(!accepted)return reject(why,i);
+            if(chosen_adjustment){++adjusted;max_adjustment=std::max(max_adjustment,chosen_adjustment);}
+            remaps.insert(remaps.end(),chosen_remaps.begin(),chosen_remaps.end());
+            working.insert(working.end(),chosen.sections.begin(),chosen.sections.end());
+            plans[i]=spec;done[i]=true;++moved;rods+=chosen.sections.size();
         }
         if(moved==count||moved==before)break;
     }
@@ -1311,7 +1342,8 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
     std::vector<ManualCrossbraceLink> verified;verified.reserve(plans.size());
     for(const auto& spec:plans)if(!add_manual_crossbrace_link(verified,spec))return reject("duplicate candidate request",source_index);
     if(serialize_manual_crossbrace_links(verified)==graph.source_metadata)return reject("unchanged",source_index);
-    report.links=std::move(verified);report.moved_requests=moved;report.proposed_rods=rods;report.valid=true;return report;
+    report.links=std::move(verified);report.moved_requests=moved;report.proposed_rods=rods;report.adjusted_descendants=adjusted;
+    report.max_anchor_adjustment_percent=max_adjustment;report.valid=true;return report;
 }
 
 bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,

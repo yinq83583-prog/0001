@@ -3450,6 +3450,7 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     for(const auto& [why,n]:blocked_reasons)blocked_details+=why+"="+std::to_string(n)+"; ";
     INFO("Relocation candidates: " << blocked_details);
     REQUIRE(moved_subtree.valid);CHECK(moved_subtree.moved_requests==2);CHECK(moved_subtree.proposed_rods==2);
+    CHECK(moved_subtree.adjusted_descendants<=1);CHECK(moved_subtree.max_anchor_adjustment_percent<=15);
     REQUIRE(moved_subtree.links.size()==3);
     CHECK(sla::serialize_manual_crossbrace_links({moved_subtree.links[0]})==sla::serialize_manual_crossbrace_links({chain_cfg.manual_crossbrace_links[0]}));
     CHECK(moved_subtree.links[2].chain_anchor);

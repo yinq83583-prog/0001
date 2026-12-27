@@ -6512,6 +6512,14 @@ void GUI_App::post_init()
                             *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=324;plater_->undo();return;
                         }
                         if(*repair_stage==324){
+                            auto* object=find_object();if(!object)throw std::runtime_error("Manual reparent undo lost selected object");
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if(!saved||saved->value!=*subtree_expected)throw std::runtime_error("Manual reparent undo did not restore the exact prior external anchor request");
+                            const auto* printed=plater_->sla_print().get_print_object_by_model_object_id(object->id());
+                            *repair_stamp=printed?printed->step_state_with_timestamp(slaposSupportTree).timestamp:0;
+                            *repair_stage=325;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==325){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");

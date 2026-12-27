@@ -7404,15 +7404,31 @@ void GUI_App::post_init()
                     show_inherited->SetValue(false);wxCommandEvent hide_inherited(wxEVT_CHECKBOX,show_inherited->GetId());hide_inherited.SetEventObject(show_inherited);show_inherited->GetEventHandler()->ProcessEvent(hide_inherited);
                     if(plater_->render_sla_island_preview())throw std::runtime_error("Inherited overlay remained rendered while hidden");
                     auto origin_handoff=std::make_shared<bool>(false);
-                    CallAfter([this,origin_handoff,earliest]{auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));if(!dialog)return;
-                        auto* trace=wxWindow::FindWindowByName("entropy-sla-origin-check",dialog);auto* proceed=wxWindow::FindWindowByName("entropy-sla-origin-repair",dialog);
-                        if(trace&&proceed){wxCommandEvent scan(wxEVT_BUTTON,trace->GetId());scan.SetEventObject(trace);trace->GetEventHandler()->ProcessEvent(scan);
-                            if(proceed->IsEnabled()){CallAfter([origin_handoff,earliest]{auto* repair=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-island-repair-confirm"));if(!repair)return;
-                                auto* source=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-repair-source-layer",repair));auto* yes=repair->FindWindow(wxID_YES);
-                                *origin_handoff=source&&size_t(source->GetValue())==earliest&&yes&&!yes->IsEnabled();repair->EndModal(wxID_NO);});
-                                wxCommandEvent plan(wxEVT_BUTTON,proceed->GetId());plan.SetEventObject(proceed);proceed->GetEventHandler()->ProcessEvent(plan);return;}}
-                        dialog->EndModal(wxID_CANCEL);});
+                    // The source report exits its modal loop before the confirmation opens.
+                    // Poll both real modal windows to avoid a CallAfter running between them.
+                    wxTimer origin_route_timer;bool origin_route_selected=false;int origin_route_ticks=0;
+                    origin_route_timer.Bind(wxEVT_TIMER,[origin_handoff,earliest,&origin_route_timer,&origin_route_selected,&origin_route_ticks](wxTimerEvent&){
+                        ++origin_route_ticks;
+                        auto* report_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));
+                        auto* repair=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-island-repair-confirm"));
+                        if(!origin_route_selected&&report_dialog&&report_dialog->IsModal()){
+                            auto* trace=wxWindow::FindWindowByName("entropy-sla-origin-check",report_dialog);auto* proceed=wxWindow::FindWindowByName("entropy-sla-origin-repair",report_dialog);
+                            if(trace&&proceed){wxCommandEvent scan(wxEVT_BUTTON,trace->GetId());scan.SetEventObject(trace);trace->GetEventHandler()->ProcessEvent(scan);
+                                if(proceed->IsEnabled()){origin_route_selected=true;BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: opening scoped origin repair";
+                                    wxCommandEvent plan(wxEVT_BUTTON,proceed->GetId());plan.SetEventObject(proceed);proceed->GetEventHandler()->ProcessEvent(plan);return;}}
+                            origin_route_timer.Stop();report_dialog->EndModal(wxID_CANCEL);
+                        }else if(origin_route_selected&&repair&&repair->IsModal()){
+                            auto* source=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-repair-source-layer",repair));auto* yes=repair->FindWindow(wxID_YES);
+                            *origin_handoff=source&&size_t(source->GetValue())==earliest&&yes&&!yes->IsEnabled();
+                            origin_route_timer.Stop();repair->EndModal(wxID_NO);
+                        }else if(origin_route_ticks>200){origin_route_timer.Stop();
+                            BOOST_LOG_TRIVIAL(error)<<"Scoped origin repair route timed out, selected="<<origin_route_selected;
+                            if(report_dialog&&report_dialog->IsModal())report_dialog->EndModal(wxID_CANCEL);
+                            if(repair&&repair->IsModal())repair->EndModal(wxID_NO);}
+                    });
+                    if(!origin_route_timer.Start(50))throw std::runtime_error("Could not start scoped origin repair route timer");
                     report_action->GetEventHandler()->ProcessEvent(inherited_report_click);
+                    origin_route_timer.Stop();
                     if(!*origin_handoff)throw std::runtime_error("Actual source repair handoff did not prefill verified origin or honor disabled supports");
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual risk origin opens scoped repair confirmation and honors disabled supports";
                     if(!plater_->show_sla_island_layers(islands.affected_layer_indices,.01,islands.affected_layer_indices.front())||!plater_->render_sla_island_preview())throw std::runtime_error("Original red island overlay could not be restored");

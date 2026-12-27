@@ -6165,9 +6165,11 @@ void GUI_App::post_init()
                                                     if(pixels.GetRed(x,y)==220&&pixels.GetGreen(x,y)==76&&pixels.GetBlue(x,y)==189)++magenta;
                                                     if(x!=149&&pixels.GetRed(x,y)==111&&pixels.GetGreen(x,y)==126&&pixels.GetBlue(x,y)==145)++gray;
                                                 }
+                                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: actual subtree old/new colors cyan="<<cyan<<" magenta="<<magenta<<" gray="<<gray;
                                                 *checked=cyan>0&&magenta>0&&gray>0;
                                             }
                                             if(*checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual complete subtree preview drew original and proposed descendant axes";
+                                            else BOOST_LOG_TRIVIAL(error)<<"Actual full subtree preview missing expected details or colors: "<<into_u8(detail->GetValue());
                                         }
                                         edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
                                     });

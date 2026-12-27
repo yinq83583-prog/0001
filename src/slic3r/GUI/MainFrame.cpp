@@ -2746,7 +2746,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                 const double scale=std::min((view_width-16.)/std::max(1.e-6,hi.x()-lo.x()),double(bottom-top)/std::max(1.e-6,hi.y()-lo.y()));
                                 auto screen=[&](const Vec3d& pos){const Vec2d q=project(pos);return wxPoint(left+int(std::lround(view_width*.5+(q.x()-(lo.x()+hi.x())*.5)*scale)),int(std::lround((top+bottom)*.5-(q.y()-(lo.y()+hi.y())*.5)*scale)));};
                                 dc.DrawText(label,left+6,2);
-                                dc.SetPen(wxPen(wxColour(111,126,145),1));for(const auto& rod:subtree.preview_rods)dc.DrawLine(screen(rod.before.start),screen(rod.before.end));
+                                // A wider old-geometry stroke and hollow endpoints remain
+                                // visible when the real old and proposed projections coincide.
+                                dc.SetPen(wxPen(wxColour(111,126,145),5));dc.SetBrush(*wxTRANSPARENT_BRUSH);
+                                for(const auto& rod:subtree.preview_rods){dc.DrawLine(screen(rod.before.start),screen(rod.before.end));dc.DrawCircle(screen(rod.before.start),5);dc.DrawCircle(screen(rod.before.end),5);}
                                 for(const auto& rod:subtree.preview_rods){
                                     const wxColour color=rod.request_index==*moving?wxColour(56,216,237):wxColour(220,76,189);
                                     dc.SetPen(wxPen(color,2));dc.SetBrush(wxBrush(color));

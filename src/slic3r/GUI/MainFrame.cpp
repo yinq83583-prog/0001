@@ -4023,6 +4023,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* bore_row=new wxBoxSizer(wxHORIZONTAL);auto* bore_check=new wxCheckBox(&dialog,wxID_ANY,_L("Sample requested drain diameter"));bore_check->SetName("entropy-sla-cavity-bore-check");bore_check->SetValue(false);bore_row->Add(bore_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
             bore_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Diameter (mm)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));auto* bore_diameter=new wxTextCtrl(&dialog,wxID_ANY,"2.0",wxDefaultPosition,FromDIP(wxSize(75,-1)));bore_diameter->SetName("entropy-sla-cavity-bore-diameter");bore_row->Add(bore_diameter,0,wxALL,FromDIP(4));layout->Add(bore_row,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
             auto pending_bore_plan=std::make_shared<std::optional<SLABorePlacementPlan>>();
+            auto committed_bore=std::make_shared<bool>(false);
             auto* bore_place=new wxButton(&dialog,wxID_ANY,_L("Place verified candidate drain hole"));bore_place->SetName("entropy-sla-cavity-bore-place");bore_place->Enable(false);layout->Add(bore_place,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* confirm_bore=new wxButton(&dialog,wxID_ANY,_L("Confirm placement"));confirm_bore->SetName("entropy-sla-candidate-drain-confirm");confirm_bore->Enable(false);layout->Add(confirm_bore,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* cancel_bore=new wxButton(&dialog,wxID_ANY,_L("Cancel candidate placement"));cancel_bore->SetName("entropy-sla-candidate-drain-cancel");cancel_bore->Enable(false);layout->Add(cancel_bore,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
@@ -4544,7 +4545,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             cancel_bore->Bind(wxEVT_BUTTON,[pending_bore_plan,confirm_bore,cancel_bore,scan_cavities](wxCommandEvent&){
                 pending_bore_plan->reset();confirm_bore->Enable(false);cancel_bore->Enable(false);scan_cavities();
             });
-            confirm_bore->Bind(wxEVT_BUTTON,[this,candidate_plan,current_bore_object,pending_bore_plan,bore_place,confirm_bore,cancel_bore,detail,&dialog](wxCommandEvent&){
+            confirm_bore->Bind(wxEVT_BUTTON,[this,candidate_plan,current_bore_object,pending_bore_plan,bore_place,confirm_bore,cancel_bore,detail,committed_bore,&dialog](wxCommandEvent&){
                 if(!pending_bore_plan->has_value())return;
                 auto fresh=candidate_plan();auto* object=current_bore_object();const auto& plan=pending_bore_plan->value();
                 if(!object||!fresh.valid||fresh.hole!=plan.hole||std::abs(fresh.actual_outer_extension_mm-plan.actual_outer_extension_mm)>.001){pending_bore_plan->reset();bore_place->Enable(false);confirm_bore->Enable(false);cancel_bore->Enable(false);detail->SetValue(_L("The verified candidate changed before confirmation. No drain hole was added."));return;}
@@ -4552,8 +4553,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 object->sla_drain_holes.push_back(fresh.hole);
                 pending_bore_plan->reset();
                 if(auto* v=m_plater->get_view3D_canvas3D())v->clear_sla_cavity_outlines();
+                *committed_bore=true;
                 dialog.EndModal(wxID_OK);
-                m_plater->reslice_SLA_hollowing(*object);
             });
             cavities->Bind(wxEVT_BUTTON,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_cavity->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
@@ -4582,6 +4583,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             dialog.CentreOnParent();
             dialog.ShowModal();
             if(m_plater)if(auto* v=m_plater->get_view3D_canvas3D())v->clear_sla_bore_preview();
+            if(*committed_bore&&m_plater)for(auto* current:m_plater->model().objects)if(current&&current->id()==object_id){m_plater->changed_object(*current);m_plater->reslice_SLA_hollowing(*current);break;}
         });
 
         // Export the exact native LCD raster stack. A temporary sibling ZIP

@@ -1341,6 +1341,7 @@ void GUI_App::post_init()
                 }
                 if (*repair_stage > 0) {
                     try {
+                        if(*repair_stage==2040||*repair_stage==2041){static int candidate_wait_ticks=0;if(++candidate_wait_ticks%5==1)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: candidate stage="<<*repair_stage<<", running="<<plater_->background_process().running()<<", scheduled="<<plater_->is_background_process_update_scheduled();}
                         if (plater_->background_process().running() || plater_->is_background_process_update_scheduled()) return;
                         auto find_object = [&]() -> ModelObject* {
                             for (auto* object : plater_->model().objects)
@@ -4283,11 +4284,12 @@ void GUI_App::post_init()
                                 << ", triangles=" << cavity.volume_triangle_count;
                             object=find_object();
                             if(!*placed||!object||object->sla_drain_holes.size()!=1||object->sla_drain_holes.front()!=proposed.hole)throw std::runtime_error("Actual explicitly confirmed candidate drain hole not saved");
-                            *repair_stage=2040;timer->Start(1800);return;
+                            *repair_stage=2040;BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: actual candidate placed, reslice stage started";if(!timer->Start(1800))throw std::runtime_error("Candidate verification timer could not start");return;
                         }
                         if(*repair_stage==2040){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
-                            if(!object||!printed||!printed->is_step_done(slaposObjectSlice)||printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp)return;
+                            if(!object||!printed)return;
+                            if(!printed->is_step_done(slaposObjectSlice)||printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp){static bool requested=false;if(!requested){requested=true;BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: candidate explicit native object slice requested after modal close";plater_->reslice_SLA_until_step(slaposObjectSlice,*object);}return;}
                             const auto after=printed->cavity_report();
                             if(!after.evaluated||after.enclosed_components!=0||object->sla_drain_holes.size()!=1)throw std::runtime_error("Actual confirmed candidate did not connect closed cavity on reslice");
                             *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
@@ -4296,7 +4298,8 @@ void GUI_App::post_init()
                         }
                         if(*repair_stage==2041){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
-                            if(!object||!printed||!printed->is_step_done(slaposObjectSlice)||printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp)return;
+                            if(!object||!printed)return;
+                            if(!printed->is_step_done(slaposObjectSlice)||printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp){static bool requested=false;if(!requested){requested=true;BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: candidate undo explicit native object slice requested";plater_->reslice_SLA_until_step(slaposObjectSlice,*object);}return;}
                             const auto restored=printed->cavity_report();
                             if(!restored.evaluated||restored.enclosed_components!=1||!object->sla_drain_holes.empty())throw std::runtime_error("One undo did not restore actual closed cavity and hole metadata");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual candidate drain canceled then confirmed native extended cutter resliced and undo restored closed cavity";

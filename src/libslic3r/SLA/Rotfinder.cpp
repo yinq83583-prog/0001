@@ -604,7 +604,7 @@ OrientationSectionAdvice analyze_orientation_sections(const TriangleMesh& mesh,c
     // as the native triangle-mesh transform rather than guessing contour signs.
     physical.transform(physical_transform,true);
     const auto& its=physical.its;
-    constexpr double mm2_scale=SCALING_FACTOR*SCALING_FACTOR;
+    const double mm2_scale=SCALING_FACTOR*SCALING_FACTOR;
     for(size_t index=0;index<advice.options.size();++index){
         const auto& option=advice.options[index];
         if(!option.axis.allFinite()||!std::isfinite(option.radians)||std::abs(option.axis.norm()-1.)>1.e-7)return report;

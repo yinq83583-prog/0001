@@ -6267,6 +6267,97 @@ void GUI_App::post_init()
                             const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
                             if(!saved||saved->value!=*dependency_expected)throw std::runtime_error("Connected subtree undo did not restore exact v6 original");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original multi-level subtree geometry request";
+                            *repair_stage=320;plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==320){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            std::vector<sla::ManualCrossbraceLink> requests;
+                            if(!saved||saved->value!=*dependency_expected||!sla::parse_manual_crossbrace_links(saved->value,requests)||requests.size()!=3)
+                                throw std::runtime_error("Actual original subtree unavailable for external reanchor");
+                            std::vector<sla::SupportMember> all;for(const auto& row:report.inspections)all.push_back(row.member);
+                            const auto config=make_support_cfg(printed->config());double ground=std::numeric_limits<double>::infinity();
+                            for(const auto& m:all)if(m.kind==sla::SupportMemberKind::Pillar)ground=std::min({ground,m.start.z(),m.end.z()});
+                            const sla::IndexedMesh indexed(printed->get_mesh_to_print().its);
+                            const auto graph=sla::analyze_manual_support_dependencies(requests,all,config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm);
+                            const auto root=requests[1];const auto old_external=root.first_manual?root.second:root.first;
+                            sla::ManualSubtreeRelocationPlan plan;size_t target_index=0;auto proposal=root;bool pillar=false;
+                            for(const auto& row:report.inspections){
+                                if(plan.valid||(row.member.kind!=sla::SupportMemberKind::Pillar&&row.member.kind!=sla::SupportMemberKind::Crossbridge))continue;
+                                const auto key=sla::crossbrace_axis_key(row.member.start,row.member.end);if(!key||*key==old_external)continue;
+                                for(int a=10;a<=90&&!plan.valid;a+=5)for(int b=10;b<=90&&!plan.valid;b+=5){
+                                    proposal=root;auto& external=proposal.first_manual?proposal.second:proposal.first;external=*key;proposal.first_height=a;proposal.second_height=b;
+                                    plan=sla::plan_manual_subtree_relocation(requests,1,proposal,graph,all,indexed,config.bridge_slope,config.max_bridge_length_mm,
+                                        ground+config.base_height_mm,config.safety_distance_mm,false,true);
+                                }
+                                if(plan.valid){target_index=row.index+1;pillar=row.member.kind==sla::SupportMemberKind::Pillar;}
+                            }
+                            if(!plan.valid||plan.moved_requests!=2||plan.proposed_rods!=2)throw std::runtime_error("Actual v6 has no verified alternate external support anchor");
+                            *subtree_expected=sla::serialize_manual_crossbrace_links(plan.links);
+                            const int ha=proposal.first_height,hb=proposal.second_height;const bool parent_first=root.first_manual;
+                            const wxString label=(pillar?wxString{}:_L("Automatic crossbrace")+" ")+wxString::Format("#%llu ",static_cast<unsigned long long>(target_index));
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                            if(quality)quality->UpdateWindowUI();if(!quality||!quality->IsEnabled())throw std::runtime_error("External reanchor editor unavailable");
+                            timer->Stop();auto checked=std::make_shared<bool>(false);
+                            CallAfter([checked,ha,hb,parent_first,label]{
+                                auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));if(!dlg)return;
+                                auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",dlg);if(!button||!button->IsEnabled()){dlg->EndModal(wxID_CANCEL);return;}
+                                wxGetApp().CallAfter([checked,ha,hb,parent_first,label]{
+                                    auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));if(!edit)return;
+                                    auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
+                                    auto* first=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-first",edit));auto* second=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-second",edit));
+                                    auto* h1=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-first-height",edit));auto* h2=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-second-height",edit));
+                                    auto* reanchor=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-manual-reanchor-external",edit));
+                                    auto* preview=wxWindow::FindWindowByName("entropy-sla-manual-preview",edit);auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-preview-detail",edit));
+                                    if(op&&op->GetCount()==11&&first&&second&&h1&&h2&&reanchor&&preview&&detail){
+                                        op->SetSelection(10);wxCommandEvent choose(wxEVT_CHOICE,op->GetId());choose.SetEventObject(op);choose.SetInt(10);op->GetEventHandler()->ProcessEvent(choose);
+                                        reanchor->SetValue(true);wxCommandEvent toggle(wxEVT_CHECKBOX,reanchor->GetId());toggle.SetEventObject(reanchor);toggle.SetInt(1);reanchor->GetEventHandler()->ProcessEvent(toggle);
+                                        auto* external=parent_first?second:first;auto* parent=parent_first?first:second;int index=wxNOT_FOUND;
+                                        for(unsigned i=0;i<external->GetCount();++i)if(external->GetString(i).StartsWith(label)){index=int(i);break;}
+                                        if(reanchor->IsEnabled()&&external->IsEnabled()&&!parent->IsEnabled()&&index!=wxNOT_FOUND){
+                                            external->SetSelection(index);h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));
+                                            wxCommandEvent draw(wxEVT_BUTTON,preview->GetId());draw.SetEventObject(preview);preview->GetEventHandler()->ProcessEvent(draw);
+                                            *checked=detail->GetValue().Contains(_L("Verified external anchor replaced; manual parent retained."))&&detail->GetValue().Contains(_L("Verified remapped subtree requests and rods")+": 2 | 2");
+                                        }
+                                    }
+                                    edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                if(!*checked&&dlg->IsModal())dlg->EndModal(wxID_CANCEL);
+                            });
+                            wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);quality->GetEventHandler()->ProcessEvent(click);
+                            if(!*checked)throw std::runtime_error("Actual external reanchor was not previewed");
+                            *repair_stage=321;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==321){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto report=printed->support_quality().member_clearance;const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            std::vector<sla::ManualCrossbraceLink> prior,now;
+                            if(!saved||saved->value!=*subtree_expected||!sla::parse_manual_crossbrace_links(*dependency_expected,prior)||!sla::parse_manual_crossbrace_links(saved->value,now)||prior.size()!=3||now.size()!=3||
+                               report.manual_links_applied!=3||report.manual_crossbridges!=4||object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Actual reanchored subtree did not preserve four rods and contacts");
+                            const auto& a=prior[1];const auto& b=now[1];
+                            if((a.first_manual?a.first:a.second)!=(b.first_manual?b.first:b.second)||(a.first_manual?a.second:a.first)==(b.first_manual?b.second:b.first)||
+                               sla::serialize_manual_crossbrace_links({prior[0]})!=sla::serialize_manual_crossbrace_links({now[0]}))
+                                throw std::runtime_error("External anchor edit changed manual parent or unrelated root");
+                            std::vector<sla::SupportMember> verified_members;for(const auto& row:report.inspections)verified_members.push_back(row.member);
+                            const auto cfg=make_support_cfg(printed->config());double ground=std::numeric_limits<double>::infinity();
+                            for(const auto& member:verified_members)if(member.kind==sla::SupportMemberKind::Pillar)ground=std::min({ground,member.start.z(),member.end.z()});
+                            if(!sla::analyze_manual_support_dependencies(now,verified_members,cfg.bridge_slope,cfg.max_bridge_length_mm,ground+cfg.base_height_mm).complete)
+                                throw std::runtime_error("Actual external reanchor dependency graph incomplete");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual subtree changed external anchor and retained parent and descendants";
+                            if(!plater_->can_undo())throw std::runtime_error("External reanchor not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=322;plater_->undo();return;
+                        }
+                        if(*repair_stage==322){
+                            auto* object=find_object();if(!object||object->sla_support_points!=*repair_points)throw std::runtime_error("External reanchor undo changed contacts");
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+                            if(!saved||saved->value!=*dependency_expected)throw std::runtime_error("External reanchor undo did not restore original v6");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored original external subtree anchor";
                             *repair_stage=307;plater_->reslice_SLA_supports(*object);return;
                         }
                         if(*repair_stage==302){

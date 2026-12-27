@@ -2635,6 +2635,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* scale_subtree=new wxCheckBox(&edit,wxID_ANY,_L("Scale descendant diameters with selected subtree root"));
                 scale_subtree->SetName("entropy-sla-manual-scale-descendants");scale_subtree->SetValue(false);
                 box->Add(scale_subtree,0,wxALL|wxEXPAND,FromDIP(4));
+                auto* reanchor=new wxCheckBox(&edit,wxID_ANY,_L("Re-anchor external end of selected dependent subtree"));
+                reanchor->SetName("entropy-sla-manual-reanchor-external");reanchor->SetValue(false);
+                box->Add(reanchor,0,wxALL|wxEXPAND,FromDIP(4));
                 auto* preview_link=new wxButton(&edit,wxID_ANY,_L("Preview actual connection geometry"));
                 preview_link->SetName("entropy-sla-manual-preview");box->Add(preview_link,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
                 auto* preview_row=new wxBoxSizer(wxHORIZONTAL);
@@ -2689,7 +2692,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         }
                         if(moving){
                             subtree=sla::plan_manual_subtree_relocation(manual_links,*moving,*spec,dependency_graph,inspected_members,indexed,
-                                config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm,scale_subtree->GetValue());
+                                config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm,scale_subtree->GetValue(),reanchor->GetValue());
                             if(!subtree.valid){preview_details->ChangeValue(_L("Connected subtree relocation is obstructed, unchanged or cannot preserve every verified descendant.")+"\n"+wxString::Format("#%llu ",static_cast<unsigned long long>(subtree.blocked_request))+from_u8(subtree.failure_reason));return;}
                         }
                         if(!report.geometry_valid){preview_details->ChangeValue(_L("Proposed link is outside the native slope, length, diameter or joint limits."));return;}
@@ -2702,6 +2705,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             detail+=_L("Automatically adjusted descendant anchors")+wxString::Format(": %llu | %d%%\n",
                                 static_cast<unsigned long long>(subtree.adjusted_descendants),subtree.max_anchor_adjustment_percent);
                             if(scale_subtree->GetValue())detail+=_L("Scaled descendant diameters")+wxString::Format(": %llu | %.2f%%\n",static_cast<unsigned long long>(subtree.scaled_descendants),subtree.diameter_scale*100.);
+                            if(reanchor->GetValue())detail+=_L("Verified external anchor replaced; manual parent retained.")+"\n";
 
                         }
 
@@ -2759,6 +2763,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     const bool editable=(op==0 || modifying) && available_pillars.size()>=2;
                     preview_link->Enable(editable);clear_preview();
                     scale_subtree->SetValue(false);scale_subtree->Enable(moving.has_value()&&editable);
+                    reanchor->SetValue(false);reanchor->Enable(moving.has_value()&&editable&&manual_links[*moving].first_manual!=manual_links[*moving].second_manual);
                     if(modifying) {
                         const auto& link=manual_links[moving?*moving:size_t(op-count-1)];
                         auto find_pillar=[&](const sla::CrossbraceAxisKey& key,bool manual)->int {
@@ -2785,6 +2790,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     repeat->Enable(op==0 && editable);repeat_step->Enable(op==0 && editable);
                     repeat->ChangeValue("1");repeat_step->ChangeValue("15");
                 };
+                reanchor->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){
+                    const auto moving=moving_index(operation->GetSelection());if(!moving)return;
+                    const auto& link=manual_links[*moving];
+                    if(!reanchor->GetValue())show_operation();
+                    else{first->Enable(!link.first_manual);second->Enable(!link.second_manual);clear_preview();}
+                });
                 operation->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){show_operation();});show_operation();
                 dependency_view->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     wxDialog hierarchy(&edit,wxID_ANY,_L("Actual support dependency tree"),wxDefaultPosition,FromDIP(wxSize(780,470)),
@@ -2890,7 +2901,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         for(const auto& item:available_pillars)ground=std::min({ground,item.member.start.z(),item.member.end.z()});
                         const sla::IndexedMesh indexed(latest->get_mesh_to_print().its);
                         auto plan=sla::plan_manual_subtree_relocation(manual_links,*moving,*spec,dependency_graph,inspected_members,indexed,
-                            config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm,scale_subtree->GetValue());
+                            config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm,scale_subtree->GetValue(),reanchor->GetValue());
                         if(plan.valid){next=std::move(plan.links);valid=true;}
                     }
                 }

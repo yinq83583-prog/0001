@@ -1214,7 +1214,7 @@ bool remove_manual_subtree(std::vector<ManualCrossbraceLink>& entries,size_t sou
 
 ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<ManualCrossbraceLink>& entries,size_t source_index,
     const ManualCrossbraceLink& root_proposal,const ManualSupportDependencyGraph& graph,const std::vector<SupportMember>& members,
-    const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm,bool scale_descendant_diameters)
+    const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm,bool scale_descendant_diameters,bool reanchor_external)
 {
     ManualSubtreeRelocationPlan report;
     auto reject=[&](const char* why,size_t index){report.failure_reason=why;report.blocked_request=index+1;return report;};
@@ -1226,7 +1226,17 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
     if(scale_descendant_diameters&&(old_root.diameter_percent<50||old_root.diameter_percent>100||
        root_proposal.diameter_percent<50||root_proposal.diameter_percent>100))return reject("diameter scale range",source_index);
     const double diameter_scale=scale_descendant_diameters?double(root_proposal.diameter_percent)/old_root.diameter_percent:1.;
-    if(root_proposal.first!=old_root.first||root_proposal.second!=old_root.second||
+    if(reanchor_external){
+        if(old_root.first_manual==old_root.second_manual||root_proposal.first_manual==root_proposal.second_manual||
+           old_root.chain_anchor!=root_proposal.chain_anchor||old_root.joint_percent||root_proposal.joint_percent)
+            return reject("external reanchor requires a single dependent rod",source_index);
+        const auto& old_parent=old_root.first_manual?old_root.first:old_root.second;
+        const auto& new_parent=root_proposal.first_manual?root_proposal.first:root_proposal.second;
+        const auto& old_external=old_root.first_manual?old_root.second:old_root.first;
+        const auto& new_external=root_proposal.first_manual?root_proposal.second:root_proposal.first;
+        if(old_parent!=new_parent||old_external==new_external||!graph.parent[source_index])
+            return reject("external reanchor changed parent or did not change external anchor",source_index);
+    }else if(root_proposal.first!=old_root.first||root_proposal.second!=old_root.second||
        root_proposal.first_manual!=old_root.first_manual||root_proposal.second_manual!=old_root.second_manual||
        root_proposal.chain_anchor!=old_root.chain_anchor||(root_proposal.joint_percent!=0)!=(old_root.joint_percent!=0))return reject("root identity",source_index);
     std::vector<bool> affected(entries.size(),false);affected[source_index]=true;

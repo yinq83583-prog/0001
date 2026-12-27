@@ -329,7 +329,7 @@ struct ManualSubtreeRelocationPlan {
 };
 ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<ManualCrossbraceLink>& entries,size_t source_index,
     const ManualCrossbraceLink& root_proposal,const ManualSupportDependencyGraph& graph,const std::vector<SupportMember>& members,
-    const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm,bool scale_descendant_diameters=false);
+    const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm,bool scale_descendant_diameters=false,bool reanchor_external=false);
 // Relocate an actual v5 child, excluding only its own uniquely matched old
 // generated rod from conservative straight-member clearance screening.
 struct ManualDependentRelocationPreview {

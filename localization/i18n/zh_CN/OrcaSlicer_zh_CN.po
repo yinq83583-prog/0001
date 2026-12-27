@@ -42756,3 +42756,9 @@ msgstr "随选中子树根杆同比例调整后代直径"
 
 msgid "Scaled descendant diameters"
 msgstr "已同比例调整的后代杆直径"
+
+msgid "Re-anchor external end of selected dependent subtree"
+msgstr "重新挂接选中依附子树的外端锚点"
+
+msgid "Verified external anchor replaced; manual parent retained."
+msgstr "已验证外端锚点替换，手动父杆保留。"

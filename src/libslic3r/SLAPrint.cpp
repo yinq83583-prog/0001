@@ -13,6 +13,7 @@
 #include "ClipperUtils.hpp"
 #include "BoundingBox.hpp"
 #include "SLA/Hollowing.hpp"
+#include "TriangleMeshSlicer.hpp"
 #include "SLAPrintSteps.hpp"
 #include "MeshBoolean.hpp"
 
@@ -2717,6 +2718,87 @@ const SliceRecord SliceRecord::EMPTY(0, std::nanf(""), 0.f);
 const std::vector<sla::SupportPoint>& SLAPrintObject::get_support_points() const
 {
     return m_supportdata? m_supportdata->pts : EMPTY_SUPPORT_POINTS;
+}
+
+SLADrainCoreReport analyze_sla_drain_cores(const TriangleMesh& original,const sla::DrainHoles& holes,
+    const std::vector<SLADrainCoreLayerView>& layers,size_t work_limit,size_t contour_limit)
+{
+    SLADrainCoreReport report;
+    if(original.its.indices.empty()||original.its.vertices.empty()||layers.empty()){report.geometry_unavailable=true;return report;}
+    if(holes.size()>64||layers.size()>20000||original.its.indices.size()>250000||original.its.vertices.size()>500000){report.limited=true;return report;}
+    for(const auto& p:original.its.vertices)if(!p.allFinite()){report.geometry_unavailable=true;return report;}
+    for(const auto& tri:original.its.indices)for(int k=0;k<3;++k)if(tri[k]<0||size_t(tri[k])>=original.its.vertices.size()){
+        report.geometry_unavailable=true;return report;}
+    if(its_num_open_edges(original.its)!=0){report.geometry_unavailable=true;return report;}
+    for(size_t i=0;i<layers.size();++i)if(!std::isfinite(layers[i].z_mm)||!std::isfinite(layers[i].thickness_mm)||
+        layers[i].thickness_mm<=0.||(i&&layers[i].z_mm<=layers[i-1].z_mm)){report.geometry_unavailable=true;return report;}
+    size_t work=work_limit,contour=contour_limit;std::vector<SLADrainCoreFinding> findings;
+    auto vertices=[](const ExPolygons& section){size_t total=0;for(const auto& poly:section){
+        total+=poly.contour.points.size();for(const auto& hole:poly.holes)total+=hole.points.size();}return total;};
+    const double mm2_scale=SCALING_FACTOR*SCALING_FACTOR;
+    auto intersection_area=[&](const ExPolygons& core,const ExPolygons& other,double& area){
+        const size_t n=vertices(core),o=vertices(other);
+        if(n>contour||o>contour-n)return false;contour-=n+o;
+        area=0.;if(!other.empty())for(const auto& poly:intersection_ex(core,other))area+=poly.area()*mm2_scale;
+        return std::isfinite(area)&&area>=0.;
+    };
+    for(size_t index=0;index<holes.size();++index){
+        auto bore=holes[index];
+        if(!bore.pos.allFinite()||!bore.normal.allFinite()||!std::isfinite(bore.radius)||!std::isfinite(bore.height)||
+           bore.radius<=0.f||bore.height<=0.f||!bore.valid_taper()||bore.normal.squaredNorm()<.99f||bore.normal.squaredNorm()>1.01f){
+            report.geometry_unavailable=true;return report;}
+        // An interior 60%-radius bore core avoids classifying boundary
+        // discretization as a blocked passage. It is not the entire hole.
+        auto core_mesh=bore.to_mesh();if(core_mesh.indices.empty()||core_mesh.vertices.empty()){report.geometry_unavailable=true;return report;}
+        const Vec3f axis=bore.normal.normalized();
+        for(auto& v:core_mesh.vertices){const Vec3f delta=v-bore.pos;const Vec3f axial=axis*delta.dot(axis);v=bore.pos+axial+.6f*(delta-axial);}
+        double lo=std::numeric_limits<double>::infinity(),hi=-lo;for(const auto& v:core_mesh.vertices){
+            if(!v.allFinite()){report.geometry_unavailable=true;return report;}lo=std::min(lo,double(v.z()));hi=std::max(hi,double(v.z()));}
+        std::vector<float> levels;std::vector<size_t> source_indices;
+        for(size_t j=0;j<layers.size();++j)if(layers[j].z_mm>lo+1.e-6&&layers[j].z_mm<hi-1.e-6){
+            levels.push_back(float(layers[j].z_mm));source_indices.push_back(j);}
+        SLADrainCoreFinding finding;finding.hole_index=index+1;
+        if(levels.empty()){findings.push_back(finding);continue;}
+        if(std::adjacent_find(levels.begin(),levels.end(),std::greater_equal<float>())!=levels.end()){report.geometry_unavailable=true;return report;}
+        const size_t faces=original.its.indices.size()+core_mesh.indices.size();
+        if(levels.size()>work/faces){report.limited=true;return report;}work-=faces*levels.size();
+        MeshSlicingParamsEx params;
+        const auto cores=slice_mesh_ex(core_mesh,levels,params);
+        const auto raw=slice_mesh_ex(original.its,levels,params);
+        if(cores.size()!=levels.size()||raw.size()!=levels.size()){report.geometry_unavailable=true;return report;}
+        for(size_t j=0;j<levels.size();++j){
+            if(cores[j].empty())continue;
+            ++finding.sampled_layers;const auto& layer=layers[source_indices[j]];
+            double original_area=0.,model_area=0.,support_area=0.;
+            if(!intersection_area(cores[j],raw[j],original_area)||
+                (layer.model&&!intersection_area(cores[j],*layer.model,model_area))||
+                (layer.support&&!intersection_area(cores[j],*layer.support,support_area))){report.limited=true;return report;}
+            if(original_area>1.e-6)++finding.original_shell_layers;
+            if(model_area>1.e-6)++finding.model_residual_layers;
+            if(support_area>1.e-6)++finding.support_residual_layers;
+            finding.original_core_mm3+=original_area*layer.thickness_mm;
+            finding.model_residual_mm3+=model_area*layer.thickness_mm;
+            finding.support_residual_mm3+=support_area*layer.thickness_mm;
+        }
+        findings.push_back(finding);
+    }
+    report.holes=std::move(findings);report.evaluated=true;return report;
+}
+
+SLADrainCoreReport SLAPrintObject::drain_core_report() const
+{
+    if(!is_step_done(slaposObjectSlice)||!is_step_done(slaposSliceSupports)||!m_model_object){
+        SLADrainCoreReport report;report.geometry_unavailable=true;return report;}
+    const auto holes=transformed_drainhole_points();
+    if(holes.size()!=m_model_object->sla_drain_holes.size()){SLADrainCoreReport report;report.geometry_unavailable=true;return report;}
+    std::vector<SLADrainCoreLayerView> layers;layers.reserve(m_slice_index.size());
+    for(const auto& record:m_slice_index){
+        const bool model=record.get_slice_idx(soModel)!=SliceRecord::NONE;
+        const bool support=record.get_slice_idx(soSupport)!=SliceRecord::NONE;
+        if(!model&&!support)continue;
+        layers.push_back({model?&record.get_slice(soModel):nullptr,support?&record.get_slice(soSupport):nullptr,record.slice_level(),record.layer_height()});
+    }
+    return analyze_sla_drain_cores(transformed_mesh(),holes,layers);
 }
 
 SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2) const

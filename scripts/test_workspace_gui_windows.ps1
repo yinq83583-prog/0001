@@ -117,7 +117,7 @@ function Read-WorkspaceLog {
 }
 try {
     $proc = Start-Process -FilePath $exePath -WorkingDirectory (Split-Path $exePath) -ArgumentList @('--datadir', ('"' + $data + '"')) -PassThru
-    $deadline = (Get-Date).AddMinutes(9)
+    $deadline = (Get-Date).AddMinutes(10)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 2
         $log = Read-WorkspaceLog
@@ -253,6 +253,7 @@ try {
                 $log -notmatch 'Workspace smoke: one undo restored original tapered drain holes' -or
                 $log -notmatch 'Workspace smoke: real SLA automatic tapered drain placement, depth=[1-9]' -or
                 $log -notmatch 'Workspace smoke: automatic tilted SLA taper verified entry and far exit layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: actual tilted drain bore core reviewed native model and support slices' -or
                 $log -notmatch 'Workspace smoke: one undo restored original automatic tapered hole state' -or
                 $log -notmatch 'Workspace smoke: real SLA crossbrace diameter regenerated, widened=[1-9]' -or
                 $log -notmatch 'Workspace smoke: one undo restored nominal SLA crossbrace tree' -or

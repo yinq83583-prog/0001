@@ -3913,6 +3913,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* cavities=new wxButton(&dialog,wxID_ANY,_L("Cavity risk check"));
             cavities->SetName("entropy-sla-cavity-scan");
             controls->Add(cavities,0,wxALL,FromDIP(4));
+            auto* drain_scan=new wxButton(&dialog,wxID_ANY,_L("Check drain bore cores"));
+            drain_scan->SetName("entropy-sla-drain-core-scan");controls->Add(drain_scan,0,wxALL,FromDIP(4));
             layout->Add(controls,0,wxEXPAND|wxALL,FromDIP(4));
             auto* vent_row=new wxBoxSizer(wxHORIZONTAL);
             vent_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Minimum inter-layer vent opening (mm², 0 = off)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
@@ -3986,6 +3988,37 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             detail->SetName("entropy-sla-wall-detail");
             layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
             layout->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(4));
+            drain_scan->Bind(wxEVT_BUTTON,[this,object_id,points_ready,detail,vent_chart,vent_chart_label,clear_vent_chart,&dialog](wxCommandEvent&){
+                clear_vent_chart();
+                if(!points_ready()){detail->SetValue(_L("Wait for native SLA processing to finish and check again."));return;}
+                const auto* po=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
+                if(!po){detail->SetValue(_L("Process the selected SLA model before checking walls."));return;}
+                try{
+                    SLADrainCoreReport report;{wxBusyCursor busy;report=po->drain_core_report();}
+                    if(!report.evaluated){detail->SetValue(report.limited?_L("Drain core review exceeded its geometry budget; no partial result."):_L("Drain core review requires complete native model and support slices."));return;}
+                    wxString value=_L("Actual drain bore cores checked")+wxString::Format(": %llu\n",static_cast<unsigned long long>(report.holes.size()))+
+                        _L("Hole | sampled layers | original shell layers | model residual layers | support/raft residual layers")+"\n";
+                    for(const auto& hole:report.holes)value+=wxString::Format("#%llu | %llu | %llu | %llu | %llu\n",static_cast<unsigned long long>(hole.hole_index),static_cast<unsigned long long>(hole.sampled_layers),
+                        static_cast<unsigned long long>(hole.original_shell_layers),static_cast<unsigned long long>(hole.model_residual_layers),static_cast<unsigned long long>(hole.support_residual_layers));
+                    value+="\n"+_L("Hole | original core overlap | model residual | support/raft residual (mm³)")+"\n";
+                    for(const auto& hole:report.holes)value+=wxString::Format("#%llu | %.3f | %.3f | %.3f\n",static_cast<unsigned long long>(hole.hole_index),hole.original_core_mm3,hole.model_residual_mm3,hole.support_residual_mm3);
+                    value+="\n"+_L("Cyan: original shell overlap. Amber: model residual. Magenta: support/raft residual. The sampled 60% bore core is not a drainage or strength proof; no original-shell overlap means no verified bore coverage.");
+                    detail->SetValue(value);
+                    if(!report.holes.empty()){
+                        constexpr int w=630,h=100;wxBitmap bitmap(w,h,24);if(bitmap.IsOk()){
+                            double max_value=0.;for(const auto& hole:report.holes)max_value=std::max({max_value,hole.original_core_mm3,hole.model_residual_mm3,hole.support_residual_mm3});
+                            {wxMemoryDC dc(bitmap);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();dc.SetPen(*wxTRANSPARENT_PEN);
+                            const size_t count=std::min(size_t(30),report.holes.size());const int column=(w-16)/int(count),bar=std::max(1,(column-3)/3),bottom=h-12;
+                            for(size_t j=0;j<count;++j){const auto& hole=report.holes[j];const int x=8+int(j)*column;
+                                const std::array<double,3> vals{hole.original_core_mm3,hole.model_residual_mm3,hole.support_residual_mm3};
+                                const std::array<wxColour,3> colors{wxColour(56,216,237),wxColour(244,123,61),wxColour(220,76,189)};
+                                for(size_t k=0;k<vals.size();++k){int height=int(std::lround((h-20.)*vals[k]/std::max(1.e-9,max_value)));if(height>0){dc.SetBrush(wxBrush(colors[k]));dc.DrawRectangle(x+int(k)*bar,bottom-height,bar,height);}}
+                            }dc.SelectObject(wxNullBitmap);}
+                            vent_chart->SetBitmap(bitmap);vent_chart->Show();vent_chart_label->SetLabel(_L("Actual drain core volumes (first 30 holes, mm³)"));vent_chart_label->Show();dialog.Layout();
+                        }
+                    }
+                }catch(const std::exception& ex){detail->SetValue(from_u8(ex.what()));}
+            });
             auto run=[this,object_id,instance_id,threshold,show,detail]() {
                 auto* canvas=m_plater?m_plater->get_view3D_canvas3D():nullptr;
                 if (canvas) canvas->clear_sla_wall_risk_points();
@@ -4146,7 +4179,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                         }
                                     dc.SelectObject(wxNullBitmap);
                                 }
-                                vent_chart->SetBitmap(bitmap);vent_chart->Show();vent_chart_label->Show();dialog.Layout();
+                                vent_chart->SetBitmap(bitmap);vent_chart->Show();vent_chart_label->SetLabel(_L("Restricted section area by model layer (mm²)"));vent_chart_label->Show();dialog.Layout();
                             }
                         }
 

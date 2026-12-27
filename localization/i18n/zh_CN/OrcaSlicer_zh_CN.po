@@ -42819,3 +42819,27 @@ msgstr "选择该子树之外已验证的实际手动杆，重新检查父杆来
 
 msgid "Verified manual parent replaced; descendants remapped without cycles."
 msgstr "手动父杆已验证替换，后代重新映射且无循环。"
+
+msgid "Check drain bore cores"
+msgstr "检查排液孔内部通道"
+
+msgid "Drain core review exceeded its geometry budget; no partial result."
+msgstr "排液孔内部通道检查超出几何计算限制，不提供部分结论。"
+
+msgid "Drain core review requires complete native model and support slices."
+msgstr "排液孔内部通道检查需要原生模型及支撑切片完成。"
+
+msgid "Actual drain bore cores checked"
+msgstr "实际检查排液孔内部通道数"
+
+msgid "Hole | sampled layers | original shell layers | model residual layers | support/raft residual layers"
+msgstr "孔号｜采样层数｜原始壳体覆盖层｜模型残留层｜支撑／底筏残留层"
+
+msgid "Hole | original core overlap | model residual | support/raft residual (mm³)"
+msgstr "孔号｜原壳体通道交集｜模型残留｜支撑／底筏残留（mm³）"
+
+msgid "Cyan: original shell overlap. Amber: model residual. Magenta: support/raft residual. The sampled 60% bore core is not a drainage or strength proof; no original-shell overlap means no verified bore coverage."
+msgstr "青色：原壳体交集。橙色：模型残留。品红：支撑／底筏残留。60%半径内通道采样不是排液或强度认证；原壳体无交集表示无法确认孔覆盖。"
+
+msgid "Actual drain core volumes (first 30 holes, mm³)"
+msgstr "实际排液孔内部通道体积（前30孔，mm³）"

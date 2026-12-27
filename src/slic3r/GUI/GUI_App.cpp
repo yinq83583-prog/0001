@@ -4765,6 +4765,33 @@ void GUI_App::post_init()
                                 entry|=near_entry;exit|=near_exit;++checked;
                             }
                             if(!entry || !exit || checked<2)throw std::runtime_error("Automatic taper did not verify both real end sections");
+                            if(!printed->is_step_done(slaposSliceSupports)||plater_->background_process().running()||plater_->is_background_process_update_scheduled()||!plater_->get_ui_job_worker().is_idle())return;
+                            const auto bore=printed->drain_core_report();if(!bore.evaluated||bore.holes.size()!=1||bore.holes[0].original_shell_layers==0||
+                                bore.holes[0].original_core_mm3<=0.||bore.holes[0].model_residual_mm3>.01||bore.holes[0].support_residual_mm3>.01)
+                                throw std::runtime_error("Actual tilted drain core residual review did not match native drilled sections");
+                            plater_->select_all();auto* wall_button=wxWindow::FindWindowByName("entropy-sla-wall-thickness",mainframe);
+                            if(wall_button)wall_button->UpdateWindowUI();
+                            if(!wall_button||!wall_button->IsEnabled())throw std::runtime_error("Actual drain core risk editor unavailable");
+                            timer->Stop();auto core_checked=std::make_shared<bool>(false);
+                            CallAfter([core_checked,bore]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));if(!dialog)return;
+                                auto* button=wxWindow::FindWindowByName("entropy-sla-drain-core-scan",dialog);
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-wall-detail",dialog));
+                                auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-vent-chart",dialog));
+                                if(button&&detail&&chart){
+                                    wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                    const auto& hole=bore.holes[0];*core_checked=detail->GetValue().Contains(_L("Actual drain bore cores checked")+": 1")&&
+                                        detail->GetValue().Contains(wxString::Format("#1 | %.3f | %.3f | %.3f",hole.original_core_mm3,hole.model_residual_mm3,hole.support_residual_mm3))&&
+                                        chart->IsShown()&&chart->GetBitmap().IsOk();
+                                    if(*core_checked){auto pixels=chart->GetBitmap().ConvertToImage();size_t cyan=0;for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x)if(pixels.GetRed(x,y)==56&&pixels.GetGreen(x,y)==216&&pixels.GetBlue(x,y)==237)++cyan;*core_checked=cyan>0;}
+                                }
+                                dialog->EndModal(*core_checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent review(wxEVT_BUTTON,wall_button->GetId());review.SetEventObject(wall_button);wall_button->GetEventHandler()->ProcessEvent(review);
+                            if(!*core_checked)throw std::runtime_error("Actual drain bore core chart did not show sampled raw and residual volumes");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual tilted drain bore core reviewed native model and support slices";
+                            timer->Start(1800);
+
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: automatic tilted SLA taper verified entry and far exit layers="<<checked;
                             if(!plater_->can_undo())throw std::runtime_error("Automatic taper placement not undoable");
                             *repair_stage=191;plater_->undo();return;

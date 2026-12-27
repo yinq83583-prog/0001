@@ -7266,6 +7266,20 @@ void GUI_App::post_init()
                                 print.island_report().disconnected_regions >= *repair_before)
                                 throw std::runtime_error("Confirmed island repair did not reduce islands and preserve original tips");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: positive island repair clicked, confirmed and resliced";
+                            const auto after_islands=print.island_report();const auto after_merged=print.merged_chain_report();
+                            if(after_merged.invalid||after_merged.limited)throw std::runtime_error("Actual after-repair merged review unavailable");
+                            auto* report=wxWindow::FindWindowByName("entropy-sla-print-report",mainframe);if(report)report->UpdateWindowUI();if(!report||!report->IsEnabled())throw std::runtime_error("Actual after-repair comparison entry unavailable");
+                            timer->Stop();auto review_ok=std::make_shared<bool>(false);const size_t applied=object->sla_support_points.size()-repair_points->size();
+                            CallAfter([review_ok,before=*repair_before,after_islands,after_merged,applied]{auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));if(!dlg)return;
+                                auto* action=wxWindow::FindWindowByName("entropy-sla-repair-review",dlg);auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-print-report-detail",dlg));
+                                if(action&&action->IsEnabled()&&detail){wxCommandEvent click(wxEVT_BUTTON,action->GetId());click.SetEventObject(action);action->GetEventHandler()->ProcessEvent(click);
+                                    const auto value=detail->GetValue();*review_ok=value.Contains(_L("Applied contacts verified in completed slice")+wxString::Format(": %llu",static_cast<unsigned long long>(applied)))&&
+                                        value.Contains(_L("Disconnected regions before → after")+wxString::Format(": %llu → %llu",static_cast<unsigned long long>(before),static_cast<unsigned long long>(after_islands.disconnected_regions)))&&
+                                        value.Contains(wxString::Format("→ %llu",static_cast<unsigned long long>(after_merged.inherited_unlinked_regions)))&&value.Contains(wxString::Format("→ %.3f mm³",after_merged.unlinked_volume_mm3));}
+                                dlg->EndModal(*review_ok?wxID_OK:wxID_CANCEL);});
+                            wxCommandEvent see(wxEVT_BUTTON,report->GetId());see.SetEventObject(report);report->GetEventHandler()->ProcessEvent(see);
+                            if(!*review_ok)throw std::runtime_error("Actual repair before/after completed slice comparison did not match");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual confirmed repair before and after native slice comparison verified";timer->Start(1800);
                             // Undo is intentionally disabled in the Preview tab.
                             // Return to Prepare as a user would, and let the
                             // layout and any scheduled processing settle.

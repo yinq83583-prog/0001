@@ -43104,3 +43104,39 @@ msgstr "为所有已列来源规划支撑"
 
 msgid "Choose up to 200 distinct source layers, without a single-layer selection."
 msgstr "请选择最多200个不同来源层，并将单层选择设为0。"
+
+msgid "Compare last support repair"
+msgstr "对比上次支撑修复结果"
+
+msgid "No complete support repair baseline is available."
+msgstr "没有完整的支撑修复前基准。"
+
+msgid "Repair comparison requires a new completed slice of the same plate."
+msgstr "修复对比需要同一打印盘新完成的切片。"
+
+msgid "Repair contacts or project identity changed; comparison not verified."
+msgstr "修复接触点或工程对象已改变，无法验证对比。"
+
+msgid "After-repair reachability incomplete; no partial comparison."
+msgstr "修复后可达性未完成，不提供部分对比。"
+
+msgid "Actual before/after support repair slice comparison"
+msgstr "真实支撑修复前后切片对比"
+
+msgid "Applied contacts verified in completed slice"
+msgstr "新完成切片中已核对的接触点"
+
+msgid "Disconnected regions before → after"
+msgstr "孤立区域 修复前 → 后"
+
+msgid "Inherited unlinked regions before → after"
+msgstr "继承未连通区域 修复前 → 后"
+
+msgid "All unlinked regions before → after"
+msgstr "全部未连通区域 修复前 → 后"
+
+msgid "Unlinked merged slice volume before → after"
+msgstr "未连通合并切片体积 修复前 → 后"
+
+msgid "Comparison uses verified saved contact lists and completed native slices. Other changes after repair can affect results; not a causal or physical print guarantee."
+msgstr "对比使用已核对的保存接触点及完整原生切片。修复后其他更改可能影响结果；不保证因果关系或实际打印成功。"

@@ -4422,6 +4422,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         // Native plate report. Save the immutable snapshot shown, not a
         // potentially changed plate after a file dialog.
+        struct RepairReviewSnapshot {
+            const SLAPrint* print=nullptr;int plate=-1;size_t stamp=0,contacts=0,before_islands=0;
+            SLAMergedChainReport before_merged;std::vector<ObjectID> objects;std::vector<SLAIslandSupportEdit> expected_edits;
+        };
+        auto last_repair_review=std::make_shared<std::optional<RepairReviewSnapshot>>();
         auto requested_origin_repair=std::make_shared<std::vector<size_t>>();
         auto run_origin_repair=std::make_shared<std::function<void()>>();
         auto* print_report = new wxButton(workspace, wxID_ANY, _L("SLA print report"));
@@ -4432,7 +4437,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if (print_report->IsShown()!=visible) { print_report->Show(visible); workspace->Layout(); }
             evt.Enable(exposure_ready());
         });
-        print_report->Bind(wxEVT_BUTTON,[this,exposure_ready,requested_origin_repair,run_origin_repair](wxCommandEvent&) {
+        print_report->Bind(wxEVT_BUTTON,[this,exposure_ready,requested_origin_repair,run_origin_repair,last_repair_review](wxCommandEvent&) {
             if (!exposure_ready()) return;
             SLAPrintReport report;
             try {
@@ -4516,6 +4521,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* origin_jump=new wxButton(&dialog,wxID_ANY,_L("Go to earliest origin layer"));origin_jump->SetName("entropy-sla-origin-jump");origin_jump->Enable(false);origin_row->Add(origin_jump,0,wxALL,FromDIP(4));
             auto* origin_repair=new wxButton(&dialog,wxID_ANY,_L("Plan supports at earliest origin"));origin_repair->SetName("entropy-sla-origin-repair");origin_repair->Enable(false);origin_row->Add(origin_repair,0,wxALL,FromDIP(4));
             auto* origin_all=new wxButton(&dialog,wxID_ANY,_L("Plan supports at all listed origins"));origin_all->SetName("entropy-sla-origin-all");origin_all->Enable(false);origin_row->Add(origin_all,0,wxALL,FromDIP(4));layout->Add(origin_row,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* repair_review=new wxButton(&dialog,wxID_ANY,_L("Compare last support repair"));repair_review->SetName("entropy-sla-repair-review");repair_review->Enable(last_repair_review->has_value());layout->Add(repair_review,0,wxEXPAND|wxALL,FromDIP(4));
             std::vector<SLAExactComponentChoice> exact_choices;
             auto* exact_row=new wxBoxSizer(wxHORIZONTAL);
             auto* exact_first=new wxChoice(&dialog,wxID_ANY);exact_first->SetName("entropy-sla-exact-first");
@@ -4542,6 +4548,29 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             std::vector<size_t> weak_layers,chain_unlinked_layers,chain_reachable_layers,merged_unlinked_layers,merged_inherited_layers,source_layers;double weak_ratio=0.;bool focus_weak=false,focus_origin=false,repair_origin=false,repair_all_origins=false;int focus_support=0;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
             const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
+            repair_review->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,&message,last_repair_review](wxCommandEvent&){
+                if(!last_repair_review->has_value()){detail->SetValue(message+"\n"+_L("No complete support repair baseline is available."));return;}
+                const auto& prior=last_repair_review->value();const auto& current=m_plater->sla_print();
+                if(!exposure_ready()||report_plate!=m_plater->get_partplate_list().get_curr_plate_index()||current.step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp||prior.print!=&current||prior.plate!=report_plate||prior.stamp==report_stamp){
+                    detail->SetValue(message+"\n"+_L("Repair comparison requires a new completed slice of the same plate."));return;}
+                const auto& objects=m_plater->model().objects;std::vector<ObjectID> identifiers;for(const auto* object:objects)if(object)identifiers.push_back(object->id());
+                bool matched=identifiers==prior.objects;
+                for(const auto& e:prior.expected_edits){const auto it=std::find_if(objects.begin(),objects.end(),[&](const ModelObject* o){return o&&o->id()==e.object_id;});
+                    const auto* po=current.get_print_object_by_model_object_id(e.object_id);
+                    if(it==objects.end()||(*it)->sla_support_points!=e.points||!po||!po->model_object()||po->model_object()->sla_support_points!=e.points||!po->config().supports_enable.getBool()){matched=false;break;}}
+                if(!matched){detail->SetValue(message+"\n"+_L("Repair contacts or project identity changed; comparison not verified."));return;}
+                try{wxBusyCursor busy;const auto after_islands=current.island_report();const auto after=current.merged_chain_report();
+                    if(after.invalid||after.limited){detail->SetValue(message+"\n"+_L("After-repair reachability incomplete; no partial comparison."));return;}
+                    wxString text="\n\n"+_L("Actual before/after support repair slice comparison")+"\n";
+                    text+=_L("Applied contacts verified in completed slice")+wxString::Format(": %llu\n",static_cast<unsigned long long>(prior.contacts));
+                    auto row=[&](const wxString& label,size_t a,size_t b){text+=label+wxString::Format(": %llu → %llu\n",static_cast<unsigned long long>(a),static_cast<unsigned long long>(b));};
+                    row(_L("Disconnected regions before → after"),prior.before_islands,after_islands.disconnected_regions);
+                    row(_L("Inherited unlinked regions before → after"),prior.before_merged.inherited_unlinked_regions,after.inherited_unlinked_regions);
+                    row(_L("All unlinked regions before → after"),prior.before_merged.unlinked_regions,after.unlinked_regions);
+                    text+=_L("Unlinked merged slice volume before → after")+wxString::Format(": %.3f → %.3f mm³\n",prior.before_merged.unlinked_volume_mm3,after.unlinked_volume_mm3);
+                    text+=_L("Comparison uses verified saved contact lists and completed native slices. Other changes after repair can affect results; not a causal or physical print guarantee.");detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+            });
             exact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,exact_first,exact_second,exact_union,&message](wxCommandEvent&){
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
                     m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp){
@@ -5457,7 +5486,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if (repair_islands->IsShown() != visible) { repair_islands->Show(visible); workspace->Layout(); }
             evt.Enable(exposure_ready());
         });
-        *run_origin_repair=[this,exposure_ready,requested_origin_repair](){
+        *run_origin_repair=[this,exposure_ready,requested_origin_repair,last_repair_review](){
             const auto requested_sources=*requested_origin_repair;requested_origin_repair->clear();
             const std::optional<size_t> initial_source=requested_sources.size()==1?std::optional<size_t>(requested_sources.front()):std::nullopt;
             const auto initial_batch=requested_sources.size()>1?requested_sources:std::vector<size_t>{};
@@ -5588,6 +5617,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if (it == model_objects.end()) return;
                 objects.push_back(*it);
             }
+            // Save a real pre-edit slice baseline only after explicit confirmation.
+            last_repair_review->reset();
+            try{wxBusyCursor busy;const auto old_islands=print->island_report();auto old_merged=print->merged_chain_report();
+                if(!old_merged.invalid&&!old_merged.limited){RepairReviewSnapshot snapshot;snapshot.print=print;snapshot.plate=plate;snapshot.stamp=stamp;snapshot.contacts=plan.added_points;snapshot.before_islands=old_islands.disconnected_regions;snapshot.before_merged=std::move(old_merged);snapshot.expected_edits=plan.edits;
+                    for(const auto* o:model_objects)if(o)snapshot.objects.push_back(o->id());*last_repair_review=std::move(snapshot);}}
+            catch(const std::exception&){last_repair_review->reset();} // Baseline unavailable must not prevent a confirmed repair.
             m_plater->take_snapshot("Add island supports");
             for (size_t i = 0; i < objects.size(); ++i)
                 objects[i]->replace_sla_support_points(std::move(plan.edits[i].points));

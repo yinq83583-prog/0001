@@ -2190,6 +2190,9 @@ TEST_CASE("Native SLA island repair proposes real contacts and preserves manual 
     const auto inherited_geo=print.merged_chain_layer_polygons(inherited_layer,true);const auto unlinked_geo=print.merged_chain_layer_polygons(inherited_layer,false);REQUIRE_FALSE(inherited_geo.empty());REQUIRE_FALSE(unlinked_geo.empty());
     double inherited_area=0.,unlinked_area=0.;for(const auto& poly:inherited_geo)inherited_area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;for(const auto& poly:unlinked_geo)unlinked_area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
     CHECK(inherited_area>0.);CHECK(inherited_area<=unlinked_area+1.e-6);CHECK(diff_ex(inherited_geo,unlinked_geo).empty());
+    const auto origin_trace=print.merged_chain_report(10000000,500000,inherited_layer,true);REQUIRE_FALSE(origin_trace.invalid);CHECK_FALSE(origin_trace.limited);REQUIRE_FALSE(origin_trace.origins.empty());
+    for(const auto& trace:origin_trace.origins){CHECK(trace.source_layer<=inherited_layer);CHECK(trace.source_area_mm2>0.);CHECK(trace.current_area_mm2>0.);const auto source=print.island_layer_polygons(trace.source_layer-1,0.);
+        REQUIRE_FALSE(source.empty());double source_area=0.;for(const auto& poly:source)source_area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;CHECK(source_area>=trace.source_area_mm2-1.e-6);}
     const auto coverage=print.layer_contact_report(1.);
     CHECK(coverage.checked_layers==before.checked_layers);
     CHECK(coverage.disconnected_regions==before.disconnected_regions);

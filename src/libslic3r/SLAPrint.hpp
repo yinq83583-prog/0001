@@ -151,11 +151,16 @@ struct SLASupportChainReport {
     ExPolygons reachable_geometry,unlinked_geometry;
     bool invalid=false,limited=false;
 };
+struct SLAMergedOriginTrace {
+    size_t source_layer=0,source_region=0;
+    double source_z_mm=0.,source_area_mm2=0.,current_area_mm2=0.;
+};
 struct SLAMergedChainReport {
     size_t checked_layers=0,regions=0,unlinked_regions=0,locally_isolated_regions=0,inherited_unlinked_regions=0,affected_layers=0,peak_layer=0;
     double volume_mm3=0.,unlinked_volume_mm3=0.,peak_area_mm2=0.;
     std::vector<size_t> affected_layer_indices,inherited_layer_indices;
     ExPolygons unlinked_geometry,inherited_geometry;
+    std::vector<SLAMergedOriginTrace> origins; // one earliest verified ancestor per selected inherited region
     bool invalid=false,limited=false;
 };
 struct SLASupportOverlapReport {
@@ -913,7 +918,7 @@ public:
     SLASupportOverlapReport support_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
     SLASupportChainReport support_chain_report(size_t vertex_budget=10000000,size_t pair_budget=500000,size_t selected_layer=size_t(-1)) const;
     ExPolygons support_chain_layer_polygons(size_t layer,bool reachable) const;
-    SLAMergedChainReport merged_chain_report(size_t vertex_budget=10000000,size_t pair_budget=500000,size_t selected_layer=size_t(-1)) const;
+    SLAMergedChainReport merged_chain_report(size_t vertex_budget=10000000,size_t pair_budget=500000,size_t selected_layer=size_t(-1),bool trace_origins=false) const;
     ExPolygons merged_chain_layer_polygons(size_t layer,bool inherited_only) const;
     void export_geometry_components(Zipper &zipper) const;
 

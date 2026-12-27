@@ -323,6 +323,7 @@ try {
                 $log -notmatch 'Workspace smoke: actual green reachable support layer geometry rendered and hidden' -or
                 $log -notmatch 'Workspace smoke: actual whole-print inherited unlinked layer reachability reviewed' -or
                 $log -notmatch 'Workspace smoke: actual inherited unlinked blue geometry rendered and hidden' -or
+                $log -notmatch 'Workspace smoke: actual inherited risk traced to verified earlier source exposure region' -or
                 $log -notmatch 'Workspace smoke: real two-pillar native model support overlap checked independently, pairs=[0-9]' -or
                 $log -notmatch 'Workspace smoke: actual selected model pad exact Boolean overlap inspected, valid=([01]|true|false)' -or
                 $log -notmatch 'Workspace smoke: actual full plate exact overlap review excluded same-instance components, pairs=0' -or

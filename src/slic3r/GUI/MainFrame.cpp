@@ -4508,6 +4508,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* merged_peak=new wxButton(&dialog,wxID_ANY,_L("Go to peak unlinked print layer"));merged_peak->SetName("entropy-sla-merged-chain-peak");merged_peak->Enable(false);
             auto* inherited_show=new wxButton(&dialog,wxID_ANY,_L("Show inherited unlinked layers"));inherited_show->SetName("entropy-sla-merged-chain-inherited");inherited_show->Enable(false);
             merged_chain_row->Add(merged_chain,0,wxALL,FromDIP(4));merged_chain_row->Add(merged_peak,0,wxALL,FromDIP(4));merged_chain_row->Add(inherited_show,0,wxALL,FromDIP(4));layout->Add(merged_chain_row,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* origin_row=new wxBoxSizer(wxHORIZONTAL);origin_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Inherited layer (0 = first)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            auto* origin_layer=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(85,-1)),wxSP_ARROW_KEYS,0,int(std::min<size_t>(report.layers.size(),20000)),0);origin_layer->SetName("entropy-sla-origin-layer");origin_row->Add(origin_layer,0,wxALL,FromDIP(4));
+            auto* origin_check=new wxButton(&dialog,wxID_ANY,_L("Trace inherited risk origins"));origin_check->SetName("entropy-sla-origin-check");origin_row->Add(origin_check,0,wxALL,FromDIP(4));
+            auto* origin_jump=new wxButton(&dialog,wxID_ANY,_L("Go to earliest origin layer"));origin_jump->SetName("entropy-sla-origin-jump");origin_jump->Enable(false);origin_row->Add(origin_jump,0,wxALL,FromDIP(4));layout->Add(origin_row,0,wxEXPAND|wxALL,FromDIP(4));
             std::vector<SLAExactComponentChoice> exact_choices;
             auto* exact_row=new wxBoxSizer(wxHORIZONTAL);
             auto* exact_first=new wxChoice(&dialog,wxID_ANY);exact_first->SetName("entropy-sla-exact-first");
@@ -4531,7 +4535,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* exact_all=new wxButton(&dialog,wxID_ANY,_L("Review all cross-instance exact overlaps"));
             exact_all->SetName("entropy-sla-exact-all");exact_all->Enable(!exact_choices.empty());layout->Add(exact_all,0,wxEXPAND|wxALL,FromDIP(4));
             std::optional<size_t> focus_layer,peak_layer,worst_layer,inner_peak_layer,chain_peak_layer,merged_peak_layer;
-            std::vector<size_t> weak_layers,chain_unlinked_layers,chain_reachable_layers,merged_unlinked_layers,merged_inherited_layers;double weak_ratio=0.;bool focus_weak=false;int focus_support=0;
+            std::vector<size_t> weak_layers,chain_unlinked_layers,chain_reachable_layers,merged_unlinked_layers,merged_inherited_layers,source_layers;double weak_ratio=0.;bool focus_weak=false,focus_origin=false;int focus_support=0;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
             const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
             exact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,exact_first,exact_second,exact_union,&message](wxCommandEvent&){
@@ -4664,6 +4668,25 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             });
             merged_peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(merged_peak_layer){focus_layer=merged_peak_layer;focus_weak=false;focus_support=4;dialog.EndModal(wxID_OK);}});
             inherited_show->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!merged_inherited_layers.empty()){focus_layer=merged_inherited_layers.front();focus_weak=false;focus_support=3;dialog.EndModal(wxID_OK);}});
+            origin_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,origin_layer,origin_jump,&message,&source_layers](wxCommandEvent&){
+                source_layers.clear();origin_jump->Enable(false);
+                if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp){detail->SetValue(message+"\n"+_L("Plate geometry changed. Reopen the print report."));return;}
+                try{wxBusyCursor busy;const auto& print=m_plater->sla_print();size_t layer=size_t(origin_layer->GetValue());
+                    if(!layer){const auto base=print.merged_chain_report();if(base.limited||base.invalid){detail->SetValue(message+"\n"+_L("Origin trace incomplete; no verified ancestor result."));return;}
+                        if(base.inherited_layer_indices.empty()){detail->SetValue(message+"\n"+_L("No inherited unlinked layer is present."));return;}layer=base.inherited_layer_indices.front()+1;}
+                    const auto trace=print.merged_chain_report(10000000,500000,layer-1,true);
+                    if(trace.invalid||trace.limited){detail->SetValue(message+"\n"+_L("Origin trace incomplete; no verified ancestor result."));return;}
+                    if(trace.origins.empty()){detail->SetValue(message+"\n"+_L("Selected layer has no inherited unlinked region."));return;}
+                    wxString text="\n\n"+_L("Verified earliest ancestor of selected inherited layer")+wxString::Format(": %llu\n",static_cast<unsigned long long>(layer));
+                    text+=_L("Inherited regions traced")+wxString::Format(": %llu\n",static_cast<unsigned long long>(trace.origins.size()));
+                    for(size_t i=0;i<trace.origins.size();++i){const auto& origin=trace.origins[i];source_layers.push_back(origin.source_layer-1);
+                        if(i<200)text+=wxString::Format("#%llu | %llu / #%llu | Z %.3f mm | %.3f / %.3f mm²\n",static_cast<unsigned long long>(i+1),static_cast<unsigned long long>(origin.source_layer),static_cast<unsigned long long>(origin.source_region),origin.source_z_mm,origin.source_area_mm2,origin.current_area_mm2);}
+                    std::sort(source_layers.begin(),source_layers.end());source_layers.erase(std::unique(source_layers.begin(),source_layers.end()),source_layers.end());
+                    text+=_L("Earliest source exposure layer")+wxString::Format(": %llu\n",static_cast<unsigned long long>(source_layers.front()+1));
+                    text+=_L("Columns: current region, source layer and region, source Z, source/current area. Earliest positive-area ancestor only; later reconnection and physical success are not guaranteed.");origin_jump->Enable(true);detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+            });
+            origin_jump->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!source_layers.empty()){focus_layer=source_layers.front();focus_weak=false;focus_origin=true;dialog.EndModal(wxID_OK);}});
             contact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,contact_ratio,contact_worst,&message,&worst_layer,&weak_layers,&weak_ratio](wxCommandEvent&){
                 worst_layer.reset();weak_layers.clear();weak_ratio=0.;contact_worst->Enable(false);
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
@@ -4804,7 +4827,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             dialog.ShowModal();
             if(focus_layer && exposure_ready() && m_plater->get_partplate_list().get_curr_plate_index()==report_plate &&
                m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp==report_stamp){
-                if(focus_support)m_plater->show_sla_island_layers(focus_support==1?chain_unlinked_layers:focus_support==2?chain_reachable_layers:focus_support==3?merged_inherited_layers:merged_unlinked_layers,0.,*focus_layer,0.,focus_support);
+                if(focus_origin)m_plater->show_sla_island_layers(source_layers,0.,*focus_layer);
+                else if(focus_support)m_plater->show_sla_island_layers(focus_support==1?chain_unlinked_layers:focus_support==2?chain_reachable_layers:focus_support==3?merged_inherited_layers:merged_unlinked_layers,0.,*focus_layer,0.,focus_support);
                 else if(focus_weak)m_plater->show_sla_island_layers(weak_layers,.01,*focus_layer,weak_ratio);
                 else m_plater->focus_sla_preview_layer(*focus_layer);
             }

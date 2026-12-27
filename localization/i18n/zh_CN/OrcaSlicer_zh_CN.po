@@ -43041,3 +43041,33 @@ msgstr "本层无对应整盘可达性区域"
 
 msgid "Show inherited unlinked layers"
 msgstr "显示继承未连通层"
+
+msgid "Inherited layer (0 = first)"
+msgstr "继承未连通层（0 = 首个）"
+
+msgid "Trace inherited risk origins"
+msgstr "追溯继承风险来源"
+
+msgid "Go to earliest origin layer"
+msgstr "定位最早来源层"
+
+msgid "Origin trace incomplete; no verified ancestor result."
+msgstr "来源追溯未完成，不提供未经验证的祖先结果。"
+
+msgid "No inherited unlinked layer is present."
+msgstr "没有继承未连通层。"
+
+msgid "Selected layer has no inherited unlinked region."
+msgstr "所选层没有继承未连通区域。"
+
+msgid "Verified earliest ancestor of selected inherited layer"
+msgstr "所选继承未连通层的最早已验证来源"
+
+msgid "Inherited regions traced"
+msgstr "已追溯的继承区域"
+
+msgid "Earliest source exposure layer"
+msgstr "最早来源曝光层"
+
+msgid "Columns: current region, source layer and region, source Z, source/current area. Earliest positive-area ancestor only; later reconnection and physical success are not guaranteed."
+msgstr "列：当前区域、来源层与区域、来源Z、来源/当前面积。仅最早正面积祖先；不保证后续重新连接或实际打印成功。"

@@ -1,4 +1,5 @@
 #include <map>
+#include <tuple>
 #include "SLAPrint.hpp"
 #include "PrintConfig.hpp"
 #include "SLA/SupportTree.hpp"
@@ -2241,13 +2242,15 @@ ExPolygons SLAPrint::support_chain_layer_polygons(size_t layer,bool reachable) c
     return reachable?std::move(result.reachable_geometry):std::move(result.unlinked_geometry);
 }
 
-SLAMergedChainReport SLAPrint::merged_chain_report(size_t vertex_budget,size_t pair_budget,size_t selected_layer) const
+SLAMergedChainReport SLAPrint::merged_chain_report(size_t vertex_budget,size_t pair_budget,size_t selected_layer,bool trace_origins) const
 {
     if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));
     SLAMergedChainReport report;
     auto denied=[](bool limited){SLAMergedChainReport bad;bad.limited=limited;bad.invalid=!limited;return bad;};
     if(m_printer_input.size()>20000)return denied(true);
     ExPolygons reachable;const ExPolygons empty;size_t display_budget=100000;
+    struct OriginState{ExPolygon region;SLAMergedOriginTrace source;};std::vector<OriginState> previous_origins;
+    const double area_scale=SCALING_FACTOR*SCALING_FACTOR;
     auto spend=[&](const ExPolygons& polygons,size_t& budget){for(const auto& p:polygons){size_t n=p.contour.size();for(const auto& h:p.holes)n+=h.size();if(n>budget)return false;budget-=n;}return true;};
     for(size_t i=0;i<m_printer_input.size();++i){
         const auto& layer=m_printer_input[i];if(layer.slices().empty())return denied(false);
@@ -2263,6 +2266,23 @@ SLAMergedChainReport SLAPrint::merged_chain_report(size_t vertex_budget,size_t p
         reachable=root.reachable;report.regions+=root.regions;report.unlinked_regions+=root.unlinked_regions;
         report.locally_isolated_regions+=local.unlinked_regions;report.inherited_unlinked_regions+=root.unlinked_regions-local.unlinked_regions;
         if(root.unlinked_regions>local.unlinked_regions)report.inherited_layer_indices.push_back(i);
+        if(trace_origins&&i<=selected_layer){
+            if(!spend(regions,vertex_budget)||!spend(root.reachable,vertex_budget))return denied(true);
+            const auto current=diff_ex(regions,root.reachable);if(!spend(current,vertex_budget))return denied(true);
+            std::vector<OriginState> next;size_t new_origins=0,positive_regions=0;
+            for(const auto& region:current){const double area=region.area()*area_scale;if(!std::isfinite(area)||area<0.)return denied(false);if(area<=1.e-10)continue;
+                ++positive_regions;SLAMergedOriginTrace chosen;bool inherited=false;
+                if(adjacent)for(const auto& old:previous_origins){if(!pair_budget||!spend(ExPolygons{region},vertex_budget)||!spend(ExPolygons{old.region},vertex_budget))return denied(true);--pair_budget;
+                    double overlap_area=0.;for(const auto& poly:intersection_ex(ExPolygons{region},ExPolygons{old.region}))overlap_area+=poly.area()*area_scale;
+                    if(!std::isfinite(overlap_area)||overlap_area<0.)return denied(false);
+                    if(overlap_area>1.e-10&&(!inherited||std::tie(old.source.source_layer,old.source.source_region)<std::tie(chosen.source_layer,chosen.source_region))){inherited=true;chosen=old.source;}}
+                if(!inherited){++new_origins;chosen.source_layer=i+1;chosen.source_region=positive_regions;chosen.source_z_mm=bottom+.5*height;chosen.source_area_mm2=area;}
+                chosen.current_area_mm2=area;next.push_back({region,chosen});if(i==selected_layer&&inherited)report.origins.push_back(chosen);
+            }
+            // Every inherited region must have a verified previous unlinked ancestor. Never guess from nearest geometry.
+            if(positive_regions!=root.unlinked_regions||new_origins!=local.unlinked_regions)return denied(false);
+            previous_origins=std::move(next);
+        }
         if(i==selected_layer){
             if(!spend(regions,vertex_budget)||!spend(root.reachable,vertex_budget)||!spend(local.reachable,vertex_budget)||!spend(root.reachable,vertex_budget))return denied(true);
             // Region sets are actual merged integer contours on the physical plate. The local-reachable minus root-reachable class is inherited only.

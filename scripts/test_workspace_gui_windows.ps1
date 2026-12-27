@@ -236,6 +236,7 @@ try {
                 $log -notmatch 'Workspace smoke: one undo removed SLA drain plug plate and preserved original hole' -or
                 $log -notmatch 'Workspace smoke: one undo restored original automatic drain holes' -or
                 $log -notmatch 'Workspace smoke: real enclosed SLA cavity outlines presented, sections=[1-9]' -or
+                $log -notmatch 'Workspace smoke: actual selected enclosed cavity layer section and chart verified then restored original outlines' -or
                 $log -notmatch 'Workspace smoke: stale SLA cavity outlines cleared after geometry reslice' -or
                 $log -notmatch 'Workspace smoke: real enclosed SLA cavity volume presented, components=[1-9].*, triangles=[1-9]' -or
                 $log -notmatch 'Workspace smoke: stale SLA cavity volumes cleared after geometry reslice' -or

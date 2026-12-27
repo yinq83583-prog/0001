@@ -291,9 +291,17 @@ struct SLACavityReport {
     bool outlines_limited = false; // whole peak outlines omitted, never truncated
     size_t volume_components = 0, volume_triangle_count = 0;
     bool volumes_limited = false;
+    // A user-selected enclosed component (one-based volume-ranked list)
+    // and its exact complete sampled section geometry. Zero selects none.
+    size_t selected_cavity=0,selected_cavity_layer=0,selected_cavity_peak_layer=0;
+    size_t selected_cavity_first_layer=0,selected_cavity_last_layer=0,selected_cavity_layers=0;
+    double selected_cavity_area_mm2=0.,selected_cavity_peak_area_mm2=0.,selected_cavity_z_mm=0.;
+    bool selected_cavity_valid=false,selected_cavity_outline_limited=false;
+    std::vector<double> selected_cavity_area_by_layer;
+    ExPolygons selected_cavity_outlines;
 };
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,
-    size_t pair_limit = 500000, bool include_volume = false, size_t pocket_layer = 0,double vent_area_threshold_mm2=0.);
+    size_t pair_limit = 500000, bool include_volume = false, size_t pocket_layer = 0,double vent_area_threshold_mm2=0.,size_t cavity_component=0,size_t cavity_layer=0);
 
 // Read-only bore screening against the actual model and support/pad slices.
 struct SLADrainCoreLayerView {
@@ -437,7 +445,7 @@ public:
     sla::SupportQualityReport support_quality() const;
     sla::SupportMemberExactOverlap exact_support_component_overlap(size_t first,size_t second) const;
     sla::WallThicknessReport wall_thickness_report(double threshold_mm, size_t sample_limit = 40000) const;
-    SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false,size_t pocket_layer = 0,double vent_area_threshold_mm2=0.) const;
+    SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false,size_t pocket_layer = 0,double vent_area_threshold_mm2=0.,size_t cavity_component=0,size_t cavity_layer=0) const;
     SLADrainCoreReport drain_core_report(size_t selected_hole=0,size_t selected_record=0,bool check_connectivity=false) const;
 
     // The public Slice record structure. It corresponds to one printable layer.

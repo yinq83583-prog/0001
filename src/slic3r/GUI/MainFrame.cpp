@@ -3993,7 +3993,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             show_cavity->Enable(one_instance && view);
             show_cavity->SetValue(one_instance && view && view->has_sla_cavity_outlines(object_id.id,instance_id));
             layout->Add(show_cavity,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
-            auto* cavity_legend=new wxStaticText(&dialog,wxID_ANY,_L("Magenta: actual largest cross-section outline of each enclosed cavity. Up to 100 components; not a filled volume or drainage proof. Geometry changes clear old outlines."));
+            auto* cavity_legend=new wxStaticText(&dialog,wxID_ANY,_L("Magenta: actual peak outlines of all enclosed cavities, or actual selected component section. Up to 100 components; geometry changes clear old outlines. Not a drainage proof."));
             cavity_legend->Wrap(FromDIP(640));
             layout->Add(cavity_legend,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* show_volume=new wxCheckBox(&dialog,wxID_ANY,_L("Show complete enclosed cavity volumes (X-ray)"));
@@ -4016,6 +4016,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(view)view->clear_sla_restricted_vent_outlines();
             layout->Add(show_vent,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
 
+            auto* cavity_select=new wxBoxSizer(wxHORIZONTAL);
+            cavity_select->Add(new wxStaticText(&dialog,wxID_ANY,_L("Enclosed component (0 = all peaks)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            auto* cavity_component=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(90,-1)),wxSP_ARROW_KEYS,0,100,0);
+            cavity_component->SetName("entropy-sla-cavity-component");cavity_select->Add(cavity_component,0,wxALL,FromDIP(4));layout->Add(cavity_select,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
             auto* browse=new wxBoxSizer(wxHORIZONTAL);
             browse->Add(new wxStaticText(&dialog,wxID_ANY,_L("Model layer (0 = peak)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
             auto* pocket_layer=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(90,-1)),wxSP_ARROW_KEYS,0,20000,0);
@@ -4037,8 +4041,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             layout->Add(vent_chart_label,0,wxLEFT|wxRIGHT,FromDIP(8));
             layout->Add(vent_chart,0,wxALIGN_CENTER|wxALL,FromDIP(4));
             vent_chart->Hide();vent_chart_label->Hide();
-            auto clear_vent_chart=[vent_chart,vent_chart_label,&dialog]{
-                vent_chart->SetBitmap(wxNullBitmap);vent_chart->Hide();vent_chart_label->Hide();dialog.Layout();
+            auto* cavity_chart=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);cavity_chart->SetName("entropy-sla-cavity-component-chart");
+            auto* cavity_chart_label=new wxStaticText(&dialog,wxID_ANY,_L("Selected enclosed cavity area by model layer (mm²)"));
+            layout->Add(cavity_chart_label,0,wxLEFT|wxRIGHT,FromDIP(8));layout->Add(cavity_chart,0,wxALIGN_CENTER|wxALL,FromDIP(4));cavity_chart->Hide();cavity_chart_label->Hide();
+            auto clear_vent_chart=[vent_chart,vent_chart_label,cavity_chart,cavity_chart_label,&dialog]{
+                vent_chart->SetBitmap(wxNullBitmap);vent_chart->Hide();vent_chart_label->Hide();cavity_chart->SetBitmap(wxNullBitmap);cavity_chart->Hide();cavity_chart_label->Hide();dialog.Layout();
             };
             auto affected=std::make_shared<std::vector<size_t>>();
             auto peak_layer=std::make_shared<size_t>(0);
@@ -4218,11 +4225,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 else if (m_plater) if (auto* canvas=m_plater->get_view3D_canvas3D()) canvas->clear_sla_wall_risk_points();
             });
             auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,show_pocket,show_vent,pocket_layer,
-                                pocket_prev,pocket_next,affected,peak_layer,detail,vent_threshold,vent_chart,vent_chart_label,clear_vent_chart,&dialog]() {
+                                pocket_prev,pocket_next,affected,peak_layer,detail,vent_threshold,vent_chart,vent_chart_label,cavity_component,cavity_chart,cavity_chart_label,clear_vent_chart,&dialog]() {
                 clear_vent_chart();
                 affected->clear(); *peak_layer=0;
                 pocket_prev->Enable(false); pocket_next->Enable(false);
-                const size_t requested_layer=size_t(pocket_layer->GetValue());
+                const size_t requested_layer=size_t(pocket_layer->GetValue()),requested_component=size_t(cavity_component->GetValue());
                 double min_vent=0.;
                 if(!vent_threshold->GetValue().ToDouble(&min_vent)||!std::isfinite(min_vent)||min_vent<0.||min_vent>1000.){
                     detail->SetValue(_L("Enter a vent opening area from 0 to 1000 mm²."));return;
@@ -4240,7 +4247,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 SLACavityReport report;
                 try {
                     wxBusyCursor busy;
-                    report=po->cavity_report(500000,show_volume->GetValue(),requested_layer,min_vent);
+                    report=po->cavity_report(500000,show_volume->GetValue(),requested_layer,min_vent,requested_component,requested_layer);
                 } catch (const std::exception& e) {
                     detail->SetValue(from_u8(e.what())); return;
                 }
@@ -4254,6 +4261,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 count(_L("Adjacent section pair checks"),report.pair_checks);
                 if (report.evaluated) {
                     *affected=report.temporary_pocket_affected_layers; *peak_layer=report.temporary_pocket_peak_layer;
+                    if(requested_component){affected->clear();*peak_layer=report.selected_cavity_peak_layer;if(report.selected_cavity_valid)for(size_t i=0;i<report.selected_cavity_area_by_layer.size();++i)if(report.selected_cavity_area_by_layer[i]>0.)affected->push_back(i+1);}
                     const size_t displayed=requested_layer?requested_layer:*peak_layer;
                     pocket_prev->Enable(!affected->empty() && affected->front()<displayed);
                     pocket_next->Enable(!affected->empty() && affected->back()>displayed);
@@ -4263,6 +4271,24 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     const double vent_z=requested_layer?report.restricted_vent_selected_z_mm:report.restricted_vent_peak_z_mm;
                     count(_L("Interior sections connected to exterior"),report.exterior_connected_inner_sections);
                     count(_L("Enclosed cavity components"),report.enclosed_components);
+                    if(requested_component){
+                        if(!report.selected_cavity_valid)message+=_L("Requested enclosed component is outside the displayed volume-ranked list.")+"\n";
+                        else{
+                            count(_L("Selected enclosed component"),report.selected_cavity);count(_L("Selected enclosed cavity layers"),report.selected_cavity_layers);
+                            message+=_L("Selected cavity first / last model layer")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(report.selected_cavity_first_layer),static_cast<unsigned long long>(report.selected_cavity_last_layer));
+                            message+=_L("Selected cavity peak layer and area")+wxString::Format(": %llu | %.3f mm²\n",static_cast<unsigned long long>(report.selected_cavity_peak_layer),report.selected_cavity_peak_area_mm2);
+                            if(report.selected_cavity_layer)message+=_L("Selected cavity section layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²\n",static_cast<unsigned long long>(report.selected_cavity_layer),report.selected_cavity_z_mm,report.selected_cavity_area_mm2);
+                            else message+=_L("Requested model layer is out of range; no outline shown.")+"\n";
+                            count(_L("Selected cavity section outlines"),report.selected_cavity_outlines.size());if(report.selected_cavity_outline_limited)message+=_L("Selected cavity section omitted by the display budget; area remains exact.")+"\n";
+                            constexpr int w=600,h=90,margin=8,baseline=h-12,columns=w-2*margin;wxBitmap bitmap(w,h,24);
+                            const auto& areas=report.selected_cavity_area_by_layer;if(bitmap.IsOk()&&!areas.empty()){
+                                std::vector<double> bars(columns,0.);for(size_t i=0;i<areas.size();++i){const size_t col=std::min(size_t(columns-1),i*size_t(columns)/areas.size());bars[col]=std::max(bars[col],areas[i]);}
+                                {wxMemoryDC dc(bitmap);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();dc.SetPen(wxPen(wxColour(95,111,128),1));dc.DrawLine(margin,baseline,w-margin,baseline);dc.SetPen(wxPen(wxColour(217,88,213),1));
+                                    if(report.selected_cavity_peak_area_mm2>0.)for(size_t i=0;i<bars.size();++i)if(bars[i]>0.){const int height=std::max(1,int(std::lround((baseline-6)*bars[i]/report.selected_cavity_peak_area_mm2)));dc.DrawLine(margin+int(i),baseline-1,margin+int(i),baseline-1-height);}dc.SelectObject(wxNullBitmap);}
+                                cavity_chart->SetBitmap(bitmap);cavity_chart->Show();cavity_chart_label->Show();dialog.Layout();
+                            }
+                        }
+                    }
                     if(report.vent_area_threshold_mm2>0.){
                         message+="\n"+_L("Restricted inter-layer vent opening analysis")+"\n";
                         message+=_L("Minimum connected opening area")+wxString::Format(": %.3f mm²\n",report.vent_area_threshold_mm2);
@@ -4340,8 +4366,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         count(_L("Cavity volume display triangles"),report.volume_triangle_count);
                         if(report.volumes_limited)message+=_L("Some entire cavity volumes were omitted by the geometry budget; the cavity count is unchanged.")+"\n";
                     }
-                    if (canvas && instance_id && ((show_cavity->GetValue() && report.outline_sections) ||
-                        (show_volume->GetValue() && report.volume_components) ||
+                    const size_t shown_sections=requested_component?report.selected_cavity_outlines.size():report.outline_sections;
+                    const size_t shown_volumes=requested_component?(report.selected_cavity_valid&&!report.findings[requested_component-1].volume_triangles.empty()?1u:0u):report.volume_components;
+                    if (canvas && instance_id && ((show_cavity->GetValue() && shown_sections) ||
+                        (show_volume->GetValue() && shown_volumes) ||
                         (show_pocket->GetValue() && !pocket_outlines.empty()) ||
                         (show_vent->GetValue() && !vent_outlines.empty()))) {
                         const auto& selection=m_plater->get_selection();
@@ -4359,12 +4387,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                     target.emplace_back(unscaled<double>(b.x()),unscaled<double>(b.y()),z);
                                 }
                             };
-                            for (const auto& finding:report.findings) {
-                                if(show_cavity->GetValue()) {
+                            if(requested_component&&show_cavity->GetValue())for(const auto& poly:report.selected_cavity_outlines){append(lines,poly.contour,report.selected_cavity_z_mm);for(const auto& ring:poly.holes)append(lines,ring,report.selected_cavity_z_mm);}
+                            for (size_t i=0;i<report.findings.size();++i) {const auto& finding=report.findings[i];
+                                if(show_cavity->GetValue()&&!requested_component) {
                                     append(lines,finding.peak_section.contour,finding.peak_z_mm);
                                     for (const auto& ring:finding.peak_section.holes) append(lines,ring,finding.peak_z_mm);
                                 }
-                                if(show_volume->GetValue())volume_triangles.insert(volume_triangles.end(),
+                                if(show_volume->GetValue()&&(!requested_component||i+1==requested_component))volume_triangles.insert(volume_triangles.end(),
                                     finding.volume_triangles.begin(),finding.volume_triangles.end());
                             }
                             if (show_pocket->GetValue())
@@ -4379,8 +4408,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                 }
                             canvas->set_sla_cavity_outlines(object_id.id,instance_id,
                                 po->step_state_with_timestamp(slaposObjectSlice).timestamp,
-                                show_cavity->GetValue()?report.outline_sections:0,std::move(lines),
-                                show_volume->GetValue()?report.volume_components:0,std::move(volume_triangles),
+                                show_cavity->GetValue()?shown_sections:0,std::move(lines),
+                                show_volume->GetValue()?shown_volumes:0,std::move(volume_triangles),
                                 show_pocket->GetValue()?pocket_outlines.size():0,std::move(pocket_lines),
                                 show_vent->GetValue()?vent_outlines.size():0,std::move(vent_lines));
                         }
@@ -4388,10 +4417,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     message+=_L("Estimated enclosed void volume")+wxString::Format(": %.4f mL\n",report.enclosed_volume_mm3/1000.);
                     if (!report.findings.empty()) {
                         message+="\n"+_L("Largest enclosed components (SLA object coordinates)")+"\n";
-                        message+=_L("Volume (mL) | Z bottom - top (mm) | peak area (mm²) | peak XY box center (mm)")+"\n";
-                        for (const auto& f:report.findings)
-                            message+=wxString::Format("%.4f | %.3f - %.3f | %.3f | %.3f %.3f\n",
-                                f.volume_mm3/1000.,f.bottom_z_mm,f.top_z_mm,f.peak_area_mm2,f.peak_x_mm,f.peak_y_mm);
+                        message+=_L("ID | Volume (mL) | Z bottom - top (mm) | peak area (mm²) | peak XY box center (mm)")+"\n";
+                        for (size_t i=0;i<report.findings.size();++i){const auto& f=report.findings[i];
+                            message+=wxString::Format("#%llu | %.4f | %.3f - %.3f | %.3f | %.3f %.3f\n",static_cast<unsigned long long>(i+1),
+                                f.volume_mm3/1000.,f.bottom_z_mm,f.top_z_mm,f.peak_area_mm2,f.peak_x_mm,f.peak_y_mm);}
                     }
                 } else {
                     message+="\n"+_L("Cavity classification incomplete; no enclosed count is asserted.")+"\n";

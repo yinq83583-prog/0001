@@ -4078,6 +4078,20 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(multiple.enclosed_volume_mm3==Catch::Approx(13.));
     REQUIRE(multiple.findings.size()==2);
     CHECK(multiple.findings.front().volume_mm3==Catch::Approx(9.));
+    const std::vector<SLACavityLayerView> cavity_layers{{&solid,.5,1.},{&split,1.5,1.},{&solid,2.5,1.}};
+    const auto selected=analyze_sla_cavities(cavity_layers,500000,false,0,0.,2,2);
+    REQUIRE(selected.evaluated);REQUIRE(selected.selected_cavity_valid);CHECK(selected.selected_cavity==2);
+    CHECK(selected.selected_cavity_layer==2);CHECK(selected.selected_cavity_peak_layer==2);CHECK(selected.selected_cavity_area_mm2==Catch::Approx(4.));
+    CHECK(selected.selected_cavity_peak_area_mm2==Catch::Approx(4.));CHECK(selected.selected_cavity_layers==1);
+    REQUIRE(selected.selected_cavity_outlines.size()==1);CHECK(selected.selected_cavity_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(4.));
+    REQUIRE(selected.selected_cavity_area_by_layer.size()==3);CHECK(selected.selected_cavity_area_by_layer[0]==0.);CHECK(selected.selected_cavity_area_by_layer[1]==Catch::Approx(4.));CHECK(selected.selected_cavity_area_by_layer[2]==0.);
+    const auto zero=analyze_sla_cavities(cavity_layers,500000,false,0,0.,2,1);
+    CHECK(zero.selected_cavity_valid);CHECK(zero.selected_cavity_layer==1);CHECK(zero.selected_cavity_area_mm2==0.);CHECK(zero.selected_cavity_outlines.empty());
+    const auto no_comp=analyze_sla_cavities(cavity_layers,500000,false,0,0.,3,0);
+    CHECK_FALSE(no_comp.selected_cavity_valid);CHECK(no_comp.selected_cavity_outlines.empty());
+    const auto no_layer=analyze_sla_cavities(cavity_layers,500000,false,0,0.,1,4);
+    CHECK(no_layer.selected_cavity_valid);CHECK(no_layer.selected_cavity_layer==0);CHECK(no_layer.selected_cavity_outlines.empty());
+
     const auto limited=scan({&solid,&hollow,&solid},1);
     CHECK(limited.limited);
     CHECK_FALSE(limited.evaluated);
@@ -4130,6 +4144,15 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     REQUIRE(actual.findings.size()==1);
     CHECK(actual.findings.front().sections==12);
     CHECK(actual.outline_sections==1);
+    const auto selected_actual=print.objects().front()->cavity_report(500000,false,0,0.,1,0);
+    REQUIRE(selected_actual.selected_cavity_valid);CHECK(selected_actual.selected_cavity_layers==12);CHECK(selected_actual.selected_cavity_peak_area_mm2==Catch::Approx(36.).margin(.05));
+    REQUIRE(selected_actual.selected_cavity_first_layer>1);CHECK(selected_actual.selected_cavity_last_layer-selected_actual.selected_cavity_first_layer+1==12);REQUIRE(selected_actual.selected_cavity_outlines.size()==1);
+    CHECK(selected_actual.selected_cavity_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.).margin(.05));
+    const auto actual_last=print.objects().front()->cavity_report(500000,false,0,0.,1,selected_actual.selected_cavity_last_layer);
+    CHECK(actual_last.selected_cavity_layer==selected_actual.selected_cavity_last_layer);CHECK(actual_last.selected_cavity_area_mm2==Catch::Approx(36.).margin(.05));
+    const auto actual_clear=print.objects().front()->cavity_report(500000,false,0,0.,1,1);
+    CHECK(actual_clear.selected_cavity_area_mm2==0.);CHECK(actual_clear.selected_cavity_outlines.empty());
+
     const auto& peak=actual.findings.front();
     CHECK(peak.peak_section.area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.).margin(.05));
     CHECK(peak.peak_z_mm>peak.bottom_z_mm);
@@ -4805,6 +4828,14 @@ TEST_CASE("SLA complete cavity surfaces preserve split merge slabs and interior 
             split_cap+=.5*(b-a).cross(c-a).norm();
     }
     CHECK(split_cap==Catch::Approx(6.).margin(.01));
+    const std::vector<SLACavityLayerView> split_layers{{&solid,.5,1.},{&joined,1.5,1.},{&separate,2.5,1.},{&joined,3.5,1.},{&solid,4.5,1.}};
+    const auto exact_split=analyze_sla_cavities(split_layers,500000,false,0,0.,1,3);
+    REQUIRE(exact_split.selected_cavity_valid);CHECK(exact_split.selected_cavity_area_mm2==Catch::Approx(30.));CHECK(exact_split.selected_cavity_peak_area_mm2==Catch::Approx(36.));CHECK(exact_split.selected_cavity_peak_layer==2);
+    REQUIRE(exact_split.selected_cavity_outlines.size()==2);double split_area=0.;for(const auto& poly:exact_split.selected_cavity_outlines)split_area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;CHECK(split_area==Catch::Approx(30.));
+    const std::vector<SLACavityLayerView> island_layers{{&solid,.5,1.},{&island,1.5,1.},{&solid,2.5,1.}};
+    const auto exact_island=analyze_sla_cavities(island_layers,500000,false,0,0.,1,2);
+    REQUIRE(exact_island.selected_cavity_outlines.size()==1);CHECK(exact_island.selected_cavity_outlines.front().holes.size()==1);CHECK(exact_island.selected_cavity_area_mm2==Catch::Approx(32.));
+
     const auto island_report=scan({&solid,&island,&solid});
     REQUIRE(island_report.volume_components==1);
     CHECK(signed_volume(island_report.findings.front().volume_triangles)==Catch::Approx(32.).margin(.01));

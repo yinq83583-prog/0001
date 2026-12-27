@@ -1222,7 +1222,7 @@ void SLAPrintReport::export_zip(Zipper& zipper) const
               "This report is not a printer job or a guarantee of successful printing.\n";
 }
 
-SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2)
+SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2,size_t cavity_component,size_t cavity_layer)
 {
     SLACavityReport report;
     report.layers=layers.size();
@@ -1368,7 +1368,7 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
         const auto& node=nodes[i];
         group.exterior|=node.exterior;
         if (!node.inner) continue;
-        if (include_volume) group.section_nodes.push_back(i);
+        if (include_volume||cavity_component) group.section_nodes.push_back(i);
         auto& a=group.finding;
         const auto& b=node.section;
         a.volume_mm3+=b.volume_mm3;
@@ -1497,6 +1497,42 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
     if (enclosed.size()>100) enclosed.resize(100);
     report.findings.reserve(enclosed.size());
     for (const auto* group:enclosed) report.findings.push_back(group->finding);
+
+    report.selected_cavity=cavity_component;
+    if(cavity_component&&cavity_component<=enclosed.size()){
+        const auto& group=*enclosed[cavity_component-1];
+        report.selected_cavity_valid=true;
+        report.selected_cavity_area_by_layer.assign(layers.size(),0.);
+        for(const size_t id:group.section_nodes){
+            const auto& node=nodes[id];
+            report.selected_cavity_area_by_layer[node.layer_id]+=node.section.peak_area_mm2;
+        }
+        for(size_t i=0;i<layers.size();++i){
+            const double area=report.selected_cavity_area_by_layer[i];
+            if(area<=0.)continue;
+            if(!report.selected_cavity_first_layer)report.selected_cavity_first_layer=i+1;
+            report.selected_cavity_last_layer=i+1;++report.selected_cavity_layers;
+            if(area>report.selected_cavity_peak_area_mm2){
+                report.selected_cavity_peak_area_mm2=area;report.selected_cavity_peak_layer=i+1;
+            }
+        }
+        const size_t selected=cavity_layer?cavity_layer:report.selected_cavity_peak_layer;
+        if(selected&&selected<=layers.size()){
+            report.selected_cavity_layer=selected;
+            report.selected_cavity_area_mm2=report.selected_cavity_area_by_layer[selected-1];
+            report.selected_cavity_z_mm=layers[selected-1].z_mm;
+            constexpr size_t max_regions=100,max_vertices=100000;size_t vertices=0;
+            for(const size_t id:group.section_nodes){
+                const auto& node=nodes[id];if(node.layer_id+1!=selected)continue;
+                const auto& poly=node.section.peak_section;
+                size_t count=poly.contour.points.size();for(const auto& hole:poly.holes)count+=hole.points.size();
+                if(count<3||count>max_vertices-vertices||report.selected_cavity_outlines.size()>=max_regions){
+                    report.selected_cavity_outlines.clear();report.selected_cavity_outline_limited=true;break;
+                }
+                vertices+=count;report.selected_cavity_outlines.push_back(poly);
+            }
+        }
+    }
 
     // Optional complete discretized void surfaces. Use the actual cross
     // sections, never interpolate a box or fill a peak contour through Z.
@@ -3007,7 +3043,7 @@ SLADrainCoreReport SLAPrintObject::drain_core_report(size_t selected_hole,size_t
     return analyze_sla_drain_cores(transformed_mesh(),holes,layers,12000000,2000000,selected_hole,selected_record,check_connectivity);
 }
 
-SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2) const
+SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2,size_t cavity_component,size_t cavity_layer) const
 {
     // Use the native model sections after actual hollow/drain subtraction
     // and printer corrections, not the preview mesh or support/raft areas.
@@ -3023,7 +3059,7 @@ SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_vol
         layers.push_back({&m_model_slices[id],record.slice_level(),record.layer_height()});
     }
     if (layers.size()!=m_model_slices.size()) { SLACavityReport report; report.invalid_layers=true; return report; }
-    return analyze_sla_cavities(layers,pair_limit,include_volume,pocket_layer,vent_area_threshold_mm2);
+    return analyze_sla_cavities(layers,pair_limit,include_volume,pocket_layer,vent_area_threshold_mm2,cavity_component,cavity_layer);
 }
 
 sla::WallThicknessReport SLAPrintObject::wall_thickness_report(double threshold_mm, size_t sample_limit) const

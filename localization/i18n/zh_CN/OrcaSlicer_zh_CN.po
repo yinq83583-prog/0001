@@ -43311,3 +43311,39 @@ msgstr "PW0 已保存，原像素及原校验码约定均已验证；仍需验�
 
 msgid "PW0 conversion canceled. No output created."
 msgstr "PW0 转换已取消，未生成文件。"
+
+msgid "Enclosed component (0 = all peaks)"
+msgstr "封闭腔编号（0 = 全部峰值）"
+
+msgid "Selected enclosed cavity area by model layer (mm²)"
+msgstr "选定封闭腔逐模型层截面积（mm²）"
+
+msgid "Requested enclosed component is outside the displayed volume-ranked list."
+msgstr "所选封闭腔超出当前体积排序列表。"
+
+msgid "Selected enclosed component"
+msgstr "已选封闭腔编号"
+
+msgid "Selected enclosed cavity layers"
+msgstr "选定封闭腔实际分布层数"
+
+msgid "Selected cavity first / last model layer"
+msgstr "选定封闭腔起始/末尾模型层"
+
+msgid "Selected cavity peak layer and area"
+msgstr "选定封闭腔峰值层及面积"
+
+msgid "Selected cavity section layer, Z and area"
+msgstr "选定封闭腔截面层、Z与面积"
+
+msgid "Selected cavity section outlines"
+msgstr "选定封闭腔截面轮廓数"
+
+msgid "Selected cavity section omitted by the display budget; area remains exact."
+msgstr "选定截面超出显示预算，完整轮廓已省略，实际面积保持准确。"
+
+msgid "Magenta: actual peak outlines of all enclosed cavities, or actual selected component section. Up to 100 components; geometry changes clear old outlines. Not a drainage proof."
+msgstr "品红：全部封闭腔实际峰值轮廓，或选定腔体真实截面。最多100个组件；几何改变时清除旧轮廓，不代表排液验证。"
+
+msgid "ID | Volume (mL) | Z bottom - top (mm) | peak area (mm²) | peak XY box center (mm)"
+msgstr "编号 | 体积 (mL) | Z 底-顶 (mm) | 峰值面积 (mm²) | 峰值XY包围框中心 (mm)"

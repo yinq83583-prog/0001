@@ -1577,6 +1577,9 @@ void GUI_App::post_init()
                                 BOOST_LOG_TRIVIAL(error)<<"Actual model/support overlap report detail: checked="<<internal.checked_layers<<"/"<<layers<<", invalid="<<internal.invalid<<", limited="<<internal.limited<<", pairs="<<internal.instance_layer_pairs<<"/"<<expected_pairs;
                                 throw std::runtime_error("Actual model/support overlap report unavailable");
                             }
+                            const auto merged_chain=print.merged_chain_report();
+                            if(merged_chain.invalid||merged_chain.limited||merged_chain.checked_layers!=layers||merged_chain.unlinked_regions!=merged_chain.locally_isolated_regions+merged_chain.inherited_unlinked_regions)
+                                throw std::runtime_error("Actual whole-print layer reachability was not reviewed");
                             const auto chain=print.support_chain_report();
                             if(chain.invalid||chain.limited||chain.checked_layers!=layers||chain.regions==0||chain.unlinked_regions>chain.regions)
                                 throw std::runtime_error("Actual support-only connectivity was not reviewed");
@@ -1588,7 +1591,7 @@ void GUI_App::post_init()
                             if(!report_button||!report_button->IsEnabled())throw std::runtime_error("Plate collision review entry unavailable");
                             timer->Stop();
                             auto checked=std::make_shared<bool>(false);
-                            CallAfter([checked,connections,internal,exact,exact_union,exact_batch,chain]{
+                            CallAfter([checked,connections,internal,exact,exact_union,exact_batch,chain,merged_chain]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));
                                 if(!dialog)return;
                                 auto* action=wxWindow::FindWindowByName("entropy-sla-plate-collision",dialog);
@@ -1662,6 +1665,13 @@ void GUI_App::post_init()
                                             text.Contains(_L("Total support/raft slice volume")+wxString::Format(": %.3f mm³",chain.volume_mm3))&&
                                             text.Contains(_L("Peak unlinked support-only area")+wxString::Format(": %.3f mm²",chain.peak_area_mm2))&&chain_peak->IsEnabled()==(chain.peak_layer>0);
                                     }else *checked=false;
+                                    auto* merged_action=wxWindow::FindWindowByName("entropy-sla-merged-chain",dialog);auto* merged_peak=wxWindow::FindWindowByName("entropy-sla-merged-chain-peak",dialog);
+                                    if(*checked&&merged_action&&merged_peak){wxCommandEvent press(wxEVT_BUTTON,merged_action->GetId());press.SetEventObject(merged_action);merged_action->GetEventHandler()->ProcessEvent(press);const auto text=detail->GetValue();
+                                        *checked=text.Contains(_L("Whole-print layers reviewed")+wxString::Format(": %llu",static_cast<unsigned long long>(merged_chain.checked_layers)))&&
+                                            text.Contains(_L("Locally isolated regions")+wxString::Format(": %llu",static_cast<unsigned long long>(merged_chain.locally_isolated_regions)))&&
+                                            text.Contains(_L("Inherited unlinked regions")+wxString::Format(": %llu",static_cast<unsigned long long>(merged_chain.inherited_unlinked_regions)))&&
+                                            text.Contains(_L("Unlinked merged slice volume")+wxString::Format(": %.3f mm³",merged_chain.unlinked_volume_mm3))&&merged_peak->IsEnabled()==(merged_chain.peak_layer>0);}
+                                    else *checked=false;
                                     auto* coverage=wxWindow::FindWindowByName("entropy-sla-layer-contact-check",dialog);
                                     auto* ratio=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-contact-ratio",dialog));
                                     auto* worst=wxWindow::FindWindowByName("entropy-sla-contact-worst",dialog);
@@ -1685,6 +1695,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native layer overlap dialog excluded same-instance model and supports";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real same-instance model support overlap review, pairs="<<internal.instance_layer_pairs<<", positive="<<internal.positive_pairs;
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual support-only first plate layer reachability reviewed native sections";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual whole-print inherited unlinked layer reachability reviewed";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected model pad exact Boolean overlap inspected, valid="<<exact.valid;
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual full plate exact overlap review excluded same-instance components, pairs="<<exact_batch.cross_instance_pairs;
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual optional closed shell overlap analysis checked, attempted="<<exact_union.shell_union_attempted<<", valid="<<exact_union.valid;

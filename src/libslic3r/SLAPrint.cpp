@@ -2241,6 +2241,34 @@ ExPolygons SLAPrint::support_chain_layer_polygons(size_t layer,bool reachable) c
     return reachable?std::move(result.reachable_geometry):std::move(result.unlinked_geometry);
 }
 
+SLAMergedChainReport SLAPrint::merged_chain_report(size_t vertex_budget,size_t pair_budget) const
+{
+    if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));
+    SLAMergedChainReport report;
+    auto denied=[](bool limited){SLAMergedChainReport bad;bad.limited=limited;bad.invalid=!limited;return bad;};
+    if(m_printer_input.size()>20000)return denied(true);
+    ExPolygons reachable;const ExPolygons empty;
+    for(size_t i=0;i<m_printer_input.size();++i){
+        const auto& layer=m_printer_input[i];if(layer.slices().empty())return denied(false);
+        const double height=layer.slices().front().get().layer_height(),bottom=unscaled<double>(layer.level())-height;
+        if(!(height>0.)||!std::isfinite(height)||!std::isfinite(bottom))return denied(false);
+        const bool seed=i==0&&std::abs(bottom)<=1.e-5;
+        const bool adjacent=i>0&&std::abs(unscaled<double>(m_printer_input[i-1].level())-bottom)<=1.e-5;
+        // Native transformed_slices is the actual merged plate region, including model/support/pad.
+        const auto& regions=layer.transformed_slices();const auto root=sla_support_chain_step(regions,adjacent?reachable:empty,seed,vertex_budget,pair_budget);
+        const auto local=sla_support_chain_step(regions,adjacent?m_printer_input[i-1].transformed_slices():empty,seed,vertex_budget,pair_budget);
+        if(root.limited||local.limited||root.invalid||local.invalid)return denied(root.limited||local.limited);
+        if(root.regions!=local.regions||local.unlinked_regions>root.unlinked_regions)return denied(false);
+        reachable=root.reachable;report.regions+=root.regions;report.unlinked_regions+=root.unlinked_regions;
+        report.locally_isolated_regions+=local.unlinked_regions;report.inherited_unlinked_regions+=root.unlinked_regions-local.unlinked_regions;
+        report.volume_mm3+=root.area_mm2*height;report.unlinked_volume_mm3+=root.unlinked_area_mm2*height;
+        if(root.unlinked_regions){++report.affected_layers;report.affected_layer_indices.push_back(i);
+            if(root.unlinked_area_mm2>report.peak_area_mm2){report.peak_area_mm2=root.unlinked_area_mm2;report.peak_layer=i+1;}}
+        ++report.checked_layers;
+    }
+    return report;
+}
+
 SLASupportOverlapReport SLAPrint::support_overlap_report(size_t vertex_budget,size_t pair_budget) const
 {
     if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));

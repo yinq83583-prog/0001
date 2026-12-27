@@ -42975,3 +42975,48 @@ msgstr "本层无对应支撑连通性区域"
 
 msgid "Show reachable support layers"
 msgstr "显示可达支撑层"
+
+msgid "Review whole-print layer reachability"
+msgstr "检查整盘逐层可达性"
+
+msgid "Go to peak unlinked print layer"
+msgstr "定位整盘未连通峰值层"
+
+msgid "Whole-print layer reachability incomplete; no partial classification."
+msgstr "整盘逐层可达性检查未完成，不显示部分分类。"
+
+msgid "Whole-print native reachability from the build plate"
+msgstr "整盘实际几何从平台可达性"
+
+msgid "Whole-print layers reviewed"
+msgstr "整盘已检查的层"
+
+msgid "Actual merged regions reviewed"
+msgstr "实际合并截面区域"
+
+msgid "Unlinked merged regions"
+msgstr "未连通合并区域"
+
+msgid "Locally isolated regions"
+msgstr "局部孤立区域"
+
+msgid "Inherited unlinked regions"
+msgstr "继承前层未连通的区域"
+
+msgid "Unlinked merged layers"
+msgstr "含未连通合并区域的层数"
+
+msgid "Total merged slice volume"
+msgstr "合并切片总体积"
+
+msgid "Unlinked merged slice volume"
+msgstr "未连通合并切片体积"
+
+msgid "Peak unlinked merged area"
+msgstr "合并未连通峰值面积"
+
+msgid "Peak unlinked merged layer"
+msgstr "整盘未连通峰值层"
+
+msgid "Uses actual merged model, support and raft regions. A region can touch the previous layer but inherit an earlier unlinked region. Later geometric reconnection does not prove earlier print success; not a strength verdict."
+msgstr "使用实际合并模型、支撑、底筏区域。某区域虽接触前层却可能继承更早未连通区域；后续重新相连不表示早先已打印成功，也非强度结论。"

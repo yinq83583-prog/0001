@@ -2181,6 +2181,11 @@ TEST_CASE("Native SLA island repair proposes real contacts and preserves manual 
     const Point local_min=min_xy(first_local),global_min=min_xy(actual_geometry);
     CHECK(unscaled<double>(global_min.x()-local_min.x()-actual_instance.shift.x())==Catch::Approx(0.).margin(.001));
     CHECK(unscaled<double>(global_min.y()-local_min.y()-actual_instance.shift.y())==Catch::Approx(0.).margin(.001));
+    const auto merged_chain=print.merged_chain_report();REQUIRE_FALSE(merged_chain.invalid);CHECK_FALSE(merged_chain.limited);CHECK(merged_chain.checked_layers==print.print_layers().size());
+    CHECK(merged_chain.unlinked_regions==merged_chain.locally_isolated_regions+merged_chain.inherited_unlinked_regions);CHECK(merged_chain.locally_isolated_regions>0);CHECK(merged_chain.inherited_unlinked_regions>0);
+    CHECK(merged_chain.unlinked_volume_mm3>0.);CHECK(merged_chain.peak_layer>0);CHECK(merged_chain.affected_layer_indices.size()==merged_chain.affected_layers);
+    double merged_volume=0.;for(const auto& layer:print.print_layers())for(const auto& region:layer.transformed_slices())merged_volume+=region.area()*SCALING_FACTOR*SCALING_FACTOR*layer.slices().front().get().layer_height();
+    CHECK(merged_chain.volume_mm3==Catch::Approx(merged_volume).margin(1.e-5));CHECK(print.merged_chain_report(0,10).limited);
     const auto coverage=print.layer_contact_report(1.);
     CHECK(coverage.checked_layers==before.checked_layers);
     CHECK(coverage.disconnected_regions==before.disconnected_regions);

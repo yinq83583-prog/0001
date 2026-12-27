@@ -3346,7 +3346,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT");
                 const auto fixture=into_path(requested);
                 if(fixture.parent_path()==into_path(model_path).parent_path() &&
-                   (fixture.filename()=="workspace-ctb-smoke.ctb"||fixture.filename()=="workspace-cbddlp-smoke.cbddlp"||fixture.filename()=="workspace-cbddlp-aa-smoke.cbddlp"||fixture.filename()=="workspace-photon-v1-smoke.photon"||fixture.filename()=="workspace-photon-v1-template.photon"||fixture.filename()=="workspace-pws-v1-smoke.pws")){path=into_u8(requested);smoke_mode=true;}
+                   (fixture.filename()=="workspace-ctb-smoke.ctb"||fixture.filename()=="workspace-cbddlp-smoke.cbddlp"||fixture.filename()=="workspace-cbddlp-aa-smoke.cbddlp"||fixture.filename()=="workspace-photon-v1-smoke.photon"||fixture.filename()=="workspace-photon-v1-template.photon"||fixture.filename()=="workspace-pws-v1-smoke.pws"||fixture.filename()=="workspace-pws-v1-aa-smoke.pws")){path=into_u8(requested);smoke_mode=true;}
             }
             if(path.empty()) {
                 wxFileDialog file(this,_L("Select CTB, CBDDLP, Photon or PWS exposure archive"),"","","CTB/CBDDLP/Photon/PWS (*.ctb;*.cbddlp;*.photon;*.pws)|*.ctb;*.cbddlp;*.photon;*.pws",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
@@ -3377,10 +3377,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     _L("Black / gray / white pixels")+wxString::Format(": %llu / %llu / %llu\n",static_cast<unsigned long long>(inspected.black),
                         static_cast<unsigned long long>(inspected.gray),static_cast<unsigned long long>(inspected.white))+
                     (inspected.cbddlp?_L("Each original bilevel plane is verified separately; no estimated combined grayscale or exposure is generated. This is not printer compatibility or safety validation."):_L("Section bounds and full 7-bit exposure runs verified. CTB v2 has no stored layer checksum; this is not printer compatibility or safety validation."));
-                if(is_pws)report=_L("Photon Workshop PWS v1 single-plane (read-only)")+"\n"+_L("Verified exposure layers")+wxString::Format(": %llu / %u\n",static_cast<unsigned long long>(inspected.layers.size()),inspected.layer_count)+
+                if(is_pws)report=(inspected.plane_count==1?_L("Photon Workshop PWS v1 single-plane (read-only)"):_L("Photon Workshop PWS v1 original multi-plane (read-only)"))+"\n"+_L("Verified exposure layers")+wxString::Format(": %llu / %u\n",static_cast<unsigned long long>(inspected.layers.size()/inspected.plane_count),inspected.layer_count)+
+                    _L("Original exposure planes")+wxString::Format(": %u | %llu\n",inspected.plane_count,static_cast<unsigned long long>(inspected.layers.size()))+
                     _L("Exposure image dimensions")+wxString::Format(": %u x %u\n",inspected.width,inspected.height)+_L("Recorded pixel pitch")+wxString::Format(": %.3f um\n",pws_inspected.pixel_size_um)+
                     _L("Nominal raster size from pixel pitch")+wxString::Format(": %.3f x %.3f mm\n",inspected.platform_x,inspected.platform_y)+_L("Layer height")+wxString::Format(": %.4f mm\n",inspected.layer_height)+
                     _L("Black / gray / white pixels")+wxString::Format(": %llu / 0 / %llu\n",static_cast<unsigned long long>(inspected.black),static_cast<unsigned long long>(inspected.white))+_L("Absolute Z, printer identity and printer-job compatibility are not verified. Original record order and binary pixels are retained.");
+                if(is_pws&&inspected.plane_count>1)report+="\n"+_L("Each original plane is displayed and exported separately. No combined grayscale is inferred.");
                 const bool legacy=!is_pws&&inspected.version==1;const bool legacy_schedule=legacy&&!inspected.repeated_z_records&&!inspected.decreasing_z_records&&inspected.bottom_layers>0;
                 if(legacy){report+="\n"+_L("Original repeated Z records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(inspected.repeated_z_records))+_L("Original decreasing Z records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(inspected.decreasing_z_records))+(legacy_schedule?_L("Original record order is retained. Legacy v1 does not store a printer identity or motion profile."):_L("Original record order is retained. Legacy v1 cannot be used as a printer-file export template."));}
                 auto* detail=new wxTextCtrl(&dialog,wxID_ANY,report,wxDefaultPosition,FromDIP(wxSize(820,150)),wxTE_MULTILINE|wxTE_READONLY);
@@ -3422,11 +3424,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 };
                 save_png->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     try{
-                        const auto destination=export_destination("ENTROPY_WORKSPACE_SMOKE_CBD_PNG",is_pws?"workspace-pws-original.png":"workspace-cbddlp-original.png",
+                        const auto destination=export_destination("ENTROPY_WORKSPACE_SMOKE_CBD_PNG",is_pws?(inspected.plane_count>1?"workspace-pws-aa-original.png":"workspace-pws-original.png"):"workspace-cbddlp-original.png",
                             _L("Save original exposure PNG"),"exposure.png","PNG (*.png)|*.png");
                         if(destination.empty())return;
                         wxBusyCursor busy;
-                        if(is_pws)save_pws_v1_layer_png(path,pws_inspected,size_t(spin->GetValue()-1),destination);
+                        if(is_pws)save_pws_v1_layer_png(path,pws_inspected,size_t(spin->GetValue()-1),destination,size_t(plane->GetValue()-1));
                         else save_ctb_family_layer_png(path,inspected,size_t(spin->GetValue()-1),size_t(plane->GetValue()-1),destination);
                         conversion_status->SetLabel(_L("Original exposure PNG saved and pixel-verified."));
                     }catch(const std::exception& e){conversion_status->SetLabel(from_u8(e.what()));}
@@ -3434,7 +3436,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 });
                 save_zip->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     try{
-                        const auto destination=export_destination("ENTROPY_WORKSPACE_SMOKE_CBD_ZIP",is_pws?"workspace-pws-original.zip":"workspace-cbddlp-original.zip",
+                        const auto destination=export_destination("ENTROPY_WORKSPACE_SMOKE_CBD_ZIP",is_pws?(inspected.plane_count>1?"workspace-pws-aa-original.zip":"workspace-pws-original.zip"):"workspace-cbddlp-original.zip",
                             _L("Export original exposure planes ZIP"),"exposure-planes.zip","ZIP (*.zip)|*.zip");
                         if(destination.empty())return;
                         bool saved=false;
@@ -3494,7 +3496,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto render_layer=[&] {
                     try {
                         const size_t index=size_t(spin->GetValue()-1),plane_index=size_t(plane->GetValue()-1);
-                        const auto image=is_pws?read_pws_v1_layer(path,pws_inspected,index):read_ctb_family_layer(path,inspected,index,plane_index);
+                        const auto image=is_pws?read_pws_v1_layer(path,pws_inspected,index,plane_index):read_ctb_family_layer(path,inspected,index,plane_index);
                         const double scale=std::min(1.,420./std::max(image.width,image.height));
                         const int w=std::max(1,int(image.width*scale)),h=std::max(1,int(image.height*scale));
                         wxImage shown(w,h);auto* rgb=shown.GetData();

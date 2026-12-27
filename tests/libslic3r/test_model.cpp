@@ -6434,4 +6434,18 @@ TEST_CASE("Photon Workshop PWS v1 preserves original single-plane binary exposur
     bytes[261]=0x85;save();CHECK_THROWS(inspect_pws_v1(path.string()));bytes[261]=0x86;
     u(table+20+32,data);save();CHECK_THROWS(inspect_pws_v1(path.string()));u(table+20+32,data+2);
     bytes.push_back(0);save();CHECK_THROWS(inspect_pws_v1(path.string()));
+    // Four original planes are separate exposures, not estimated grayscale.
+    bytes.resize(data);u(104,4);
+    const std::array<std::vector<uint8_t>,2> encoded{{{8,0x88,0x84,4,2,0x86},{0x88,8,4,0x84,0x82,6}}};
+    for(size_t i=0;i<2;++i){const size_t at=table+20+i*32;u(at,uint32_t(bytes.size()));u(at+4,uint32_t(encoded[i].size()));bytes.insert(bytes.end(),encoded[i].begin(),encoded[i].end());}save();
+    const auto multi=inspect_pws_v1(path.string());REQUIRE(multi.raster.layer_count==2);REQUIRE(multi.raster.plane_count==4);REQUIRE(multi.raster.layers.size()==8);
+    CHECK(multi.raster.black==32);CHECK(multi.raster.white==32);CHECK(multi.raster.gray==0);
+    const std::array<std::array<uint8_t,8>,4> first{{{{0,0,0,0,0,0,0,0}},{{255,255,255,255,255,255,255,255}},{{255,255,255,255,0,0,0,0}},{{0,0,255,255,255,255,255,255}}}};
+    const std::array<std::array<uint8_t,8>,4> second{{{{255,255,255,255,255,255,255,255}},{{0,0,0,0,0,0,0,0}},{{0,0,0,0,255,255,255,255}},{{255,255,0,0,0,0,0,0}}}};
+    for(size_t plane=0;plane<4;++plane){const auto a=read_pws_v1_layer(path.string(),multi,0,plane),b=read_pws_v1_layer(path.string(),multi,1,plane);CHECK(std::equal(a.pixels.begin(),a.pixels.end(),first[plane].begin(),first[plane].end()));CHECK(std::equal(b.pixels.begin(),b.pixels.end(),second[plane].begin(),second[plane].end()));}
+    CHECK_THROWS(read_pws_v1_layer(path.string(),multi,0,4));
+    ScopedTemporaryFile multi_zip(".zip"),multi_png(".png");std::filesystem::remove(std::filesystem::u8path(multi_zip.string()));std::filesystem::remove(std::filesystem::u8path(multi_png.string()));
+    REQUIRE(export_pws_v1_exposure_zip(path.string(),multi,multi_zip.string()));save_pws_v1_layer_png(path.string(),multi,1,multi_png.string(),3);CHECK(std::filesystem::file_size(std::filesystem::u8path(multi_png.string()))>0);
+    bytes[data]=9;save();CHECK_THROWS(inspect_pws_v1(path.string()));bytes[data]=8;
+    u(104,2);save();CHECK_THROWS(inspect_pws_v1(path.string()));u(104,8);save();CHECK_THROWS(inspect_pws_v1(path.string()));u(104,3);save();CHECK_THROWS(inspect_pws_v1(path.string()));
 }

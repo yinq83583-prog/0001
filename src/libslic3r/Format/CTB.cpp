@@ -275,7 +275,7 @@ CtbLayerInfo pws_record(std::ifstream& in,const PwsInspection& p,size_t index){
     CtbLayerInfo x;x.offset=le32(bytes.data());x.size=le32(bytes.data()+4);x.exposure=lefloat(bytes.data()+16);
     x.z=std::numeric_limits<float>::quiet_NaN();x.light_off=std::numeric_limits<float>::quiet_NaN();
     for(size_t i:{8u,12u,16u,20u})require(std::isfinite(lefloat(bytes.data()+i))&&lefloat(bytes.data()+i)>=0,"Invalid PWS layer timing or dimensions.");
-    require(x.size>0&&x.size<=max_payload&&x.size<=uint64_t(r.width)*r.height&&x.offset>=p.image_offset&&x.offset<=r.file_size&&x.size<=r.file_size-x.offset,"Invalid PWS layer payload bounds.");
+    require(x.size>0&&x.size<=max_payload&&x.size<=uint64_t(r.width)*r.height*r.plane_count&&x.offset>=p.image_offset&&x.offset<=r.file_size&&x.size<=r.file_size-x.offset,"Invalid PWS layer payload bounds.");
     return x;
 }
 void decode_pws_single(const std::vector<uint8_t>& data,uint64_t count,CtbLayerInfo& x,std::vector<uint8_t>* pixels){
@@ -298,7 +298,9 @@ PwsInspection inspect_pws_v1(const std::string& filename,const std::function<boo
     p.pixel_size_um=lefloat(h+16);r.layer_height=lefloat(h+20);r.common_exposure=lefloat(h+24);r.bottom_exposure=lefloat(h+32);
     const float bottom=lefloat(h+36);
     for(size_t i:{16u,20u,24u,28u,32u,36u,40u,44u,48u})require(std::isfinite(lefloat(h+i))&&lefloat(h+i)>=0,"Invalid PWS header settings.");
-    require(p.pixel_size_um>0&&r.layer_height>0&&bottom<=max_layers&&std::floor(bottom)==bottom&&le32(h+56)==1,"Only a single original bilevel plane is supported for PWS v1.");
+    r.plane_count=le32(h+56);
+    require(p.pixel_size_um>0&&r.layer_height>0&&bottom<=max_layers&&std::floor(bottom)==bottom&&
+        (r.plane_count==1||r.plane_count==2||r.plane_count==4||r.plane_count==8),"Unsupported PWS v1 original exposure plane count.");
     r.bottom_layers=uint32_t(bottom);r.width=le32(h+60);r.height=le32(h+64);
     r.platform_x=float(double(r.width)*p.pixel_size_um/1000.);r.platform_y=float(double(r.height)*p.pixel_size_um/1000.);
     require(std::isfinite(r.platform_x)&&std::isfinite(r.platform_y)&&r.platform_x>0&&r.platform_y>0,"Invalid PWS pixel pitch or dimensions.");
@@ -315,30 +317,40 @@ PwsInspection inspect_pws_v1(const std::string& filename,const std::function<boo
     std::array<uint8_t,20> table_header{};read_at(in,table,table_header.data(),table_header.size(),r.file_size);
     r.layer_count=le32(table_header.data()+16);
     require(pws_mark(table_header.data(),"LAYERDEF")&&r.layer_count>0&&r.layer_count<=max_layers&&
-        r.bottom_layers<=r.layer_count&&pix<=max_decoded/r.layer_count&&le32(table_header.data()+12)==4+32*r.layer_count,"Invalid PWS layer table.");
+        r.bottom_layers<=r.layer_count&&pix<=max_decoded/(uint64_t(r.layer_count)*r.plane_count)&&le32(table_header.data()+12)==4+32*r.layer_count,"Invalid PWS layer table.");
     r.layer_table=uint32_t(table+20);require(uint64_t(r.layer_table)+uint64_t(r.layer_count)*32==p.image_offset&&p.image_offset<=r.file_size,"Invalid PWS layer data start.");
-    uint64_t covered=p.image_offset;r.layers.reserve(r.layer_count);
+    uint64_t covered=p.image_offset;r.layers.resize(size_t(r.layer_count)*r.plane_count);p.physical_records.reserve(r.layer_count);
     for(size_t i=0;i<r.layer_count;++i){
         if(progress&&!progress(i,r.layer_count)){r.canceled=true;return p;}
         auto rec=pws_record(in,p,i);require(rec.offset==covered,"PWS layer payload ranges overlap or are not contiguous.");
-        std::vector<uint8_t> bytes(rec.size);read_at(in,rec.offset,bytes.data(),bytes.size(),r.file_size);decode_pws_single(bytes,pix,rec,nullptr);
-        covered+=rec.size;r.black+=rec.black;r.white+=rec.white;r.layers.push_back(rec);
+        std::vector<uint8_t> bytes(rec.size);read_at(in,rec.offset,bytes.data(),bytes.size(),r.file_size);
+        size_t cursor=0;
+        for(size_t plane=0;plane<r.plane_count;++plane){
+            const size_t begin=cursor;uint64_t written=0;
+            while(written<pix){require(cursor<bytes.size(),"Truncated PWS original exposure plane.");const uint64_t run=bytes[cursor++]&127u;
+                require(run>0&&run<=125&&run<=pix-written,"PWS RLE crosses an original exposure plane boundary.");written+=run;}
+            CtbLayerInfo one=rec;one.offset+=begin;one.size=uint32_t(cursor-begin);
+            const std::vector<uint8_t> encoded(bytes.begin()+begin,bytes.begin()+cursor);decode_pws_single(encoded,pix,one,nullptr);
+            r.black+=one.black;r.white+=one.white;r.layers[i+plane*size_t(r.layer_count)]=one;
+        }
+        require(cursor==bytes.size(),"PWS layer contains trailing or excess exposure-plane data.");
+        covered+=rec.size;p.physical_records.push_back(rec);
     }
     require(covered==r.file_size&&std::filesystem::file_size(path)==r.file_size&&std::filesystem::last_write_time(path)==r.modified,"PWS source changed or has unsupported trailing data.");
     if(progress&&!progress(r.layer_count,r.layer_count))r.canceled=true;
     return p;
 }
-CtbLayerImage read_pws_v1_layer(const std::string& filename,const PwsInspection& p,size_t index){
+CtbLayerImage read_pws_v1_layer(const std::string& filename,const PwsInspection& p,size_t index,size_t plane){
     const auto& r=p.raster;const auto path=std::filesystem::u8path(filename);
-    require(!r.canceled&&r.layers.size()==r.layer_count&&index<r.layer_count&&r.plane_count==1,"Incomplete PWS inspection or invalid layer.");
+    require(!r.canceled&&r.plane_count>=1&&r.plane_count<=8&&r.layers.size()==uint64_t(r.layer_count)*r.plane_count&&p.physical_records.size()==r.layer_count&&index<r.layer_count&&plane<r.plane_count,"Incomplete PWS inspection or invalid layer or plane.");
     require(std::filesystem::file_size(path)==r.file_size&&std::filesystem::last_write_time(path)==r.modified,"PWS file changed after inspection.");
     std::ifstream in(path,std::ios::binary);require(bool(in),"Cannot open PWS file.");
     std::array<uint8_t,144> head{};read_at(in,0,head.data(),head.size(),r.file_size);
     require(pws_fingerprint(head.data(),head.size())==p.header_fingerprint,"PWS header changed after inspection.");
-    auto rec=pws_record(in,p,index);const auto& old=r.layers[index];
-    require(rec.offset==old.offset&&rec.size==old.size&&rec.exposure==old.exposure,"PWS layer record changed after inspection.");
-    std::vector<uint8_t> bytes(rec.size);read_at(in,rec.offset,bytes.data(),bytes.size(),r.file_size);
-    CtbLayerImage image;image.width=r.width;image.height=r.height;decode_pws_single(bytes,uint64_t(r.width)*r.height,rec,&image.pixels);
+    const auto physical=pws_record(in,p,index);const auto& previous=p.physical_records[index];const auto& old=r.layers[index+plane*size_t(r.layer_count)];
+    require(physical.offset==previous.offset&&physical.size==previous.size&&physical.exposure==previous.exposure&&old.offset>=physical.offset&&old.size>0&&old.offset+old.size<=physical.offset+physical.size,"PWS layer record or exposure plane changed after inspection.");
+    std::vector<uint8_t> bytes(old.size);read_at(in,old.offset,bytes.data(),bytes.size(),r.file_size);
+    auto rec=old;CtbLayerImage image;image.width=r.width;image.height=r.height;decode_pws_single(bytes,uint64_t(r.width)*r.height,rec,&image.pixels);
     require(rec.fingerprint==old.fingerprint&&rec.white==old.white&&rec.black==old.black,"PWS exposure data changed after inspection.");
     return image;
 }
@@ -650,7 +662,7 @@ bool export_original_exposure_zip(const std::string& source,const CtbInspection&
     std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return char(std::tolower(c));});
     require(ext==".zip"&&!std::filesystem::exists(dest),"Choose a new exposure ZIP output filename.");
     const size_t records=inspected.layers.size();
-    require(!inspected.canceled&&inspected.layer_count&&inspected.plane_count>=1&&inspected.plane_count<=4&&
+    require(!inspected.canceled&&inspected.layer_count&&inspected.plane_count>=1&&inspected.plane_count<=8&&
         records==uint64_t(inspected.layer_count)*inspected.plane_count&&records<=20000&&
         uint64_t(inspected.width)*inspected.height<=16ULL*1024*1024*1024/records,"Original exposure ZIP exceeds its work limit.");
     auto proceed=[&](int n){return !progress||progress(n);};
@@ -726,11 +738,11 @@ void save_ctb_family_layer_png(const std::string& source,const CtbInspection& in
 bool export_ctb_family_exposure_zip(const std::string& source,const CtbInspection& inspected,const std::string& destination,const std::function<bool(int)>& progress){
     return export_original_exposure_zip(source,inspected,destination,progress,[&](size_t l,size_t p){return read_ctb_family_layer(source,inspected,l,p);},inspected.version==1?"legacy Photon/CBDDLP v1":"CTB/CBDDLP");
 }
-void save_pws_v1_layer_png(const std::string& source,const PwsInspection& inspected,size_t layer,const std::string& destination){
-    save_original_layer_png(source,inspected.raster,layer,0,destination,[&](size_t l,size_t){return read_pws_v1_layer(source,inspected,l);});
+void save_pws_v1_layer_png(const std::string& source,const PwsInspection& inspected,size_t layer,const std::string& destination,size_t plane){
+    save_original_layer_png(source,inspected.raster,layer,plane,destination,[&](size_t l,size_t p){return read_pws_v1_layer(source,inspected,l,p);});
 }
 bool export_pws_v1_exposure_zip(const std::string& source,const PwsInspection& inspected,const std::string& destination,const std::function<bool(int)>& progress){
-    return export_original_exposure_zip(source,inspected.raster,destination,progress,[&](size_t l,size_t){return read_pws_v1_layer(source,inspected,l);},"Photon Workshop PWS v1");
+    return export_original_exposure_zip(source,inspected.raster,destination,progress,[&](size_t l,size_t p){return read_pws_v1_layer(source,inspected,l,p);},"Photon Workshop PWS v1");
 }
 void save_goo_layer_png(const std::string& source,const GooInspection& inspected,size_t layer,const std::string& destination){
     save_original_layer_png(source,single_plane_metadata(inspected),layer,0,destination,[&](size_t l,size_t){return read_goo_layer(source,inspected,l);});

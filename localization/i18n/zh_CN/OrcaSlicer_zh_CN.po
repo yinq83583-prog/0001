@@ -43227,3 +43227,9 @@ msgstr "PWS v1 为只读检查，可保存原始曝光 PNG/ZIP，不生成设备
 
 msgid "Stored record exposure"
 msgstr "文件记录曝光时长"
+
+msgid "Photon Workshop PWS v1 original multi-plane (read-only)"
+msgstr "Photon Workshop PWS v1 原始多曝光平面（只读）"
+
+msgid "Each original plane is displayed and exported separately. No combined grayscale is inferred."
+msgstr "每个原始曝光平面均独立显示和导出，不推算合成灰度。"

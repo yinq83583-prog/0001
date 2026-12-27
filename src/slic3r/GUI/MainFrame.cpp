@@ -4501,7 +4501,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* chain_row=new wxBoxSizer(wxHORIZONTAL);
             auto* chain_check=new wxButton(&dialog,wxID_ANY,_L("Review support-only layer connectivity"));chain_check->SetName("entropy-sla-support-chain");
             auto* chain_peak=new wxButton(&dialog,wxID_ANY,_L("Go to peak unlinked support layer"));chain_peak->SetName("entropy-sla-support-chain-peak");chain_peak->Enable(false);
-            chain_row->Add(chain_check,0,wxALL,FromDIP(4));chain_row->Add(chain_peak,0,wxALL,FromDIP(4));layout->Add(chain_row,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* chain_reachable=new wxButton(&dialog,wxID_ANY,_L("Show reachable support layers"));chain_reachable->SetName("entropy-sla-support-chain-reachable");chain_reachable->Enable(false);
+            chain_row->Add(chain_check,0,wxALL,FromDIP(4));chain_row->Add(chain_peak,0,wxALL,FromDIP(4));chain_row->Add(chain_reachable,0,wxALL,FromDIP(4));layout->Add(chain_row,0,wxEXPAND|wxALL,FromDIP(4));
             std::vector<SLAExactComponentChoice> exact_choices;
             auto* exact_row=new wxBoxSizer(wxHORIZONTAL);
             auto* exact_first=new wxChoice(&dialog,wxID_ANY);exact_first->SetName("entropy-sla-exact-first");
@@ -4525,7 +4526,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* exact_all=new wxButton(&dialog,wxID_ANY,_L("Review all cross-instance exact overlaps"));
             exact_all->SetName("entropy-sla-exact-all");exact_all->Enable(!exact_choices.empty());layout->Add(exact_all,0,wxEXPAND|wxALL,FromDIP(4));
             std::optional<size_t> focus_layer,peak_layer,worst_layer,inner_peak_layer,chain_peak_layer;
-            std::vector<size_t> weak_layers;double weak_ratio=0.;bool focus_weak=false;
+            std::vector<size_t> weak_layers,chain_unlinked_layers,chain_reachable_layers;double weak_ratio=0.;bool focus_weak=false;int focus_support=0;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
             const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
             exact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,exact_first,exact_second,exact_union,&message](wxCommandEvent&){
@@ -4626,8 +4627,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
             });
             inner_peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(inner_peak_layer){focus_layer=inner_peak_layer;focus_weak=false;dialog.EndModal(wxID_OK);}});
-            chain_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,chain_peak,&message,&chain_peak_layer](wxCommandEvent&){
-                chain_peak_layer.reset();chain_peak->Enable(false);
+            chain_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,chain_peak,chain_reachable,&message,&chain_peak_layer,&chain_unlinked_layers,&chain_reachable_layers](wxCommandEvent&){
+                chain_peak_layer.reset();chain_peak->Enable(false);chain_reachable->Enable(false);chain_unlinked_layers.clear();chain_reachable_layers.clear();
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp){detail->SetValue(message+"\n"+_L("Plate geometry changed. Reopen the print report."));return;}
                 try{wxBusyCursor busy;const auto c=m_plater->sla_print().support_chain_report();
                     if(c.invalid||c.limited){detail->SetValue(message+"\n"+_L("Support-only connectivity incomplete; no partial classification."));return;}
@@ -4635,11 +4636,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     auto row=[&](const wxString& label,size_t n){text+=label+wxString::Format(": %llu\n",static_cast<unsigned long long>(n));};
                     row(_L("Support-only reviewed plate layers"),c.checked_layers);row(_L("Support-only instance-layer comparisons"),c.instance_layer_pairs);row(_L("Actual support/raft regions"),c.regions);row(_L("Regions not reached through support alone"),c.unlinked_regions);row(_L("Layers with unlinked support-only regions"),c.affected_layers);
                     text+=_L("Total support/raft slice volume")+wxString::Format(": %.3f mm³\n",c.volume_mm3)+_L("Unlinked support-only slice volume")+wxString::Format(": %.3f mm³\n",c.unlinked_volume_mm3)+_L("Peak unlinked support-only area")+wxString::Format(": %.3f mm²\n",c.peak_area_mm2);
+                    chain_unlinked_layers=c.unlinked_layers;chain_reachable_layers=c.reachable_layers;chain_reachable->Enable(!chain_reachable_layers.empty());
                     if(c.peak_layer){row(_L("Peak unlinked support-only layer"),c.peak_layer);chain_peak_layer=c.peak_layer-1;chain_peak->Enable(true);}
                     text+=_L("Tracks positive-area reachability through consecutive support/raft sections separately for each physical instance. Model anchors may intentionally connect via model geometry; this is not a defect or strength verdict.");detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
                 }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
             });
-            chain_peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(chain_peak_layer){focus_layer=chain_peak_layer;focus_weak=false;dialog.EndModal(wxID_OK);}});
+            chain_peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(chain_peak_layer){focus_layer=chain_peak_layer;focus_weak=false;focus_support=1;dialog.EndModal(wxID_OK);}});
+            chain_reachable->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!chain_reachable_layers.empty()){focus_layer=chain_reachable_layers.front();focus_weak=false;focus_support=2;dialog.EndModal(wxID_OK);}});
             contact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,contact_ratio,contact_worst,&message,&worst_layer,&weak_layers,&weak_ratio](wxCommandEvent&){
                 worst_layer.reset();weak_layers.clear();weak_ratio=0.;contact_worst->Enable(false);
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
@@ -4780,7 +4783,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             dialog.ShowModal();
             if(focus_layer && exposure_ready() && m_plater->get_partplate_list().get_curr_plate_index()==report_plate &&
                m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp==report_stamp){
-                if(focus_weak)m_plater->show_sla_island_layers(weak_layers,.01,*focus_layer,weak_ratio);
+                if(focus_support)m_plater->show_sla_island_layers(focus_support==1?chain_unlinked_layers:chain_reachable_layers,0.,*focus_layer,0.,focus_support);
+                else if(focus_weak)m_plater->show_sla_island_layers(weak_layers,.01,*focus_layer,weak_ratio);
                 else m_plater->focus_sla_preview_layer(*focus_layer);
             }
         });

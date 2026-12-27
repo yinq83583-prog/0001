@@ -513,7 +513,7 @@ void Preview::clear_sla_islands()
     m_sla_island_layers.clear();
     m_sla_island_print = nullptr;
     m_sla_island_stamp = 0;
-    m_sla_weak_contact_ratio = 0.;
+    m_sla_weak_contact_ratio = 0.;m_sla_support_chain_mode=0;
     m_sla_overlay_layer = size_t(-1);
     if (m_canvas) m_canvas->set_sla_island_triangles({});
     if (m_sla_show_islands) {
@@ -527,7 +527,7 @@ void Preview::clear_sla_islands()
     }
 }
 
-bool Preview::show_sla_island_layers(const std::vector<size_t>& layers, double min_area, size_t focus_layer,double weak_ratio)
+bool Preview::show_sla_island_layers(const std::vector<size_t>& layers, double min_area, size_t focus_layer,double weak_ratio,int support_mode)
 {
     if (!m_sla_preview_active || !m_sla_exposure_ready || !m_sla_show_islands ||
         focus_layer >= m_sla_layers.size() || layers.empty() ||
@@ -538,11 +538,11 @@ bool Preview::show_sla_island_layers(const std::vector<size_t>& layers, double m
     m_sla_island_stamp = print->step_state_with_timestamp(slapsRasterize).timestamp;
     m_sla_island_layers = layers;
     m_sla_island_min_area = min_area;
-    m_sla_weak_contact_ratio=weak_ratio;
+    m_sla_weak_contact_ratio=weak_ratio;m_sla_support_chain_mode=support_mode;
     const bool weak=weak_ratio>0.;
-    m_sla_show_islands->SetLabel(weak?_L("Show orange weak contacts"):_L("Show red islands"));
-    m_sla_previous_island->SetLabel(weak?_L("Previous weak contact layer"):_L("Previous island layer"));
-    m_sla_next_island->SetLabel(weak?_L("Next weak contact layer"):_L("Next island layer"));
+    m_sla_show_islands->SetLabel(support_mode==1?_L("Show magenta unlinked supports"):support_mode==2?_L("Show green reachable supports"):weak?_L("Show orange weak contacts"):_L("Show red islands"));
+    m_sla_previous_island->SetLabel(support_mode?_L("Previous support connectivity layer"):weak?_L("Previous weak contact layer"):_L("Previous island layer"));
+    m_sla_next_island->SetLabel(support_mode?_L("Next support connectivity layer"):weak?_L("Next weak contact layer"):_L("Next island layer"));
     m_sla_overlay_layer = size_t(-1);
     m_sla_show_islands->SetValue(true);
     m_sla_show_islands->Enable(true);
@@ -583,10 +583,10 @@ void Preview::update_sla_island_overlay(size_t layer)
     const auto it = std::lower_bound(m_sla_island_layers.begin(), m_sla_island_layers.end(), layer);
     const bool affected = it != m_sla_island_layers.end() && *it == layer;
     m_sla_island_status->SetLabel(affected ?
-        wxString::Format(m_sla_weak_contact_ratio>0.?_L("Weak contact layer %llu / %llu"):_L("Island layer %llu / %llu"),
+        wxString::Format(m_sla_support_chain_mode?_L("Support connectivity layer %llu / %llu"):m_sla_weak_contact_ratio>0.?_L("Weak contact layer %llu / %llu"):_L("Island layer %llu / %llu"),
             static_cast<unsigned long long>(it - m_sla_island_layers.begin() + 1),
             static_cast<unsigned long long>(m_sla_island_layers.size())) :
-        (m_sla_weak_contact_ratio>0.?_L("No weak contact region on this layer"):_L("No disconnected region on this layer")));
+        (m_sla_support_chain_mode?_L("No matching support connectivity region on this layer"):m_sla_weak_contact_ratio>0.?_L("No weak contact region on this layer"):_L("No disconnected region on this layer")));
     if (!affected) {
         m_sla_overlay_layer = size_t(-1);
         m_canvas->set_sla_island_triangles({});
@@ -597,11 +597,11 @@ void Preview::update_sla_island_overlay(size_t layer)
     if (m_sla_overlay_layer == layer) return;
     try{
         const bool weak=m_sla_weak_contact_ratio>0.;
-        const auto polygons=weak?m_process->sla_print()->weak_contact_layer_polygons(layer,m_sla_weak_contact_ratio,m_sla_island_min_area):
+        const auto polygons=m_sla_support_chain_mode?m_process->sla_print()->support_chain_layer_polygons(layer,m_sla_support_chain_mode==2):weak?m_process->sla_print()->weak_contact_layer_polygons(layer,m_sla_weak_contact_ratio,m_sla_island_min_area):
             m_process->sla_print()->island_layer_polygons(layer,m_sla_island_min_area);
         auto triangles=triangulate_expolygons_3d(polygons,m_sla_layers[layer]+0.012,false);
-        if(weak&&triangles.size()>600000)throw std::runtime_error("Weak contact overlay exceeds its display limit.");
-        m_canvas->set_sla_island_triangles(std::move(triangles),weak);
+        if((weak||m_sla_support_chain_mode)&&triangles.size()>600000)throw std::runtime_error("Layer analysis overlay exceeds its display limit.");
+        m_canvas->set_sla_island_triangles(std::move(triangles),weak,m_sla_support_chain_mode);
         m_sla_overlay_layer=layer;
     }catch(const std::exception& e){
         m_canvas->set_sla_island_triangles({});m_sla_overlay_layer=size_t(-1);

@@ -2170,6 +2170,17 @@ TEST_CASE("Native SLA island repair proposes real contacts and preserves manual 
     double support_volume=0.;for(const auto& layer:print.print_layers())for(const auto& wrapper:layer.slices()){
         const auto& record=wrapper.get();for(const auto& poly:union_ex(record.get_slice(soSupport)))support_volume+=poly.area()*SCALING_FACTOR*SCALING_FACTOR*record.layer_height()*record.print_obj()->instances().size();}
     CHECK(support_chain.volume_mm3==Catch::Approx(support_volume).margin(1.e-5));CHECK(print.support_chain_report(0,10).limited);
+    REQUIRE_FALSE(support_chain.reachable_layers.empty());CHECK(support_chain.unlinked_layers.size()==support_chain.affected_layers);
+    const auto first_support=support_chain.reachable_layers.front();const auto actual_geometry=print.support_chain_layer_polygons(first_support,true);REQUIRE_FALSE(actual_geometry.empty());
+    double geom_area=0.;for(const auto& poly:actual_geometry)geom_area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;CHECK(geom_area>0.);
+    // Native support slice polygons are in object-local coordinates; the selected physical instance was translated +25/+25 mm.
+    const auto& first_record=print.print_layers()[first_support].slices().front().get();const auto& first_local=first_record.get_slice(soSupport);REQUIRE_FALSE(first_local.empty());
+    const auto& actual_instance=first_record.print_obj()->instances().front();
+    REQUIRE(std::abs(double(actual_instance.rotation))<1.e-6);REQUIRE_FALSE(first_record.print_obj()->is_left_handed());
+    auto min_xy=[](const ExPolygons& polys){Point min(std::numeric_limits<coord_t>::max(),std::numeric_limits<coord_t>::max());for(const auto& poly:polys)for(const auto& v:poly.contour.points){min.x()=std::min(min.x(),v.x());min.y()=std::min(min.y(),v.y());}return min;};
+    const Point local_min=min_xy(first_local),global_min=min_xy(actual_geometry);
+    CHECK(unscaled<double>(global_min.x()-local_min.x()-actual_instance.shift.x())==Catch::Approx(0.).margin(.001));
+    CHECK(unscaled<double>(global_min.y()-local_min.y()-actual_instance.shift.y())==Catch::Approx(0.).margin(.001));
     const auto coverage=print.layer_contact_report(1.);
     CHECK(coverage.checked_layers==before.checked_layers);
     CHECK(coverage.disconnected_regions==before.disconnected_regions);

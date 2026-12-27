@@ -2188,7 +2188,7 @@ SLASupportChainStep sla_support_chain_step(const ExPolygons& section,const ExPol
     return result;
 }
 
-SLASupportChainReport SLAPrint::support_chain_report(size_t vertex_budget,size_t pair_budget) const
+SLASupportChainReport SLAPrint::support_chain_report(size_t vertex_budget,size_t pair_budget,size_t selected_layer) const
 {
     if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));
     SLASupportChainReport result;
@@ -2198,28 +2198,47 @@ SLASupportChainReport SLAPrint::support_chain_report(size_t vertex_budget,size_t
     std::map<const SLAPrintObject*,State> states;
     const ExPolygons empty;
     auto spend=[&](const ExPolygons& polygons){for(const auto& p:polygons){size_t n=p.contour.size();for(const auto& h:p.holes)n+=h.size();if(n>vertex_budget)return false;vertex_budget-=n;}return true;};
+    size_t display_vertices=100000;
+    auto transformed=[&](const ExPolygons& shape,const SLAPrintObject* object,ExPolygons& destination){
+        for(const auto& instance:object->instances())for(auto polygon:shape){size_t n=polygon.contour.size();for(const auto& h:polygon.holes)n+=h.size();if(n>display_vertices||n>vertex_budget)return false;display_vertices-=n;vertex_budget-=n;
+            if(object->is_left_handed()){auto flip=[](Polygon& q){std::reverse(q.points.begin(),q.points.end());for(auto& pt:q)pt.x()=-pt.x();};flip(polygon.contour);for(auto& h:polygon.holes)flip(h);}
+            polygon.rotate(double(instance.rotation));polygon.translate(instance.shift);destination.push_back(std::move(polygon));}return true;};
     for(size_t li=0;li<m_printer_input.size();++li){const auto& layer=m_printer_input[li];if(layer.slices().empty())return denied(false);
-        const double thickness=layer.slices().front().get().layer_height();if(!(thickness>0.)||!std::isfinite(thickness))return denied(false);
-        double layer_unlinked=0.;size_t instances=0;
+        const double thickness=layer.slices().front().get().layer_height(),bottom=unscaled<double>(layer.level())-thickness;
+        if(!(thickness>0.)||!std::isfinite(thickness)||!std::isfinite(bottom))return denied(false);
+        const bool physical_adjacent=li>0&&std::abs(unscaled<double>(m_printer_input[li-1].level())-bottom)<=1.e-5;
+        const bool plate_seed=li==0&&std::abs(bottom)<=1.e-5;
+        double layer_unlinked=0.,layer_reachable=0.;size_t instances=0;
         for(const auto& wrapper:layer.slices()){const auto& record=wrapper.get();const auto* object=record.print_obj();
             if(!object||std::abs(double(record.layer_height())-thickness)>1.e-6)return denied(false);
             const size_t count=object->instances().size();if(!count)continue;if(count>64-instances)return denied(true);instances+=count;
             if(states.find(object)==states.end()&&states.size()>=64)return denied(true);
             auto& state=states[object];if(state.last==li)return denied(false);
             const auto& section=record.get_slice(soSupport);
-            const bool adjacent=li>0&&state.last==li-1;
+            const bool adjacent=physical_adjacent&&state.last==li-1;
             if(!spend(section))return denied(true);const auto merged=union_ex(section);
-            const auto step=sla_support_chain_step(merged,adjacent?state.reachable:empty,li==0,vertex_budget,pair_budget);
+            const auto step=sla_support_chain_step(merged,adjacent?state.reachable:empty,plate_seed,vertex_budget,pair_budget);
             if(step.limited||step.invalid)return denied(step.limited);
             state.last=li;state.reachable=step.reachable;
             if(!step.regions)continue;result.instance_layer_pairs+=count;result.regions+=step.regions*count;result.unlinked_regions+=step.unlinked_regions*count;
-            result.volume_mm3+=step.area_mm2*count*thickness;layer_unlinked+=step.unlinked_area_mm2*count;
+            result.volume_mm3+=step.area_mm2*count*thickness;layer_unlinked+=step.unlinked_area_mm2*count;layer_reachable+=std::max(0.,step.area_mm2-step.unlinked_area_mm2)*count;
+            if(li==selected_layer){if(!spend(merged)||!spend(step.reachable))return denied(true);const auto unlinked=diff_ex(merged,step.reachable);
+                if(!spend(unlinked)||!transformed(step.reachable,object,result.reachable_geometry)||!transformed(unlinked,object,result.unlinked_geometry))return denied(true);}
         }
-        if(layer_unlinked>1.e-10){++result.affected_layers;result.unlinked_volume_mm3+=layer_unlinked*thickness;
+        if(layer_reachable>1.e-10)result.reachable_layers.push_back(li);
+        if(layer_unlinked>1.e-10){result.unlinked_layers.push_back(li);++result.affected_layers;result.unlinked_volume_mm3+=layer_unlinked*thickness;
             if(layer_unlinked>result.peak_area_mm2){result.peak_area_mm2=layer_unlinked;result.peak_layer=li+1;}}
         ++result.checked_layers;
     }
     return result;
+}
+
+ExPolygons SLAPrint::support_chain_layer_polygons(size_t layer,bool reachable) const
+{
+    if(!exposure_stack_ready()||layer>=m_printer_input.size())return {};
+    auto result=support_chain_report(10000000,500000,layer);
+    if(result.invalid||result.limited)throw SlicingError(L("Support-only connectivity incomplete; no partial classification."));
+    return reachable?std::move(result.reachable_geometry):std::move(result.unlinked_geometry);
 }
 
 SLASupportOverlapReport SLAPrint::support_overlap_report(size_t vertex_budget,size_t pair_budget) const

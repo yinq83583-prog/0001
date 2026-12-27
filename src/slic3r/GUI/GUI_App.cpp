@@ -1699,6 +1699,18 @@ void GUI_App::post_init()
                             show_weak->SetValue(false);wxCommandEvent hide(wxEVT_CHECKBOX,show_weak->GetId());hide.SetEventObject(show_weak);show_weak->GetEventHandler()->ProcessEvent(hide);
                             if(plater_->render_sla_weak_contact_preview())throw std::runtime_error("Hidden weak contact overlay still rendered");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real orange weak contact overlay rendered and navigated, hidden on request";
+                            if(chain.reachable_layers.empty()||print.support_chain_layer_polygons(chain.reachable_layers.front(),true).empty())throw std::runtime_error("Actual support reachable polygons unavailable");
+                            auto chain_shown=std::make_shared<bool>(false);
+                            CallAfter([chain_shown]{auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));if(!dialog)return;
+                                auto* scan=wxWindow::FindWindowByName("entropy-sla-support-chain",dialog);auto* show=wxWindow::FindWindowByName("entropy-sla-support-chain-reachable",dialog);
+                                if(scan&&show){wxCommandEvent check(wxEVT_BUTTON,scan->GetId());check.SetEventObject(scan);scan->GetEventHandler()->ProcessEvent(check);
+                                    if(show->IsEnabled()){*chain_shown=true;wxCommandEvent focus(wxEVT_BUTTON,show->GetId());focus.SetEventObject(show);show->GetEventHandler()->ProcessEvent(focus);return;}}
+                                dialog->EndModal(wxID_CANCEL);});
+                            report_button->GetEventHandler()->ProcessEvent(report_click);
+                            if(!*chain_shown||!plater_->render_sla_support_chain_preview(true)||show_weak->GetLabel()!=_L("Show green reachable supports"))throw std::runtime_error("Actual reachable support layer overlay not rendered from report");
+                            show_weak->SetValue(false);show_weak->GetEventHandler()->ProcessEvent(hide);
+                            if(plater_->render_sla_support_chain_preview(true))throw std::runtime_error("Hidden support connectivity overlay still rendered");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual green reachable support layer geometry rendered and hidden";
                             timer->Start(1800);
                             sl1_preview_bytes->clear();
                             uint64_t total_bytes=0;

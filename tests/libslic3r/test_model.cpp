@@ -6190,6 +6190,12 @@ TEST_CASE("Legacy ARC read-only reference ending is distinct from layer framing 
     const auto second=read_arc_sla_layer(source.string(),truncated,1);REQUIRE(second.groups.size()==3);REQUIRE(second.records.size()==6);
     CHECK(second.groups[0]=="SUPPORT");CHECK(second.groups[1]=="WALL-OUTER");CHECK(second.groups[2]=="SUPPORT-INTERFACE");
     CHECK(second.records[0].group==1);CHECK(second.records[2].group==2);CHECK(second.records[4].group==3);
+    const auto all=summarize_arc_sla_layer_group(second,0);CHECK(all.visible.xy_records==6);CHECK(all.visible.connected_segments==5);CHECK(all.excluded_incoming_segments==0);
+    const auto supported=summarize_arc_sla_layer_group(second,1);CHECK(supported.visible.xy_records==2);CHECK(supported.visible.connected_segments==1);CHECK(supported.excluded_incoming_segments==0);
+    const auto interface_group=summarize_arc_sla_layer_group(second,3);CHECK(interface_group.visible.xy_records==2);CHECK(interface_group.visible.connected_segments==1);CHECK(interface_group.excluded_incoming_segments==1);
+    CHECK(interface_group.visible.raw_trace_length==Catch::Approx(std::sqrt(2.)));CHECK(interface_group.visible.g0_records==1);CHECK(interface_group.visible.g1_records==1);
+    CHECK(interface_group.visible.min_x==Catch::Approx(10.));CHECK(interface_group.visible.max_x==Catch::Approx(11.));
+    CHECK_THROWS(summarize_arc_sla_layer_group(second,4));
     CHECK(truncated.type_counts.at("SUPPORT")==2);CHECK(truncated.type_counts.at("SUPPORT-INTERFACE")==1);
     write(support+"G100\n");const auto observed=inspect_arc_sla_job(source.string());CHECK(observed.observed_terminal_at_end);CHECK(observed.observed_terminal_tags==1);CHECK(observed.observed_terminal_line_terminated);
     CHECK(observed.layers.size()==truncated.layers.size());CHECK(observed.layer_xy_records==truncated.layer_xy_records);

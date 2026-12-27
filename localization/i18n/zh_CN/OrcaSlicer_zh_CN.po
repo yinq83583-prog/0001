@@ -42786,3 +42786,12 @@ msgstr "观察到的 G100 标签数量"
 
 msgid "Physical XY range not checked; coordinate scale and origin are unverified."
 msgstr "未检查实际 XY 物理范围；原始坐标比例与原点尚未验证。"
+
+msgid "Visible raw trace length / longest step"
+msgstr "可见原始轨迹长度／最大步长"
+
+msgid "Filtered incoming cross-group segments excluded"
+msgstr "已排除来自隐藏分组的跨组入线段"
+
+msgid "Visible G0 / G1 XY records"
+msgstr "可见 G0 / G1 XY 记录数"

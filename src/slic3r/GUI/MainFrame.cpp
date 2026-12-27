@@ -4780,17 +4780,22 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                 ++visible;const wxColour color=record.g1?wxColour(56,216,237):wxColour(255,165,65);
                                 dc.SetPen(wxPen(color,1));dc.SetBrush(wxBrush(color));
                                 const auto point=screen(record);
-                                if(i&&record.connected_to_previous){const auto before=screen(current->records[i-1]);dc.DrawLine(before,point);++segments;}
+                                if(i&&record.connected_to_previous&&(selected<=0||current->records[i-1].group==size_t(selected))){const auto before=screen(current->records[i-1]);dc.DrawLine(before,point);++segments;}
                                 else dc.DrawCircle(point,2);
                             }
                             dc.SelectObject(wxNullBitmap);
                         }
+                        const auto filtered=summarize_arc_sla_layer_group(*current,selected>0?size_t(selected):0);
+                        if(filtered.visible.xy_records!=visible||filtered.visible.connected_segments!=segments)throw std::runtime_error("Original ARC filtered trace preview disagrees with statistics.");
                         preview->SetBitmap(bitmap);
                         status->SetValue(_L("Original layer")+wxString::Format(": %u\n",current->layer)+
                             _L("Visible explicit XY records")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(visible),static_cast<unsigned long long>(current->records.size()))+
                             _L("Connected XY trace segments")+wxString::Format(": %llu\n",static_cast<unsigned long long>(segments))+
                             _L("Partial XY records (not reconstructed)")+wxString::Format(": %llu\n",static_cast<unsigned long long>(current->partial_xy_records))+
-                            _L("Whole layer raw trace length / longest step")+wxString::Format(": %.3f / %.3f",result.layers[current->layer-1].raw_trace_length,result.layers[current->layer-1].max_raw_step));
+                            _L("Whole layer raw trace length / longest step")+wxString::Format(": %.3f / %.3f\n",result.layers[current->layer-1].raw_trace_length,result.layers[current->layer-1].max_raw_step)+
+                            _L("Visible raw trace length / longest step")+wxString::Format(": %.3f / %.3f\n",filtered.visible.raw_trace_length,filtered.visible.max_raw_step)+
+                            _L("Filtered incoming cross-group segments excluded")+wxString::Format(": %llu\n",static_cast<unsigned long long>(filtered.excluded_incoming_segments))+
+                            _L("Visible G0 / G1 XY records")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(filtered.visible.g0_records),static_cast<unsigned long long>(filtered.visible.g1_records)));
                     }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);status->SetValue(from_u8(e.what()));}
                     dialog.Layout();
                 };

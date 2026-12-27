@@ -237,6 +237,24 @@ ArcSlaLayerPath read_arc_sla_layer(const std::string& filename,const ArcSlaJobIn
         "Legacy SLA original layer records disagree with inspection.");
     return result;
 }
+ArcSlaGroupTraceSummary summarize_arc_sla_layer_group(const ArcSlaLayerPath& path,size_t selected_group)
+{
+    require(selected_group<=path.groups.size(),"Invalid original ARC group selection.");
+    ArcSlaGroupTraceSummary out;out.visible.layer=path.layer;
+    for(size_t i=0;i<path.records.size();++i){
+        const auto& record=path.records[i];
+        require(record.group<=path.groups.size()&&std::isfinite(record.x)&&std::isfinite(record.y),"Invalid original ARC group record.");
+        if(selected_group&&record.group!=selected_group)continue;
+        ++out.visible.xy_records;
+        const bool incoming=i&&record.connected_to_previous;
+        const bool hidden_source=incoming&&selected_group&&path.records[i-1].group!=selected_group;
+        if(hidden_source)++out.excluded_incoming_segments;
+        const bool connected=incoming&&!hidden_source;
+        const double px=connected?path.records[i-1].x:0.,py=connected?path.records[i-1].y:0.;
+        record_statistics(out.visible,record.g1,record.x,record.y,connected,px,py);
+    }
+    return out;
+}
 std::string arc_sla_layer_statistics_csv(const ArcSlaJobInspection& inspected)
 {
     require(!inspected.canceled&&inspected.declared_layers&&inspected.layers.size()==inspected.declared_layers,"Inspect the complete legacy SLA job first.");

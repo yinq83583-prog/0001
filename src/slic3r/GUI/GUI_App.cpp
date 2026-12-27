@@ -3109,7 +3109,13 @@ void GUI_App::post_init()
                                         groups->GetString(2).Contains("WALL-OUTER")&&groups->GetString(3).Contains("SUPPORT-INTERFACE")&&
                                         layer_detail->GetValue().Contains(_L("Visible explicit XY records")+": 6 / 6");
                                     if(*support_checked){groups->SetSelection(3);wxCommandEvent select(wxEVT_CHOICE,groups->GetId());select.SetEventObject(groups);groups->GetEventHandler()->ProcessEvent(select);
-                                        *support_checked=layer_detail->GetValue().Contains(_L("Visible explicit XY records")+": 2 / 6")&&bitmap->GetBitmap().IsOk();}
+                                        *support_checked=layer_detail->GetValue().Contains(_L("Visible explicit XY records")+": 2 / 6")&&bitmap->GetBitmap().IsOk()&&
+                                            layer_detail->GetValue().Contains(_L("Connected XY trace segments")+": 1")&&
+                                            layer_detail->GetValue().Contains(_L("Visible raw trace length / longest step")+": 1.414 / 1.414")&&
+                                            layer_detail->GetValue().Contains(_L("Filtered incoming cross-group segments excluded")+": 1")&&
+                                            layer_detail->GetValue().Contains(_L("Visible G0 / G1 XY records")+": 1 / 1");
+                                        if(*support_checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual ARC selected support group excluded hidden incoming segment and matched raw statistics";}
+
                                 }
                                 dialog->EndModal(*support_checked?wxID_OK:wxID_CANCEL);
                             });

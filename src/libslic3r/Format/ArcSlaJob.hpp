@@ -57,6 +57,13 @@ struct ArcSlaLayerPath {
     uint64_t partial_xy_records=0;
 };
 ArcSlaLayerPath read_arc_sla_layer(const std::string& filename,const ArcSlaJobInspection& inspected,size_t layer);
+// Selected group numbers are one-based, 0 means all original records.
+// Group filtering must not draw an incoming trace from a hidden group.
+struct ArcSlaGroupTraceSummary {
+    ArcSlaLayerInfo visible;
+    uint64_t excluded_incoming_segments=0;
+};
+ArcSlaGroupTraceSummary summarize_arc_sla_layer_group(const ArcSlaLayerPath& path,size_t selected_group);
 // Offline original record statistics only; coordinates have raw source units.
 std::string arc_sla_layer_statistics_csv(const ArcSlaJobInspection& inspected);
 bool save_arc_sla_layer_statistics_csv(const std::string& source,const ArcSlaJobInspection& inspected,const std::string& destination,

@@ -2776,6 +2776,11 @@ SLADrainCoreReport analyze_sla_drain_cores(const TriangleMesh& original,const sl
             if(original_area>1.e-6)++finding.original_shell_layers;
             if(model_area>1.e-6)++finding.model_residual_layers;
             if(support_area>1.e-6)++finding.support_residual_layers;
+            const SLADrainCoreSample sample{layer.slice_record?layer.slice_record:source_indices[j]+1,layer.z_mm,original_area,model_area,support_area};
+            finding.samples.push_back(sample);
+            // First physical layer wins equal maxima; absence remains record zero.
+            if(model_area>1.e-6&&model_area>finding.model_peak.model_area_mm2)finding.model_peak=sample;
+            if(support_area>1.e-6&&support_area>finding.support_peak.support_area_mm2)finding.support_peak=sample;
             finding.original_core_mm3+=original_area*layer.thickness_mm;
             finding.model_residual_mm3+=model_area*layer.thickness_mm;
             finding.support_residual_mm3+=support_area*layer.thickness_mm;
@@ -2792,11 +2797,13 @@ SLADrainCoreReport SLAPrintObject::drain_core_report() const
     const auto holes=transformed_drainhole_points();
     if(holes.size()!=m_model_object->sla_drain_holes.size()){SLADrainCoreReport report;report.geometry_unavailable=true;return report;}
     std::vector<SLADrainCoreLayerView> layers;layers.reserve(m_slice_index.size());
+    size_t slice_record=0;
     for(const auto& record:m_slice_index){
+        ++slice_record;
         const bool model=record.get_slice_idx(soModel)!=SliceRecord::NONE;
         const bool support=record.get_slice_idx(soSupport)!=SliceRecord::NONE;
         if(!model&&!support)continue;
-        layers.push_back({model?&record.get_slice(soModel):nullptr,support?&record.get_slice(soSupport):nullptr,record.slice_level(),record.layer_height()});
+        layers.push_back({model?&record.get_slice(soModel):nullptr,support?&record.get_slice(soSupport):nullptr,record.slice_level(),record.layer_height(),slice_record});
     }
     return analyze_sla_drain_cores(transformed_mesh(),holes,layers);
 }

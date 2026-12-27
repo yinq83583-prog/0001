@@ -274,10 +274,17 @@ struct SLADrainCoreLayerView {
     const ExPolygons* model=nullptr;
     const ExPolygons* support=nullptr;
     double z_mm=0.,thickness_mm=0.;
+    size_t slice_record=0; // original native 1-based record, not exposure ordinal
+};
+struct SLADrainCoreSample {
+    size_t slice_record=0;
+    double z_mm=0.,original_area_mm2=0.,model_area_mm2=0.,support_area_mm2=0.;
 };
 struct SLADrainCoreFinding {
     size_t hole_index=0,sampled_layers=0,original_shell_layers=0,model_residual_layers=0,support_residual_layers=0;
     double original_core_mm3=0.,model_residual_mm3=0.,support_residual_mm3=0.;
+    std::vector<SLADrainCoreSample> samples;
+    SLADrainCoreSample model_peak,support_peak;
 };
 struct SLADrainCoreReport {
     std::vector<SLADrainCoreFinding> holes;

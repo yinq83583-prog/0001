@@ -1264,6 +1264,9 @@ TEST_CASE("Native SLA updates model slices when drain holes or hollowing change"
     CHECK(drilled.holes.front().sampled_layers>0);CHECK(drilled.holes.front().original_shell_layers>0);
     CHECK(drilled.holes.front().original_core_mm3>20.);CHECK(drilled.holes.front().model_residual_mm3==Catch::Approx(0.).margin(.001));
     CHECK(drilled.holes.front().support_residual_mm3==Catch::Approx(0.).margin(.001));
+    const auto& drilled_hole=drilled.holes.front();CHECK(drilled_hole.samples.size()==drilled_hole.sampled_layers);
+    CHECK(drilled_hole.model_peak.slice_record==0);CHECK(drilled_hole.support_peak.slice_record==0);
+    REQUIRE_FALSE(drilled_hole.samples.empty());CHECK(drilled_hole.samples.front().slice_record>0);
 
     object->sla_drain_holes.clear();
     process();
@@ -6252,9 +6255,12 @@ TEST_CASE("SLA bore core review distinguishes real model and support slice resid
     const auto box=make_cube(10,10,10);
     ExPolygons section{ExPolygon{Point(0,0),Point(scaled(10.),0),Point(scaled(10.),scaled(10.)),Point(0,scaled(10.))}};
     const sla::DrainHoles holes{sla::DrainHole(Vec3f(5,5,0),Vec3f(0,0,1),2.f,5.f)};
-    const std::vector<SLADrainCoreLayerView> sample{{&section,&section,1.,.5},{&section,nullptr,2.,.5}};
+    const std::vector<SLADrainCoreLayerView> sample{{&section,&section,1.,.5,7},{&section,nullptr,2.,.5,9}};
     const auto report=analyze_sla_drain_cores(box,holes,sample);REQUIRE(report.evaluated);REQUIRE(report.holes.size()==1);
     const auto& hole=report.holes.front();CHECK(hole.sampled_layers==2);CHECK(hole.original_shell_layers==2);CHECK(hole.model_residual_layers==2);CHECK(hole.support_residual_layers==1);
     CHECK(hole.original_core_mm3==Catch::Approx(hole.model_residual_mm3).margin(.001));CHECK(hole.support_residual_mm3==Catch::Approx(hole.model_residual_mm3*.5).margin(.001));
+    REQUIRE(hole.samples.size()==2);CHECK(hole.samples[0].slice_record==7);CHECK(hole.samples[1].slice_record==9);
+    CHECK(hole.model_peak.slice_record==7);CHECK(hole.support_peak.slice_record==7);CHECK(hole.model_peak.z_mm==Catch::Approx(1.));
+    CHECK(hole.model_peak.model_area_mm2>4.);CHECK(hole.samples[1].support_area_mm2==0.);
     const auto denied=analyze_sla_drain_cores(box,holes,sample,1);CHECK_FALSE(denied.evaluated);CHECK(denied.limited);CHECK(denied.holes.empty());
 }

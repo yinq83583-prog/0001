@@ -42844,5 +42844,32 @@ msgstr "青色：原壳体交集。橙色：模型残留。品红：支撑／底
 msgid "Actual drain core volumes (first 30 holes, mm³)"
 msgstr "实际排液孔内部通道体积（前30孔，mm³）"
 
+msgid "Drain hole (0 = all volumes)"
+msgstr "排液孔编号（0 = 全部体积）"
+
+msgid "Selected drain hole is not present."
+msgstr "所选排液孔不存在。"
+
+msgid "Actual selected bore sections"
+msgstr "选定排液孔的实际截面"
+
+msgid "Slice record %llu, Z %.3f mm, %.3f mm²"
+msgstr "切片记录 %llu，Z %.3f mm，%.3f mm²"
+
+msgid "No positive sampled residual"
+msgstr "未发现正面积的采样残留"
+
+msgid "Model residual peak"
+msgstr "模型残留峰值"
+
+msgid "Support/raft residual peak"
+msgstr "支撑/底筏残留峰值"
+
+msgid "Sampled native records (first to last)"
+msgstr "原生采样记录（首至末）"
+
+msgid "Selected bore section area by sampled record (mm²)"
+msgstr "所选排液孔逐采样记录截面面积（mm²）"
+
 msgid "Native model and support slicing requested; check again when processing finishes."
 msgstr "已请求原生模型与支撑切片，请等待处理完成后再次检查。"

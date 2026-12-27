@@ -4783,18 +4783,27 @@ void GUI_App::post_init()
                                 auto* button=wxWindow::FindWindowByName("entropy-sla-drain-core-scan",dialog);
                                 auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-wall-detail",dialog));
                                 auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-vent-chart",dialog));
-                                if(button&&detail&&chart){
+                                auto* selected=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-core-hole",dialog));
+                                if(button&&detail&&chart&&selected){
                                     wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
                                     const auto& hole=bore.holes[0];*core_checked=detail->GetValue().Contains(_L("Actual drain bore cores checked")+": 1")&&
                                         detail->GetValue().Contains(wxString::Format("#1 | %.3f | %.3f | %.3f",hole.original_core_mm3,hole.model_residual_mm3,hole.support_residual_mm3))&&
                                         chart->IsShown()&&chart->GetBitmap().IsOk();
                                     if(*core_checked){auto pixels=chart->GetBitmap().ConvertToImage();size_t cyan=0;for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x)if(pixels.GetRed(x,y)==56&&pixels.GetGreen(x,y)==216&&pixels.GetBlue(x,y)==237)++cyan;*core_checked=cyan>0;}
+                                    if(*core_checked){selected->SetValue(1);button->GetEventHandler()->ProcessEvent(click);
+                                        *core_checked=!hole.samples.empty()&&hole.model_peak.slice_record==0&&hole.support_peak.slice_record==0&&
+                                            detail->GetValue().Contains(_L("Actual selected bore sections")+wxString::Format(": #1 / %llu",static_cast<unsigned long long>(hole.samples.size())))&&
+                                            detail->GetValue().Contains(_L("Sampled native records (first to last)")+wxString::Format(": %llu–%llu",static_cast<unsigned long long>(hole.samples.front().slice_record),static_cast<unsigned long long>(hole.samples.back().slice_record)))&&
+                                            detail->GetValue().Contains(_L("No positive sampled residual"))&&chart->IsShown()&&chart->GetBitmap().IsOk();
+                                        if(*core_checked){auto pixels=chart->GetBitmap().ConvertToImage();size_t cyan=0;for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x)if(pixels.GetRed(x,y)==56&&pixels.GetGreen(x,y)==216&&pixels.GetBlue(x,y)==237)++cyan;*core_checked=cyan>0;}
+                                    }
                                 }
                                 dialog->EndModal(*core_checked?wxID_OK:wxID_CANCEL);
                             });
                             wxCommandEvent review(wxEVT_BUTTON,wall_button->GetId());review.SetEventObject(wall_button);wall_button->GetEventHandler()->ProcessEvent(review);
                             if(!*core_checked)throw std::runtime_error("Actual drain bore core chart did not show sampled raw and residual volumes");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual tilted drain bore core reviewed native model and support slices";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: selected actual bore sections show native record range and separate residual peaks";
                             timer->Start(1800);
 
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: automatic tilted SLA taper verified entry and far exit layers="<<checked;

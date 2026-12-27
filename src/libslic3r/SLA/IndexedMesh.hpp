@@ -319,8 +319,10 @@ bool remove_manual_subtree(std::vector<ManualCrossbraceLink>& entries,size_t sou
     const ManualSupportDependencyGraph& graph,size_t& removed);
 // Whole-subtree relocation preserves the anchor lineage and segment count.
 // Only actual old subtree rods are excluded from conservative clearance.
+struct ManualSubtreeRodPreview { size_t request_index=0; SupportMember before,after; };
 struct ManualSubtreeRelocationPlan {
     std::vector<ManualCrossbraceLink> links;
+    std::vector<ManualSubtreeRodPreview> preview_rods;
     size_t moved_requests=0,proposed_rods=0,blocked_request=0,adjusted_descendants=0;
     size_t scaled_descendants=0;double diameter_scale=1.;
     int max_anchor_adjustment_percent=0;

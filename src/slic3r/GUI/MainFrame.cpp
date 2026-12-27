@@ -2709,6 +2709,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             if(scale_subtree->GetValue())detail+=_L("Scaled descendant diameters")+wxString::Format(": %llu | %.2f%%\n",static_cast<unsigned long long>(subtree.scaled_descendants),subtree.diameter_scale*100.);
                             if(reanchor->GetValue())detail+=_L("Verified external anchor replaced; manual parent retained.")+"\n";
                             if(reanchor->GetValue())detail+=_L("External re-anchoring may reposition descendant attachments along their same physical anchors to remain clear. Review the actual preview and maximum adjustment before applying.")+"\n";
+                            detail+=_L("Complete verified subtree rod preview")+wxString::Format(": %llu\n",static_cast<unsigned long long>(subtree.preview_rods.size()));
+                            for(const auto& rod:subtree.preview_rods){detail+=wxString::Format("#%llu | %.3f → %.3f mm | Ø %.3f → %.3f mm\n",
+                                static_cast<unsigned long long>(rod.request_index+1),(rod.before.end-rod.before.start).norm(),(rod.after.end-rod.after.start).norm(),2.*rod.before.start_radius,2.*rod.after.start_radius);}
+                            detail+=_L("XY / XZ projections: gray original rods, cyan selected request, magenta descendants.")+"\n";
+
 
                         }
 
@@ -2730,7 +2735,28 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         preview_details->ChangeValue(detail);
                         constexpr int w=300,h=112;
                         wxBitmap bmp(w,h,24);
-                        if(bmp.IsOk()){
+                        if(bmp.IsOk()&&moving&&!subtree.preview_rods.empty()){
+                            {wxMemoryDC dc(bmp);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();dc.SetTextForeground(wxColour(219,230,238));
+                            auto draw_projection=[&](int left,int axis,const wxString& label){
+                                constexpr int view_width=150,top=18,bottom=h-7;
+                                auto project=[&](const Vec3d& pos){return Vec2d(pos.x(),pos[axis]);};
+                                Vec2d lo=Vec2d::Constant(std::numeric_limits<double>::infinity()),hi=-lo;
+                                for(const auto& rod:subtree.preview_rods)for(const auto& leg:{rod.before,rod.after})
+                                    for(const auto& pos:{leg.start,leg.end}){const Vec2d q=project(pos);lo=lo.cwiseMin(q);hi=hi.cwiseMax(q);}
+                                const double scale=std::min((view_width-16.)/std::max(1.e-6,hi.x()-lo.x()),double(bottom-top)/std::max(1.e-6,hi.y()-lo.y()));
+                                auto screen=[&](const Vec3d& pos){const Vec2d q=project(pos);return wxPoint(left+int(std::lround(view_width*.5+(q.x()-(lo.x()+hi.x())*.5)*scale)),int(std::lround((top+bottom)*.5-(q.y()-(lo.y()+hi.y())*.5)*scale)));};
+                                dc.DrawText(label,left+6,2);
+                                dc.SetPen(wxPen(wxColour(111,126,145),1));for(const auto& rod:subtree.preview_rods)dc.DrawLine(screen(rod.before.start),screen(rod.before.end));
+                                for(const auto& rod:subtree.preview_rods){
+                                    const wxColour color=rod.request_index==*moving?wxColour(56,216,237):wxColour(220,76,189);
+                                    dc.SetPen(wxPen(color,2));dc.SetBrush(wxBrush(color));
+                                    dc.DrawLine(screen(rod.after.start),screen(rod.after.end));dc.DrawCircle(screen(rod.after.start),2);dc.DrawCircle(screen(rod.after.end),2);
+                                }
+                            };
+                            draw_projection(0,1,"XY");draw_projection(150,2,"XZ");dc.SetPen(wxPen(wxColour(111,126,145),1));dc.DrawLine(149,0,149,h);
+                            dc.SelectObject(wxNullBitmap);}
+                            preview_bitmap->SetBitmap(bmp);edit.Layout();
+                        }else if(bmp.IsOk()){
                             const Vec3d origin=report.sections.front().start;
                             Vec2d axis=(report.sections.back().end-origin).head<2>();axis.normalize();
                             auto project=[&](const Vec3d& point){return Vec2d((point-origin).head<2>().dot(axis),point.z());};

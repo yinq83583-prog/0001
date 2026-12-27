@@ -3453,6 +3453,11 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     REQUIRE(moved_subtree.valid);CHECK(moved_subtree.moved_requests==2);CHECK(moved_subtree.proposed_rods==2);
     CHECK(moved_subtree.adjusted_descendants<=1);CHECK(moved_subtree.max_anchor_adjustment_percent<=15);
     REQUIRE(moved_subtree.links.size()==3);
+    REQUIRE(moved_subtree.preview_rods.size()==2);CHECK(moved_subtree.preview_rods[0].request_index==1);CHECK(moved_subtree.preview_rods[1].request_index==2);
+    CHECK(sla::crossbrace_axis_key(moved_subtree.preview_rods[0].before.start,moved_subtree.preview_rods[0].before.end)==graph.output_axes[1]->front());
+    CHECK(sla::crossbrace_axis_key(moved_subtree.preview_rods[1].before.start,moved_subtree.preview_rods[1].before.end)==graph.output_axes[2]->front());
+    CHECK_FALSE(unchanged_subtree.preview_rods.size());
+
     CHECK(sla::serialize_manual_crossbrace_links({moved_subtree.links[0]})==sla::serialize_manual_crossbrace_links({chain_cfg.manual_crossbrace_links[0]}));
     CHECK(moved_subtree.links[2].chain_anchor);
     const auto old_chain_anchor=chain_cfg.manual_crossbrace_links[2].first_manual?chain_cfg.manual_crossbrace_links[2].first:chain_cfg.manual_crossbrace_links[2].second;
@@ -3462,6 +3467,14 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     const auto moved_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,moved_cfg));REQUIRE(moved_tree);
     const auto moved_report=moved_tree->member_clearance_report();
     REQUIRE(moved_report.manual_links_applied==3);CHECK(moved_report.manual_crossbridges==4);
+    for(const auto& proposed:moved_subtree.preview_rods){
+        const auto axis=sla::crossbrace_axis_key(proposed.after.start,proposed.after.end);
+        CHECK(std::count_if(moved_report.inspections.begin(),moved_report.inspections.end(),[&](const auto& row){
+            return row.member.kind==SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==axis&&
+                std::abs(row.member.start_radius-proposed.after.start_radius)<1.e-6;
+        })==1);
+    }
+
     CHECK(std::count_if(moved_report.inspections.begin(),moved_report.inspections.end(),[&](const auto& row){
         return row.member.kind==SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==std::optional<sla::CrossbraceAxisKey>{new_chain_anchor};})==1);
     // Strengthening the selected root also proportionally updates its actual

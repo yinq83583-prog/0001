@@ -1276,6 +1276,7 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
     }
     struct Remap { CrossbraceAxisKey old_axis,new_axis;bool reverse=false; };
     std::vector<Remap> remaps;
+    std::vector<ManualSubtreeRodPreview> preview_rods;
     auto plans=entries;std::vector<bool> done(entries.size(),false);
     size_t moved=0,rods=0,adjusted=0,scaled=0;int max_adjustment=0;
     auto is_start=[&](const SupportMember& member,const CrossbraceAxisKey& key){
@@ -1362,6 +1363,11 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
             }
             if(!accepted)return reject(why,i);
             if(chosen_adjustment){++adjusted;max_adjustment=std::max(max_adjustment,chosen_adjustment);}
+            for(size_t k=0;k<chosen.sections.size();++k){
+                const auto* previous=unique(members,(*graph.output_axes[i])[k],true);
+                if(!previous)return reject("old preview axis missing",i);
+                preview_rods.push_back({i,*previous,chosen.sections[k]});
+            }
             remaps.insert(remaps.end(),chosen_remaps.begin(),chosen_remaps.end());
             working.insert(working.end(),chosen.sections.begin(),chosen.sections.end());
             plans[i]=spec;done[i]=true;++moved;rods+=chosen.sections.size();
@@ -1372,7 +1378,9 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
     std::vector<ManualCrossbraceLink> verified;verified.reserve(plans.size());
     for(const auto& spec:plans)if(!add_manual_crossbrace_link(verified,spec))return reject("duplicate candidate request",source_index);
     if(serialize_manual_crossbrace_links(verified)==graph.source_metadata)return reject("unchanged",source_index);
+    if(preview_rods.size()!=rods)return reject("incomplete preview rods",source_index);
     report.links=std::move(verified);report.moved_requests=moved;report.proposed_rods=rods;report.adjusted_descendants=adjusted;
+    report.preview_rods=std::move(preview_rods);
     report.max_anchor_adjustment_percent=max_adjustment;report.scaled_descendants=scaled;report.diameter_scale=diameter_scale;report.valid=true;return report;
 }
 

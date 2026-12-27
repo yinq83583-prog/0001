@@ -6157,6 +6157,17 @@ void GUI_App::post_init()
                                             wxCommandEvent draw(wxEVT_BUTTON,preview->GetId());draw.SetEventObject(preview);preview->GetEventHandler()->ProcessEvent(draw);
                                             *checked=!first->IsEnabled()&&!second->IsEnabled()&&detail->GetValue().Contains(_L("Verified remapped subtree requests and rods")+": 2 | 2")&&
                                                 detail->GetValue().Contains(_L("Automatically adjusted descendant anchors"))&&scale->IsEnabled()&&detail->GetValue().Contains(_L("Scaled descendant diameters")+": 1 |");
+                                            auto* all_rods=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-manual-preview-bitmap",edit));
+                                            *checked=*checked&&all_rods&&all_rods->GetBitmap().IsOk()&&detail->GetValue().Contains(_L("Complete verified subtree rod preview")+": 2");
+                                            if(*checked){const auto pixels=all_rods->GetBitmap().ConvertToImage();size_t cyan=0,magenta=0,gray=0;
+                                                for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x){
+                                                    if(pixels.GetRed(x,y)==56&&pixels.GetGreen(x,y)==216&&pixels.GetBlue(x,y)==237)++cyan;
+                                                    if(pixels.GetRed(x,y)==220&&pixels.GetGreen(x,y)==76&&pixels.GetBlue(x,y)==189)++magenta;
+                                                    if(x!=149&&pixels.GetRed(x,y)==111&&pixels.GetGreen(x,y)==126&&pixels.GetBlue(x,y)==145)++gray;
+                                                }
+                                                *checked=cyan>0&&magenta>0&&gray>0;
+                                            }
+                                            if(*checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual complete subtree preview drew original and proposed descendant axes";
                                         }
                                         edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
                                     });

@@ -193,6 +193,7 @@ try {
                 $log -notmatch 'Workspace smoke: real selected original exposure PNG and four-plane ZIP exported pixel-exact' -or
                 $log -notmatch 'Workspace smoke: actual legacy Photon v1 binary preview preserved original record order and disabled printer export' -or
                 $log -notmatch 'Workspace smoke: actual legacy Photon matched template export preserved exact pixels and settings' -or
+                $log -notmatch 'Workspace smoke: actual PWS v1 original layer preview and pixel-verified archival exports' -or
                 $log -notmatch 'Workspace smoke: real unencrypted PHZ v2 archive layer preview checked, layers=2' -or
                 $log -notmatch 'Workspace smoke: real PHZ v2 template export matched two original SL1 exposure layers' -or
                 $log -notmatch 'Workspace smoke: real PHZ original grayscale PNG and full ZIP exported pixel-exact' -or

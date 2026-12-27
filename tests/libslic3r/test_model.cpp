@@ -6405,3 +6405,33 @@ TEST_CASE("Legacy Photon v1 preserves original binary exposure and nonmonotone Z
     ScopedTemporaryFile png(".png");std::filesystem::remove(std::filesystem::u8path(png.string()));save_ctb_family_layer_png(path.string(),result,2,0,png.string());CHECK(std::filesystem::file_size(std::filesystem::u8path(png.string()))>0);
     bytes[84]=1;save();CHECK_THROWS(inspect_ctb_family(path.string()));bytes[84]=0;bytes[221]=0x85;save();CHECK_THROWS(inspect_ctb_family(path.string()));bytes[221]=0x86;bytes[128]=1;save();CHECK_THROWS(inspect_ctb_family(path.string()));
 }
+
+TEST_CASE("Photon Workshop PWS v1 preserves original single-plane binary exposure", "[Model][SLA]")
+{
+    constexpr uint32_t table=174,data=258;
+    std::vector<uint8_t> bytes(262,0);auto u=[&](size_t at,uint32_t v){for(size_t i=0;i<4;++i)bytes[at+i]=uint8_t(v>>(8*i));};
+    auto f=[&](size_t at,float v){uint32_t b=0;std::memcpy(&b,&v,4);u(at,b);};
+    auto mark=[&](size_t at,const char* name){std::copy(name,name+std::strlen(name),bytes.begin()+at);};
+    mark(0,"ANYCUBIC");u(12,1);u(16,4);u(20,48);u(28,144);u(36,table);u(44,data);
+    mark(48,"HEADER");u(60,80);f(64,1000.f);f(68,.05f);f(72,4.f);f(76,1.f);f(80,60.f);f(84,1.f);f(88,6.f);f(92,3.f);f(96,3.f);u(104,1);u(108,4);u(112,2);
+    mark(144,"PREVIEW");u(156,14);u(160,1);u(164,'*');u(168,1);bytes[172]=255;bytes[173]=255;
+    mark(table,"LAYERDEF");u(table+12,68);u(table+16,2);
+    for(size_t i=0;i<2;++i){const size_t at=table+20+i*32;u(at,data+uint32_t(i*2));u(at+4,2);f(at+8,6.f);f(at+12,3.f);f(at+16,i?4.f:60.f);}
+    bytes[258]=0x84;bytes[259]=4;bytes[260]=2;bytes[261]=0x86;
+    ScopedTemporaryFile path(".pws");auto save=[&]{std::ofstream out(std::filesystem::u8path(path.string()),std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());REQUIRE(bool(out));};save();
+    const auto result=inspect_pws_v1(path.string());const auto& r=result.raster;
+    REQUIRE(r.layer_count==2);CHECK(r.width==4);CHECK(r.height==2);CHECK(r.white==10);CHECK(r.black==6);CHECK(result.pixel_size_um==1000.f);CHECK(r.platform_x==4.f);CHECK(r.platform_y==2.f);
+    CHECK(std::isnan(r.layers[0].z));CHECK(r.layers[0].exposure==60.f);CHECK(r.layers[1].exposure==4.f);
+    CHECK((read_pws_v1_layer(path.string(),result,0).pixels==std::vector<uint8_t>{255,255,255,255,0,0,0,0}));
+    CHECK((read_pws_v1_layer(path.string(),result,1).pixels==std::vector<uint8_t>{0,0,255,255,255,255,255,255}));
+    ScopedTemporaryFile png(".png"),zip(".zip");std::filesystem::remove(std::filesystem::u8path(png.string()));std::filesystem::remove(std::filesystem::u8path(zip.string()));save_pws_v1_layer_png(path.string(),result,1,png.string());CHECK(std::filesystem::file_size(std::filesystem::u8path(png.string()))>0);
+    REQUIRE(export_pws_v1_exposure_zip(path.string(),result,zip.string()));CHECK(std::filesystem::file_size(std::filesystem::u8path(zip.string()))>0);
+    std::ifstream source(std::filesystem::u8path(path.string()),std::ios::binary);const std::vector<uint8_t> unchanged((std::istreambuf_iterator<char>(source)),std::istreambuf_iterator<char>());source.close();CHECK(unchanged==bytes);
+    CHECK_THROWS(inspect_ctb_family(path.string()));
+    bytes[12]=2;save();CHECK_THROWS(inspect_pws_v1(path.string()));bytes[12]=1;
+    u(104,4);save();CHECK_THROWS(inspect_pws_v1(path.string()));u(104,1);
+    u(156,15);save();CHECK_THROWS(inspect_pws_v1(path.string()));u(156,14);
+    bytes[261]=0x85;save();CHECK_THROWS(inspect_pws_v1(path.string()));bytes[261]=0x86;
+    u(table+20+32,data);save();CHECK_THROWS(inspect_pws_v1(path.string()));u(table+20+32,data+2);
+    bytes.push_back(0);save();CHECK_THROWS(inspect_pws_v1(path.string()));
+}

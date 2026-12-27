@@ -53,4 +53,16 @@ bool export_ctb_v2_with_template(const std::string& sl1_source,const std::string
 // Strict binary legacy export with a matching, user-provided target machine template. No machine identity or motion fields exist in v1.
 bool export_photon_v1_with_template(const std::string& sl1_source,const std::string& photon_template,
     const std::string& destination,const std::function<bool(int)>& progress={});
+// Read-only Photon Workshop PWS v1, documented one-plane layout only.
+// Absolute physical Z is not encoded by the older per-layer table.
+struct PwsInspection {
+    CtbInspection raster;
+    uint32_t image_offset=0;
+    float pixel_size_um=0.f;
+    uint64_t header_fingerprint=0;
+};
+PwsInspection inspect_pws_v1(const std::string& filename,const std::function<bool(size_t,size_t)>& progress={});
+CtbLayerImage read_pws_v1_layer(const std::string& filename,const PwsInspection& inspected,size_t layer);
+void save_pws_v1_layer_png(const std::string& source,const PwsInspection& inspected,size_t layer,const std::string& destination);
+bool export_pws_v1_exposure_zip(const std::string& source,const PwsInspection& inspected,const std::string& destination,const std::function<bool(int)>& progress={});
 } // namespace Slic3r

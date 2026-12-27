@@ -43191,3 +43191,39 @@ msgstr "Photon 已保存并逐像素验证；设备身份和运动配置尚未�
 
 msgid "Photon conversion canceled. No output created."
 msgstr "Photon 转换已取消，未生成文件。"
+
+msgid "Check CTB / CBDDLP / Photon / PWS"
+msgstr "检查 CTB / CBDDLP / Photon / PWS"
+
+msgid "Inspect original exposures in CTB, CBDDLP, legacy Photon and PWS. Device output requires a compatible verified template."
+msgstr "查看 CTB、CBDDLP、旧版 Photon 和 PWS 原始曝光图；设备文件输出需要兼容且已验证的模板。"
+
+msgid "Select CTB, CBDDLP, Photon or PWS exposure archive"
+msgstr "选择 CTB、CBDDLP、Photon 或 PWS 曝光文件"
+
+msgid "Validating original section offsets and exposure runs..."
+msgstr "正在验证原始数据区偏移和曝光编码……"
+
+msgid "CTB / CBDDLP / Photon / PWS archive integrity"
+msgstr "CTB / CBDDLP / Photon / PWS 文件完整性检查"
+
+msgid "Photon Workshop PWS v1 single-plane (read-only)"
+msgstr "Photon Workshop PWS v1 单曝光平面（只读）"
+
+msgid "Recorded pixel pitch"
+msgstr "文件记录像素间距"
+
+msgid "Nominal raster size from pixel pitch"
+msgstr "按像素间距计算的标称曝光尺寸"
+
+msgid "Absolute Z, printer identity and printer-job compatibility are not verified. Original record order and binary pixels are retained."
+msgstr "绝对 Z、设备身份与打印兼容性未验证；保留原始记录顺序及二值曝光像素。"
+
+msgid "Printer-file output unavailable"
+msgstr "不支持打印文件输出"
+
+msgid "PWS v1 is read-only. Original exposure PNG/ZIP can be saved; no printer file is generated."
+msgstr "PWS v1 为只读检查，可保存原始曝光 PNG/ZIP，不生成设备打印文件。"
+
+msgid "Stored record exposure"
+msgstr "文件记录曝光时长"

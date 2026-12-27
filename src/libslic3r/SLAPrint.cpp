@@ -1222,6 +1222,78 @@ void SLAPrintReport::export_zip(Zipper& zipper) const
               "This report is not a printer job or a guarantee of successful printing.\n";
 }
 
+SLACavityWallPath analyze_sla_cavity_wall_path(const ExPolygons& model,const ExPolygons& cavity,const ExPolygons& layer_exterior,size_t pair_limit,size_t candidate_limit)
+{
+    SLACavityWallPath out;
+    if(model.empty()||cavity.empty()||layer_exterior.empty())return out;
+    pair_limit=std::min(pair_limit,size_t(100000));candidate_limit=std::min(candidate_limit,size_t(256));
+    struct Candidate{Vec2d inside,outside;double length;size_t cavity_id,exterior_id;};
+    std::vector<Candidate> candidates;
+    auto physical=[](const Point& p){return Vec2d(unscaled<double>(p.x()),unscaled<double>(p.y()));};
+    auto integer=[](const Vec2d& p){return Point(scaled(p.x()),scaled(p.y()));};
+    auto project=[](const Vec2d& p,const Vec2d& a,const Vec2d& b){
+        const Vec2d axis=b-a;const double q=axis.squaredNorm();
+        return q>1.e-16?Vec2d(a+axis*std::clamp((p-a).dot(axis)/q,0.,1.)):a;
+    };
+    auto add=[&](const Vec2d& a,const Vec2d& b,size_t ci,size_t ei){
+        const double length=(b-a).norm();
+        if(a.allFinite()&&b.allFinite()&&std::isfinite(length)&&length>=.02)
+            candidates.push_back({a,b,length,ci,ei});
+    };
+    // Only the selected real void's outer boundary and the holes of actual
+    // frame-connected exterior air are examined. Other enclosed voids,
+    // selected cavity's own material islands and padded frame edge cannot
+    // be mistaken for an exterior opening.
+    for(size_t ci=0;ci<cavity.size();++ci){
+        const auto& inner=cavity[ci].contour.points;if(inner.size()<3)continue;
+        for(size_t ei=0;ei<layer_exterior.size();++ei)for(const auto& ring:layer_exterior[ei].holes){
+            const auto& outer=ring.points;if(outer.size()<3)continue;
+            for(size_t i=0;i<inner.size();++i)for(size_t j=0;j<outer.size();++j){
+                if(out.segment_pairs>=pair_limit){out.limited=true;return out;}
+                ++out.segment_pairs;
+                const Vec2d a=physical(inner[i]),b=physical(inner[(i+1)%inner.size()]),c=physical(outer[j]),d=physical(outer[(j+1)%outer.size()]);
+                if((a-b).squaredNorm()<1.e-16||(c-d).squaredNorm()<1.e-16)continue;
+                add(a,project(a,c,d),ci,ei);add(b,project(b,c,d),ci,ei);
+                add(project(c,a,b),c,ci,ei);add(project(d,a,b),d,ci,ei);
+                const Vec2d mid_inner=(a+b)*.5,mid_outer=(c+d)*.5;
+                add(mid_inner,project(mid_inner,c,d),ci,ei);add(project(mid_outer,a,b),mid_outer,ci,ei);
+            }
+        }
+    }
+    out.evaluated=true;
+    std::stable_sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){return a.length<b.length;});
+    const ExPolygons material=union_ex(model);
+    std::vector<std::array<coord_t,4>> seen;
+    for(const auto& c:candidates){
+        const Point a=integer(c.inside),b=integer(c.outside);
+        const std::array<coord_t,4> key{a.x(),a.y(),b.x(),b.y()};
+        if(std::find(seen.begin(),seen.end(),key)!=seen.end())continue;
+        if(out.verified_candidates>=candidate_limit){out.limited=true;break;}
+        seen.push_back(key);++out.verified_candidates;
+        const Vec2d ai=physical(a),bi=physical(b);const double length=(bi-ai).norm();
+        if(length<.02)continue;
+        const Vec2d direction=(bi-ai)/length;const double probe=std::min(.05,length*.25);
+        if(!cavity[c.cavity_id].contains(integer(ai-direction*probe),false)||
+           !layer_exterior[c.exterior_id].contains(integer(bi+direction*probe),false))continue;
+        // The exact integer open-line clip proves that the selected
+        // centerline crosses continuous material in this sampled section.
+        // Interior probes reject boundary-tangent candidates as well.
+        bool internal=true;
+        for(double f:{.25,.5,.75}){
+            const Point p=integer(ai+(bi-ai)*f);
+            if(std::none_of(material.begin(),material.end(),[&](const ExPolygon& poly){return poly.contains(p,false);})) {internal=false;break;}
+        }
+        if(!internal)continue;
+        Polyline line;line.points={a,b};
+        const auto clipped=intersection_pl(Polylines{line},material);
+        double actual=0.;
+        for(const auto& part:clipped)for(size_t k=1;k<part.points.size();++k)actual+=(physical(part.points[k])-physical(part.points[k-1])).norm();
+        if(std::abs(actual-length)>std::max(1.e-5,1.e-6*length))continue;
+        out.valid=true;out.cavity_boundary=ai;out.exterior_boundary=bi;out.material_length_mm=actual;break;
+    }
+    return out;
+}
+
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2,size_t cavity_component,size_t cavity_layer)
 {
     SLACavityReport report;
@@ -1530,6 +1602,14 @@ SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& laye
                     report.selected_cavity_outlines.clear();report.selected_cavity_outline_limited=true;break;
                 }
                 vertices+=count;report.selected_cavity_outlines.push_back(poly);
+            }
+            if(!report.selected_cavity_outline_limited&&!report.selected_cavity_outlines.empty()){
+                auto exterior=diff_ex(rectangle,*layers[selected-1].model);
+                exterior.erase(std::remove_if(exterior.begin(),exterior.end(),[&](const ExPolygon& poly){
+                    const auto bb=poly.contour.bounding_box();
+                    return !(bb.min.x()<=frame.min.x()||bb.min.y()<=frame.min.y()||bb.max.x()>=frame.max.x()||bb.max.y()>=frame.max.y());
+                }),exterior.end());
+                report.selected_cavity_wall_path=analyze_sla_cavity_wall_path(*layers[selected-1].model,report.selected_cavity_outlines,exterior);
             }
         }
     }

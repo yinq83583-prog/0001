@@ -43347,3 +43347,30 @@ msgstr "品红：全部封闭腔实际峰值轮廓，或选定腔体真实截面
 
 msgid "ID | Volume (mL) | Z bottom - top (mm) | peak area (mm²) | peak XY box center (mm)"
 msgstr "编号 | 体积 (mL) | Z 底-顶 (mm) | 峰值面积 (mm²) | 峰值XY包围框中心 (mm)"
+
+msgid "Candidate direct wall crossing in the selected model section"
+msgstr "选定真实模型截面的直通壁路径候选"
+
+msgid "Boundary segment pairs examined"
+msgstr "已检查边界线段对"
+
+msgid "Wall path candidates checked"
+msgstr "已核验壁路径候选数"
+
+msgid "Verified planar material crossing length"
+msgstr "已验证平面穿越材料长度"
+
+msgid "Cavity boundary XY"
+msgstr "腔体边界 XY"
+
+msgid "Exterior boundary XY"
+msgstr "外部边界 XY"
+
+msgid "No direct in-plane crossing verified in the examined candidates."
+msgstr "已检查的候选中未验证到平面直通路径。"
+
+msgid "Wall path search reached its geometry budget."
+msgstr "壁路径搜索达到几何计算上限。"
+
+msgid "The actual centerline was clipped against model material in this layer. A drill diameter, 3D surface, support clearance and drainage path still need verification; no hole is created."
+msgstr "已通过本层实际材料轮廓裁切验证中心线。仍需验证孔径、三维表面、支撑净距和排液路径；未创建孔。"

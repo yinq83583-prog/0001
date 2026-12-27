@@ -4179,7 +4179,7 @@ void GUI_App::post_init()
                                 cavity.enclosed_volume_mm3<180. || cavity.enclosed_volume_mm3>250.)
                                 throw std::runtime_error("Actual cavity GUI shell did not produce the enclosed native section");
                             const auto selected_peak=printed->cavity_report(500000,false,0,0.,1,0);if(!selected_peak.selected_cavity_valid||selected_peak.selected_cavity_last_layer<=1)throw std::runtime_error("Native enclosed cavity selection fixture unavailable");
-                            const auto selected_section=printed->cavity_report(500000,false,0,0.,1,selected_peak.selected_cavity_last_layer);if(!selected_section.selected_cavity_layer||selected_section.selected_cavity_outlines.empty())throw std::runtime_error("Native selected cavity section unavailable");
+                            const auto selected_section=printed->cavity_report(500000,false,0,0.,1,selected_peak.selected_cavity_last_layer);if(!selected_section.selected_cavity_layer||selected_section.selected_cavity_outlines.empty()||!selected_section.selected_cavity_wall_path.valid||selected_section.selected_cavity_wall_path.material_length_mm<1.8||selected_section.selected_cavity_wall_path.material_length_mm>2.2)throw std::runtime_error("Native selected cavity wall crossing unavailable");
                             plater_->select_all();
                             auto* button=wxWindow::FindWindowByName("entropy-sla-wall-thickness",mainframe);
                             if (button) button->UpdateWindowUI();
@@ -4187,7 +4187,7 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Real cavity analysis button unavailable");
                             timer->Stop();
                             auto checked=std::make_shared<bool>(false);
-                            CallAfter([checked,count=cavity.outline_sections,volumes=cavity.volume_components,triangles=cavity.volume_triangle_count,selected_layer=selected_section.selected_cavity_layer,selected_z=selected_section.selected_cavity_z_mm,selected_area=selected_section.selected_cavity_area_mm2,selected_count=selected_section.selected_cavity_outlines.size(),canvas=plater_->get_view3D_canvas3D(),selected_object=object->id().id,selected_instance=object->instances.front()->id().id] {
+                            CallAfter([checked,count=cavity.outline_sections,volumes=cavity.volume_components,triangles=cavity.volume_triangle_count,selected_layer=selected_section.selected_cavity_layer,selected_z=selected_section.selected_cavity_z_mm,selected_area=selected_section.selected_cavity_area_mm2,selected_count=selected_section.selected_cavity_outlines.size(),wall_length=selected_section.selected_cavity_wall_path.material_length_mm,canvas=plater_->get_view3D_canvas3D(),selected_object=object->id().id,selected_instance=object->instances.front()->id().id] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));
                                 if (!dialog) return;
                                 auto* show=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-cavity-outlines",dialog));
@@ -4216,7 +4216,7 @@ void GUI_App::post_init()
                                     if(component&&layer&&apply&&chart){
                                         auto request=[&]{wxCommandEvent e(wxEVT_BUTTON,apply->GetId());e.SetEventObject(apply);apply->GetEventHandler()->ProcessEvent(e);};
                                         component->SetValue(1);layer->SetValue(int(selected_layer));request();
-                                        const bool section_ok=detail->GetValue().Contains(_L("Selected enclosed component")+": 1")&&detail->GetValue().Contains(_L("Selected cavity section layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²",static_cast<unsigned long long>(selected_layer),selected_z,selected_area))&&detail->GetValue().Contains(_L("Selected cavity section outlines")+wxString::Format(": %llu",static_cast<unsigned long long>(selected_count)))&&chart->IsShown()&&chart->GetBitmap().IsOk()&&canvas&&canvas->has_sla_cavity_outlines(selected_object,selected_instance);
+                                        const bool section_ok=detail->GetValue().Contains(_L("Selected enclosed component")+": 1")&&detail->GetValue().Contains(_L("Selected cavity section layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²",static_cast<unsigned long long>(selected_layer),selected_z,selected_area))&&detail->GetValue().Contains(_L("Selected cavity section outlines")+wxString::Format(": %llu",static_cast<unsigned long long>(selected_count)))&&chart->IsShown()&&chart->GetBitmap().IsOk()&&canvas&&canvas->has_sla_cavity_outlines(selected_object,selected_instance)&&detail->GetValue().Contains(_L("Verified planar material crossing length")+wxString::Format(": %.3f mm",wall_length))&&detail->GetValue().Contains(_L("Cavity boundary XY"))&&detail->GetValue().Contains(_L("Exterior boundary XY"));
                                         layer->SetValue(1);request();const bool zero_ok=detail->GetValue().Contains(_L("Selected cavity section outlines")+": 0")&&canvas&&!canvas->has_sla_cavity_outlines(selected_object,selected_instance);
                                         component->SetValue(0);layer->SetValue(0);request();const bool restore_ok=!chart->IsShown()&&detail->GetValue().Contains(_L("Available cavity peak outlines")+wxString::Format(": %llu",static_cast<unsigned long long>(count)));
                                         *checked=*checked&&section_ok&&zero_ok&&restore_ok;
@@ -4235,6 +4235,7 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual GL cavity outline pass did not render the enclosed section");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real enclosed SLA cavity outlines presented, sections=" << view->sla_cavity_rendered_count();
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected enclosed cavity layer section and chart verified then restored original outlines";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected cavity planar material crossing reported verified external boundary";
                             if(view->sla_cavity_volume_rendered_count()!=cavity.volume_components)
                                 throw std::runtime_error("Actual GL complete cavity volume pass did not render the enclosed component");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real enclosed SLA cavity volume presented, components=" << view->sla_cavity_volume_rendered_count()

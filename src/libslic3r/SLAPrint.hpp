@@ -254,6 +254,16 @@ struct SLACavityFinding {
     // Empty means not requested or omitted as a whole by a display limit.
     Pointf3s volume_triangles;
 };
+// Direct in-plane material crossing candidate. Not a 3D drill cylinder,
+// fluid flow guarantee, surface normal, or automatic geometry edit.
+struct SLACavityWallPath {
+    bool evaluated=false,valid=false,limited=false;
+    size_t segment_pairs=0,verified_candidates=0;
+    Vec2d cavity_boundary=Vec2d::Zero(),exterior_boundary=Vec2d::Zero();
+    double material_length_mm=0.;
+};
+SLACavityWallPath analyze_sla_cavity_wall_path(const ExPolygons& model,const ExPolygons& cavity,
+    const ExPolygons& layer_exterior,size_t pair_limit=100000,size_t candidate_limit=256);
 struct SLACavityReport {
     size_t layers = 0, checked_layers = 0, void_sections = 0, inner_void_sections = 0;
     size_t pair_checks = 0, exterior_connected_inner_sections = 0, enclosed_components = 0;
@@ -299,6 +309,7 @@ struct SLACavityReport {
     bool selected_cavity_valid=false,selected_cavity_outline_limited=false;
     std::vector<double> selected_cavity_area_by_layer;
     ExPolygons selected_cavity_outlines;
+    SLACavityWallPath selected_cavity_wall_path;
 };
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,
     size_t pair_limit = 500000, bool include_volume = false, size_t pocket_layer = 0,double vent_area_threshold_mm2=0.,size_t cavity_component=0,size_t cavity_layer=0);

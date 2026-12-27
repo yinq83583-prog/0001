@@ -4084,9 +4084,22 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(selected.selected_cavity_layer==2);CHECK(selected.selected_cavity_peak_layer==2);CHECK(selected.selected_cavity_area_mm2==Catch::Approx(4.));
     CHECK(selected.selected_cavity_peak_area_mm2==Catch::Approx(4.));CHECK(selected.selected_cavity_layers==1);
     REQUIRE(selected.selected_cavity_outlines.size()==1);CHECK(selected.selected_cavity_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(4.));
+    REQUIRE(selected.selected_cavity_wall_path.evaluated);REQUIRE(selected.selected_cavity_wall_path.valid);
+    CHECK(selected.selected_cavity_wall_path.material_length_mm==Catch::Approx(2.).margin(1e-5));
+    CHECK((selected.selected_cavity_wall_path.exterior_boundary-selected.selected_cavity_wall_path.cavity_boundary).norm()==Catch::Approx(2.).margin(1e-5));
+
     REQUIRE(selected.selected_cavity_area_by_layer.size()==3);CHECK(selected.selected_cavity_area_by_layer[0]==0.);CHECK(selected.selected_cavity_area_by_layer[1]==Catch::Approx(4.));CHECK(selected.selected_cavity_area_by_layer[2]==0.);
     const auto zero=analyze_sla_cavities(cavity_layers,500000,false,0,0.,2,1);
     CHECK(zero.selected_cavity_valid);CHECK(zero.selected_cavity_layer==1);CHECK(zero.selected_cavity_area_mm2==0.);CHECK(zero.selected_cavity_outlines.empty());
+    // A second enclosed void may be closer than the exterior. Its edge
+    // must not be accepted as an external drainage target.
+    ExPolygon close_voids=outer;auto first_hole=rect(1,1,3,3).contour,second_hole=rect(4.5,1,2.5,3).contour;first_hole.reverse();second_hole.reverse();close_voids.holes={first_hole,second_hole};
+    const ExPolygons close_material{close_voids};const auto exterior_all=diff_ex(rect(-1,-1,12,12),close_material);ExPolygons exterior_only;
+    for(const auto& a:exterior_all)if(a.contour.bounding_box().min.x()==scaled(-1.))exterior_only.push_back(a);
+    const auto outward=analyze_sla_cavity_wall_path(close_material,{rect(1,1,3,3)},exterior_only);
+    REQUIRE(outward.valid);CHECK(outward.material_length_mm==Catch::Approx(1.).margin(1e-5));
+    CHECK(outward.material_length_mm>.5);CHECK_FALSE(analyze_sla_cavity_wall_path(close_material,{rect(1,1,3,3)},{}).evaluated);
+    const auto path_limit=analyze_sla_cavity_wall_path(close_material,{rect(1,1,3,3)},exterior_only,0);CHECK(path_limit.limited);CHECK_FALSE(path_limit.valid);
     const auto no_comp=analyze_sla_cavities(cavity_layers,500000,false,0,0.,3,0);
     CHECK_FALSE(no_comp.selected_cavity_valid);CHECK(no_comp.selected_cavity_outlines.empty());
     const auto no_layer=analyze_sla_cavities(cavity_layers,500000,false,0,0.,1,4);
@@ -4150,6 +4163,8 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(selected_actual.selected_cavity_outlines.front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(36.).margin(.05));
     const auto actual_last=print.objects().front()->cavity_report(500000,false,0,0.,1,selected_actual.selected_cavity_last_layer);
     CHECK(actual_last.selected_cavity_layer==selected_actual.selected_cavity_last_layer);CHECK(actual_last.selected_cavity_area_mm2==Catch::Approx(36.).margin(.05));
+    REQUIRE(actual_last.selected_cavity_wall_path.valid);CHECK(actual_last.selected_cavity_wall_path.material_length_mm==Catch::Approx(2.).margin(.05));
+
     const auto actual_clear=print.objects().front()->cavity_report(500000,false,0,0.,1,1);
     CHECK(actual_clear.selected_cavity_area_mm2==0.);CHECK(actual_clear.selected_cavity_outlines.empty());
 

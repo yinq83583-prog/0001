@@ -4280,6 +4280,19 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             if(report.selected_cavity_layer)message+=_L("Selected cavity section layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²\n",static_cast<unsigned long long>(report.selected_cavity_layer),report.selected_cavity_z_mm,report.selected_cavity_area_mm2);
                             else message+=_L("Requested model layer is out of range; no outline shown.")+"\n";
                             count(_L("Selected cavity section outlines"),report.selected_cavity_outlines.size());if(report.selected_cavity_outline_limited)message+=_L("Selected cavity section omitted by the display budget; area remains exact.")+"\n";
+                            const auto& path=report.selected_cavity_wall_path;
+                            if(report.selected_cavity_area_mm2>0.&&!report.selected_cavity_outline_limited){
+                                message+="\n"+_L("Candidate direct wall crossing in the selected model section")+"\n";
+                                count(_L("Boundary segment pairs examined"),path.segment_pairs);count(_L("Wall path candidates checked"),path.verified_candidates);
+                                if(path.valid){
+                                    message+=_L("Verified planar material crossing length")+wxString::Format(": %.3f mm\n",path.material_length_mm);
+                                    message+=_L("Cavity boundary XY")+wxString::Format(": %.3f, %.3f mm\n",path.cavity_boundary.x(),path.cavity_boundary.y());
+                                    message+=_L("Exterior boundary XY")+wxString::Format(": %.3f, %.3f mm\n",path.exterior_boundary.x(),path.exterior_boundary.y());
+                                }else message+=_L("No direct in-plane crossing verified in the examined candidates.")+"\n";
+                                if(path.limited)message+=_L("Wall path search reached its geometry budget.")+"\n";
+                                message+=_L("The actual centerline was clipped against model material in this layer. A drill diameter, 3D surface, support clearance and drainage path still need verification; no hole is created.")+"\n";
+                            }
+
                             constexpr int w=600,h=90,margin=8,baseline=h-12,columns=w-2*margin;wxBitmap bitmap(w,h,24);
                             const auto& areas=report.selected_cavity_area_by_layer;if(bitmap.IsOk()&&!areas.empty()){
                                 std::vector<double> bars(columns,0.);for(size_t i=0;i<areas.size();++i){const size_t col=std::min(size_t(columns-1),i*size_t(columns)/areas.size());bars[col]=std::max(bars[col],areas[i]);}

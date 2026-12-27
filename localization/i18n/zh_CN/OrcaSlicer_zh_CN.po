@@ -43071,3 +43071,18 @@ msgstr "最早来源曝光层"
 
 msgid "Columns: current region, source layer and region, source Z, source/current area. Earliest positive-area ancestor only; later reconnection and physical success are not guaranteed."
 msgstr "列：当前区域、来源层与区域、来源Z、来源/当前面积。仅最早正面积祖先；不保证后续重新连接或实际打印成功。"
+
+msgid "Choose either a weak contact layer or an isolated source layer."
+msgstr "请选择弱连接层或孤立来源层之一。"
+
+msgid "Select a valid completed isolated source layer."
+msgstr "请选择有效且已完成的孤立来源层。"
+
+msgid "Selected isolated source layer"
+msgstr "所选孤立来源层"
+
+msgid "Isolated source layer (0 = all islands)"
+msgstr "孤立来源层（0 = 全部孤岛）"
+
+msgid "Plan supports at earliest origin"
+msgstr "为最早来源规划支撑"

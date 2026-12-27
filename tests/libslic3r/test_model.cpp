@@ -2232,6 +2232,14 @@ TEST_CASE("Native SLA island repair proposes real contacts and preserves manual 
     }
     CHECK_THROWS_AS(print.island_support_plan(.01,2,1.5,coverage.checked_layers,1.),SlicingError);
     CHECK_THROWS_AS(print.island_support_plan(.01,2,1.5,*weak_layer,0.),SlicingError);
+    SLAIslandSupportPlan targeted;std::optional<size_t> source_layer;
+    for(size_t layer:before.affected_layer_indices){auto trial=print.island_support_plan(.01,2,1.5,{},.20,layer);if(!trial.limited&&trial.added_points){targeted=std::move(trial);source_layer=layer;break;}}
+    REQUIRE(source_layer);REQUIRE(targeted.edits.size()==1);CHECK(targeted.regions==print.island_layer_polygons(*source_layer,.01).size());CHECK(targeted.edits.front().points.front()==existing);
+    const sla::IndexedMesh target_surface(mesh);for(size_t i=1;i<targeted.edits.front().points.size();++i){const auto& point=targeted.edits.front().points[i];CHECK(point.is_new_island);CHECK(target_surface.squared_distance(point.pos.cast<double>())<1.e-8);}
+    CHECK_THROWS_AS(print.island_support_plan(.01,2,1.5,*weak_layer,1.,source_layer),SlicingError);
+    CHECK_THROWS_AS(print.island_support_plan(.01,2,1.5,{},.20,before.checked_layers),SlicingError);
+    object->replace_sla_support_points(targeted.edits.front().points);process();CHECK(print.island_report().disconnected_regions<before.disconnected_regions);
+    object->replace_sla_support_points({existing});process();CHECK(print.island_report().disconnected_regions==before.disconnected_regions);
     const auto plan = print.island_support_plan();
     CHECK(plan.regions == before.disconnected_regions);
     CHECK(plan.proposed_regions + plan.unresolved_regions == plan.regions);

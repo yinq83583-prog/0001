@@ -1633,7 +1633,7 @@ ExPolygons SLAPrint::island_layer_polygons(size_t i, double min_area_mm2) const
 }
 
 SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2,size_t max_contacts_per_region,double xy_spacing_mm,
-    std::optional<size_t> weak_layer,double weak_ratio) const
+    std::optional<size_t> weak_layer,double weak_ratio,std::optional<size_t> island_layer) const
 {
     // Work in the exact merged exposure regions, not their bounding-box centers.
     // Some disconnected regions contain only support/pad material; these cannot
@@ -1642,11 +1642,15 @@ SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2,size_t ma
         throw SlicingError(L("Invalid island contact count or spacing."));
     SLAIslandSupportPlan plan;
     std::vector<size_t> layers;ExPolygons weak_regions;
+    if(weak_layer&&island_layer)throw SlicingError(L("Choose either a weak contact layer or an isolated source layer."));
     if(weak_layer){
         if(!exposure_stack_ready()||*weak_layer>=m_printer_input.size())throw SlicingError(L("Select a valid completed weak contact layer."));
         weak_regions=weak_contact_layer_polygons(*weak_layer,weak_ratio,min_area_mm2);
         weak_regions.erase(std::remove_if(weak_regions.begin(),weak_regions.end(),[&](const ExPolygon& p){return p.area()*SCALING_FACTOR*SCALING_FACTOR<min_area_mm2;}),weak_regions.end());
         plan.regions=weak_regions.size();layers.push_back(*weak_layer);
+    }else if(island_layer){
+        if(!exposure_stack_ready()||*island_layer>=m_printer_input.size())throw SlicingError(L("Select a valid completed isolated source layer."));
+        plan.regions=island_layer_polygons(*island_layer,min_area_mm2).size();layers.push_back(*island_layer);
     }else{
         const auto report=island_report(min_area_mm2);plan.regions=report.disconnected_regions;layers=report.affected_layer_indices;
     }

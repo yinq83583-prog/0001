@@ -7205,6 +7205,18 @@ void GUI_App::post_init()
                             // event on the nested event loop. Stop the outer
                             // timer so the smoke step cannot recursively enter.
                             timer->Stop();
+                            size_t source_layer=0;SLAIslandSupportPlan scoped;for(size_t layer:print.island_report().affected_layer_indices){auto candidate=print.island_support_plan(.01,3,1.0,{},.20,layer);if(!candidate.limited&&candidate.added_points){source_layer=layer+1;scoped=std::move(candidate);break;}}
+                            if(!source_layer||scoped.edits.empty())throw std::runtime_error("Actual selected source layer had no verified contacts");
+                            auto scope_checked=std::make_shared<bool>(false);
+                            CallAfter([scope_checked,source_layer,expected=scoped.added_points,regions=scoped.regions]{auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-island-repair-confirm"));if(!dialog)return;
+                                auto* source=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-repair-source-layer",dialog));auto* count=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-island-contact-count",dialog));auto* spacing=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-island-contact-spacing",dialog));
+                                auto* recalc=wxWindow::FindWindowByName("entropy-sla-island-recalculate",dialog);auto* summary=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-island-plan-summary",dialog));auto* yes=dialog->FindWindow(wxID_YES);
+                                if(source&&count&&spacing&&recalc&&summary&&yes){source->SetValue(int(source_layer));count->SetValue(3);spacing->SetValue("1.0");wxCommandEvent regen(wxEVT_BUTTON,recalc->GetId());regen.SetEventObject(recalc);recalc->GetEventHandler()->ProcessEvent(regen);
+                                    *scope_checked=yes->IsEnabled()&&summary->GetLabel().Contains(_L("Selected isolated source layer")+wxString::Format(": %llu",static_cast<unsigned long long>(source_layer)))&&summary->GetLabel().Contains(_L("Disconnected regions")+wxString::Format(": %llu",static_cast<unsigned long long>(regions)))&&summary->GetLabel().Contains(_L("New surface contacts")+wxString::Format(": %llu",static_cast<unsigned long long>(expected)));}
+                                dialog->EndModal(wxID_NO);});
+                            wxCommandEvent scoped_click(wxEVT_BUTTON,button->GetId());scoped_click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(scoped_click);
+                            if(!*scope_checked||object->sla_support_points!=*repair_points)throw std::runtime_error("Actual scoped source repair preview did not preserve original contacts on cancel");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual isolated source layer support plan scoped contacts and cancelled without mutation";
                             auto confirmed = std::make_shared<bool>(false);
                             CallAfter([confirmed,expected=plan.added_points] {
                                 auto* dialog = dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-island-repair-confirm"));
@@ -7391,6 +7403,18 @@ void GUI_App::post_init()
                     if(!*shown||!show_inherited||show_inherited->GetLabel()!=_L("Show blue inherited unlinked regions")||!plater_->render_sla_island_preview())throw std::runtime_error("Actual inherited blue region was not rendered");
                     show_inherited->SetValue(false);wxCommandEvent hide_inherited(wxEVT_CHECKBOX,show_inherited->GetId());hide_inherited.SetEventObject(show_inherited);show_inherited->GetEventHandler()->ProcessEvent(hide_inherited);
                     if(plater_->render_sla_island_preview())throw std::runtime_error("Inherited overlay remained rendered while hidden");
+                    auto origin_handoff=std::make_shared<bool>(false);
+                    CallAfter([this,origin_handoff,earliest]{auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));if(!dialog)return;
+                        auto* trace=wxWindow::FindWindowByName("entropy-sla-origin-check",dialog);auto* proceed=wxWindow::FindWindowByName("entropy-sla-origin-repair",dialog);
+                        if(trace&&proceed){wxCommandEvent scan(wxEVT_BUTTON,trace->GetId());scan.SetEventObject(trace);trace->GetEventHandler()->ProcessEvent(scan);
+                            if(proceed->IsEnabled()){CallAfter([origin_handoff,earliest]{auto* repair=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-island-repair-confirm"));if(!repair)return;
+                                auto* source=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-repair-source-layer",repair));auto* yes=repair->FindWindow(wxID_YES);
+                                *origin_handoff=source&&size_t(source->GetValue())==earliest&&yes&&!yes->IsEnabled();repair->EndModal(wxID_NO);});
+                                wxCommandEvent plan(wxEVT_BUTTON,proceed->GetId());plan.SetEventObject(proceed);proceed->GetEventHandler()->ProcessEvent(plan);return;}}
+                        dialog->EndModal(wxID_CANCEL);});
+                    report_action->GetEventHandler()->ProcessEvent(inherited_report_click);
+                    if(!*origin_handoff)throw std::runtime_error("Actual source repair handoff did not prefill verified origin or honor disabled supports");
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual risk origin opens scoped repair confirmation and honors disabled supports";
                     if(!plater_->show_sla_island_layers(islands.affected_layer_indices,.01,islands.affected_layer_indices.front())||!plater_->render_sla_island_preview())throw std::runtime_error("Original red island overlay could not be restored");
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual inherited unlinked blue geometry rendered and hidden";
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual inherited risk traced to verified earlier source exposure region";timer->Start(1800);

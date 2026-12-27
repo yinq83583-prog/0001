@@ -1510,6 +1510,28 @@ SLACavityBoreSolidReview review_sla_bore_solid(const TriangleMesh& shell,const S
     return out;
 }
 
+Pointf3s sla_bore_candidate_wireframe(const SLACavityWallRayReview& center,const SLACavityBoreReview& bore)
+{
+    Pointf3s lines;
+    if(!center.valid||!center.axis_eligible||!bore.valid||!center.entry.allFinite()||!center.inward_axis.allFinite()||
+       center.entry.cwiseAbs().maxCoeff()>10000.||std::abs(center.inward_axis.norm()-1.)>1.e-6||
+       !std::isfinite(bore.diameter_mm)||bore.diameter_mm<.5||bore.diameter_mm>30.||
+       !std::isfinite(bore.required_depth_mm)||bore.required_depth_mm<=0.||bore.required_depth_mm>100.||
+       !std::isfinite(bore.outer_extension_mm)||bore.outer_extension_mm<0.||bore.outer_extension_mm>50.)return lines;
+    constexpr int sides=32;
+    const Vec3d axis=center.inward_axis,reference=std::abs(axis.z())<.9?Vec3d::UnitZ():Vec3d::UnitX();
+    const Vec3d u=axis.cross(reference).normalized(),v=axis.cross(u).normalized();
+    const Vec3d a=center.entry-axis*bore.outer_extension_mm,b=center.entry+axis*bore.required_depth_mm;
+    std::array<Vec3d,sides> low,high;
+    for(int k=0;k<sides;++k){const double t=2.*PI*k/sides;const Vec3d radial=(bore.diameter_mm*.5)*(std::cos(t)*u+std::sin(t)*v);low[k]=a+radial;high[k]=b+radial;}
+    lines.reserve(2*(3*sides+1));
+    for(int k=0;k<sides;++k){const int n=(k+1)%sides;
+        lines.push_back(low[k]);lines.push_back(low[n]);lines.push_back(high[k]);lines.push_back(high[n]);
+        lines.push_back(low[k]);lines.push_back(high[k]);
+    }
+    lines.push_back(a);lines.push_back(b);return lines;
+}
+
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2,size_t cavity_component,size_t cavity_layer)
 {
     SLACavityReport report;

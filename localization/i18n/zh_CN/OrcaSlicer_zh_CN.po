@@ -43616,3 +43616,19 @@ msgstr "打印盘障碍复核超出实例或网格限制。"
 
 msgid "A 32-sided conservative envelope with a 0.05 mm margin reviews current plate components. The shell review uses polygonal volume and end slabs; fluid drainage is not proven. No hole is created."
 msgstr "采用32边、0.05 mm余量的保守包络体复核当前打印盘组件。壳体复核使用多边形体积和端盖薄层；尚未证明液体排出，不会创建排液孔。"
+
+
+msgid "Show candidate drain bore in 3D (X-ray)"
+msgstr "三维显示候选排液孔（透视）"
+
+
+msgid "Candidate wireframe"
+msgstr "候选排液孔线框"
+
+
+msgid "Green: sampled and solid obstacle checks cleared"
+msgstr "绿色：采样及实体障碍检查已通过"
+
+
+msgid "Amber: incomplete or obstructed geometry checks"
+msgstr "黄色：几何检查未完成或存在障碍"

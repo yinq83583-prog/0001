@@ -317,6 +317,7 @@ struct SLABorePlateReview {
     size_t other_instances=0,checked_components=0,separated_components=0,obstructed_components=0,unverified_components=0,unavailable_instances=0;
     std::vector<SLABorePlateFinding> findings;
 };
+Pointf3s sla_bore_candidate_wireframe(const SLACavityWallRayReview& center,const SLACavityBoreReview& bore);
 struct SLACavityReport {
     size_t layers = 0, checked_layers = 0, void_sections = 0, inner_void_sections = 0;
     size_t pair_checks = 0, exterior_connected_inner_sections = 0, enclosed_components = 0;

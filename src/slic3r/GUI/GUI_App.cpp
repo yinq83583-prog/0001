@@ -4228,9 +4228,14 @@ void GUI_App::post_init()
                                         bool bore_ok=false;
                                         if(bore&&diameter){component->SetValue(1);layer->SetValue(int(middle_layer));diameter->SetValue("2.0");bore->SetValue(true);request();
                                             bore_ok=detail->GetValue().Contains(_L("Finite bore rays passing")+wxString::Format(": %llu",static_cast<unsigned long long>(bore_rays)))&&detail->GetValue().Contains(_L("Sampled common inner depth")+wxString::Format(": %.3f mm",bore_depth))&&detail->GetValue().Contains(_L("Sampled needed outer extension")+wxString::Format(": %.3f mm",bore_ext))&&detail->GetValue().Contains(_L("Support envelope status")+": "+_L("Disabled"))&&detail->GetValue().Contains(_L("Pad envelope status")+": "+_L("Disabled"))&&detail->GetValue().Contains(_L("Bore envelope obstacle result")+": "+_L("No enabled obstacle within envelope"))&&detail->GetValue().Contains(_L("Inscribed polygon material volume")+wxString::Format(": %.3f mm³",bore_inner_volume))&&detail->GetValue().Contains(_L("Circumscribed polygon material volume")+wxString::Format(": %.3f mm³",bore_outer_volume))&&detail->GetValue().Contains(_L("Outer cap slab")+": "+_L("Verified empty"))&&detail->GetValue().Contains(_L("Inner cap slab")+": "+_L("Verified empty"))&&detail->GetValue().Contains(_L("Other instances")+": 0")&&detail->GetValue().Contains(_L("Other-instance envelope result")+": "+_L("No other-instance obstruction in checked plate"));
+                                            auto* preview=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-cavity-bore-preview",dialog));
+                                            if(!preview||!preview->GetValue()||!canvas||!canvas->has_sla_bore_preview()||!canvas->sla_bore_preview_checks_clear())bore_ok=false;
+                                            if(canvas){canvas->enable_render(true);canvas->render(true);bore_ok=bore_ok&&canvas->sla_bore_rendered_lines()==97;}
+                                            diameter->SetValue("2.5");bore_ok=bore_ok&&canvas&&!canvas->has_sla_bore_preview();diameter->SetValue("2.0");request();
+                                            if(canvas){canvas->render(true);bore_ok=bore_ok&&canvas->sla_bore_rendered_lines()==97;}
                                             bore->SetValue(false);}
                                         component->SetValue(0);layer->SetValue(0);request();const bool restore_ok=!chart->IsShown()&&detail->GetValue().Contains(_L("Available cavity peak outlines")+wxString::Format(": %llu",static_cast<unsigned long long>(count)));
-                                        *checked=*checked&&section_ok&&zero_ok&&restore_ok&&bore_ok;
+                                        *checked=*checked&&section_ok&&zero_ok&&restore_ok&&bore_ok&&canvas&&!canvas->has_sla_bore_preview();
                                     }else *checked=false;
 
                                 }
@@ -4252,6 +4257,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected bore same-object support and pad envelope statuses verified";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected bore shell solid volumes and both cap slabs verified";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected bore same-plate other-instance envelope report verified";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual candidate bore wireframe rendered 97 lines and cleared edited or restored geometry";
                             if(view->sla_cavity_volume_rendered_count()!=cavity.volume_components)
                                 throw std::runtime_error("Actual GL complete cavity volume pass did not render the enclosed component");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real enclosed SLA cavity volume presented, components=" << view->sla_cavity_volume_rendered_count()

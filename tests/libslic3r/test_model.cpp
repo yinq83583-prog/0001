@@ -6620,6 +6620,10 @@ TEST_CASE("SLA planar cavity path verifies true original entry and shell exit in
     const auto bore=verify_sla_cavity_bore_rays(original,shell,verified,2.);
     REQUIRE(bore.evaluated);REQUIRE(bore.valid);CHECK(bore.rays_expected==49);CHECK(bore.rays_valid==49);
     CHECK(bore.minimum_wall_mm==Catch::Approx(2.));CHECK(bore.maximum_wall_mm==Catch::Approx(2.));CHECK(bore.required_depth_mm==Catch::Approx(2.2));CHECK(bore.outer_extension_mm==Catch::Approx(.2));
+    const auto wire=sla_bore_candidate_wireframe(verified,bore);
+    REQUIRE(wire.size()==194);CHECK((wire[192]-Vec3d(-.2,5.,5.)).norm()<.001);CHECK((wire[193]-Vec3d(2.2,5.,5.)).norm()<.001);
+    for(size_t k=0;k<32;++k){const auto a=wire[6*k],b=wire[6*k+2];CHECK(std::abs(a.x()+.2)<.001);CHECK(std::abs(b.x()-2.2)<.001);CHECK((a-wire[192]).norm()==Catch::Approx(1.));CHECK((b-wire[193]).norm()==Catch::Approx(1.));}
+    auto absent=bore;absent.valid=false;CHECK(sla_bore_candidate_wireframe(verified,absent).empty());
     const auto solid=review_sla_bore_solid(shell,verified,bore);
     REQUIRE(solid.evaluated);REQUIRE(solid.valid);CHECK(solid.outer_cap_clear);CHECK(solid.inner_cap_clear);
     CHECK(solid.inscribed_material_mm3<2.*PI);CHECK(solid.inscribed_material_mm3>6.1);

@@ -4022,6 +4022,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             cavity_component->SetName("entropy-sla-cavity-component");cavity_select->Add(cavity_component,0,wxALL,FromDIP(4));layout->Add(cavity_select,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
             auto* bore_row=new wxBoxSizer(wxHORIZONTAL);auto* bore_check=new wxCheckBox(&dialog,wxID_ANY,_L("Sample requested drain diameter"));bore_check->SetName("entropy-sla-cavity-bore-check");bore_check->SetValue(false);bore_row->Add(bore_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
             bore_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Diameter (mm)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));auto* bore_diameter=new wxTextCtrl(&dialog,wxID_ANY,"2.0",wxDefaultPosition,FromDIP(wxSize(75,-1)));bore_diameter->SetName("entropy-sla-cavity-bore-diameter");bore_row->Add(bore_diameter,0,wxALL,FromDIP(4));layout->Add(bore_row,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
+            auto* bore_preview=new wxCheckBox(&dialog,wxID_ANY,_L("Show candidate drain bore in 3D (X-ray)"));bore_preview->SetName("entropy-sla-cavity-bore-preview");bore_preview->SetValue(one_instance&&view);bore_preview->Enable(one_instance&&view);layout->Add(bore_preview,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* browse=new wxBoxSizer(wxHORIZONTAL);
             browse->Add(new wxStaticText(&dialog,wxID_ANY,_L("Model layer (0 = peak)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
             auto* pocket_layer=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(90,-1)),wxSP_ARROW_KEYS,0,20000,0);
@@ -4227,7 +4228,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 else if (m_plater) if (auto* canvas=m_plater->get_view3D_canvas3D()) canvas->clear_sla_wall_risk_points();
             });
             auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,show_pocket,show_vent,pocket_layer,
-                                pocket_prev,pocket_next,affected,peak_layer,detail,vent_threshold,vent_chart,vent_chart_label,cavity_component,cavity_chart,cavity_chart_label,bore_check,bore_diameter,clear_vent_chart,&dialog]() {
+                                pocket_prev,pocket_next,affected,peak_layer,detail,vent_threshold,vent_chart,vent_chart_label,cavity_component,cavity_chart,cavity_chart_label,bore_check,bore_diameter,bore_preview,clear_vent_chart,&dialog]() {
                 clear_vent_chart();
                 affected->clear(); *peak_layer=0;
                 pocket_prev->Enable(false); pocket_next->Enable(false);
@@ -4446,12 +4447,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         count(_L("Cavity volume display triangles"),report.volume_triangle_count);
                         if(report.volumes_limited)message+=_L("Some entire cavity volumes were omitted by the geometry budget; the cavity count is unchanged.")+"\n";
                     }
+                    Pointf3s bore_lines;
+                    const bool bore_checks_clear=report.selected_cavity_bore_solid.valid&&report.selected_cavity_bore_solid.inner_cap_clear&&report.selected_cavity_bore_solid.outer_cap_clear&&report.selected_cavity_bore_clearance.evaluated&&report.selected_cavity_bore_clearance.clear&&bore_plate.evaluated&&bore_plate.clear;
+                    if(bore_preview->GetValue()&&requested_diameter>0.&&report.selected_cavity_bore.valid){
+                        bore_lines=sla_bore_candidate_wireframe(report.selected_cavity_wall_ray,report.selected_cavity_bore);
+                        if(!bore_lines.empty())message+=_L("Candidate wireframe")+": "+(bore_checks_clear?_L("Green: sampled and solid obstacle checks cleared"):_L("Amber: incomplete or obstructed geometry checks"))+"\n";
+                    }
                     const size_t shown_sections=requested_component?report.selected_cavity_outlines.size():report.outline_sections;
                     const size_t shown_volumes=requested_component?(report.selected_cavity_valid&&!report.findings[requested_component-1].volume_triangles.empty()?1u:0u):report.volume_components;
                     if (canvas && instance_id && ((show_cavity->GetValue() && shown_sections) ||
                         (show_volume->GetValue() && shown_volumes) ||
                         (show_pocket->GetValue() && !pocket_outlines.empty()) ||
-                        (show_vent->GetValue() && !vent_outlines.empty()))) {
+                        (show_vent->GetValue() && !vent_outlines.empty()) || !bore_lines.empty())) {
                         const auto& selection=m_plater->get_selection();
                         const auto& current=m_plater->model().objects;
                         const int oi=selection.get_object_idx(),ii=selection.get_instance_idx();
@@ -4491,7 +4498,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                 show_cavity->GetValue()?shown_sections:0,std::move(lines),
                                 show_volume->GetValue()?shown_volumes:0,std::move(volume_triangles),
                                 show_pocket->GetValue()?pocket_outlines.size():0,std::move(pocket_lines),
-                                show_vent->GetValue()?vent_outlines.size():0,std::move(vent_lines));
+                                show_vent->GetValue()?vent_outlines.size():0,std::move(vent_lines),std::move(bore_lines),bore_checks_clear);
                         }
                     }
                     message+=_L("Estimated enclosed void volume")+wxString::Format(": %.4f mL\n",report.enclosed_volume_mm3/1000.);
@@ -4513,6 +4520,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             cavities->Bind(wxEVT_BUTTON,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_cavity->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             bore_check->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
+            bore_preview->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
+            auto clear_bore=[this](wxCommandEvent& e){if(m_plater)if(auto* v=m_plater->get_view3D_canvas3D())v->clear_sla_bore_preview();e.Skip();};
+            bore_diameter->Bind(wxEVT_TEXT,clear_bore);cavity_component->Bind(wxEVT_TEXT,clear_bore);pocket_layer->Bind(wxEVT_TEXT,clear_bore);
             show_volume->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_pocket->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_vent->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
@@ -4533,6 +4543,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             run();
             dialog.CentreOnParent();
             dialog.ShowModal();
+            if(m_plater)if(auto* v=m_plater->get_view3D_canvas3D())v->clear_sla_bore_preview();
         });
 
         // Export the exact native LCD raster stack. A temporary sibling ZIP

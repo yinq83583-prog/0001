@@ -10036,7 +10036,7 @@ bool GLCanvas3D::_is_scene_cacheable() const
         m_sla_quality_dirty || !m_sla_quality_points[0].empty() || !m_sla_quality_points[1].empty() ||
         !m_sla_quality_points[2].empty() || !m_sla_quality_points[3].empty() ||
         m_sla_member_dirty || !m_sla_member_lines.empty() ||
-        m_sla_cavity_dirty || !m_sla_cavity_lines.empty() || !m_sla_cavity_volume_triangles.empty() || !m_sla_pocket_lines.empty() || !m_sla_vent_lines.empty())
+        m_sla_cavity_dirty || !m_sla_cavity_lines.empty() || !m_sla_cavity_volume_triangles.empty() || !m_sla_pocket_lines.empty() || !m_sla_vent_lines.empty() || !m_sla_bore_lines.empty())
         return false;
 
 #ifdef SLIC3R_CAD
@@ -13562,12 +13562,13 @@ void GLCanvas3D::_render_sla_member_inspection()
 }
 
 void GLCanvas3D::set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines,
-    size_t volume_components,Pointf3s volume_triangles,size_t pocket_sections,Pointf3s pocket_lines,size_t vent_sections,Pointf3s vent_lines)
+    size_t volume_components,Pointf3s volume_triangles,size_t pocket_sections,Pointf3s pocket_lines,size_t vent_sections,Pointf3s vent_lines,Pointf3s bore_lines,bool bore_checks_clear)
 {
-    if ((!sections && !volume_components && !pocket_sections && !vent_sections) || lines.size()%2 || lines.size()>200000 ||
+    if ((!sections && !volume_components && !pocket_sections && !vent_sections && bore_lines.empty()) || lines.size()%2 || lines.size()>200000 ||
         volume_triangles.size()%3 || volume_triangles.size()>450000 ||
         pocket_lines.size()%2 || pocket_lines.size()>200000 || pocket_sections>100 ||
         vent_lines.size()%2 || vent_lines.size()>200000 || vent_sections>100 ||
+        bore_lines.size()%2 || bore_lines.size()>194 || std::any_of(bore_lines.begin(),bore_lines.end(),[](const Vec3d& p){return !p.allFinite();}) ||
         (sections>0)!=!lines.empty() || (volume_components>0)!=!volume_triangles.empty() ||
         (pocket_sections>0)!=!pocket_lines.empty() || (vent_sections>0)!=!vent_lines.empty() ||
         std::any_of(vent_lines.begin(),vent_lines.end(),[](const Vec3d& p){return !p.allFinite();}) ||
@@ -13585,6 +13586,7 @@ void GLCanvas3D::set_sla_cavity_outlines(size_t object_id,size_t instance_id,siz
     m_sla_pocket_lines=std::move(pocket_lines);
     m_sla_vent_sections=vent_sections;
     m_sla_vent_lines=std::move(vent_lines);
+    m_sla_bore_lines=std::move(bore_lines);m_sla_bore_checks_clear=!m_sla_bore_lines.empty()&&bore_checks_clear;m_sla_bore_rendered=0;
     m_sla_cavity_dirty=true;
     m_sla_cavity_rendered=m_sla_cavity_volume_rendered=m_sla_pocket_rendered=m_sla_vent_rendered=0;
     m_scene_cache.invalidate();
@@ -13593,17 +13595,25 @@ void GLCanvas3D::set_sla_cavity_outlines(size_t object_id,size_t instance_id,siz
 
 void GLCanvas3D::clear_sla_cavity_outlines()
 {
-    if (m_sla_cavity_lines.empty() && m_sla_cavity_volume_triangles.empty() && m_sla_pocket_lines.empty() && m_sla_vent_lines.empty() && !m_sla_cavity_dirty) return;
+    if (m_sla_cavity_lines.empty() && m_sla_cavity_volume_triangles.empty() && m_sla_pocket_lines.empty() && m_sla_vent_lines.empty() && m_sla_bore_lines.empty() && !m_sla_cavity_dirty) return;
     m_sla_cavity_lines.clear();
     m_sla_cavity_volume_triangles.clear();
     m_sla_pocket_lines.clear();
     m_sla_vent_lines.clear();m_sla_vent_sections=m_sla_vent_rendered=0;
+    m_sla_bore_lines.clear();m_sla_bore_rendered=0;m_sla_bore_checks_clear=false;
     m_sla_pocket_sections=m_sla_pocket_rendered=0;
     m_sla_cavity_volume_components=m_sla_cavity_volume_rendered=0;
     m_sla_cavity_object_id=m_sla_cavity_instance_id=m_sla_cavity_stamp=m_sla_cavity_sections=m_sla_cavity_rendered=0;
     m_sla_cavity_dirty=true;
     m_scene_cache.invalidate();
     set_as_dirty();
+}
+
+void GLCanvas3D::clear_sla_bore_preview()
+{
+    if(m_sla_bore_lines.empty())return;
+    m_sla_bore_lines.clear();m_sla_bore_rendered=0;m_sla_bore_checks_clear=false;
+    m_sla_cavity_dirty=true;m_scene_cache.invalidate();set_as_dirty();
 }
 
 void GLCanvas3D::clear_sla_restricted_vent_outlines()
@@ -13615,12 +13625,13 @@ void GLCanvas3D::clear_sla_restricted_vent_outlines()
 
 void GLCanvas3D::_render_sla_cavity_outlines()
 {
+    m_sla_bore_rendered=0;
     m_sla_cavity_rendered=m_sla_cavity_volume_rendered=m_sla_pocket_rendered=m_sla_vent_rendered=0;
     if (m_sla_cavity_dirty) {
         m_sla_cavity_model.reset();
         m_sla_cavity_volume_model.reset();
         m_sla_pocket_model.reset();
-        m_sla_vent_model.reset();
+        m_sla_vent_model.reset();m_sla_bore_model.reset();
         m_sla_cavity_dirty=false;
         if (!m_sla_cavity_lines.empty()) {
             GLModel::Geometry data;
@@ -13664,6 +13675,13 @@ void GLCanvas3D::_render_sla_cavity_outlines()
             }
             if (!data.is_empty()) m_sla_vent_model.init_from(std::move(data));
         }
+        if(!m_sla_bore_lines.empty()){
+            GLModel::Geometry data;data.format={GLModel::Geometry::EPrimitiveType::Lines,GLModel::Geometry::EVertexLayout::P3};
+            data.color=m_sla_bore_checks_clear?ColorRGBA(.20f,1.f,.28f,1.f):ColorRGBA(1.f,.82f,.18f,1.f);
+            data.reserve_vertices(m_sla_bore_lines.size());data.reserve_indices(m_sla_bore_lines.size());
+            for(size_t i=0;i+1<m_sla_bore_lines.size();i+=2){const unsigned int index=static_cast<unsigned int>(data.vertices_count());data.add_vertex(Vec3f(m_sla_bore_lines[i].cast<float>()));data.add_vertex(Vec3f(m_sla_bore_lines[i+1].cast<float>()));data.add_line(index,index+1);}
+            if(!data.is_empty())m_sla_bore_model.init_from(std::move(data));
+        }
         if (!m_sla_cavity_volume_triangles.empty()) {
             GLModel::Geometry data;
             data.format={GLModel::Geometry::EPrimitiveType::Triangles,GLModel::Geometry::EVertexLayout::P3};
@@ -13678,7 +13696,7 @@ void GLCanvas3D::_render_sla_cavity_outlines()
             if(!data.is_empty())m_sla_cavity_volume_model.init_from(std::move(data));
         }
     }
-    if (m_sla_cavity_lines.empty() && m_sla_cavity_volume_triangles.empty() && m_sla_pocket_lines.empty() && m_sla_vent_lines.empty()) return;
+    if (m_sla_cavity_lines.empty() && m_sla_cavity_volume_triangles.empty() && m_sla_pocket_lines.empty() && m_sla_vent_lines.empty() && m_sla_bore_lines.empty()) return;
     if (m_canvas_type!=CanvasView3D || m_design_canvas || current_printer_technology()!=ptSLA ||
         !m_model || !m_selection.is_from_single_instance()) {clear_sla_cavity_outlines(); return;}
     const int idx=m_selection.get_object_idx(),instance=m_selection.get_instance_idx();
@@ -13687,7 +13705,7 @@ void GLCanvas3D::_render_sla_cavity_outlines()
     if (object->id().id!=m_sla_cavity_object_id || size_t(instance)>=object->instances.size() ||
         object->instances[size_t(instance)]->id().id!=m_sla_cavity_instance_id) {clear_sla_cavity_outlines(); return;}
     auto* plater=wxGetApp().plater();
-    if (!m_process || m_process->running() || !plater || plater->is_background_process_update_scheduled()) return;
+    if (!m_process || m_process->running() || !plater || plater->is_background_process_update_scheduled()) {clear_sla_bore_preview();return;}
     const auto* print=sla_print();
     const auto* po=print?print->get_print_object_by_model_object_id(object->id()):nullptr;
     if (!po || !po->is_step_done(slaposObjectSlice) ||
@@ -13738,6 +13756,7 @@ void GLCanvas3D::_render_sla_cavity_outlines()
             m_sla_vent_model.render();
             m_sla_vent_rendered=m_sla_vent_sections;
         }
+        if(m_sla_bore_model.is_initialized()&&!m_sla_bore_lines.empty()){m_sla_bore_model.render();m_sla_bore_rendered=m_sla_bore_lines.size()/2;}
         shader->stop_using();
         if (depth) glsafe(::glEnable(GL_DEPTH_TEST));
     }

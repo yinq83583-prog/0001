@@ -191,6 +191,7 @@ try {
                 $log -notmatch 'Workspace smoke: real CBDDLP v2 template export preserved two bilevel exposure layers' -or
                 $log -notmatch 'Workspace smoke: real CBDDLP v2 separate exposure planes and layers previewed, records=4' -or
                 $log -notmatch 'Workspace smoke: real selected original exposure PNG and four-plane ZIP exported pixel-exact' -or
+                $log -notmatch 'Workspace smoke: actual legacy Photon v1 binary preview preserved original record order and disabled printer export' -or
                 $log -notmatch 'Workspace smoke: real unencrypted PHZ v2 archive layer preview checked, layers=2' -or
                 $log -notmatch 'Workspace smoke: real PHZ v2 template export matched two original SL1 exposure layers' -or
                 $log -notmatch 'Workspace smoke: real PHZ original grayscale PNG and full ZIP exported pixel-exact' -or

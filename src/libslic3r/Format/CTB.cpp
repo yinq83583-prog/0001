@@ -21,7 +21,7 @@
 namespace Slic3r {
 namespace {
 constexpr uint32_t ctb_magic=0x12fd0086,cbddlp_magic=0x12fd0019;
-constexpr size_t header_size=112,layer_record_size=36,preview_record_size=32;
+constexpr size_t header_size=112,legacy_header_size=108,layer_record_size=36,preview_record_size=32;
 constexpr uint64_t max_pixels=120000000,max_file=1000000000ULL,max_payload=256000000,max_decoded=256ULL*1024*1024*1024;
 constexpr uint32_t max_layers=20000;
 void require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
@@ -100,7 +100,8 @@ CtbLayerInfo layer_record(std::ifstream& in,const CtbInspection& result,size_t i
     read_at(in,uint64_t(result.layer_table)+index*d.size(),d.data(),d.size(),result.file_size);
     CtbLayerInfo info;info.z=lefloat(d.data());info.exposure=lefloat(d.data()+4);info.light_off=lefloat(d.data()+8);
     info.offset=le32(d.data()+12);info.size=le32(d.data()+16);
-    require(le32(d.data()+20)==0 && (le32(d.data()+24)==0 || le32(d.data()+24)==36),
+    if(result.version==1)require(std::all_of(d.begin()+20,d.end(),[](uint8_t x){return x==0;}),"Unsupported nonzero legacy Photon layer padding.");
+    else require(le32(d.data()+20)==0 && (le32(d.data()+24)==0 || le32(d.data()+24)==36),
         "Unsupported CTB v2 paged or extended layer record.");
     require(std::isfinite(info.z) && info.z>=0 && info.z<=result.platform_z+.01f &&
         std::isfinite(info.exposure) && info.exposure>=0 && std::isfinite(info.light_off) && info.light_off>=0,
@@ -136,19 +137,27 @@ void verify_preview(std::ifstream& in,uint64_t offset,uint64_t file,std::vector<
 }
 } // namespace
 
-static CtbInspection inspect_ctb_family_impl(const std::string& filename,const std::function<bool(size_t,size_t)>& progress,bool allow_cbddlp)
+static CtbInspection inspect_ctb_family_impl(const std::string& filename,const std::function<bool(size_t,size_t)>& progress,bool allow_cbddlp,bool allow_legacy=false)
 {
     const auto path=std::filesystem::u8path(filename);
     CtbInspection r;r.file_size=std::filesystem::file_size(path);r.modified=std::filesystem::last_write_time(path);
-    require(r.file_size>=header_size+layer_record_size+1 && r.file_size<=max_file,"CTB file is too small or exceeds inspection limit.");
+    require(r.file_size>=legacy_header_size+layer_record_size+1 && r.file_size<=max_file,"CTB file is too small or exceeds inspection limit.");
     std::ifstream in(path,std::ios::binary);require(bool(in),"Cannot open CTB file.");
-    std::array<uint8_t,header_size> h{};read_at(in,0,h.data(),h.size(),r.file_size);
-    const uint32_t magic=le32(h.data());r.cbddlp=magic==cbddlp_magic;
-    require((magic==ctb_magic||(allow_cbddlp&&r.cbddlp))&&le32(h.data()+4)==2,"Only unencrypted CTB v2 or supported CBDDLP v2 is recognized.");
-    require(le32(h.data()+100)==0,"Encrypted CTB files are not supported by this inspector.");
-    r.plane_count=le32(h.data()+92);
-    require((r.cbddlp?(r.plane_count>=1&&r.plane_count<=4):r.plane_count==1) && le32(h.data()+80)<=1 &&
-        le16(h.data()+96)<=255 && le16(h.data()+98)<=255,"Invalid or unsupported CTB v2 image flags.");
+    std::array<uint8_t,header_size> h{};read_at(in,0,h.data(),legacy_header_size,r.file_size);
+    const uint32_t magic=le32(h.data());r.cbddlp=magic==cbddlp_magic;r.version=le32(h.data()+4);
+    const bool legacy=allow_legacy&&allow_cbddlp&&r.cbddlp&&r.version==1;
+    require(legacy||((magic==ctb_magic||(allow_cbddlp&&r.cbddlp))&&r.version==2),"Only unencrypted CTB v2 or supported CBDDLP formats are recognized.");
+    if(legacy){
+        // The genuine legacy layout has one bit-plane and a 108-byte header;
+        // its reserved words are not interpreted as v2 motion/encryption fields.
+        require(std::all_of(h.begin()+20,h.begin()+32,[](uint8_t b){return b==0;})&&le32(h.data()+76)==0&&
+            std::all_of(h.begin()+84,h.begin()+legacy_header_size,[](uint8_t b){return b==0;})&&le32(h.data()+80)<=1,"Unsupported legacy Photon header flags or padding.");r.plane_count=1;
+    }else{
+        require(r.file_size>=header_size+layer_record_size+1,"Truncated CTB v2 header.");read_at(in,0,h.data(),h.size(),r.file_size);
+        require(le32(h.data()+100)==0,"Encrypted CTB files are not supported by this inspector.");r.plane_count=le32(h.data()+92);
+        require((r.cbddlp?(r.plane_count>=1&&r.plane_count<=4):r.plane_count==1) && le32(h.data()+80)<=1 &&
+            le16(h.data()+96)<=255 && le16(h.data()+98)<=255,"Invalid or unsupported CTB v2 image flags.");
+    }
     r.platform_x=lefloat(h.data()+8);r.platform_y=lefloat(h.data()+12);r.platform_z=lefloat(h.data()+16);
     r.layer_height=lefloat(h.data()+32);
     r.common_exposure=lefloat(h.data()+36);r.bottom_exposure=lefloat(h.data()+40);r.bottom_layers=le32(h.data()+48);
@@ -164,14 +173,14 @@ static CtbInspection inspect_ctb_family_impl(const std::string& filename,const s
     std::vector<CtbSectionRange> ranges;
     const size_t records_count=size_t(r.layer_count)*r.plane_count;
     ranges.reserve(records_count+8);
-    add_range(ranges,0,header_size,r.file_size);
+    add_range(ranges,0,legacy?legacy_header_size:header_size,r.file_size);
     add_range(ranges,r.layer_table,uint64_t(records_count)*layer_record_size,r.file_size);
     auto extension=[&](size_t offset){
         const auto o=le32(h.data()+offset),n=le32(h.data()+offset+4);
         if(o||n){require(o && n && n<=1024*1024,"Invalid CTB extension range.");add_range(ranges,o,n,r.file_size);}
     };
-    extension(84);extension(104);
-    const uint32_t info_offset=le32(h.data()+104),info_size=le32(h.data()+108);
+    if(!legacy){extension(84);extension(104);}
+    const uint32_t info_offset=legacy?0:le32(h.data()+104),info_size=legacy?0:le32(h.data()+108);
     if(info_size) {
         require(info_size>=36,"CTB slicer information is too short.");
         std::array<uint8_t,36> info{};read_at(in,info_offset,info.data(),info.size(),r.file_size);
@@ -198,7 +207,9 @@ static CtbInspection inspect_ctb_family_impl(const std::string& filename,const s
     for(size_t i=0;i<records_count;++i) {
         auto layer=layer_record(in,r,i);
         const size_t physical=i%r.layer_count;
-        if(physical>0)require(layer.z+1.e-6f>=records.back().z,"CTB/CBDDLP layer Z is not ordered within an exposure plane.");
+        if(physical>0){
+            if(legacy){if(layer.z+1.e-6f<records.back().z)++r.decreasing_z_records;else if(std::abs(double(layer.z)-records.back().z)<=1.e-6)++r.repeated_z_records;}
+            else require(layer.z+1.e-6f>=records.back().z,"CTB/CBDDLP layer Z is not ordered within an exposure plane.");}
         if(i>=r.layer_count)require(std::abs(double(layer.z)-records[physical].z)<=1.e-6,"CBDDLP exposure plane Z does not match the physical layer.");
         work+=layer.size;require(work<=max_file,"CTB total encoded inspection work limit exceeded.");
         add_range(ranges,layer.offset,layer.size,r.file_size,true);records.push_back(layer);
@@ -219,16 +230,21 @@ static CtbInspection inspect_ctb_family_impl(const std::string& filename,const s
 }
 CtbInspection inspect_ctb_v2(const std::string& filename,const std::function<bool(size_t,size_t)>& progress){return inspect_ctb_family_impl(filename,progress,false);}
 CtbInspection inspect_ctb_family_v2(const std::string& filename,const std::function<bool(size_t,size_t)>& progress){return inspect_ctb_family_impl(filename,progress,true);}
-CtbLayerImage read_ctb_family_v2_layer(const std::string& filename,const CtbInspection& r,size_t index,size_t plane)
+CtbInspection inspect_ctb_family(const std::string& filename,const std::function<bool(size_t,size_t)>& progress){return inspect_ctb_family_impl(filename,progress,true,true);}
+CtbLayerImage read_ctb_family_layer(const std::string& filename,const CtbInspection& r,size_t index,size_t plane)
 {
     const auto path=std::filesystem::u8path(filename);
     require(!r.canceled&&r.plane_count>=1&&r.plane_count<=4&&r.layers.size()==uint64_t(r.layer_count)*r.plane_count&&index<r.layer_count&&plane<r.plane_count,"Incomplete CTB/CBDDLP inspection or invalid exposure layer/plane.");
     const size_t raw_index=index+plane*size_t(r.layer_count);
     require(std::filesystem::file_size(path)==r.file_size && std::filesystem::last_write_time(path)==r.modified,"CTB file changed after inspection.");
     std::ifstream in(path,std::ios::binary);require(bool(in),"Cannot open CTB file.");
-    std::array<uint8_t,header_size> header{};read_at(in,0,header.data(),header.size(),r.file_size);
-    require(le32(header.data())==(r.cbddlp?cbddlp_magic:ctb_magic)&&le32(header.data()+4)==2&&le32(header.data()+100)==0&&le32(header.data()+92)==r.plane_count&&
+    const bool legacy=r.version==1&&r.cbddlp&&r.plane_count==1;require(legacy||r.version==2,"Unsupported inspected CTB family version.");
+    std::array<uint8_t,header_size> header{};read_at(in,0,header.data(),legacy?legacy_header_size:header.size(),r.file_size);
+    require(le32(header.data())==(r.cbddlp?cbddlp_magic:ctb_magic)&&le32(header.data()+4)==r.version&&
         le32(header.data()+52)==r.width&&le32(header.data()+56)==r.height&&le32(header.data()+64)==r.layer_table&&le32(header.data()+68)==r.layer_count,"CTB/CBDDLP header changed after inspection.");
+    if(legacy)require(std::all_of(header.begin()+20,header.begin()+32,[](uint8_t b){return b==0;})&&le32(header.data()+76)==0&&
+        std::all_of(header.begin()+84,header.begin()+legacy_header_size,[](uint8_t b){return b==0;})&&le32(header.data()+80)==uint32_t(r.mirrored),"Legacy Photon header changed after inspection.");
+    else require(le32(header.data()+100)==0&&le32(header.data()+92)==r.plane_count,"CTB/CBDDLP image flags changed after inspection.");
     auto layer=layer_record(in,r,raw_index);const auto& old=r.layers[raw_index];
     require(layer.offset==old.offset && layer.size==old.size && layer.z==old.z &&
         layer.exposure==old.exposure && layer.light_off==old.light_off,"CTB layer record changed.");
@@ -240,6 +256,7 @@ CtbLayerImage read_ctb_family_v2_layer(const std::string& filename,const CtbInsp
     return image;
 }
 
+CtbLayerImage read_ctb_family_v2_layer(const std::string& filename,const CtbInspection& r,size_t index,size_t plane){require(r.version==2,"Legacy Photon v1 cannot be used in a v2-only operation.");return read_ctb_family_layer(filename,r,index,plane);}
 CtbLayerImage read_ctb_v2_layer(const std::string& filename,const CtbInspection& r,size_t index){require(!r.cbddlp,"CBDDLP cannot be used as a CTB template.");return read_ctb_family_v2_layer(filename,r,index);}
 std::vector<uint8_t> encode_ctb_v2_exposure(const std::vector<uint8_t>& pixels) {
     require(!pixels.empty() && pixels.size()<=max_pixels,"CTB exposure pixel count exceeds limits.");
@@ -608,10 +625,10 @@ CtbInspection single_plane_metadata(const Inspection& original){
 }
 } // namespace
 void save_ctb_family_layer_png(const std::string& source,const CtbInspection& inspected,size_t layer,size_t plane,const std::string& destination){
-    save_original_layer_png(source,inspected,layer,plane,destination,[&](size_t l,size_t p){return read_ctb_family_v2_layer(source,inspected,l,p);});
+    save_original_layer_png(source,inspected,layer,plane,destination,[&](size_t l,size_t p){return read_ctb_family_layer(source,inspected,l,p);});
 }
 bool export_ctb_family_exposure_zip(const std::string& source,const CtbInspection& inspected,const std::string& destination,const std::function<bool(int)>& progress){
-    return export_original_exposure_zip(source,inspected,destination,progress,[&](size_t l,size_t p){return read_ctb_family_v2_layer(source,inspected,l,p);},"CTB/CBDDLP");
+    return export_original_exposure_zip(source,inspected,destination,progress,[&](size_t l,size_t p){return read_ctb_family_layer(source,inspected,l,p);},inspected.version==1?"legacy Photon/CBDDLP v1":"CTB/CBDDLP");
 }
 void save_goo_layer_png(const std::string& source,const GooInspection& inspected,size_t layer,const std::string& destination){
     save_original_layer_png(source,single_plane_metadata(inspected),layer,0,destination,[&](size_t l,size_t){return read_goo_layer(source,inspected,l);});

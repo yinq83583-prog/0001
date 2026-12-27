@@ -2892,6 +2892,24 @@ void GUI_App::post_init()
                                original_image.buf!=std::vector<uint8_t>{0,0,255,255,255,255,255,255}||!boost::filesystem::exists(original_zip))
                                 throw std::runtime_error("Actual original plane PNG and ZIP export verification failed");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real selected original exposure PNG and four-plane ZIP exported pixel-exact";
+                            // Independent legacy 108-byte Photon v1 framing and actual binary records. No device-file writer.
+                            std::vector<uint8_t> photon_bytes(222,0);ctb_put32(photon_bytes,0,0x12fd0019);ctb_put32(photon_bytes,4,1);
+                            ctb_putfloat(photon_bytes,8,4.f);ctb_putfloat(photon_bytes,12,2.f);ctb_putfloat(photon_bytes,16,20.f);ctb_putfloat(photon_bytes,32,.05f);ctb_putfloat(photon_bytes,36,3.f);ctb_putfloat(photon_bytes,40,20.f);ctb_putfloat(photon_bytes,44,1.f);
+                            ctb_put32(photon_bytes,48,1);ctb_put32(photon_bytes,52,4);ctb_put32(photon_bytes,56,2);ctb_put32(photon_bytes,64,108);ctb_put32(photon_bytes,68,3);ctb_put32(photon_bytes,80,1);
+                            for(size_t i=0;i<3;++i){const size_t o=108+36*i;ctb_putfloat(photon_bytes,o,i==2?.025f:.05f);ctb_putfloat(photon_bytes,o+4,3.f);ctb_putfloat(photon_bytes,o+8,1.f);ctb_put32(photon_bytes,o+12,uint32_t(216+2*i));ctb_put32(photon_bytes,o+16,2);}
+                            const std::array<uint8_t,6> photon_runs{0x84,4,4,4,2,0x86};std::copy(photon_runs.begin(),photon_runs.end(),photon_bytes.begin()+216);
+                            const auto photon_file=file.parent_path()/"workspace-photon-v1-smoke.photon";{std::ofstream out(std::filesystem::u8path(photon_file.string()),std::ios::binary);out.write(reinterpret_cast<const char*>(photon_bytes.data()),photon_bytes.size());if(!out)throw std::runtime_error("Legacy Photon fixture write failed");}
+                            if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT",from_path(photon_file)))throw std::runtime_error("Legacy Photon fixture path unavailable");
+                            auto photon_checked=std::make_shared<bool>(false);CallAfter([photon_checked]{auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-ctb-dialog"));if(!dialog)return;
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-ctb-detail",dialog));auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-ctb-preview",dialog));
+                                auto* spin=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-ctb-layer",dialog));auto* show=wxWindow::FindWindowByName("entropy-sla-ctb-layer-show",dialog);auto* convert=wxWindow::FindWindowByName("entropy-sla-ctb-convert",dialog);
+                                auto matches=[&](std::array<unsigned,8> expected){if(!preview||!preview->GetBitmap().IsOk())return false;const auto img=preview->GetBitmap().ConvertToImage();if(img.GetWidth()!=4||img.GetHeight()!=2)return false;for(int i=0;i<8;++i)if(img.GetRed(i%4,i/4)!=expected[size_t(i)]||img.GetGreen(i%4,i/4)!=expected[size_t(i)]||img.GetBlue(i%4,i/4)!=expected[size_t(i)])return false;return true;};
+                                if(detail&&spin&&show&&convert&&!convert->IsEnabled()&&detail->GetValue().Contains(_L("Legacy unencrypted Photon/CBDDLP v1"))&&detail->GetValue().Contains(_L("Original repeated Z records")+": 1")&&detail->GetValue().Contains(_L("Original decreasing Z records")+": 1")&&matches({255,255,255,255,0,0,0,0})){
+                                    spin->SetValue(3);wxCommandEvent click(wxEVT_BUTTON,show->GetId());click.SetEventObject(show);show->GetEventHandler()->ProcessEvent(click);*photon_checked=matches({0,0,255,255,255,255,255,255});}
+                                dialog->EndModal(*photon_checked?wxID_OK:wxID_CANCEL);});
+                            ctb_button->GetEventHandler()->ProcessEvent(ctb_click);std::ifstream photon_in(std::filesystem::u8path(photon_file.string()),std::ios::binary);const std::vector<uint8_t> photon_after((std::istreambuf_iterator<char>(photon_in)),std::istreambuf_iterator<char>());
+                            if(!*photon_checked||photon_after!=photon_bytes||find_object()!=object||plater_->model().objects.size()!=count_before||plater_->get_partplate_list().get_curr_plate_index()!=plate_before)throw std::runtime_error("Actual legacy Photon read-only exposure preview or source preservation failed");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual legacy Photon v1 binary preview preserved original record order and disabled printer export";
                             auto phz_fixture=[] {
         std::vector<uint8_t> bytes(341,0);
         auto put16=[](std::vector<uint8_t>& b,size_t o,unsigned v){b[o]=uint8_t(v);b[o+1]=uint8_t(v>>8);};

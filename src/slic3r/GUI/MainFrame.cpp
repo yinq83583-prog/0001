@@ -3326,9 +3326,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 render_layer();dialog.ShowModal();
             }catch(const std::exception& e) {wxMessageBox(from_u8(e.what()),_L("PHZ archive validation failed"),wxOK|wxICON_ERROR,this);}
         });
-        auto* ctb_check=new wxButton(workspace,wxID_ANY,_L("Check CTB / CBDDLP v2"));
+        auto* ctb_check=new wxButton(workspace,wxID_ANY,_L("Check CTB / CBDDLP / Photon"));
         ctb_check->SetName("entropy-sla-ctb-check");
-        ctb_check->SetToolTip(_L("Unencrypted CTB v2 and CBDDLP v2 original exposure preview. Multi-plane CBDDLP is inspection-only; single-level exact template export is supported."));
+        ctb_check->SetToolTip(_L("Original exposure preview for unencrypted CTB v2, CBDDLP v2 and legacy Photon/CBDDLP v1. Legacy v1 is inspection-only."));
         workspace_sizer->Add(ctb_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         ctb_check->Bind(wxEVT_UPDATE_UI,[this,ctb_check,workspace](wxUpdateUIEvent& evt) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
@@ -3345,27 +3345,27 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT");
                 const auto fixture=into_path(requested);
                 if(fixture.parent_path()==into_path(model_path).parent_path() &&
-                   (fixture.filename()=="workspace-ctb-smoke.ctb"||fixture.filename()=="workspace-cbddlp-smoke.cbddlp"||fixture.filename()=="workspace-cbddlp-aa-smoke.cbddlp")){path=into_u8(requested);smoke_mode=true;}
+                   (fixture.filename()=="workspace-ctb-smoke.ctb"||fixture.filename()=="workspace-cbddlp-smoke.cbddlp"||fixture.filename()=="workspace-cbddlp-aa-smoke.cbddlp"||fixture.filename()=="workspace-photon-v1-smoke.photon")){path=into_u8(requested);smoke_mode=true;}
             }
             if(path.empty()) {
-                wxFileDialog file(this,_L("Select unencrypted CTB or CBDDLP v2 archive"),"","","CTB/CBDDLP (*.ctb;*.cbddlp)|*.ctb;*.cbddlp",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                wxFileDialog file(this,_L("Select unencrypted CTB, CBDDLP or legacy Photon archive"),"","","CTB/CBDDLP/Photon (*.ctb;*.cbddlp;*.photon)|*.ctb;*.cbddlp;*.photon",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                 if(file.ShowModal()!=wxID_OK)return;
                 path=into_u8(file.GetPath());
             }
             try {
                 CtbInspection inspected;
-                if(smoke_mode)inspected=inspect_ctb_family_v2(path);
+                if(smoke_mode)inspected=inspect_ctb_family(path);
                 else {
-                    wxProgressDialog progress(_L("Check CTB / CBDDLP v2"),_L("Validating CTB/CBDDLP section offsets and exposure runs..."),
+                    wxProgressDialog progress(_L("Check CTB / CBDDLP / Photon"),_L("Validating CTB/CBDDLP section offsets and exposure runs..."),
                         100,this,wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);
-                    inspected=inspect_ctb_family_v2(path,[&](size_t done,size_t count){return progress.Update(int(100*done/count));});
+                    inspected=inspect_ctb_family(path,[&](size_t done,size_t count){return progress.Update(int(100*done/count));});
                 }
                 if(inspected.canceled)return;
-                wxDialog dialog(this,wxID_ANY,_L("CTB / CBDDLP v2 archive integrity"),wxDefaultPosition,FromDIP(wxSize(880,570)),
+                wxDialog dialog(this,wxID_ANY,_L("CTB / CBDDLP / Photon archive integrity"),wxDefaultPosition,FromDIP(wxSize(880,570)),
                     wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 dialog.SetName("entropy-sla-ctb-dialog");
                 auto* layout=new wxBoxSizer(wxVERTICAL);
-                wxString report=(inspected.cbddlp?(inspected.plane_count==1?_L("Unencrypted single-level CBDDLP v2"):_L("Unencrypted multi-plane CBDDLP v2")):_L("Unencrypted CTB v2"))+"\n"+_L("Printer name")+": "+(inspected.machine.empty()?_L("Unknown"):from_u8(inspected.machine))+
+                wxString report=(inspected.version==1?_L("Legacy unencrypted Photon/CBDDLP v1"):inspected.cbddlp?(inspected.plane_count==1?_L("Unencrypted single-level CBDDLP v2"):_L("Unencrypted multi-plane CBDDLP v2")):_L("Unencrypted CTB v2"))+"\n"+_L("Printer name")+": "+(inspected.machine.empty()?_L("Unknown"):from_u8(inspected.machine))+
                     "\n"+_L("Verified exposure layers")+wxString::Format(": %llu / %u\n",static_cast<unsigned long long>(inspected.layers.size()/inspected.plane_count),inspected.layer_count)+
                     _L("Original exposure planes")+wxString::Format(": %u | %llu\n",inspected.plane_count,static_cast<unsigned long long>(inspected.layers.size()))+
                     _L("Exposure image dimensions")+wxString::Format(": %u x %u\n",inspected.width,inspected.height)+
@@ -3374,6 +3374,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     _L("Black / gray / white pixels")+wxString::Format(": %llu / %llu / %llu\n",static_cast<unsigned long long>(inspected.black),
                         static_cast<unsigned long long>(inspected.gray),static_cast<unsigned long long>(inspected.white))+
                     (inspected.cbddlp?_L("Each original bilevel plane is verified separately; no estimated combined grayscale or exposure is generated. This is not printer compatibility or safety validation."):_L("Section bounds and full 7-bit exposure runs verified. CTB v2 has no stored layer checksum; this is not printer compatibility or safety validation."));
+                if(inspected.version==1){report+="\n"+_L("Original repeated Z records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(inspected.repeated_z_records))+_L("Original decreasing Z records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(inspected.decreasing_z_records))+_L("Original record order is retained. Legacy v1 cannot be used as a printer-file export template.");}
                 auto* detail=new wxTextCtrl(&dialog,wxID_ANY,report,wxDefaultPosition,FromDIP(wxSize(820,150)),wxTE_MULTILINE|wxTE_READONLY);
                 detail->SetName("entropy-sla-ctb-detail");layout->Add(detail,0,wxALL|wxEXPAND,FromDIP(8));
                 auto* row=new wxBoxSizer(wxHORIZONTAL);
@@ -3395,10 +3396,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 save_zip->SetName("entropy-sla-ctb-original-zip");original_exports->Add(save_zip,0,wxALL,FromDIP(4));
                 layout->Add(original_exports,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* convert=new wxButton(&dialog,wxID_ANY,inspected.cbddlp?_L("Convert SL1 using this CBDDLP v2 template"):_L("Convert SL1 using this CTB v2 template"));
-                convert->SetName("entropy-sla-ctb-convert");convert->Enable(!inspected.machine.empty()&&inspected.plane_count==1);
+                convert->SetName("entropy-sla-ctb-convert");convert->Enable(inspected.version==2&&!inspected.machine.empty()&&inspected.plane_count==1);
                 layout->Add(convert,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* conversion_status=new wxStaticText(&dialog,wxID_ANY,
-                    inspected.plane_count>1?_L("Multi-plane CBDDLP is inspection-only. Original individual planes are displayed without combining them."):(inspected.cbddlp?_L("Only exact binary exposure (0 or 255) and matching CBDDLP template settings are supported; no thresholding or gray rounding."):_L("Only exact 7-bit exposure values and matching template settings are supported; no gray rounding.")));
+                    inspected.version==1?_L("Legacy Photon v1 is read-only. Original exposure PNG/ZIP can be saved; no printer file is generated."):inspected.plane_count>1?_L("Multi-plane CBDDLP is inspection-only. Original individual planes are displayed without combining them."):(inspected.cbddlp?_L("Only exact binary exposure (0 or 255) and matching CBDDLP template settings are supported; no thresholding or gray rounding."):_L("Only exact 7-bit exposure values and matching template settings are supported; no gray rounding.")));
                 conversion_status->SetName("entropy-sla-ctb-conversion-status");
                 conversion_status->Wrap(FromDIP(800));layout->Add(conversion_status,0,wxEXPAND|wxALL,FromDIP(4));
                 auto export_destination=[&](const char* env,const char* fixture_name,const wxString& title,const wxString& filename,const wxString& wildcard){
@@ -3438,7 +3439,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
                 convert->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
-                    if(inspected.plane_count!=1)return;
+                    if(inspected.version!=2||inspected.plane_count!=1)return;
                     try {
                         std::string source_path,destination;bool conversion_smoke=false;
                         wxString source_fixture,target_fixture;
@@ -3483,7 +3484,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto render_layer=[&] {
                     try {
                         const size_t index=size_t(spin->GetValue()-1),plane_index=size_t(plane->GetValue()-1);
-                        const auto image=read_ctb_family_v2_layer(path,inspected,index,plane_index);
+                        const auto image=read_ctb_family_layer(path,inspected,index,plane_index);
                         const double scale=std::min(1.,420./std::max(image.width,image.height));
                         const int w=std::max(1,int(image.width*scale)),h=std::max(1,int(image.height*scale));
                         wxImage shown(w,h);auto* rgb=shown.GetData();

@@ -6355,3 +6355,20 @@ TEST_CASE("SLA batch source-layer repair verifies two real disconnected model or
     bool first=false,second=false;const sla::IndexedMesh real(mesh);for(size_t i=1;i<plan.edits.front().points.size();++i){const auto& point=plan.edits.front().points[i];CHECK(real.squared_distance(point.pos.cast<double>())<1e-8);first|=point.pos.x()>12.f&&point.pos.x()<18.f&&std::abs(point.pos.z()-4.f)<1e-4f;second|=point.pos.x()>24.f&&point.pos.x()<30.f&&std::abs(point.pos.z()-8.f)<1e-4f;}CHECK(first);CHECK(second);
     object->replace_sla_support_points(plan.edits.front().points);process();CHECK(print.island_report().disconnected_regions<before.disconnected_regions);CHECK(object->sla_support_points.front()==existing);
 }
+
+TEST_CASE("Legacy Photon v1 preserves original binary exposure and nonmonotone Z records", "[Model][SLA]")
+{
+    std::vector<uint8_t> bytes(222,0);auto put32=[&](size_t o,uint32_t v){for(size_t i=0;i<4;++i)bytes[o+i]=uint8_t(v>>(8*i));};
+    auto putf=[&](size_t o,float f){uint32_t v=0;std::memcpy(&v,&f,4);put32(o,v);};
+    put32(0,0x12fd0019);put32(4,1);putf(8,4.f);putf(12,2.f);putf(16,20.f);putf(32,.05f);putf(36,3.f);putf(40,20.f);putf(44,1.f);
+    put32(48,1);put32(52,4);put32(56,2);put32(64,108);put32(68,3);put32(80,1);
+    for(size_t i=0;i<3;++i){const size_t at=108+i*36;putf(at,i==2?.025f:.05f);putf(at+4,3.f);putf(at+8,1.f);put32(at+12,uint32_t(216+i*2));put32(at+16,2);}
+    const std::array<uint8_t,6> runs{0x84,4,4,4,2,0x86};std::copy(runs.begin(),runs.end(),bytes.begin()+216);
+    ScopedTemporaryFile path(".photon");auto save=[&]{std::ofstream out(std::filesystem::u8path(path.string()),std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());REQUIRE(bool(out));};save();
+    const auto result=inspect_ctb_family(path.string());REQUIRE(result.version==1);CHECK(result.cbddlp);CHECK(result.plane_count==1);CHECK(result.layer_count==3);CHECK(result.repeated_z_records==1);CHECK(result.decreasing_z_records==1);CHECK(result.white==10);CHECK(result.black==14);CHECK(result.machine.empty());
+    CHECK((read_ctb_family_layer(path.string(),result,0).pixels==std::vector<uint8_t>{255,255,255,255,0,0,0,0}));
+    CHECK((read_ctb_family_layer(path.string(),result,2).pixels==std::vector<uint8_t>{0,0,255,255,255,255,255,255}));
+    CHECK_THROWS(inspect_ctb_family_v2(path.string()));CHECK_THROWS(read_ctb_family_v2_layer(path.string(),result,0));
+    ScopedTemporaryFile png(".png");std::filesystem::remove(std::filesystem::u8path(png.string()));save_ctb_family_layer_png(path.string(),result,2,0,png.string());CHECK(std::filesystem::file_size(std::filesystem::u8path(png.string()))>0);
+    bytes[84]=1;save();CHECK_THROWS(inspect_ctb_family(path.string()));bytes[84]=0;bytes[221]=0x85;save();CHECK_THROWS(inspect_ctb_family(path.string()));bytes[221]=0x86;bytes[128]=1;save();CHECK_THROWS(inspect_ctb_family(path.string()));
+}

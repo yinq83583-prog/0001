@@ -173,3 +173,7 @@ Build 189第二修复原生88组35,922断言持续通过，GUI有界路由已进
 ### Build 191 — 原生确认补支撑前后真实切片对比
 
 仅用户实际确认后、修改前读取真实完成的孤岛和合并可达性基准，保留同盘/原生print身份/实际工程对象ID/准确计划接触点及旧切片stamp。完成原生重切后打印报告可读取实际确认点（工程与实际完成切片对象均匹配，支持仍启用），核对同盘新stamp；变更/撤销/未完成/不一致明确不可验证。显示真实前后孤立区域、继承区域、全部未连通区域、未连通实际积分体积和新增接触数；其他更改可能影响对比，不假称因果/物理成功。不阻塞已确认修复（基准计算限额则不提供对比）。Windows原真实已确认多接触重切减少孤岛后实际报告基准/当前数值/接触核对，然后既有Undo，207旧门新增208待CI。
+
+### Build 192 — 旧版未加密 Photon/CBDDLP v1 原曝光只读检查
+
+以公开的 [pyphotonfile 实际原生版本分支](https://github.com/fookatchu/pyphotonfile/blob/master/pyphotonfile/photonfile.py)、[PhotonFileEditor 旧版布局](https://github.com/Photonsters/PhotonFileEditor/blob/master/PhotonFile.py) 与 [Catibo v2 规范研究](https://github.com/cbiffle/catibo/blob/master/doc/cbddlp-ctb.adoc) 对照，仅支持实际108字节header、单级二值位平面、36字节记录、保留字段为0的未加密v1子集，区段/原RGB555缩略图/完整实际RLE像素/原档变化严格核对，不猜缺像素或打印设置。v1原始重复/下降Z分别统计并保留原顺序（旧校准作业可能故意如此），绝不声称物理连续层或设备安全，不允许打印模板导出；可只读原曝光PNG/ZIP，原v2严格检查/模板不变。真实公开样本 [altLab 50微米校准文件](https://github.com/altlab/photon-resin-calibration/blob/master/resin-xp-finder/resin-test-50u.B100.2-20.photon) 独立逐字节JS核对770947字节、v1、1440×2560、14记录、全部51,609,600真实像素（白9,072,291/黑42,537,309）、两真实缩略图像素精确、某些实际Z重复且11次重复Z/1次下降Z，20个实际区域范围且无重叠；非正常打印顺序，不用于实体控制。另一公开pyphotonfile模板88456字节1层却声明8底层且RLE缺1像素，严格拒绝、不自动补。真实公开源均未写入仓库；native合成固定108字节3层重复/下降Z、真实二值像素、v2拒绝v1、原PNG、错误保留字段/短RLE/原层记录拒绝；Windows原格式回归后真实v1夹具逐层原像素、原记录顺序/禁打印导出及源字节工程不变，208旧门新增209待CI。

@@ -43140,3 +43140,30 @@ msgstr "未连通合并切片体积 修复前 → 后"
 
 msgid "Comparison uses verified saved contact lists and completed native slices. Other changes after repair can affect results; not a causal or physical print guarantee."
 msgstr "对比使用已核对的保存接触点及完整原生切片。修复后其他更改可能影响结果；不保证因果关系或实际打印成功。"
+
+msgid "Check CTB / CBDDLP / Photon"
+msgstr "检查 CTB / CBDDLP / Photon"
+
+msgid "Original exposure preview for unencrypted CTB v2, CBDDLP v2 and legacy Photon/CBDDLP v1. Legacy v1 is inspection-only."
+msgstr "未加密 CTB v2、CBDDLP v2 与旧版 Photon/CBDDLP v1 原曝光预览；旧版 v1 仅检查。"
+
+msgid "Select unencrypted CTB, CBDDLP or legacy Photon archive"
+msgstr "选择未加密 CTB、CBDDLP 或旧版 Photon 作业"
+
+msgid "Legacy unencrypted Photon/CBDDLP v1"
+msgstr "旧版未加密 Photon/CBDDLP v1"
+
+msgid "Original repeated Z records"
+msgstr "原始重复 Z 记录"
+
+msgid "Original decreasing Z records"
+msgstr "原始下降 Z 记录"
+
+msgid "Original record order is retained. Legacy v1 cannot be used as a printer-file export template."
+msgstr "保留原始记录顺序；旧版 v1 不作为打印文件导出模板。"
+
+msgid "Legacy Photon v1 is read-only. Original exposure PNG/ZIP can be saved; no printer file is generated."
+msgstr "旧版 Photon v1 仅只读。可保存原曝光 PNG/ZIP，不生成打印机作业。"
+
+msgid "CTB / CBDDLP / Photon archive integrity"
+msgstr "CTB / CBDDLP / Photon 作业完整性"

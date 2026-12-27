@@ -75,7 +75,8 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
     std::ifstream in(path,std::ios::binary);require(bool(in),"Cannot open legacy SLA job.");
     std::string line;uint64_t consumed=0,first_count=0,last_nonblank=0;
     std::vector<std::vector<XY>> first_paths;
-    size_t first_index=size_t(-1);bool previous_xy=false;double previous_x=0.,previous_y=0.;
+    size_t first_index=size_t(-1),group_index=0,previous_group_index=0;std::string active_label;
+    bool previous_xy=false;double previous_x=0.,previous_y=0.;
     auto canceled=[&]{return progress&&!progress(std::min(consumed,report.file_size),report.file_size);};
     if(canceled()){report.canceled=true;return report;}
     while(std::getline(in,line)) {
@@ -92,11 +93,12 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
             require(report.declared_layers&&num==report.layers.size()+1&&num<=report.declared_layers,"Legacy SLA layer markers are missing, duplicated or out of order.");
             require(report.layers.size()<max_layers,"Legacy SLA layer count exceeds limit.");
             if(!report.layers.empty())report.layers.back().end_offset=start;
-            report.layers.push_back({num,0,0,0});report.layers.back().start_offset=start;first_index=size_t(-1);previous_xy=false;
+            report.layers.push_back({num,0,0,0});report.layers.back().start_offset=start;first_index=size_t(-1);previous_xy=false;active_label.clear();group_index=0;previous_group_index=0;
         }else if(v.substr(0,6)==";TYPE:"){
             require(!report.layers.empty(),"Legacy SLA path type precedes the first layer.");
             const auto type=trim(v.substr(6));
             increment(report.type_counts,type);++report.layers.back().type_groups;
+            active_label=std::string(type);++group_index;++report.label_traces[active_label].groups;
             if(report.layers.size()==1){
                 require(report.first_groups.size()<max_groups,"Too many first-layer type groups.");
                 report.first_groups.push_back({std::string(type),0,0,false});
@@ -136,6 +138,16 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
                     else{
                         ++report.layer_xy_records;++report.layers.back().xy_records;
                         record_statistics(report.layers.back(),code=="G1",x,y,previous_xy,previous_x,previous_y);
+                        auto& label=active_label.empty()?report.unlabeled_trace:report.label_traces[active_label];
+                        if(label.last_layer!=report.layers.back().layer){
+                            label.last_layer=report.layers.back().layer;++label.layers_with_xy;
+                            if(active_label.empty())++label.groups;
+                        }
+                        ++label.trace.xy_records;
+                        const bool within=previous_xy&&previous_group_index==group_index;
+                        if(previous_xy&&!within)++label.incoming_boundary_segments;
+                        record_statistics(label.trace,code=="G1",x,y,within,previous_x,previous_y);
+                        previous_group_index=group_index;
                         previous_xy=true;previous_x=x;previous_y=y;
                         if(!report.has_xy){report.min_x=report.max_x=x;report.min_y=report.max_y=y;report.has_xy=true;}
                         else{report.min_x=std::min(report.min_x,x);report.max_x=std::max(report.max_x,x);report.min_y=std::min(report.min_y,y);report.max_y=std::max(report.max_y,y);}
@@ -168,6 +180,12 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
         report.total_connected_segments+=l.connected_segments;report.total_raw_trace_length+=l.raw_trace_length;
         if(l.raw_trace_length>longest){longest=l.raw_trace_length;report.longest_trace_layer=l.layer;}
     }
+    uint64_t grouped_xy=report.unlabeled_trace.trace.xy_records;
+    uint64_t grouped_segments=report.unlabeled_trace.trace.connected_segments+report.unlabeled_trace.incoming_boundary_segments;
+    for(const auto& [name,label]:report.label_traces){grouped_xy+=label.trace.xy_records;grouped_segments+=label.trace.connected_segments+label.incoming_boundary_segments;
+        require(label.groups==report.type_counts.at(name),"Legacy SLA label group count disagrees with inspection.");}
+    require(grouped_xy==report.layer_xy_records&&grouped_segments==report.total_connected_segments,
+        "Legacy SLA label totals disagree with original layers.");
     std::map<std::string,size_t> previous;
     for(size_t i=0;i<report.first_groups.size();++i){
         auto& group=report.first_groups[i];const auto it=previous.find(group.type);

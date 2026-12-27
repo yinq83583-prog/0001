@@ -24,6 +24,12 @@ struct ArcSlaFirstGroup {
     size_t previous_group=0; // previous group of same type, one based; zero if none
     bool same_ordered_xy=false;
 };
+// Aggregated only within the observed group occurrence, never bridges labels.
+struct ArcSlaLabelTrace {
+    ArcSlaLayerInfo trace;
+    uint64_t groups=0,layers_with_xy=0,incoming_boundary_segments=0;
+    uint32_t last_layer=0;
+};
 struct ArcSlaJobInspection {
     uint32_t declared_layers=0;
     uint64_t file_size=0,lines=0,commands=0,layer_xy_records=0,partial_xy_records=0,unlayered_xy_records=0;
@@ -39,6 +45,8 @@ struct ArcSlaJobInspection {
     std::vector<ArcSlaLayerInfo> layers;
     std::vector<ArcSlaFirstGroup> first_groups;
     std::map<std::string,uint64_t> command_counts,type_counts;
+    std::map<std::string,ArcSlaLabelTrace> label_traces;
+    ArcSlaLabelTrace unlabeled_trace;
 };
 ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,
     const std::function<bool(uint64_t,uint64_t)>& progress={});

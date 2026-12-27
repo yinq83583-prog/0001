@@ -3114,7 +3114,17 @@ void GUI_App::post_init()
                                             layer_detail->GetValue().Contains(_L("Visible raw trace length / longest step")+": 1.414 / 1.414")&&
                                             layer_detail->GetValue().Contains(_L("Filtered incoming cross-group segments excluded")+": 1")&&
                                             layer_detail->GetValue().Contains(_L("Visible G0 / G1 XY records")+": 1 / 1");
-                                        if(*support_checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual ARC selected support group excluded hidden incoming segment and matched raw statistics";}
+                                        if(*support_checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual ARC selected support group excluded hidden incoming segment and matched raw statistics";
+                                        auto* summary_mode=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-arc-summary-mode",dialog));
+                                        auto* summary_chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-arc-statistics-chart",dialog));
+                                        *support_checked=*support_checked&&summary_mode&&summary_chart&&text.Contains("SUPPORT: 2 | 2 | 4 | 4.243 | 0")&&text.Contains("SUPPORT-INTERFACE: 1 | 1 | 2 | 1.414 | 1");
+                                        if(*support_checked){
+                                            summary_mode->SetSelection(1);wxCommandEvent select_summary(wxEVT_CHOICE,summary_mode->GetId());select_summary.SetEventObject(summary_mode);summary_mode->GetEventHandler()->ProcessEvent(select_summary);
+                                            *support_checked=summary_chart->GetBitmap().IsOk();
+                                            if(*support_checked){auto pixels=summary_chart->GetBitmap().ConvertToImage();size_t purple=0;for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x)if(pixels.GetRed(x,y)==172&&pixels.GetGreen(x,y)==125&&pixels.GetBlue(x,y)==255)++purple;*support_checked=purple>0;}
+                                        }
+                                        if(*support_checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual ARC label totals and raw trace chart preserved mixed support groups";
+                                    }
 
                                 }
                                 dialog->EndModal(*support_checked?wxID_OK:wxID_CANCEL);

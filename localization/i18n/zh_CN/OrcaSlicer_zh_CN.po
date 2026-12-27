@@ -42795,3 +42795,18 @@ msgstr "已排除来自隐藏分组的跨组入线段"
 
 msgid "Visible G0 / G1 XY records"
 msgstr "可见 G0 / G1 XY 记录数"
+
+msgid "Whole-job path label statistics: groups / layers / explicit XY / within-group trace / incoming crossings"
+msgstr "整作业路径标签统计：组数／层数／完整XY／组内原始轨迹／跨组入线"
+
+msgid "Unlabeled layer records"
+msgstr "未标注分组的层记录"
+
+msgid "Raw trace units only. Incoming crossings counted separately, never inferred as support or exposure."
+msgstr "仅原始轨迹单位。跨组入线独立计数，不推断支撑或曝光。"
+
+msgid "Raw trace length by observed label"
+msgstr "按原始标签统计轨迹长度"
+
+msgid "Raw trace length by observed label (top five)"
+msgstr "按原始标签统计轨迹长度（前五）"

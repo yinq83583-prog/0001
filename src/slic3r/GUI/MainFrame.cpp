@@ -4702,6 +4702,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 detail+="\n"+_L("Observed path labels")+"\n";
                 for(const auto& item:result.type_counts)detail+=from_u8(item.first)+wxString::Format(": %llu\n",static_cast<unsigned long long>(item.second));
+                detail+="\n"+_L("Whole-job path label statistics: groups / layers / explicit XY / within-group trace / incoming crossings")+"\n";
+                auto append_label=[&](const wxString& name,const ArcSlaLabelTrace& row){
+                    detail+=name+wxString::Format(": %llu | %llu | %llu | %.3f | %llu\n",
+                        static_cast<unsigned long long>(row.groups),static_cast<unsigned long long>(row.layers_with_xy),
+                        static_cast<unsigned long long>(row.trace.xy_records),row.trace.raw_trace_length,static_cast<unsigned long long>(row.incoming_boundary_segments));};
+                if(result.unlabeled_trace.trace.xy_records)append_label(_L("Unlabeled layer records"),result.unlabeled_trace);
+                for(const auto& [name,row]:result.label_traces)append_label(from_u8(name),row);
+                detail+=_L("Raw trace units only. Incoming crossings counted separately, never inferred as support or exposure.")+"\n";
+
                 detail+="\n"+_L("Observed command tags (no execution semantics)")+"\n";
                 for(const auto& item:result.command_counts)detail+=from_u8(item.first)+wxString::Format(": %llu\n",static_cast<unsigned long long>(item.second));
                 detail+="\n"+_L("Read-only structural comparison. XY coordinates are recorded values, not verified machine motion or laser state. Source job and current project are unchanged.");
@@ -4729,8 +4738,29 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     dc.SelectObject(wxNullBitmap);
                 }
+                auto* chart_mode=new wxChoice(&dialog,wxID_ANY);chart_mode->SetName("entropy-sla-arc-summary-mode");
+                chart_mode->Append(_L("Original layer trace length (raw XY units)"));chart_mode->Append(_L("Raw trace length by observed label"));chart_mode->SetSelection(0);
+                left->Add(chart_mode,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
                 auto* summary_chart=new wxStaticBitmap(&dialog,wxID_ANY,chart);summary_chart->SetName("entropy-sla-arc-statistics-chart");
                 left->Add(summary_chart,0,wxALIGN_CENTER|wxALL,FromDIP(5));
+                chart_mode->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){
+                    if(chart_mode->GetSelection()!=1){summary_chart->SetBitmap(chart);chart_label->SetLabel(_L("Original layer trace length (raw XY units)"));dialog.Layout();return;}
+                    std::vector<std::pair<wxString,double>> values;
+                    if(result.unlabeled_trace.trace.xy_records)values.emplace_back(_L("Unlabeled layer records"),result.unlabeled_trace.trace.raw_trace_length);
+                    for(const auto& [label,row]:result.label_traces)values.emplace_back(from_u8(label),row.trace.raw_trace_length);
+                    std::stable_sort(values.begin(),values.end(),[](const auto& a,const auto& b){return a.second>b.second;});
+                    wxBitmap label_chart(345,105,24);if(!label_chart.IsOk())return;
+                    {wxMemoryDC dc(label_chart);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();dc.SetPen(*wxTRANSPARENT_PEN);
+                    dc.SetTextForeground(wxColour(219,230,238));const double max_value=values.empty()?0.:values.front().second;
+                    const size_t count=std::min(size_t(5),values.size());
+                    for(size_t i=0;i<count;++i){const int y=4+int(i)*20;const auto& row=values[i];
+                        wxString label=row.first;if(label.length()>19)label=label.Left(18)+"…";dc.DrawText(label,4,y);
+                        const int bar=int(std::lround(132.*row.second/std::max(1.e-9,max_value)));dc.SetBrush(wxBrush(wxColour(172,125,255)));if(bar>0)dc.DrawRectangle(125,y+3,bar,13);
+                        dc.DrawText(wxString::Format("%.1f",row.second),262,y);}
+                    dc.SelectObject(wxNullBitmap);}
+                    summary_chart->SetBitmap(label_chart);chart_label->SetLabel(_L("Raw trace length by observed label (top five)"));dialog.Layout();
+                });
+
                 left->Add(box,1,wxEXPAND|wxALL,FromDIP(8));columns->Add(left,1,wxEXPAND);
                 auto* right=new wxBoxSizer(wxVERTICAL);
                 auto* controls=new wxBoxSizer(wxHORIZONTAL);

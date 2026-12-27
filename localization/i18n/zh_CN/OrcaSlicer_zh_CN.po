@@ -42634,5 +42634,41 @@ msgstr "连接子树重定位受阻、未发生变化或无法保留全部已验
 msgid "Verified remapped subtree requests and rods"
 msgstr "已验证重映射的子树请求数及实际杆数"
 
+msgid "SLA orientation comparison"
+msgstr "SLA 智能朝向对比"
+
+msgid "Orientation comparison unavailable: invalid mesh or geometry work limit."
+msgstr "朝向对比不可用：网格无效或超出几何计算上限。"
+
+msgid "Compare the actual single selected instance in its current physical scale and mirror. Downward-facing area above 45° is a geometric screening proxy, not generated support or suction analysis."
+msgstr "比较当前单个实际实例的物理缩放、镜像和朝向；超过45°的朝下表面面积仅为几何风险估计，不是已生成支撑或吸杯分析。"
+
+msgid "Current orientation"
+msgstr "当前朝向"
+
+msgid "Lowest model height"
+msgstr "最小模型高度"
+
+msgid "Lowest downward-facing area"
+msgstr "最小朝下表面积"
+
+msgid "Balanced height and downward area"
+msgstr "高度与朝下表面积平衡"
+
+msgid "Example 30° tilt around X"
+msgstr "绕 X 轴倾斜30°示例"
+
+msgid "Compared physical orientations"
+msgstr "已对比物理朝向"
+
+msgid "Reduced candidate grid by geometry work budget"
+msgstr "受几何计算预算限制，使用较粗候选网格"
+
+msgid "Model height (mm) | downward area (mm²) | XY bounding area (mm²)"
+msgstr "模型高度（mm）｜朝下表面积（mm²）｜XY包围盒面积（mm²）"
+
+msgid "Cyan: relative model height. Orange: relative downward-facing area. Each series has its own scale."
+msgstr "青色：相对模型高度；橙色：相对朝下表面积。两系列各自独立刻度。"
+
 msgid "Automatically adjusted descendant anchors"
 msgstr "自动微调的后代锚点数量｜最大百分比偏移"

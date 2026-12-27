@@ -24,6 +24,7 @@
 #include "libslic3r/Measure.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include <map>
+#include "libslic3r/SLA/Rotfinder.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
 #include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/SLA/SupportBrush.hpp"
@@ -5957,4 +5958,31 @@ TEST_CASE("ARC factory and controller configuration sources remain raw and separ
     write(board,"M1000\nM606 X100\n");CHECK_THROWS(inspect_arc_controller_config(board.string()));
     write(cfg,"field=1\n");CHECK_THROWS(inspect_arc_factory_cfg(cfg.string()));
     boost::filesystem::remove_all(parent);
+}
+
+
+TEST_CASE("SLA orientation comparison uses real physical instance geometry and bounded work", "[Model][SLA]")
+{
+    const auto box=make_cube(10,20,30);
+    const auto advice=sla::analyze_orientation_options(box,Transform3d::Identity());
+    REQUIRE(advice.evaluated);CHECK_FALSE(advice.coarse);CHECK(advice.triangles==12);CHECK(advice.candidates>100);
+    CHECK(advice.options[0].height_mm==Catch::Approx(30.));
+    CHECK(advice.options[0].downward_area_mm2==Catch::Approx(200.));
+    CHECK(advice.options[0].xy_box_area_mm2==Catch::Approx(200.));
+    CHECK(advice.options[1].height_mm==Catch::Approx(10.).margin(1.e-5));
+    CHECK(advice.options[2].downward_area_mm2<=advice.options[0].downward_area_mm2);
+    CHECK(advice.options[4].radians==Catch::Approx(PI/6.));
+    const auto& tilt=advice.options[4];const Matrix3d r=Eigen::AngleAxisd(tilt.radians,tilt.axis).toRotationMatrix();
+    CHECK(tilt.height_mm==Catch::Approx(30.*std::abs(r(2,2))+20.*std::abs(r(2,1))));
+    Transform3d mirrored=Transform3d::Identity();mirrored.linear()=Vec3d(-2,1,1).asDiagonal();mirrored.translation()=Vec3d(900,450,300);
+    const auto physical=sla::analyze_orientation_options(box,mirrored);
+    REQUIRE(physical.evaluated);CHECK(physical.options[0].height_mm==Catch::Approx(30.));
+    CHECK(physical.options[0].downward_area_mm2==Catch::Approx(400.));
+    CHECK(physical.options[0].xy_box_area_mm2==Catch::Approx(400.));
+    CHECK(physical.options[1].height_mm==Catch::Approx(20.).margin(1.e-5));
+    const size_t work=box.its.vertices.size()+box.its.indices.size();
+    const auto coarse=sla::analyze_orientation_options(box,Transform3d::Identity(),8*work);
+    REQUIRE(coarse.evaluated);CHECK(coarse.coarse);CHECK(coarse.candidates<=8);
+    const auto denied=sla::analyze_orientation_options(box,Transform3d::Identity(),7*work);
+    CHECK(denied.limited);CHECK_FALSE(denied.evaluated);
 }

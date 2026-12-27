@@ -487,4 +487,73 @@ Vec2d find_min_z_height_rotation(const ModelObject &mo,
     return {rot[0], rot[1]};
 }
 
+OrientationAdvice analyze_orientation_options(const TriangleMesh& mesh,const Transform3d& instance,size_t work_budget)
+{
+    OrientationAdvice out;
+    const auto& its=mesh.its;out.triangles=its.indices.size();
+    if(its.indices.empty()||its.vertices.empty()||!instance.matrix().allFinite()||
+       std::abs(instance.linear().determinant())<1.e-12)return out;
+    if(its.indices.size()>1000000||its.vertices.size()>1000000){out.limited=true;return out;}
+    const size_t work=its.indices.size()+its.vertices.size();
+    if(!work||work_budget/work<8){out.limited=true;return out;}
+    // Transform real selected-instance geometry once. Translation cancels
+    // from normal, extent and area comparisons. Mirror changes winding.
+    std::vector<Vec3d> vertices;vertices.reserve(its.vertices.size());
+    for(const auto& v:its.vertices){
+        Vec3d p=instance.linear()*v.cast<double>();
+        if(!p.allFinite())return out;vertices.push_back(p);
+    }
+    struct Face {Vec3d normal;double area;};
+    std::vector<Face> faces;faces.reserve(its.indices.size());
+    const double winding=instance.linear().determinant()<0.?-1.:1.;
+    for(const auto& tri:its.indices){
+        for(int k=0;k<3;++k)if(tri[k]<0||size_t(tri[k])>=vertices.size())return out;
+        Vec3d cross=(vertices[size_t(tri[1])]-vertices[size_t(tri[0])]).cross(vertices[size_t(tri[2])]-vertices[size_t(tri[0])]);
+        const double norm=cross.norm();if(!std::isfinite(norm))return out;
+        if(norm<1.e-12){++out.degenerate;continue;}
+        faces.push_back({(winding/norm)*cross,norm*.5});
+    }
+    if(faces.empty())return out;
+    auto evaluate=[&](const Vec3d& axis,double angle){
+        OrientationOption o;o.axis=axis;o.radians=angle;
+        const Eigen::AngleAxisd rotate(angle,axis);const Matrix3d r=rotate.toRotationMatrix();
+        Vec3d lo=Vec3d::Constant(std::numeric_limits<double>::infinity()),hi=-lo;
+        for(const auto& p:vertices){const Vec3d q=r*p;lo=lo.cwiseMin(q);hi=hi.cwiseMax(q);}
+        const auto ext=hi-lo;o.height_mm=ext.z();o.xy_box_area_mm2=ext.x()*ext.y();
+        const Vec3d up=r.transpose()*Vec3d::UnitZ();
+        constexpr double threshold=.7071067811865476;
+        for(const auto& face:faces)if(face.normal.dot(up)<-threshold-1.e-10)o.downward_area_mm2+=face.area;
+        return o;
+    };
+    std::vector<OrientationOption> scores;
+    const size_t max_candidates=work_budget/work;
+    // Always include the current pose and a real explicit 30 degree X tilt.
+    scores.push_back(evaluate(Vec3d::UnitX(),0.));
+    scores.push_back(evaluate(Vec3d::UnitX(),PI/6.));out.options[4]=scores.back();
+    int azimuth=12,step=15;
+    if(max_candidates<146){azimuth=8;step=30;out.coarse=true;}
+    if(max_candidates<42){azimuth=4;step=45;out.coarse=true;}
+    if(max_candidates<15){azimuth=4;step=90;out.coarse=true;}
+    for(int a=0;a<azimuth&&scores.size()<max_candidates;++a){
+        const double phi=2.*PI*double(a)/azimuth;const Vec3d axis(std::cos(phi),std::sin(phi),0.);
+        for(int degrees=step;degrees<180&&scores.size()<max_candidates;degrees+=step){
+            if(a==0&&degrees==30)continue;
+            scores.push_back(evaluate(axis,PI*double(degrees)/180.));
+        }
+    }
+    if(scores.size()<max_candidates)scores.push_back(evaluate(Vec3d::UnitX(),PI));
+    out.candidates=scores.size();out.options[0]=scores.front();
+    const auto low_height=std::min_element(scores.begin(),scores.end(),[](const auto& a,const auto& b){
+        return a.height_mm!=b.height_mm?a.height_mm<b.height_mm:a.downward_area_mm2<b.downward_area_mm2;});
+    const auto low_overhang=std::min_element(scores.begin(),scores.end(),[](const auto& a,const auto& b){
+        return a.downward_area_mm2!=b.downward_area_mm2?a.downward_area_mm2<b.downward_area_mm2:a.height_mm<b.height_mm;});
+    out.options[1]=*low_height;out.options[2]=*low_overhang;
+    double maxh=0.,maxa=0.;for(const auto& o:scores){maxh=std::max(maxh,o.height_mm);maxa=std::max(maxa,o.downward_area_mm2);}
+    auto cost=[&](const auto& o){return (o.height_mm-low_height->height_mm)/std::max(1.e-9,maxh-low_height->height_mm)+
+        (o.downward_area_mm2-low_overhang->downward_area_mm2)/std::max(1.e-9,maxa-low_overhang->downward_area_mm2);};
+    out.options[3]=*std::min_element(scores.begin(),scores.end(),[&](const auto& a,const auto& b){
+        return cost(a)!=cost(b)?cost(a)<cost(b):std::abs(a.radians)<std::abs(b.radians);});
+    out.evaluated=true;return out;
+}
+
 }} // namespace Slic3r::sla

@@ -104,6 +104,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/SupportBrush.hpp"
+#include "libslic3r/SLA/Rotfinder.hpp"
 #include "libslic3r/PresetBundle.hpp"
 
 #include "Tab.hpp"
@@ -834,6 +835,88 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 m_plater->get_ui_job_worker().is_idle() &&
                 !m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false);
         };
+        auto* orientation_advice=new wxButton(workspace,wxID_ANY,_L("SLA orientation comparison"));
+        orientation_advice->SetName("entropy-sla-orientation-advice");workspace_sizer->Add(orientation_advice,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        auto orientation_ready=[this,points_ready]{
+            if(!points_ready()||!m_plater->get_selection().is_single_full_instance())return false;
+            const int i=m_plater->get_selection().get_object_idx();
+            const auto& objects=m_plater->model().objects;
+            return i>=0&&size_t(i)<objects.size()&&objects[size_t(i)]->instances.size()==1;
+        };
+        orientation_advice->Bind(wxEVT_UPDATE_UI,[this,workspace,orientation_advice,orientation_ready](wxUpdateUIEvent& evt){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(orientation_advice->IsShown()!=visible){orientation_advice->Show(visible);workspace->Layout();}
+            evt.Enable(orientation_ready());
+        });
+        orientation_advice->Bind(wxEVT_BUTTON,[this,orientation_ready](wxCommandEvent&){
+            if(!orientation_ready())return;
+            const size_t idx=size_t(m_plater->get_selection().get_object_idx());
+            auto* original=m_plater->model().objects[idx];
+            const auto object_id=original->id();const auto instance_id=original->instances.front()->id();
+            const Transform3d before=original->instances.front()->get_matrix();
+            try{
+                sla::OrientationAdvice report;
+                {wxBusyCursor busy;report=sla::analyze_orientation_options(original->raw_mesh(),before);}
+                if(!report.evaluated){
+                    wxMessageBox(_L("Orientation comparison unavailable: invalid mesh or geometry work limit."),_L("SLA orientation comparison"),wxOK|wxICON_WARNING,this);return;
+                }
+                wxDialog dialog(this,wxID_ANY,_L("SLA orientation comparison"),wxDefaultPosition,FromDIP(wxSize(760,560)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                dialog.SetName("entropy-sla-orientation-advice-dialog");
+                auto* layout=new wxBoxSizer(wxVERTICAL);
+                auto* intro=new wxStaticText(&dialog,wxID_ANY,_L("Compare the actual single selected instance in its current physical scale and mirror. Downward-facing area above 45° is a geometric screening proxy, not generated support or suction analysis."));
+                intro->Wrap(FromDIP(700));layout->Add(intro,0,wxALL|wxEXPAND,FromDIP(8));
+                const std::array<wxString,5> names{_L("Current orientation"),_L("Lowest model height"),_L("Lowest downward-facing area"),_L("Balanced height and downward area"),_L("Example 30° tilt around X")};
+                auto* options=new wxChoice(&dialog,wxID_ANY);options->SetName("entropy-sla-orientation-option");
+                for(const auto& name:names)options->Append(name);options->SetSelection(3);
+                layout->Add(options,0,wxALL|wxEXPAND,FromDIP(8));
+                auto* details=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(720,180)),wxTE_MULTILINE|wxTE_READONLY);
+                details->SetName("entropy-sla-orientation-detail");
+                wxString info=_L("Compared physical orientations")+wxString::Format(": %llu",static_cast<unsigned long long>(report.candidates));
+                if(report.coarse)info+=" | "+_L("Reduced candidate grid by geometry work budget");
+                info+="\n"+_L("Model height (mm) | downward area (mm²) | XY bounding area (mm²)")+"\n";
+                for(size_t i=0;i<names.size();++i){
+                    const auto& option=report.options[i];
+                    info+=names[i]+wxString::Format(": %.3f | %.3f | %.3f",option.height_mm,option.downward_area_mm2,option.xy_box_area_mm2)+"\n";
+                }
+                details->ChangeValue(info);layout->Add(details,1,wxALL|wxEXPAND,FromDIP(8));
+                constexpr int w=630,h=124;
+                wxBitmap chart(w,h,24);
+                if(chart.IsOk()){
+                    double max_height=0.,max_area=0.;
+                    for(const auto& o:report.options){max_height=std::max(max_height,o.height_mm);max_area=std::max(max_area,o.downward_area_mm2);}
+                    {
+                        wxMemoryDC dc(chart);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
+                        for(size_t i=0;i<names.size();++i){
+                            const auto& o=report.options[i];const int x=20+int(i)*120,bottom=h-18;
+                            const int height=int(std::lround((h-30.)*o.height_mm/std::max(1.e-9,max_height)));
+                            const int area=int(std::lround((h-30.)*o.downward_area_mm2/std::max(1.e-9,max_area)));
+                            dc.SetPen(*wxTRANSPARENT_PEN);dc.SetBrush(wxBrush(wxColour(56,216,237)));dc.DrawRectangle(x,bottom-height,32,height);
+                            dc.SetBrush(wxBrush(wxColour(244,123,61)));dc.DrawRectangle(x+36,bottom-area,32,area);
+                            dc.SetTextForeground(wxColour(219,230,238));dc.DrawText(wxString::Format("%llu",static_cast<unsigned long long>(i+1)),x+28,bottom+2);
+                        }
+                        dc.SelectObject(wxNullBitmap);
+                    }
+                }
+                auto* bitmap=new wxStaticBitmap(&dialog,wxID_ANY,chart);bitmap->SetName("entropy-sla-orientation-chart");
+                layout->Add(bitmap,0,wxALIGN_CENTER|wxALL,FromDIP(6));
+                auto* key=new wxStaticText(&dialog,wxID_ANY,_L("Cyan: relative model height. Orange: relative downward-facing area. Each series has its own scale."));
+                key->Wrap(FromDIP(700));layout->Add(key,0,wxALL|wxEXPAND,FromDIP(4));
+                layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));dialog.SetSizer(layout);dialog.CentreOnParent();
+                if(dialog.ShowModal()!=wxID_OK||!orientation_ready())return;
+                const int choice=options->GetSelection();
+                if(choice<=0||choice>=int(report.options.size()))return;
+                const auto& proposal=report.options[size_t(choice)];if(std::abs(proposal.radians)<1.e-10)return;
+                const auto& objects=m_plater->model().objects;
+                if(idx>=objects.size()||objects[idx]->id()!=object_id||objects[idx]->instances.size()!=1||
+                   objects[idx]->instances.front()->id()!=instance_id||
+                   !objects[idx]->instances.front()->get_matrix().matrix().isApprox(before.matrix(),1.e-8)||
+                   m_plater->get_selection().get_object_idx()!=int(idx))return;
+                m_plater->take_snapshot("SLA orientation comparison");
+                auto* target=objects[idx];
+                target->instances.front()->rotate(Eigen::AngleAxisd(proposal.radians,proposal.axis).toRotationMatrix());
+                m_plater->changed_object(*target);
+            }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("SLA orientation comparison"),wxOK|wxICON_ERROR,this);}
+        });
         auto* precise_cut=new wxButton(workspace,wxID_ANY,_L("Precise SLA cut"));
         precise_cut->SetName("entropy-sla-precise-cut");
         precise_cut->SetToolTip(_L("Split one closed model with an exact horizontal or inclined physical plane."));

@@ -161,6 +161,8 @@ try {
                 $log -notmatch 'Workspace smoke: actual SLA auxiliary lazy meshes=[1-9][0-9]*, swept pairs=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA recessed surface oriented down, lowest point on bed' -or
                 $log -notmatch 'Workspace smoke: one undo restored actual SLA surface orientation' -or
+                $log -notmatch 'Workspace smoke: real SLA orientation comparison chart applied chosen physical tilt and placed on bed' -or
+                $log -notmatch 'Workspace smoke: one undo restored exact original SLA orientation after advice' -or
                 $log -notmatch 'Workspace smoke: real elevated SLA surface measurement distance=3\.[0-9]+' -or
                 $log -notmatch 'Workspace smoke: real SLA three-point angle degrees=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA three-point fitted circle radius=[1-9]' -or

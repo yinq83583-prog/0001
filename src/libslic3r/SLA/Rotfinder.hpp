@@ -67,6 +67,20 @@ Vec2d find_least_supports_rotation(const ModelObject &modelobj,
 Vec2d find_min_z_height_rotation(const ModelObject &mo,
                                  const RotOptimizeParams &params = {});
 
+// Read-only deterministic comparison of real physical selected-instance mesh.
+// Downward-facing area is only a geometric support-risk proxy, not supports or suction simulation.
+struct OrientationOption {
+    Vec3d axis=Vec3d::UnitX();
+    double radians=0.,height_mm=0.,downward_area_mm2=0.,xy_box_area_mm2=0.;
+};
+struct OrientationAdvice {
+    std::array<OrientationOption,5> options; // current, low height, low downward area, balanced, example tilt
+    size_t candidates=0,triangles=0,degenerate=0;
+    bool evaluated=false,coarse=false,limited=false;
+};
+OrientationAdvice analyze_orientation_options(const TriangleMesh& mesh,const Transform3d& instance,
+    size_t work_budget=40000000);
+
 } // namespace sla
 } // namespace Slic3r
 

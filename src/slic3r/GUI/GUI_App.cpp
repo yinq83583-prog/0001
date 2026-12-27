@@ -219,6 +219,7 @@
 #include "3DScene.hpp"
 #include "MainFrame.hpp"
 #include "Plater.hpp"
+#include "libslic3r/SLA/Rotfinder.hpp"
 #include "GLCanvas3D.hpp"
 #include "EncodedFilament.hpp"
 #include "GeneratedConfig.hpp"
@@ -1948,12 +1949,53 @@ void GUI_App::post_init()
                             if(!plater_->can_undo())throw std::runtime_error("Actual SLA face alignment is not undoable");
                             *repair_stage=210;plater_->undo();return;
                         }
-                        if(*repair_stage==210) {
+                        if(*repair_stage==210||*repair_stage==308) {
                             auto* object=find_object();
                             if(!object || object->instances.size()!=1 ||
                                !object->instances.front()->get_matrix().matrix().isApprox(face_pose_before->matrix(),1.e-6))
                                 throw std::runtime_error("One undo did not restore actual SLA surface orientation");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored actual SLA surface orientation";
+                            if(*repair_stage==210){
+                                plater_->select_all();
+                                auto* advice_button=wxWindow::FindWindowByName("entropy-sla-orientation-advice",mainframe);
+                                if(advice_button)advice_button->UpdateWindowUI();
+                                if(!advice_button||!advice_button->IsEnabled())return;
+                                const auto advice=sla::analyze_orientation_options(object->raw_mesh(),object->instances.front()->get_matrix());
+                                if(!advice.evaluated)throw std::runtime_error("Actual SLA model orientation advice geometry unavailable");
+                                const auto expected=advice.options[4];
+                                timer->Stop();auto checked=std::make_shared<bool>(false);
+                                CallAfter([checked,expected]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-orientation-advice-dialog"));
+                                    if(!dialog)return;
+                                    auto* option=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-orientation-option",dialog));
+                                    auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-orientation-detail",dialog));
+                                    auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-orientation-chart",dialog));
+                                    if(option&&option->GetCount()==5&&detail&&chart&&chart->GetBitmap().IsOk()){
+                                        *checked=detail->GetValue().Contains(_L("Example 30° tilt around X")+wxString::Format(": %.3f | %.3f | %.3f",
+                                            expected.height_mm,expected.downward_area_mm2,expected.xy_box_area_mm2));
+                                        const wxImage image=chart->GetBitmap().ConvertToImage();size_t cyan=0,amber=0;
+                                        for(int y=0;y<image.GetHeight();++y)for(int x=0;x<image.GetWidth();++x){
+                                            if(image.GetRed(x,y)==56&&image.GetGreen(x,y)==216&&image.GetBlue(x,y)==237)++cyan;
+                                            if(image.GetRed(x,y)==244&&image.GetGreen(x,y)==123&&image.GetBlue(x,y)==61)++amber;
+                                        }
+                                        *checked=*checked&&cyan>0&&amber>0;
+                                        option->SetSelection(4);
+                                    }
+                                    dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent orient(wxEVT_BUTTON,advice_button->GetId());orient.SetEventObject(advice_button);advice_button->GetEventHandler()->ProcessEvent(orient);
+                                object=find_object();
+                                if(!*checked||!object||object->instances.size()!=1||
+                                   object->instances.front()->get_matrix().matrix().isApprox(face_pose_before->matrix(),1.e-6)||
+                                   std::abs(object->instance_bounding_box(0).size().z()-expected.height_mm)>1.e-3||
+                                   std::abs(object->instance_bounding_box(0).min.z())>1.e-3)
+                                    throw std::runtime_error("Actual SLA orientation comparison did not apply exact chosen physical tilt");
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA orientation comparison chart applied chosen physical tilt and placed on bed";
+                                if(!plater_->can_undo())throw std::runtime_error("SLA orientation advice not undoable");
+                                *repair_stage=308;plater_->undo();timer->Start(1800);return;
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: one undo restored exact original SLA orientation after advice";
+
                             // Elevate the actual cup on native supports. The
                             // measuring raycaster must match the rendered SLA
                             // model and never index pad/support as ModelVolume.

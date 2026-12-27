@@ -3018,6 +3018,7 @@ void GUI_App::post_init()
                                 if(detail){
                                     const auto text=detail->GetValue();
                                     *arc_checked=text.Contains(_L("Declared / observed legacy layers")+": 2 / 2")&&
+                                        text.Contains(_L("Unique final G100 record with line ending observed"))&&text.Contains(_L("Physical XY range not checked; coordinate scale and origin are unverified."))&&
                                         text.Contains(_L("Explicit XY records")+": 10")&&text.Contains(_L("Partial XY records (not reconstructed)")+": 1")&&
                                         text.Contains("X 0.000 .. 10.000 | Y 1.000 .. 11.000")&&
                                         text.Contains(_L("First-layer type groups")+": 4")&&
@@ -3080,6 +3081,42 @@ void GUI_App::post_init()
                                 stats_csv.find("\n2,2,1,1,1,1,1,1,")==std::string::npos)
                                 throw std::runtime_error("Actual ARC original layer CSV statistics mismatch");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real ARC whole-job raw trace chart, longest layer and verified CSV exported";
+                            // New offline synthetic fixture intentionally lacks the observed reference ending.
+                            // The original smoke fixture was verified above; no genuine user file is modified.
+                            arc_source.close();
+                            const std::string support_only="G5 L2\n;LAYER:1\n;TYPE:SUPPORT\nG0 X185 Y2\nG1 X186 Y3\n"
+                                ";LAYER:2\n;TYPE:SUPPORT\nG0 X5 Y6\nG1 X7 Y8\n;TYPE:WALL-OUTER\nG0 X8 Y9\nG1 X9 Y10\n;TYPE:SUPPORT-INTERFACE\nG0 X10 Y11\nG1 X11 Y12\n";
+                            {std::ofstream out(std::filesystem::u8path(arc_file.string()),std::ios::binary);out.write(support_only.data(),std::streamsize(support_only.size()));if(!out)throw std::runtime_error("ARC support-only fixture write failed");}
+                            if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_INSPECT",from_path(arc_file)))throw std::runtime_error("ARC support fixture unavailable");
+                            auto support_checked=std::make_shared<bool>(false);
+                            CallAfter([support_checked]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-arc-dialog"));if(!dialog)return;
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-detail",dialog));
+                                auto* groups=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-arc-group",dialog));
+                                auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-layer",dialog));
+                                auto* next=wxWindow::FindWindowByName("entropy-sla-arc-next",dialog);
+                                auto* layer_detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-layer-detail",dialog));
+                                auto* bitmap=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-arc-preview",dialog));
+                                if(detail&&groups&&layer&&next&&layer_detail&&bitmap&&bitmap->GetBitmap().IsOk()){
+                                    const auto text=detail->GetValue();
+                                    *support_checked=text.Contains(_L("Declared / observed legacy layers")+": 2 / 2")&&
+                                        text.Contains(_L("Reference ending not verified; layer count alone does not establish job completeness"))&&
+                                        text.Contains(_L("Physical XY range not checked; coordinate scale and origin are unverified."))&&
+                                        text.Contains("X 5.000 .. 186.000")&&layer->GetValue()==1&&groups->GetCount()==2&&groups->GetString(1).Contains("SUPPORT")&&
+                                        layer_detail->GetValue().Contains(_L("Visible explicit XY records")+": 2 / 2");
+                                    wxCommandEvent advance(wxEVT_BUTTON,next->GetId());advance.SetEventObject(next);next->GetEventHandler()->ProcessEvent(advance);
+                                    *support_checked=*support_checked&&layer->GetValue()==2&&groups->GetCount()==4&&groups->GetString(1).Contains("SUPPORT")&&
+                                        groups->GetString(2).Contains("WALL-OUTER")&&groups->GetString(3).Contains("SUPPORT-INTERFACE")&&
+                                        layer_detail->GetValue().Contains(_L("Visible explicit XY records")+": 6 / 6");
+                                    if(*support_checked){groups->SetSelection(3);wxCommandEvent select(wxEVT_CHOICE,groups->GetId());select.SetEventObject(groups);groups->GetEventHandler()->ProcessEvent(select);
+                                        *support_checked=layer_detail->GetValue().Contains(_L("Visible explicit XY records")+": 2 / 6")&&bitmap->GetBitmap().IsOk();}
+                                }
+                                dialog->EndModal(*support_checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent support_click(wxEVT_BUTTON,arc->GetId());support_click.SetEventObject(arc);arc->GetEventHandler()->ProcessEvent(support_click);
+                            {std::ifstream in(std::filesystem::u8path(arc_file.string()),std::ios::binary);const std::string actual((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());if(!*support_checked||actual!=support_only||find_object()!=object||plater_->model().objects.size()!=count_before)throw std::runtime_error("Actual ARC support-only and unverified-ending inspection failed");}
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual ARC support-only mixed layers and unverified ending remained read-only";
+
                             const auto factory_file=file.parent_path()/"workspace-arc-factory.cfg";
                             const auto controller_file=file.parent_path()/"workspace-arc-controller.gcode";
                             const std::string factory="[default]\nbuildareax=100\nbuildareay=101\nbuildareaz=200\nPumpingenable=2\nresintemperature=17\n";

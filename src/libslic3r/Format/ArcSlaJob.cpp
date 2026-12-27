@@ -73,7 +73,7 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
     const auto stamp=std::filesystem::last_write_time(path);report.modified=stamp;
     require(report.file_size>0&&report.file_size<=max_file,"Legacy SLA job is empty or exceeds inspection limit.");
     std::ifstream in(path,std::ios::binary);require(bool(in),"Cannot open legacy SLA job.");
-    std::string line;uint64_t consumed=0,first_count=0;
+    std::string line;uint64_t consumed=0,first_count=0,last_nonblank=0;
     std::vector<std::vector<XY>> first_paths;
     size_t first_index=size_t(-1);bool previous_xy=false;double previous_x=0.,previous_y=0.;
     auto canceled=[&]{return progress&&!progress(std::min(consumed,report.file_size),report.file_size);};
@@ -85,6 +85,7 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
         std::string_view v=line;
         if(report.lines==1&&v.size()>=3&&v.substr(0,3)=="\xef\xbb\xbf")v.remove_prefix(3);
         v=trim(v);
+        if(!v.empty())last_nonblank=report.lines;
         require(std::all_of(v.begin(),v.end(),[](unsigned char ch){return ch=='\t'||(ch>=32&&ch<127);}),"Invalid non-ASCII legacy SLA job record.");
         if(v.substr(0,7)==";LAYER:"){
             const auto num=integer(trim(v.substr(7)));
@@ -102,10 +103,17 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
                 first_paths.emplace_back();first_index=first_paths.size()-1;
             }
         }else if(!v.empty()&&v.front()!=';'){
+            const bool exact_reference_terminal=v=="G100";
             v=trim(v.substr(0,v.find(';')));
             auto code=next_token(v);
             require(code.size()>=2&&code.size()<=8&&(code.front()=='G'||code.front()=='M')&&digits(code.substr(1)),"Unsupported legacy SLA command framing.");
             increment(report.command_counts,code);++report.commands;
+            if(code=="G100"){
+                ++report.observed_terminal_tags;
+                if(exact_reference_terminal&&trim(v).empty()&&report.declared_layers&&report.layers.size()==report.declared_layers){
+                    report.observed_terminal_line=report.lines;report.observed_terminal_line_terminated=newline;
+                }
+            }
             if(code!="G0"&&code!="G1")previous_xy=false;
             if(code=="G5") {
                 while(!v.empty()){
@@ -153,6 +161,8 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
     require(!in.bad()&&consumed==report.file_size&&std::filesystem::file_size(path)==report.file_size&&
         std::filesystem::last_write_time(path)==stamp,"Legacy SLA job changed or could not be fully read.");
     require(report.declared_layers&&report.layers.size()==report.declared_layers&&report.has_xy,"Incomplete legacy SLA layer framing or no explicit layer XY records.");
+    report.observed_terminal_at_end=report.observed_terminal_tags==1&&report.observed_terminal_line!=0&&
+        report.observed_terminal_line==last_nonblank&&report.observed_terminal_line_terminated;
     double longest=0.;
     for(const auto& l:report.layers){
         report.total_connected_segments+=l.connected_segments;report.total_raw_trace_length+=l.raw_trace_length;

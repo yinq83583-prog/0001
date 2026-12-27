@@ -5926,6 +5926,7 @@ TEST_CASE("Legacy ARC SLA job inspection preserves actual layer framing and type
     write(job);
     const auto inspected=inspect_arc_sla_job(path.string());
     CHECK_FALSE(inspected.canceled);CHECK(inspected.declared_layers==2);REQUIRE(inspected.layers.size()==2);
+    CHECK(inspected.observed_terminal_at_end);CHECK(inspected.observed_terminal_tags==1);CHECK(inspected.observed_terminal_line_terminated);
     CHECK(inspected.layer_xy_records==10);CHECK(inspected.partial_xy_records==1);
     CHECK(inspected.min_x==Catch::Approx(0.));CHECK(inspected.max_x==Catch::Approx(10.));
     CHECK(inspected.min_y==Catch::Approx(1.));CHECK(inspected.max_y==Catch::Approx(11.));
@@ -6172,4 +6173,30 @@ TEST_CASE("SLA automatic nominal orientation comparison ranks only complete phys
     CHECK_FALSE(limited.evaluated);CHECK(limited.limited);CHECK(limited.options[0].layer_count==0);
     const auto contour_limited=sla::compare_orientation_layer_risks(box,Transform3d::Identity(),advice,.5,12000000,5);
     CHECK_FALSE(contour_limited.evaluated);CHECK(contour_limited.limited);
+}
+
+TEST_CASE("Legacy ARC read-only reference ending is distinct from layer framing and raw SUPPORT groups", "[Model][SLA]")
+{
+    ScopedTemporaryFile source(".gcode");
+    auto write=[&](const std::string& data){std::ofstream out(std::filesystem::u8path(source.string()),std::ios::binary);out.write(data.data(),std::streamsize(data.size()));};
+    const std::string support="G5 L2\n;LAYER:1\n;TYPE:SUPPORT\nG0 X185 Y2\nG1 X186 Y3\n"
+        ";LAYER:2\n;TYPE:SUPPORT\nG0 X5 Y6\nG1 X7 Y8\n;TYPE:WALL-OUTER\nG0 X8 Y9\nG1 X9 Y10\n;TYPE:SUPPORT-INTERFACE\nG0 X10 Y11\nG1 X11 Y12\n";
+    write(support);
+    const auto truncated=inspect_arc_sla_job(source.string());REQUIRE(truncated.layers.size()==2);CHECK(truncated.declared_layers==2);
+    CHECK_FALSE(truncated.observed_terminal_at_end);CHECK(truncated.observed_terminal_tags==0);CHECK(truncated.layer_xy_records==8);
+    CHECK(truncated.max_x==Catch::Approx(186.)); // raw units only, not 186 physical mm
+    const auto first=read_arc_sla_layer(source.string(),truncated,0);REQUIRE(first.groups==std::vector<std::string>{"SUPPORT"});REQUIRE(first.records.size()==2);
+    CHECK(first.records[0].group==1);CHECK(first.records[0].x==Catch::Approx(185.));CHECK(first.records[1].g1);
+    const auto second=read_arc_sla_layer(source.string(),truncated,1);REQUIRE(second.groups.size()==3);REQUIRE(second.records.size()==6);
+    CHECK(second.groups[0]=="SUPPORT");CHECK(second.groups[1]=="WALL-OUTER");CHECK(second.groups[2]=="SUPPORT-INTERFACE");
+    CHECK(second.records[0].group==1);CHECK(second.records[2].group==2);CHECK(second.records[4].group==3);
+    CHECK(truncated.type_counts.at("SUPPORT")==2);CHECK(truncated.type_counts.at("SUPPORT-INTERFACE")==1);
+    write(support+"G100\n");const auto observed=inspect_arc_sla_job(source.string());CHECK(observed.observed_terminal_at_end);CHECK(observed.observed_terminal_tags==1);CHECK(observed.observed_terminal_line_terminated);
+    CHECK(observed.layers.size()==truncated.layers.size());CHECK(observed.layer_xy_records==truncated.layer_xy_records);
+    write(support+"G100");const auto unfinished_line=inspect_arc_sla_job(source.string());CHECK_FALSE(unfinished_line.observed_terminal_at_end);CHECK_FALSE(unfinished_line.observed_terminal_line_terminated);
+    write(support+"G100 X1\n");CHECK_FALSE(inspect_arc_sla_job(source.string()).observed_terminal_at_end);
+    write(support+"G100 ;not bare\n");CHECK_FALSE(inspect_arc_sla_job(source.string()).observed_terminal_at_end);
+    write(support+"G100\nG100\n");CHECK_FALSE(inspect_arc_sla_job(source.string()).observed_terminal_at_end);
+    write(support+"G100\n;TYPE:SUPPORT\n");CHECK_FALSE(inspect_arc_sla_job(source.string()).observed_terminal_at_end);
+    write(support+"G100\nG1 X12 Y13\n");CHECK_FALSE(inspect_arc_sla_job(source.string()).observed_terminal_at_end);
 }

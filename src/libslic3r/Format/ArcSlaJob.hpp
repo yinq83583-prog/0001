@@ -28,6 +28,9 @@ struct ArcSlaJobInspection {
     uint32_t declared_layers=0;
     uint64_t file_size=0,lines=0,commands=0,layer_xy_records=0,partial_xy_records=0,unlayered_xy_records=0;
     bool canceled=false,has_xy=false;
+    // Observed ending pattern from the authentic legacy reference, not a device protocol guarantee.
+    uint64_t observed_terminal_tags=0,observed_terminal_line=0;
+    bool observed_terminal_at_end=false,observed_terminal_line_terminated=false;
     std::filesystem::file_time_type modified;
     double min_x=0.,min_y=0.,max_x=0.,max_y=0.;
     uint64_t file_fingerprint=14695981039346656037ULL,total_connected_segments=0;

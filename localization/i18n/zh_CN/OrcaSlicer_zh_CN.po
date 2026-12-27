@@ -42771,3 +42771,18 @@ msgstr "XY / XZ 投影：灰色原杆，青色选中请求，品红色后代杆�
 
 msgid "External re-anchoring may reposition descendant attachments along their same physical anchors to remain clear. Review the actual preview and maximum adjustment before applying."
 msgstr "重新挂接外端可能在后代原有物理锚杆上调整连接位置以满足净空。应用前请检查真实预览和最大调整比例。"
+
+msgid "Observed reference ending"
+msgstr "参考作业观察到的结尾"
+
+msgid "Unique final G100 record with line ending observed"
+msgstr "观察到唯一末尾 G100 记录且具有换行"
+
+msgid "Reference ending not verified; layer count alone does not establish job completeness"
+msgstr "未确认参考作业结尾；层数一致不能证明作业完整"
+
+msgid "Observed G100 tags"
+msgstr "观察到的 G100 标签数量"
+
+msgid "Physical XY range not checked; coordinate scale and origin are unverified."
+msgstr "未检查实际 XY 物理范围；原始坐标比例与原点尚未验证。"

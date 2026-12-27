@@ -4683,6 +4683,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(result.canceled)return;
                 wxString detail;
                 detail+=_L("Declared / observed legacy layers")+wxString::Format(": %u / %llu\n",result.declared_layers,static_cast<unsigned long long>(result.layers.size()));
+                detail+=_L("Observed reference ending")+": "+(result.observed_terminal_at_end?_L("Unique final G100 record with line ending observed"):_L("Reference ending not verified; layer count alone does not establish job completeness"))+"\n";
+                detail+=_L("Observed G100 tags")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.observed_terminal_tags));
+                detail+=_L("Physical XY range not checked; coordinate scale and origin are unverified.")+"\n";
                 detail+=_L("Explicit XY records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.layer_xy_records));
                 detail+=_L("Partial XY records (not reconstructed)")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.partial_xy_records));
                 detail+=_L("XY coordinate extent")+wxString::Format(": X %.3f .. %.3f | Y %.3f .. %.3f\n",result.min_x,result.max_x,result.min_y,result.max_y);

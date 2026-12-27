@@ -256,6 +256,7 @@ try {
                 $log -notmatch 'Workspace smoke: actual tilted drain bore core reviewed native model and support slices' -or
                 $log -notmatch 'Workspace smoke: selected actual bore sections show native record range and separate residual peaks' -or
                 $log -notmatch 'Workspace smoke: selected actual bore record displays native core and clipped section outlines' -or
+                $log -notmatch 'Workspace smoke: actual tilted bore native sampled free-region passage checked' -or
                 $log -notmatch 'Workspace smoke: one undo restored original automatic tapered hole state' -or
                 $log -notmatch 'Workspace smoke: real SLA crossbrace diameter regenerated, widened=[1-9]' -or
                 $log -notmatch 'Workspace smoke: one undo restored nominal SLA crossbrace tree' -or

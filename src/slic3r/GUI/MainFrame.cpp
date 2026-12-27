@@ -3923,6 +3923,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             drain_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Native record (0 = curve)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
             auto* drain_record=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,0,1000000,0);
             drain_record->SetName("entropy-sla-drain-core-record");drain_row->Add(drain_record,0,wxALL,FromDIP(4));
+            auto* drain_connect=new wxCheckBox(&dialog,wxID_ANY,_L("Check sampled bore connectivity"));
+            drain_connect->SetName("entropy-sla-drain-core-connect");drain_row->Add(drain_connect,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
             layout->Add(drain_row,0,wxEXPAND|wxALL,FromDIP(4));
             auto* vent_row=new wxBoxSizer(wxHORIZONTAL);
             vent_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Minimum inter-layer vent opening (mm², 0 = off)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
@@ -3996,7 +3998,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             detail->SetName("entropy-sla-wall-detail");
             layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
             layout->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(4));
-            drain_scan->Bind(wxEVT_BUTTON,[this,object_id,points_ready,detail,vent_chart,vent_chart_label,clear_vent_chart,drain_hole,drain_record,&dialog](wxCommandEvent&){
+            drain_scan->Bind(wxEVT_BUTTON,[this,object_id,points_ready,detail,vent_chart,vent_chart_label,clear_vent_chart,drain_hole,drain_record,drain_connect,&dialog](wxCommandEvent&){
                 clear_vent_chart();
                 if(!points_ready()){detail->SetValue(_L("Wait for native SLA processing to finish and check again."));return;}
                 const auto* po=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
@@ -4011,7 +4013,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 try{
                     const size_t selected=size_t(drain_hole->GetValue()),record=size_t(drain_record->GetValue());
                     if(record&&!selected){detail->SetValue(_L("Select a drain hole before a native record."));return;}
-                    SLADrainCoreReport report;{wxBusyCursor busy;report=po->drain_core_report(selected,record);}
+                    SLADrainCoreReport report;{wxBusyCursor busy;report=po->drain_core_report(selected,record,drain_connect->GetValue());}
                     if(!report.evaluated){detail->SetValue(report.limited?_L("Drain core review exceeded its geometry budget; no partial result."):_L("Drain core review requires complete native model and support slices."));return;}
                     wxString value=_L("Actual drain bore cores checked")+wxString::Format(": %llu\n",static_cast<unsigned long long>(report.holes.size()))+
                         _L("Hole | sampled layers | original shell layers | model residual layers | support/raft residual layers")+"\n";
@@ -4020,6 +4022,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     value+="\n"+_L("Hole | original core overlap | model residual | support/raft residual (mm³)")+"\n";
                     for(const auto& hole:report.holes)value+=wxString::Format("#%llu | %.3f | %.3f | %.3f\n",static_cast<unsigned long long>(hole.hole_index),hole.original_core_mm3,hole.model_residual_mm3,hole.support_residual_mm3);
                     value+="\n"+_L("Cyan: original shell overlap. Amber: model residual. Magenta: support/raft residual. The sampled 60% bore core is not a drainage or strength proof; no original-shell overlap means no verified bore coverage.");
+                    if(drain_connect->GetValue()){
+                        value+="\n"+_L("Sampled bore free-region connectivity (positive area, increasing records)")+"\n";
+                        for(const auto& hole:report.holes){const auto& c=hole.connectivity;value+=wxString::Format("#%llu: ",static_cast<unsigned long long>(hole.hole_index));
+                            if(!c.evaluated)value+=_L("Not verified (missing or insufficient sampled records)")+wxString::Format("; %llu\n",static_cast<unsigned long long>(c.gaps));
+                            else if(c.continuous)value+=_L("Continuous sampled passage")+wxString::Format(" | %llu–%llu | %.3f mm²\n",static_cast<unsigned long long>(c.first_record),static_cast<unsigned long long>(c.last_record),c.minimum_transition_mm2);
+                            else value+=_L("No monotone sampled passage")+wxString::Format(" | %llu\n",static_cast<unsigned long long>(c.first_unreachable_record));}
+                        value+=_L("Only sampled internal core connectivity, not exterior vent, liquid flow or print guarantee.")+"\n";
+                    }
                     if(selected>report.holes.size()){detail->SetValue(_L("Selected drain hole is not present."));return;}
                     if(selected){
                         const auto& hole=report.holes[selected-1];

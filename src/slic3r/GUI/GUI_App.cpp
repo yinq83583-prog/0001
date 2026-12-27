@@ -4777,15 +4777,20 @@ void GUI_App::post_init()
                             plater_->select_all();auto* wall_button=wxWindow::FindWindowByName("entropy-sla-wall-thickness",mainframe);
                             if(wall_button)wall_button->UpdateWindowUI();
                             if(!wall_button||!wall_button->IsEnabled())throw std::runtime_error("Actual drain core risk editor unavailable");
+                            const auto bore_connectivity=printed->drain_core_report(0,0,true);
+                            if(!bore_connectivity.evaluated||bore_connectivity.holes.size()!=1||!bore_connectivity.holes[0].connectivity.evaluated||bore_connectivity.holes[0].connectivity.sampled_layers<2)
+                                throw std::runtime_error("Actual tilted bore connectivity did not review consecutive native records");
+                            const auto native_connectivity=bore_connectivity.holes[0].connectivity;
                             timer->Stop();auto core_checked=std::make_shared<bool>(false);
-                            CallAfter([core_checked,bore]{
+                            CallAfter([core_checked,bore,native_connectivity]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));if(!dialog)return;
                                 auto* button=wxWindow::FindWindowByName("entropy-sla-drain-core-scan",dialog);
                                 auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-wall-detail",dialog));
                                 auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-vent-chart",dialog));
                                 auto* selected=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-core-hole",dialog));
                                 auto* record=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-core-record",dialog));
-                                if(button&&detail&&chart&&selected&&record){
+                                auto* connectivity=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-drain-core-connect",dialog));
+                                if(button&&detail&&chart&&selected&&record&&connectivity){
                                     wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
                                     const auto& hole=bore.holes[0];*core_checked=detail->GetValue().Contains(_L("Actual drain bore cores checked")+": 1")&&
                                         detail->GetValue().Contains(wxString::Format("#1 | %.3f | %.3f | %.3f",hole.original_core_mm3,hole.model_residual_mm3,hole.support_residual_mm3))&&
@@ -4806,6 +4811,10 @@ void GUI_App::post_init()
                                             if(*core_checked){auto pixels=chart->GetBitmap().ConvertToImage();size_t cyan=0,gray=0;for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x){if(pixels.GetRed(x,y)==56&&pixels.GetGreen(x,y)==216&&pixels.GetBlue(x,y)==237)++cyan;if(pixels.GetRed(x,y)==145&&pixels.GetGreen(x,y)==158&&pixels.GetBlue(x,y)==175)++gray;}*core_checked=cyan>0&&gray>0;}
                                         }
                                     }
+                                    if(*core_checked){selected->SetValue(0);record->SetValue(0);connectivity->SetValue(true);button->GetEventHandler()->ProcessEvent(click);
+                                        *core_checked=detail->GetValue().Contains(_L("Sampled bore free-region connectivity (positive area, increasing records)"))&&
+                                            detail->GetValue().Contains(native_connectivity.continuous?_L("Continuous sampled passage")+wxString::Format(" | %llu–%llu | %.3f mm²",static_cast<unsigned long long>(native_connectivity.first_record),static_cast<unsigned long long>(native_connectivity.last_record),native_connectivity.minimum_transition_mm2):_L("No monotone sampled passage")+wxString::Format(" | %llu",static_cast<unsigned long long>(native_connectivity.first_unreachable_record)))&&
+                                            detail->GetValue().Contains(_L("Only sampled internal core connectivity, not exterior vent, liquid flow or print guarantee."))&&chart->IsShown();}
                                 }
                                 dialog->EndModal(*core_checked?wxID_OK:wxID_CANCEL);
                             });
@@ -4814,6 +4823,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual tilted drain bore core reviewed native model and support slices";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: selected actual bore sections show native record range and separate residual peaks";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: selected actual bore record displays native core and clipped section outlines";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual tilted bore native sampled free-region passage checked";
                             timer->Start(1800);
 
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: automatic tilted SLA taper verified entry and far exit layers="<<checked;

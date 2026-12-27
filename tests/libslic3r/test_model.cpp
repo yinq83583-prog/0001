@@ -6268,5 +6268,20 @@ TEST_CASE("SLA bore core review distinguishes real model and support slice resid
     double area=0.;for(const auto& poly:selected.section.model_overlap)area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
     CHECK(area==Catch::Approx(selected.section.sample.model_area_mm2));
     const auto empty=analyze_sla_drain_cores(box,holes,sample,12000000,2000000,1,8);REQUIRE(empty.evaluated);CHECK(empty.section.hole_index==0);CHECK(empty.section.core.empty());
+    const std::vector<SLADrainCoreLayerView> clear{{nullptr,nullptr,1.,.5,7},{nullptr,nullptr,2.,.5,8},{nullptr,nullptr,3.,.5,9}};
+    const auto continuous=analyze_sla_drain_cores(box,holes,clear,12000000,2000000,0,0,true);REQUIRE(continuous.evaluated);REQUIRE(continuous.holes.size()==1);
+    CHECK(continuous.holes[0].connectivity.continuous);CHECK(continuous.holes[0].connectivity.minimum_transition_mm2>4.);
+    auto blocked=clear;blocked[1].support=&section;const auto closed=analyze_sla_drain_cores(box,holes,blocked,12000000,2000000,0,0,true);
+    REQUIRE(closed.evaluated);CHECK_FALSE(closed.holes[0].connectivity.continuous);CHECK(closed.holes[0].connectivity.first_unreachable_record==8);
     const auto denied=analyze_sla_drain_cores(box,holes,sample,1);CHECK_FALSE(denied.evaluated);CHECK(denied.limited);CHECK(denied.holes.empty());
+}
+
+TEST_CASE("SLA bore monotone free regions cannot jump between disconnected components", "[Model][SLA]")
+{
+    auto rect=[](double x){return ExPolygon{Point(scaled(x),0),Point(scaled(x+2.),0),Point(scaled(x+2.),scaled(2.)),Point(scaled(x),scaled(2.))};};
+    const auto a=rect(0.),b=rect(10.);const std::vector<SLADrainOpenLayer> split{{1,{a}},{2,{a,b}},{3,{b}}};
+    size_t contour=10000,pairs=100;auto disconnected=analyze_sla_bore_connectivity(split,contour,pairs);REQUIRE(disconnected.evaluated);CHECK_FALSE(disconnected.continuous);CHECK(disconnected.first_unreachable_record==3);
+    const std::vector<SLADrainOpenLayer> connected{{1,{a}},{2,{a,b}},{3,{a}}};auto pass=analyze_sla_bore_connectivity(connected,contour,pairs);REQUIRE(pass.evaluated);CHECK(pass.continuous);CHECK(pass.minimum_transition_mm2==Catch::Approx(4.));
+    const std::vector<SLADrainOpenLayer> gap{{1,{a}},{3,{a}}};auto unverified=analyze_sla_bore_connectivity(gap,contour,pairs);CHECK_FALSE(unverified.evaluated);CHECK(unverified.gaps==1);CHECK_FALSE(unverified.continuous);
+    size_t zero=0;CHECK(analyze_sla_bore_connectivity(connected,contour,zero).limited);
 }

@@ -280,11 +280,24 @@ struct SLADrainCoreSample {
     size_t slice_record=0;
     double z_mm=0.,original_area_mm2=0.,model_area_mm2=0.,support_area_mm2=0.;
 };
+struct SLADrainOpenLayer {
+    size_t slice_record=0;
+    ExPolygons free_regions;
+};
+struct SLADrainConnectivity {
+    size_t sampled_layers=0,first_record=0,last_record=0,first_unreachable_record=0,gaps=0;
+    double minimum_transition_mm2=0.;
+    bool evaluated=false,continuous=false,limited=false;
+};
+// Positive-area, monotonically increasing native slice-record reachability.
+// This does not prove physical flow, connectivity outside the sampled core, or an exterior vent.
+SLADrainConnectivity analyze_sla_bore_connectivity(const std::vector<SLADrainOpenLayer>& layers,size_t& contour_budget,size_t& pair_budget);
 struct SLADrainCoreFinding {
     size_t hole_index=0,sampled_layers=0,original_shell_layers=0,model_residual_layers=0,support_residual_layers=0;
     double original_core_mm3=0.,model_residual_mm3=0.,support_residual_mm3=0.;
     std::vector<SLADrainCoreSample> samples;
     SLADrainCoreSample model_peak,support_peak;
+    SLADrainConnectivity connectivity;
 };
 struct SLADrainCoreSection {
     size_t hole_index=0;
@@ -298,7 +311,7 @@ struct SLADrainCoreReport {
 };
 SLADrainCoreReport analyze_sla_drain_cores(const TriangleMesh& original,const sla::DrainHoles& holes,
     const std::vector<SLADrainCoreLayerView>& layers,size_t work_limit=12000000,size_t contour_limit=2000000,
-    size_t selected_hole=0,size_t selected_record=0);
+    size_t selected_hole=0,size_t selected_record=0,bool check_connectivity=false);
 
 // A read-only proposal for a completed exposure stack. Each edit appends real
 // surface contacts while retaining existing points (in model object coordinates).
@@ -399,7 +412,7 @@ public:
     sla::SupportMemberExactOverlap exact_support_component_overlap(size_t first,size_t second) const;
     sla::WallThicknessReport wall_thickness_report(double threshold_mm, size_t sample_limit = 40000) const;
     SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false,size_t pocket_layer = 0,double vent_area_threshold_mm2=0.) const;
-    SLADrainCoreReport drain_core_report(size_t selected_hole=0,size_t selected_record=0) const;
+    SLADrainCoreReport drain_core_report(size_t selected_hole=0,size_t selected_record=0,bool check_connectivity=false) const;
 
     // The public Slice record structure. It corresponds to one printable layer.
     class SliceRecord {

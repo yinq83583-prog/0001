@@ -42894,3 +42894,21 @@ msgstr "灰：实际孔内通道；左青：原壳；中橙：模型；右品红
 
 msgid "Actual bore intersection outlines in native slice plane"
 msgstr "原生切片平面的排液孔实际交集轮廓"
+
+msgid "Check sampled bore connectivity"
+msgstr "检查孔内采样连通性"
+
+msgid "Sampled bore free-region connectivity (positive area, increasing records)"
+msgstr "孔内实际自由区域连通性（正面积、连续递增切片记录）"
+
+msgid "Not verified (missing or insufficient sampled records)"
+msgstr "未验证（采样记录缺失或不足）"
+
+msgid "Continuous sampled passage"
+msgstr "采样通道连续"
+
+msgid "No monotone sampled passage"
+msgstr "未发现递增层间连续采样通道"
+
+msgid "Only sampled internal core connectivity, not exterior vent, liquid flow or print guarantee."
+msgstr "仅孔内采样连通性，不代表外部通气、液体流动或打印保证。"

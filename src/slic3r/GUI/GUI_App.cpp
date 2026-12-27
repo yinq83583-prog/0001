@@ -7420,6 +7420,7 @@ void GUI_App::post_init()
                         }else if(origin_route_selected&&repair&&repair->IsModal()){
                             auto* source=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-repair-source-layer",repair));auto* yes=repair->FindWindow(wxID_YES);
                             *origin_handoff=source&&size_t(source->GetValue())==earliest&&yes&&!yes->IsEnabled();
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: scoped origin expected="<<earliest<<", actual="<<(source?source->GetValue():-1)<<", yes="<<(yes?int(yes->IsEnabled()):-1);
                             origin_route_timer.Stop();repair->EndModal(wxID_NO);
                         }else if(origin_route_ticks>200){origin_route_timer.Stop();
                             BOOST_LOG_TRIVIAL(error)<<"Scoped origin repair route timed out, selected="<<origin_route_selected;

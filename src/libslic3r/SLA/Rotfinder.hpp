@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <array>
+#include <vector>
 
 #include <libslic3r/Point.hpp>
 #include <utility>
@@ -94,6 +95,18 @@ struct OrientationSectionAdvice {
 };
 OrientationSectionAdvice analyze_orientation_sections(const TriangleMesh& mesh,const Transform3d& instance,
     const OrientationAdvice& advice,size_t work_budget=12000000);
+
+// Complete model-only mid-layer sections for a selected physical orientation.
+// Nominal pitch and the truncated final interval are independent of printer settings.
+struct OrientationLayerSection { double z_mm=0.,thickness_mm=0.,area_mm2=0.; };
+struct OrientationLayerProfile {
+    std::vector<OrientationLayerSection> layers;
+    size_t peak_layer=0,largest_change_layer=0;
+    double peak_mm2=0.,largest_change_mm2=0.,volume_mm3=0.;
+    bool evaluated=false,limited=false,open_mesh=false;
+};
+OrientationLayerProfile analyze_orientation_layer_profile(const TriangleMesh& mesh,const Transform3d& instance,
+    const OrientationOption& option,double pitch_mm,size_t work_budget=12000000);
 
 } // namespace sla
 } // namespace Slic3r

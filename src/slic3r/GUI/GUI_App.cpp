@@ -1966,8 +1966,10 @@ void GUI_App::post_init()
                                 const auto expected=advice.options[4];
                                 const auto sections=sla::analyze_orientation_sections(object->raw_mesh(),object->instances.front()->get_matrix(),advice);
                                 if(!sections.evaluated)throw std::runtime_error("Actual closed cup section comparison unavailable");
+                                const auto profile=sla::analyze_orientation_layer_profile(object->raw_mesh(),object->instances.front()->get_matrix(),expected,.1);
+                                if(!profile.evaluated||profile.layers.size()<2)throw std::runtime_error("Actual SLA nominal orientation layer profile unavailable");
                                 timer->Stop();auto checked=std::make_shared<bool>(false);
-                                CallAfter([checked,expected,sections]{
+                                CallAfter([checked,expected,sections,profile]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-orientation-advice-dialog"));
                                     if(!dialog)return;
                                     auto* option=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-orientation-option",dialog));
@@ -2001,6 +2003,22 @@ void GUI_App::post_init()
                                             if(*checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA orientation sampled actual closed model sections and charted peak areas";
                                         }else *checked=false;
                                         option->SetSelection(4);
+                                        auto* profile_button=wxWindow::FindWindowByName("entropy-sla-orientation-profile",dialog);
+                                        if(*checked&&profile_button&&section_chart){
+                                            wxCommandEvent inspect(wxEVT_BUTTON,profile_button->GetId());inspect.SetEventObject(profile_button);profile_button->GetEventHandler()->ProcessEvent(inspect);
+                                            *checked=detail->GetValue().Contains(_L("Nominal model-only layers")+wxString::Format(": %llu | %.2f mm",static_cast<unsigned long long>(profile.layers.size()),.1))&&
+                                                detail->GetValue().Contains(_L("Peak area (mm²) and layer")+wxString::Format(": %.3f | %llu",profile.peak_mm2,static_cast<unsigned long long>(profile.peak_layer+1)))&&
+                                                detail->GetValue().Contains(_L("Integrated model section volume (mm³)")+wxString::Format(": %.3f",profile.volume_mm3))&&section_chart->GetBitmap().IsOk()&&section_chart->IsShown();
+                                            if(*checked){
+                                                auto pixels=section_chart->GetBitmap().ConvertToImage();size_t cyan=0,amber=0;
+                                                for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x){
+                                                    if(pixels.GetRed(x,y)==56&&pixels.GetGreen(x,y)==216&&pixels.GetBlue(x,y)==237)++cyan;
+                                                    if(pixels.GetRed(x,y)==244&&pixels.GetGreen(x,y)==123&&pixels.GetBlue(x,y)==61)++amber;
+                                                }
+                                                *checked=cyan>0&&amber>0;
+                                            }
+                                            if(*checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected SLA orientation evaluated nominal physical layers and area profile";
+                                        }else *checked=false;
                                     }
                                     dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
                                 });

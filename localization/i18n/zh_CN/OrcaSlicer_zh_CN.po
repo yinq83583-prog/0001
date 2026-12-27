@@ -42702,3 +42702,21 @@ msgstr "采样峰值面积最小的朝向"
 
 msgid "Real model-only section samples; not every print layer, supports, suction force or actual separation load."
 msgstr "真实模型独立截面采样；不是所有实际打印层，不含支撑，不等于吸杯力或真实剥离载荷。"
+
+msgid "Analyze selected orientation at nominal layer pitch"
+msgstr "按指定层厚分析选中朝向"
+
+msgid "Nominal model-only layers"
+msgstr "名义模型层数"
+
+msgid "Peak area (mm²) and layer"
+msgstr "峰值面积（mm²）及层号"
+
+msgid "Largest adjacent area change (mm²)"
+msgstr "最大相邻层面积变化（mm²）"
+
+msgid "Integrated model section volume (mm³)"
+msgstr "模型截面积分体积（mm³）"
+
+msgid "Cyan: maximum model area per chart column. Orange: peak area layer. Nominal mid-layer sections, not actual printer exposure, supports, or separation force."
+msgstr "青色：每图列最大模型面积；橙色：峰值面积层。为名义层中面截面，不代表实际打印曝光、支撑或剥离力。"

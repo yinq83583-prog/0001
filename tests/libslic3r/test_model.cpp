@@ -6042,3 +6042,23 @@ TEST_CASE("SLA orientation section advice uses actual model-only contours at phy
     const auto coarse=sla::analyze_orientation_sections(box,Transform3d::Identity(),advice,5*box.its.indices.size()*8);
     REQUIRE(coarse.evaluated);CHECK(coarse.samples_per_option==8);CHECK(coarse.options[0].peak_mm2==Catch::Approx(200.).margin(.01));
 }
+
+TEST_CASE("SLA orientation full model-only layer profile uses nominal physical pitch and partial final layer", "[Model][SLA]")
+{
+    const auto box=make_cube(10,20,1.25);
+    const auto advice=sla::analyze_orientation_options(box,Transform3d::Identity());REQUIRE(advice.evaluated);
+    const auto result=sla::analyze_orientation_layer_profile(box,Transform3d::Identity(),advice.options[0],.2);
+    REQUIRE(result.evaluated);REQUIRE(result.layers.size()==7);
+    CHECK(result.peak_mm2==Catch::Approx(200.).margin(.01));CHECK(result.largest_change_mm2==Catch::Approx(0.).margin(.01));
+    CHECK(result.volume_mm3==Catch::Approx(250.).margin(.02));CHECK(result.layers.back().thickness_mm==Catch::Approx(.05));
+    CHECK(result.layers.back().z_mm==Catch::Approx(1.225));
+    for(const auto& layer:result.layers)CHECK(layer.area_mm2==Catch::Approx(200.).margin(.01));
+    Transform3d mirrored=Transform3d::Identity();mirrored.linear()=Vec3d(-2,1,1).asDiagonal();
+    const auto other=sla::analyze_orientation_layer_profile(box,mirrored,advice.options[0],.2);
+    REQUIRE(other.evaluated);CHECK(other.peak_mm2==Catch::Approx(400.).margin(.01));CHECK(other.volume_mm3==Catch::Approx(500.).margin(.02));
+    const auto limited=sla::analyze_orientation_layer_profile(box,Transform3d::Identity(),advice.options[0],.2,box.its.indices.size()*6);
+    CHECK_FALSE(limited.evaluated);CHECK(limited.limited);CHECK(limited.layers.empty());
+    auto open=box;open.its.indices.pop_back();const auto invalid=sla::analyze_orientation_layer_profile(open,Transform3d::Identity(),advice.options[0],.2);
+    CHECK_FALSE(invalid.evaluated);CHECK(invalid.open_mesh);CHECK(invalid.layers.empty());
+    CHECK_FALSE(sla::analyze_orientation_layer_profile(box,Transform3d::Identity(),advice.options[0],0.).evaluated);
+}

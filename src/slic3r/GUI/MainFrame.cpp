@@ -949,6 +949,49 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         }
                     }catch(const std::exception& ex){details->ChangeValue(info+"\n"+from_u8(ex.what()));dialog.Layout();}
                 });
+                auto* profile_row=new wxBoxSizer(wxHORIZONTAL);
+                auto* layer_pitch=new wxChoice(&dialog,wxID_ANY);layer_pitch->SetName("entropy-sla-orientation-profile-pitch");
+                for(const auto* pitch:{"0.05 mm","0.10 mm","0.20 mm","0.50 mm"})layer_pitch->Append(pitch);
+                layer_pitch->SetSelection(1);profile_row->Add(layer_pitch,0,wxALL|wxALIGN_CENTER_VERTICAL,FromDIP(4));
+                auto* profile_button=new wxButton(&dialog,wxID_ANY,_L("Analyze selected orientation at nominal layer pitch"));
+                profile_button->SetName("entropy-sla-orientation-profile");profile_row->Add(profile_button,1,wxALL|wxEXPAND,FromDIP(4));layout->Add(profile_row,0,wxEXPAND);
+                auto clear_profile=[&](wxCommandEvent&){section_chart->SetBitmap(wxNullBitmap);section_chart->Hide();details->ChangeValue(info);dialog.Layout();};
+                layer_pitch->Bind(wxEVT_CHOICE,clear_profile);options->Bind(wxEVT_CHOICE,clear_profile);
+                profile_button->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    section_chart->SetBitmap(wxNullBitmap);section_chart->Hide();details->ChangeValue(info);
+                    const auto& current=m_plater->model().objects;
+                    if(idx>=current.size()||current[idx]->id()!=object_id||instance_index>=current[idx]->instances.size()||
+                       current[idx]->instances[instance_index]->id()!=instance_id||
+                       !current[idx]->instances[instance_index]->get_matrix().matrix().isApprox(before.matrix(),1.e-8)){
+                        details->ChangeValue(info+"\n"+_L("Selected instance changed. Reopen orientation comparison."));dialog.Layout();return;
+                    }
+                    const int selected=options->GetSelection(),pitch_index=layer_pitch->GetSelection();
+                    const std::array<double,4> pitches{.05,.1,.2,.5};
+                    if(selected<0||selected>=int(names.size())||pitch_index<0||pitch_index>=int(pitches.size()))return;
+                    try{
+                        sla::OrientationLayerProfile profile;
+                        {wxBusyCursor busy;profile=sla::analyze_orientation_layer_profile(current[idx]->raw_mesh(),before,report.options[size_t(selected)],pitches[size_t(pitch_index)]);}
+                        if(!profile.evaluated){details->ChangeValue(info+"\n"+(profile.open_mesh?_L("Section sampling requires a closed input mesh."):_L("Section sampling unavailable or exceeded its work budget.")));dialog.Layout();return;}
+                        wxString result=info+"\n"+names[size_t(selected)]+"\n"+_L("Nominal model-only layers")+wxString::Format(": %llu | %.2f mm\n",static_cast<unsigned long long>(profile.layers.size()),pitches[size_t(pitch_index)])+
+                            _L("Peak area (mm²) and layer")+wxString::Format(": %.3f | %llu\n",profile.peak_mm2,static_cast<unsigned long long>(profile.peak_layer+1))+
+                            _L("Largest adjacent area change (mm²)")+wxString::Format(": %.3f\n",profile.largest_change_mm2)+
+                            _L("Integrated model section volume (mm³)")+wxString::Format(": %.3f\n",profile.volume_mm3)+
+                            _L("Cyan: maximum model area per chart column. Orange: peak area layer. Nominal mid-layer sections, not actual printer exposure, supports, or separation force.");
+                        details->ChangeValue(result);
+                        constexpr int pw=630,ph=100;wxBitmap bm(pw,ph,24);
+                        if(bm.IsOk()){
+                            {wxMemoryDC dc(bm);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();dc.SetPen(*wxTRANSPARENT_PEN);
+                            constexpr int columns=600,bottom=ph-8;
+                            std::array<double,columns> heights{};
+                            for(size_t j=0;j<profile.layers.size();++j){const size_t x=j*columns/profile.layers.size();heights[x]=std::max(heights[x],profile.layers[j].area_mm2);}
+                            dc.SetBrush(wxBrush(wxColour(56,216,237)));
+                            for(size_t x=0;x<heights.size();++x){const int height=int(std::lround((ph-16.)*heights[x]/profile.peak_mm2));if(height>0)dc.DrawRectangle(15+int(x),bottom-height,1,height);}
+                            dc.SetBrush(wxBrush(wxColour(244,123,61)));const int peak_x=15+int(profile.peak_layer*columns/profile.layers.size());dc.DrawRectangle(peak_x,bottom-(ph-16),2,ph-16);
+                            dc.SelectObject(wxNullBitmap);}
+                            section_chart->SetBitmap(bm);section_chart->Show();dialog.Layout();
+                        }
+                    }catch(const std::exception& ex){details->ChangeValue(info+"\n"+from_u8(ex.what()));dialog.Layout();}
+                });
                 layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));dialog.SetSizer(layout);dialog.CentreOnParent();
                 if(dialog.ShowModal()!=wxID_OK||!orientation_ready())return;
                 const int choice=options->GetSelection();

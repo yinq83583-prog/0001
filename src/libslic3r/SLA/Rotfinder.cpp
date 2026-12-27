@@ -640,4 +640,44 @@ OrientationSectionAdvice analyze_orientation_sections(const TriangleMesh& mesh,c
     report.evaluated=true;return report;
 }
 
+OrientationLayerProfile analyze_orientation_layer_profile(const TriangleMesh& mesh,const Transform3d& instance,
+    const OrientationOption& option,double pitch_mm,size_t work_budget)
+{
+    OrientationLayerProfile out;
+    if(mesh.its.indices.empty()||mesh.its.vertices.empty()||!instance.matrix().allFinite()||
+       std::abs(instance.linear().determinant())<1.e-12||!option.axis.allFinite()||
+       std::abs(option.axis.norm()-1.)>1.e-7||!std::isfinite(option.radians)||!std::isfinite(pitch_mm)||
+       pitch_mm<.01||pitch_mm>1.)return out;
+    if(mesh.its.indices.size()>1000000||mesh.its.vertices.size()>1000000){out.limited=true;return out;}
+    for(const auto& tri:mesh.its.indices)for(int k=0;k<3;++k)
+        if(tri[k]<0||size_t(tri[k])>=mesh.its.vertices.size())return out;
+    if(its_num_open_edges(mesh.its)!=0){out.open_mesh=true;return out;}
+    TriangleMesh physical=mesh;Transform3d transform=Transform3d::Identity();transform.linear()=instance.linear();
+    physical.transform(transform,true);
+    const Matrix3d rotation=Eigen::AngleAxisd(option.radians,option.axis).toRotationMatrix();
+    double lo=std::numeric_limits<double>::infinity(),hi=-lo;
+    for(const auto& p:physical.its.vertices){if(!p.allFinite())return out;const double z=(rotation*p.cast<double>()).z();lo=std::min(lo,z);hi=std::max(hi,z);}
+    const double height=hi-lo;if(!std::isfinite(height)||height<=1.e-6)return out;
+    // Avoid creating a spurious microscopic last layer on exact integer pitches.
+    const double count=std::ceil(height/pitch_mm-1.e-9);
+    if(count<1.||count>12000.||count>double(work_budget/mesh.its.indices.size())){out.limited=true;return out;}
+    const size_t n=size_t(count);std::vector<float> levels;levels.reserve(n);
+    std::vector<OrientationLayerSection> profile;profile.reserve(n);
+    for(size_t i=0;i<n;++i){const double a=double(i)*pitch_mm,b=i+1==n?height:std::min(height,double(i+1)*pitch_mm);
+        if(b<=a)return out;const double midpoint=(a+b)*.5;levels.push_back(float(lo+midpoint));profile.push_back({midpoint,b-a,0.});}
+    if(std::adjacent_find(levels.begin(),levels.end(),std::greater_equal<float>())!=levels.end())return out;
+    MeshSlicingParamsEx params;params.trafo.linear()=rotation;
+    const auto sections=slice_mesh_ex(physical.its,levels,params);if(sections.size()!=n)return out;
+    const double area_scale=SCALING_FACTOR*SCALING_FACTOR;
+    double peak=0.,change=0.,volume=0.;size_t peak_layer=0,change_layer=0;
+    for(size_t i=0;i<n;++i){double area=0.;for(const auto& poly:sections[i])area+=poly.area()*area_scale;
+        if(!std::isfinite(area)||area<0.)return out;profile[i].area_mm2=area;volume+=area*profile[i].thickness_mm;
+        if(area>peak){peak=area;peak_layer=i;}
+        if(i){const double delta=std::abs(area-profile[i-1].area_mm2);if(delta>change){change=delta;change_layer=i;}}
+    }
+    if(peak<=0.||!std::isfinite(volume))return out;
+    out.layers=std::move(profile);out.peak_mm2=peak;out.peak_layer=peak_layer;
+    out.largest_change_mm2=change;out.largest_change_layer=change_layer;out.volume_mm3=volume;out.evaluated=true;return out;
+}
+
 }} // namespace Slic3r::sla

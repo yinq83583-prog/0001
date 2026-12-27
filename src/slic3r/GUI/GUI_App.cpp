@@ -4182,7 +4182,7 @@ void GUI_App::post_init()
                             const auto selected_section=printed->cavity_report(500000,false,0,0.,1,selected_peak.selected_cavity_last_layer);if(!selected_section.selected_cavity_layer||selected_section.selected_cavity_outlines.empty()||!selected_section.selected_cavity_wall_path.valid||selected_section.selected_cavity_wall_path.material_length_mm<1.8||selected_section.selected_cavity_wall_path.material_length_mm>2.2||!selected_section.selected_cavity_wall_ray.valid||!selected_section.selected_cavity_wall_ray.axis_eligible||selected_section.selected_cavity_wall_ray.wall_mm<1.8||selected_section.selected_cavity_wall_ray.wall_mm>2.2)throw std::runtime_error("Native selected cavity 3D wall crossing unavailable");
                             const size_t middle_layer=(selected_peak.selected_cavity_first_layer+selected_peak.selected_cavity_last_layer)/2;
                             const auto bore_expected=printed->cavity_report(500000,false,0,0.,1,middle_layer,2.);
-                            if(!bore_expected.selected_cavity_bore.valid||bore_expected.selected_cavity_bore.rays_valid!=49)throw std::runtime_error("Native cavity diameter sample fixture unavailable");
+                            if(!bore_expected.selected_cavity_bore.valid||bore_expected.selected_cavity_bore.rays_valid!=49||!bore_expected.selected_cavity_bore_clearance.evaluated||!bore_expected.selected_cavity_bore_clearance.clear)throw std::runtime_error("Native cavity diameter sample fixture unavailable");
                             plater_->select_all();
                             auto* button=wxWindow::FindWindowByName("entropy-sla-wall-thickness",mainframe);
                             if (button) button->UpdateWindowUI();
@@ -4225,7 +4225,7 @@ void GUI_App::post_init()
                                         auto* diameter=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-cavity-bore-diameter",dialog));
                                         bool bore_ok=false;
                                         if(bore&&diameter){component->SetValue(1);layer->SetValue(int(middle_layer));diameter->SetValue("2.0");bore->SetValue(true);request();
-                                            bore_ok=detail->GetValue().Contains(_L("Finite bore rays passing")+wxString::Format(": %llu",static_cast<unsigned long long>(bore_rays)))&&detail->GetValue().Contains(_L("Sampled common inner depth")+wxString::Format(": %.3f mm",bore_depth))&&detail->GetValue().Contains(_L("Sampled needed outer extension")+wxString::Format(": %.3f mm",bore_ext));
+                                            bore_ok=detail->GetValue().Contains(_L("Finite bore rays passing")+wxString::Format(": %llu",static_cast<unsigned long long>(bore_rays)))&&detail->GetValue().Contains(_L("Sampled common inner depth")+wxString::Format(": %.3f mm",bore_depth))&&detail->GetValue().Contains(_L("Sampled needed outer extension")+wxString::Format(": %.3f mm",bore_ext))&&detail->GetValue().Contains(_L("Support envelope status")+": "+_L("Disabled"))&&detail->GetValue().Contains(_L("Pad envelope status")+": "+_L("Disabled"))&&detail->GetValue().Contains(_L("Bore envelope obstacle result")+": "+_L("No enabled obstacle within envelope"));
                                             bore->SetValue(false);}
                                         component->SetValue(0);layer->SetValue(0);request();const bool restore_ok=!chart->IsShown()&&detail->GetValue().Contains(_L("Available cavity peak outlines")+wxString::Format(": %llu",static_cast<unsigned long long>(count)));
                                         *checked=*checked&&section_ok&&zero_ok&&restore_ok&&bore_ok;
@@ -4247,6 +4247,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected cavity planar material crossing reported verified external boundary";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected cavity wall centerline verified original 3D entry and shell exit";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual requested drain diameter ray bundle verified common inner depth";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected bore same-object support and pad envelope statuses verified";
                             if(view->sla_cavity_volume_rendered_count()!=cavity.volume_components)
                                 throw std::runtime_error("Actual GL complete cavity volume pass did not render the enclosed component");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: real enclosed SLA cavity volume presented, components=" << view->sla_cavity_volume_rendered_count()

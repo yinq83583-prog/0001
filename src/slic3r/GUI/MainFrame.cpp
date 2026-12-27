@@ -4317,7 +4317,25 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                             message+=_L("Sampled common inner depth")+wxString::Format(": %.3f mm\n",bore.required_depth_mm);message+=_L("Sampled needed outer extension")+wxString::Format(": %.3f mm\n",bore.outer_extension_mm);}
                                         else message+=_L("Requested diameter did not verify all sampled crossings and a shared free inner endpoint.")+"\n";
                                         if(bore.limited)message+=_L("Finite bore sampling exceeded a mesh or ray limit.")+"\n";
-                                        message+=_L("The center and two sampled rings are checked only. Full cylinder volume, surrounding supports and fluid drainage are not proven; no hole is created.")+"\n";
+                                        if(bore.valid){
+                                            const auto& obstacles=report.selected_cavity_bore_clearance;
+                                            const auto describe=[&](const wxString& label,const SLABoreObstacleReview& member){
+                                                wxString state;
+                                                switch(member.status){
+                                                case SLABoreObstacleStatus::Disabled:state=_L("Disabled");break;
+                                                case SLABoreObstacleStatus::Unavailable:state=_L("Enabled, geometry not ready");break;
+                                                case SLABoreObstacleStatus::Separated:state=_L("Conservative envelope separated");break;
+                                                case SLABoreObstacleStatus::EnvelopeOverlap:state=_L("Conservative envelope overlap")+wxString::Format(" (%.3f mm³)",member.overlap_mm3);break;
+                                                default:state=_L("Unverified solid intersection");break;
+                                                }
+                                                message+=label+": "+state+"\n";
+                                                if(member.limited)message+=_L("Envelope review exceeded its mesh limit.")+"\n";
+                                            };
+                                            message+=_L("Same-object support and pad envelope review")+"\n";
+                                            describe(_L("Support envelope status"),obstacles.support);describe(_L("Pad envelope status"),obstacles.pad);
+                                            message+=_L("Bore envelope obstacle result")+": "+(obstacles.evaluated&&obstacles.clear?_L("No enabled obstacle within envelope"):_L("Not cleared"))+"\n";
+                                        }
+                                        message+=_L("The wall is still verified by finite rays only. A 32-sided conservative envelope with a 0.05 mm margin reviews this object's support and pad; other instances, full cylinder wall and fluid drainage are not proven. No hole is created.")+"\n";
                                     }
                                 }
                             }

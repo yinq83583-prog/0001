@@ -1419,6 +1419,57 @@ SLACavityBoreReview verify_sla_cavity_bore_rays(const TriangleMesh& original,con
     return out;
 }
 
+SLACavityBoreClearance review_sla_bore_clearance(const SLACavityWallRayReview& center,const SLACavityBoreReview& bore,
+    bool supports_enabled,const TriangleMesh* supports,bool pad_enabled,const TriangleMesh* pad)
+{
+    SLACavityBoreClearance out;
+    if(!center.valid||!center.axis_eligible||!bore.valid||!center.entry.allFinite()||!center.inward_axis.allFinite()||
+       center.entry.cwiseAbs().maxCoeff()>10000.||std::abs(center.inward_axis.norm()-1.)>1.e-6||
+       !std::isfinite(bore.diameter_mm)||bore.diameter_mm<.5||bore.diameter_mm>30.||
+       !std::isfinite(bore.required_depth_mm)||bore.required_depth_mm<=0.||bore.required_depth_mm>100.||
+       !std::isfinite(bore.outer_extension_mm)||bore.outer_extension_mm<0.||bore.outer_extension_mm>50.)return out;
+    constexpr int sides=32;constexpr double margin=.05;
+    const Vec3d axis=center.inward_axis,reference=std::abs(axis.z())<.9?Vec3d::UnitZ():Vec3d::UnitX();
+    const Vec3d u=axis.cross(reference).normalized(),v=axis.cross(u).normalized();
+    const Vec3d start=center.entry-axis*(bore.outer_extension_mm+margin),end=center.entry+axis*(bore.required_depth_mm+margin);
+    const double radius=(bore.diameter_mm*.5+margin)/std::cos(PI/sides);
+    indexed_triangle_set prism;
+    for(int ring=0;ring<2;++ring)for(int k=0;k<sides;++k){
+        const double t=2.*PI*k/sides;const Vec3d point=(ring?end:start)+radius*(std::cos(t)*u+std::sin(t)*v);
+        prism.vertices.push_back(point.cast<float>());
+    }
+    for(int k=0;k<sides;++k){
+        const int next=(k+1)%sides;
+        prism.indices.emplace_back(k,next,sides+next);prism.indices.emplace_back(k,sides+next,sides+k);
+    }
+    for(int k=1;k<sides-1;++k){prism.indices.emplace_back(0,k+1,k);prism.indices.emplace_back(sides,sides+k,sides+k+1);}
+    TriangleMesh envelope(std::move(prism));const auto bounds=envelope.bounding_box();
+    auto check=[&](bool enabled,const TriangleMesh* mesh){
+        SLABoreObstacleReview result;
+        if(!enabled){result.status=SLABoreObstacleStatus::Disabled;return result;}
+        if(!mesh||mesh->empty())return result;
+        if(mesh->its.indices.size()>250000||mesh->its.vertices.size()>500000){result.limited=true;result.status=SLABoreObstacleStatus::Unverified;return result;}
+        if(std::any_of(mesh->its.vertices.begin(),mesh->its.vertices.end(),[](const Vec3f& v){return !v.allFinite()||v.cwiseAbs().maxCoeff()>1.e7f;})||
+           std::any_of(mesh->its.indices.begin(),mesh->its.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh->its.vertices.size();})){
+            result.status=SLABoreObstacleStatus::Unverified;return result;
+        }
+        const auto obstacle=mesh->bounding_box();
+        if((bounds.max.array()+1.e-4<obstacle.min.array()).any()||(obstacle.max.array()+1.e-4<bounds.min.array()).any()){
+            result.status=SLABoreObstacleStatus::Separated;return result;
+        }
+        result.exact_attempted=true;
+        auto exact=MeshBoolean::sla_validated_boolean(envelope,*mesh,MeshBoolean::SLABooleanOperation::Intersection);
+        if(!exact.valid){auto normalized=MeshBoolean::sla_union_closed_shells_for_analysis(*mesh);result.limited=normalized.limited;
+            if(normalized.valid&&normalized.changed)exact=MeshBoolean::sla_validated_boolean(envelope,TriangleMesh(std::move(normalized.mesh)),MeshBoolean::SLABooleanOperation::Intersection);}
+        if(!exact.valid||!std::isfinite(exact.result_volume)||exact.result_volume<0.){result.status=SLABoreObstacleStatus::Unverified;return result;}
+        result.overlap_mm3=exact.result_volume;result.status=exact.result_volume>0.?SLABoreObstacleStatus::EnvelopeOverlap:SLABoreObstacleStatus::Separated;
+        return result;
+    };
+    out.evaluated=true;out.support=check(supports_enabled,supports);out.pad=check(pad_enabled,pad);
+    const auto clear=[](SLABoreObstacleStatus s){return s==SLABoreObstacleStatus::Disabled||s==SLABoreObstacleStatus::Separated;};
+    out.clear=clear(out.support.status)&&clear(out.pad.status);return out;
+}
+
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2,size_t cavity_component,size_t cavity_layer)
 {
     SLACavityReport report;
@@ -3276,6 +3327,10 @@ SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_vol
     if(bore_diameter_mm>0.&&report.selected_cavity_wall_ray.valid&&!report.selected_cavity_wall_ray.geometry_unavailable)
         report.selected_cavity_bore=verify_sla_cavity_bore_rays(transformed_mesh(),get_mesh_to_print(),report.selected_cavity_wall_ray,bore_diameter_mm);
     else report.selected_cavity_bore.diameter_mm=bore_diameter_mm;
+    if(report.selected_cavity_bore.valid)
+        report.selected_cavity_bore_clearance=review_sla_bore_clearance(report.selected_cavity_wall_ray,report.selected_cavity_bore,
+            m_config.supports_enable.getBool(),is_step_done(slaposSupportTree)?&support_mesh():nullptr,
+            m_config.pad_enable.getBool(),is_step_done(slaposPad)?&pad_mesh():nullptr);
     return report;
 }
 

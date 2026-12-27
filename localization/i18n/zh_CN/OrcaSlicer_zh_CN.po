@@ -43472,3 +43472,51 @@ msgstr "有限孔径采样超过网格或射线限制。"
 
 msgid "The center and two sampled rings are checked only. Full cylinder volume, surrounding supports and fluid drainage are not proven; no hole is created."
 msgstr "仅检查中心及两圈采样点。未证明完整圆柱体积、周边支撑净距或液体排出；不会创建排液孔。"
+
+
+msgid "Enabled, geometry not ready"
+msgstr "已启用，几何尚未就绪"
+
+
+msgid "Conservative envelope separated"
+msgstr "保守包络体已分离"
+
+
+msgid "Conservative envelope overlap"
+msgstr "保守包络体存在重叠"
+
+
+msgid "Unverified solid intersection"
+msgstr "实体交集尚未验证"
+
+
+msgid "Envelope review exceeded its mesh limit."
+msgstr "包络体检查超出网格限制。"
+
+
+msgid "Same-object support and pad envelope review"
+msgstr "本对象支撑与底筏包络体复核"
+
+
+msgid "Support envelope status"
+msgstr "支撑包络体状态"
+
+
+msgid "Pad envelope status"
+msgstr "底筏包络体状态"
+
+
+msgid "Bore envelope obstacle result"
+msgstr "孔径包络体障碍检查结果"
+
+
+msgid "No enabled obstacle within envelope"
+msgstr "包络体内未发现已启用障碍"
+
+
+msgid "Not cleared"
+msgstr "未确认净空"
+
+
+msgid "The wall is still verified by finite rays only. A 32-sided conservative envelope with a 0.05 mm margin reviews this object's support and pad; other instances, full cylinder wall and fluid drainage are not proven. No hole is created."
+msgstr "壁体仍仅由有限射线验证。采用32边、0.05 mm 余量的保守包络体复核本对象支撑和底筏；尚未证明其他实例、完整圆柱壁体及液体排出。不会创建排液孔。"

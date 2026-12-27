@@ -451,6 +451,86 @@ struct CtbPreviewTemplate {
         header(h),header_field(field),projection(le32(h.data()),le32(h.data()+4),w,ht){}
 };
 }
+bool export_pws_v1_with_template(const std::string& sl1_source,const std::string& pws_template,const std::string& destination,const std::function<bool(int)>& progress)
+{
+    // Only the proven legacy one-plane layout. A user must verify the actual
+    // target machine and raw raster orientation; v1 does not encode those.
+    auto proceed=[&](int n){return !progress||progress(n);};
+    const auto dest=std::filesystem::u8path(destination),source_path=std::filesystem::u8path(sl1_source),template_path=std::filesystem::u8path(pws_template);
+    auto ext=dest.extension().string();std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return char(std::tolower(c));});
+    require(ext==".pws"&&!std::filesystem::exists(dest),"Choose a new PWS output filename.");
+    const auto source_size=std::filesystem::file_size(source_path);const auto source_stamp=std::filesystem::last_write_time(source_path);
+    auto source_same=[&]{return std::filesystem::file_size(source_path)==source_size&&std::filesystem::last_write_time(source_path)==source_stamp;};
+    const auto source=inspect_sl1_archive(sl1_source,[&](size_t i,size_t n){return proceed(int(15*i/n));});
+    if(source.canceled)return false;
+    const auto inspected=inspect_pws_v1(pws_template,[&](size_t i,size_t n){return proceed(15+int(15*i/n));});
+    const auto& r=inspected.raster;if(r.canceled)return false;
+    auto compatible=[](double a,double b){return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=1.e-4*std::max(1.,std::abs(a));};
+    require(r.plane_count==1&&r.bottom_layers>0&&r.common_exposure>0&&r.bottom_exposure>0&&source.gray_pixels==0&&
+        !source.portrait&&!source.mirror_x&&!source.mirror_y&&source.width==r.width&&source.height==r.height&&
+        compatible(source.display_width_mm,r.platform_x)&&compatible(source.display_height_mm,r.platform_y)&&
+        compatible(source.layer_height,r.layer_height)&&compatible(source.initial_layer_height_mm,source.layer_height)&&
+        source.expected_layers==r.layer_count&&compatible(source.exposure_seconds,r.common_exposure)&&compatible(source.initial_exposure_seconds,r.bottom_exposure),
+        "PWS template requires an identical unmirrored landscape binary raster, dimensions, layer count, thickness and exposure schedule.");
+    auto template_same=[&]{return std::filesystem::file_size(template_path)==r.file_size&&std::filesystem::last_write_time(template_path)==r.modified;};
+    require(template_same(),"PWS template changed after inspection.");
+    std::ifstream in(template_path,std::ios::binary);require(bool(in),"Cannot open PWS template.");
+    require(inspected.image_offset<=16*1024*1024,"PWS template metadata exceeds limit.");
+    std::vector<uint8_t> metadata(inspected.image_offset);read_at(in,0,metadata.data(),metadata.size(),r.file_size);
+    require(pws_fingerprint(metadata.data(),144)==inspected.header_fingerprint,"PWS template header changed after inspection.");
+    const auto* header=metadata.data()+48;
+    require(le32(header+80)<=1&&le32(header+88)==0&&le32(header+92)==0&&lefloat(header+40)>0&&lefloat(header+44)>0&&lefloat(header+48)>0,
+        "PWS template has unsupported transition settings or missing motion fields.");
+    for(size_t i=0;i<r.layer_count;++i){
+        const auto* d=metadata.data()+r.layer_table+32*i;const auto& previous=inspected.physical_records[i];
+        require(le32(d)==previous.offset&&le32(d+4)==previous.size&&lefloat(d+16)==previous.exposure&&
+            lefloat(d+8)>0&&lefloat(d+12)>0&&compatible(lefloat(d+16),i<r.bottom_layers?r.bottom_exposure:r.common_exposure)&&
+            (lefloat(d+20)==0.f||compatible(lefloat(d+20),r.layer_height))&&le32(d+24)==0&&le32(d+28)==0,
+            "PWS template has nonstandard layer exposure, thickness, motion or extra fields.");
+    }
+    const uint32_t preview_w=le32(metadata.data()+160),preview_h=le32(metadata.data()+168);
+    require(uint64_t(preview_w)*preview_h<=100000000ULL/r.layer_count,"PWS preview reconstruction exceeds work limit.");
+    CtbProjection projection(preview_w,preview_h,r.width,r.height);
+    // Resin volume, weight, price and duration from the template are not
+    // estimates of the newly supplied masks. No fictitious estimates.
+    for(size_t offset:{52u,68u,72u,84u})put32(metadata.data()+48+offset,0);
+    if(!proceed(30))return false;
+    CtbTemporary temp(dest);
+    std::fstream out(temp.path,std::ios::binary|std::ios::out|std::ios::trunc);require(bool(out),"Cannot open temporary PWS output.");
+    auto write=[&](const uint8_t* p,size_t n){out.write(reinterpret_cast<const char*>(p),std::streamsize(n));require(bool(out),"Cannot write PWS output.");};
+    write(metadata.data(),metadata.size());size_t visited=0;
+    const auto converted=inspect_sl1_archive(sl1_source,[&](size_t i,size_t n){return proceed(30+int(35*i/n));},[&](size_t i,const std::vector<uint8_t>& png_bytes){
+        require(i==visited++&&i<r.layer_count,"SL1 layer order changed during PWS conversion.");
+        png::ImageGreyscale image{};require(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},image)&&image.cols==r.width&&image.rows==r.height,"Cannot decode original SL1 exposure.");
+        const auto payload=encode_cbddlp_v2_exposure(image.buf);projection.accumulate(image.buf,r.width,r.height);
+        const auto offset=out.tellp();require(offset>=0&&uint64_t(offset)<=max_file&&payload.size()<=max_file-uint64_t(offset),"PWS output exceeds limit.");
+        auto* d=metadata.data()+r.layer_table+i*32;put32(d,uint32_t(offset));put32(d+4,uint32_t(payload.size()));write(payload.data(),payload.size());
+    });
+    if(converted.canceled)return false;
+    require(visited==r.layer_count&&converted.archive_size==source.archive_size&&converted.archive_write_stamp==source.archive_write_stamp&&template_same(),"PWS source or template changed during conversion.");
+    // PWS PREVIEW is raw RGB565; no RLE is used in this section. Binary
+    // black/white projection represents only the actual supplied layer masks.
+    for(size_t i=0;i<projection.values.size();++i){const uint8_t color=projection.values[i]?255:0;metadata[172+i*2]=color;metadata[173+i*2]=color;}
+    out.seekp(0);write(metadata.data(),metadata.size());out.close();require(bool(out),"Cannot finish temporary PWS output.");
+    if(!proceed(65))return false;
+    const auto tmp=ctb_utf8(temp.path);const auto checked=inspect_pws_v1(tmp,[&](size_t i,size_t n){return proceed(65+int(15*i/n));});
+    if(checked.raster.canceled)return false;
+    require(checked.raster.layer_count==r.layer_count&&checked.raster.plane_count==1&&checked.image_offset==inspected.image_offset&&
+        checked.raster.width==r.width&&checked.raster.height==r.height&&checked.raster.gray==0&&checked.pixel_size_um==inspected.pixel_size_um,"PWS output metadata mismatch.");
+    std::ifstream staged(temp.path,std::ios::binary);require(bool(staged),"Cannot reopen staged PWS output.");
+    std::vector<uint8_t> actual_meta(metadata.size());read_at(staged,0,actual_meta.data(),actual_meta.size(),checked.raster.file_size);require(actual_meta==metadata,"PWS output template, record or preview data changed.");
+    const auto verified=inspect_sl1_archive(sl1_source,[&](size_t i,size_t n){return proceed(80+int(19*i/n));},[&](size_t i,const std::vector<uint8_t>& png_bytes){
+        png::ImageGreyscale image{};require(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},image),"Cannot verify original SL1 exposure.");
+        const auto actual=read_pws_v1_layer(tmp,checked,i);require(actual.pixels==image.buf,"PWS output changed original exposure values.");
+        std::array<uint8_t,32> original_record{};read_at(in,uint64_t(r.layer_table)+i*32,original_record.data(),original_record.size(),r.file_size);
+        require(std::equal(original_record.begin()+8,original_record.end(),actual_meta.begin()+r.layer_table+i*32+8),"PWS output changed template layer settings.");
+    });
+    if(verified.canceled)return false;
+    require(verified.archive_size==source.archive_size&&verified.archive_write_stamp==source.archive_write_stamp&&template_same(),"PWS source or template changed during verification.");
+    if(!proceed(100))return false;
+    require(source_same()&&template_same()&&std::filesystem::file_size(temp.path)==checked.raster.file_size&&std::filesystem::last_write_time(temp.path)==checked.raster.modified,"PWS source or staged output changed.");
+    staged.close();in.close();commit_ctb_new_file(temp.path,dest);return true;
+}
 static bool export_ctb_family_impl(const std::string& sl1_source,const std::string& ctb_template,
     const std::string& destination,const std::function<bool(int)>& progress,bool cbddlp,bool legacy=false)
 {

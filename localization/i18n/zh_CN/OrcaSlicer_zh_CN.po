@@ -43233,3 +43233,27 @@ msgstr "Photon Workshop PWS v1 原始多曝光平面（只读）"
 
 msgid "Each original plane is displayed and exported separately. No combined grayscale is inferred."
 msgstr "每个原始曝光平面均独立显示和导出，不推算合成灰度。"
+
+msgid "Original exposure inspection only"
+msgstr "仅检查原始曝光"
+
+msgid "Original PWS inspection is read-only. Separate single-plane template export requires explicit target-printer verification."
+msgstr "PWS 原始曝光检查为只读操作；独立的单平面模板导出需明确验证目标打印机。"
+
+msgid "Convert SL1 using verified PWS template"
+msgstr "使用已验证 PWS 模板转换 SL1"
+
+msgid "Use a PWS template already verified on the intended printer and an identical unmirrored raw raster orientation. PWS v1 does not encode printer identity or absolute Z. Verify the resulting file before printing."
+msgstr "请仅使用已在目标打印机验证的 PWS 模板，并确保原始曝光方向一致且未镜像。PWS v1 不包含设备身份或绝对 Z；打印前请验证输出。"
+
+msgid "Confirm verified PWS target template"
+msgstr "确认已验证 PWS 目标设备模板"
+
+msgid "Save PWS with template settings"
+msgstr "按模板设置保存 PWS"
+
+msgid "PWS saved with exact verified pixels and preserved template settings. Target printer and raster orientation still require verification."
+msgstr "PWS 已保存，原像素与模板设置均已验证；仍需验证目标设备及曝光方向。"
+
+msgid "PWS conversion canceled. No output created."
+msgstr "PWS 转换已取消，未生成文件。"

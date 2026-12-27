@@ -66,4 +66,6 @@ PwsInspection inspect_pws_v1(const std::string& filename,const std::function<boo
 CtbLayerImage read_pws_v1_layer(const std::string& filename,const PwsInspection& inspected,size_t layer,size_t plane=0);
 void save_pws_v1_layer_png(const std::string& source,const PwsInspection& inspected,size_t layer,const std::string& destination,size_t plane=0);
 bool export_pws_v1_exposure_zip(const std::string& source,const PwsInspection& inspected,const std::string& destination,const std::function<bool(int)>& progress={});
+// Matching-target template only; exact single-plane binary masks, no raster transform or synthesized motion settings.
+bool export_pws_v1_with_template(const std::string& sl1_source,const std::string& pws_template,const std::string& destination,const std::function<bool(int)>& progress={});
 } // namespace Slic3r

@@ -6428,6 +6428,33 @@ TEST_CASE("Photon Workshop PWS v1 preserves original single-plane binary exposur
     REQUIRE(export_pws_v1_exposure_zip(path.string(),result,zip.string()));CHECK(std::filesystem::file_size(std::filesystem::u8path(zip.string()))>0);
     std::ifstream source(std::filesystem::u8path(path.string()),std::ios::binary);const std::vector<uint8_t> unchanged((std::istreambuf_iterator<char>(source)),std::istreambuf_iterator<char>());source.close();CHECK(unchanged==bytes);
     CHECK_THROWS(inspect_ctb_family(path.string()));
+    // Real matched-target conversion logic uses only a synthetic, known
+    // unmirrored PWS v1 template and retains its motion settings.
+    const auto baseline=bytes;
+    bytes[172]=0;bytes[173]=0;f(100,12.f);f(116,10.f);f(120,25.f);u(132,123);save();const auto target_fixture=bytes;
+    ScopedTemporaryFile pws_source(".sl1"),pws_output(".pws"),pws_bad_source(".sl1"),pws_refused(".pws");
+    const std::array<std::array<uint8_t,8>,2> masks{{{{255,0,255,0,0,255,255,0}},{{0,255,0,255,255,0,0,255}}}};
+    auto write_source=[&](const std::string& filename,bool gray,bool mirror){
+        Zipper archive(filename,Zipper::NO_COMPRESSION);
+        archive.add_entry("config.ini");archive<<"jobDir = pws_source\nnumFast = 1\nnumSlow = 1\nlayerHeight = 0.05\nexpTime = 4\nexpTimeFirst = 60\n";
+        archive.add_entry("prusaslicer.ini");archive<<"display_pixels_x = 4\ndisplay_pixels_y = 2\ndisplay_width = 4\ndisplay_height = 2\ndisplay_orientation = landscape\ndisplay_mirror_x = "<<(mirror?1:0)<<"\ndisplay_mirror_y = 0\nlayer_height = 0.05\ninitial_layer_height = 0.05\nexposure_time = 4\ninitial_exposure_time = 60\n";
+        for(size_t i=0;i<masks.size();++i){auto pixels=masks[i];if(gray&&i==0)pixels[1]=128;const auto png=sla::PNGRasterEncoder{}(pixels.data(),4,2,1);REQUIRE(png.size()>0);archive.add_entry("pws_source0000"+std::to_string(i)+".png",png.data(),png.size());}archive.finalize();
+    };
+    write_source(pws_source.string(),false,false);
+    REQUIRE(export_pws_v1_with_template(pws_source.string(),path.string(),pws_output.string()));
+    const auto converted=inspect_pws_v1(pws_output.string());REQUIRE(converted.raster.layer_count==2);CHECK(converted.raster.plane_count==1);
+    for(size_t i=0;i<2;++i){const auto image=read_pws_v1_layer(pws_output.string(),converted,i);CHECK(std::equal(image.pixels.begin(),image.pixels.end(),masks[i].begin(),masks[i].end()));CHECK(converted.raster.layers[i].exposure==(i?4.f:60.f));}
+    std::ifstream staged_pws(std::filesystem::u8path(pws_output.string()),std::ios::binary);const std::vector<uint8_t> converted_bytes((std::istreambuf_iterator<char>(staged_pws)),std::istreambuf_iterator<char>());staged_pws.close();
+    REQUIRE(converted_bytes.size()>=258);CHECK(converted_bytes[172]==255);CHECK(converted_bytes[173]==255);
+    for(size_t at:{100u,116u,120u,132u})CHECK(std::all_of(converted_bytes.begin()+at,converted_bytes.begin()+at+4,[](uint8_t b){return b==0;}));
+    for(size_t i=0;i<2;++i)CHECK(std::equal(target_fixture.begin()+table+20+i*32+8,target_fixture.begin()+table+20+(i+1)*32,converted_bytes.begin()+table+20+i*32+8));
+    std::ifstream original_pws(std::filesystem::u8path(path.string()),std::ios::binary);const std::vector<uint8_t> original_after((std::istreambuf_iterator<char>(original_pws)),std::istreambuf_iterator<char>());original_pws.close();CHECK(original_after==target_fixture);
+    CHECK_THROWS(export_pws_v1_with_template(pws_source.string(),path.string(),pws_output.string()));
+    CHECK_FALSE(export_pws_v1_with_template(pws_source.string(),path.string(),pws_refused.string(),[](int n){return n<65;}));CHECK_FALSE(boost::filesystem::exists(pws_refused.path()));
+    write_source(pws_bad_source.string(),true,false);CHECK_THROWS(export_pws_v1_with_template(pws_bad_source.string(),path.string(),pws_refused.string()));CHECK_FALSE(boost::filesystem::exists(pws_refused.path()));
+    std::filesystem::remove(std::filesystem::u8path(pws_bad_source.string()));write_source(pws_bad_source.string(),false,true);CHECK_THROWS(export_pws_v1_with_template(pws_bad_source.string(),path.string(),pws_refused.string()));CHECK_FALSE(boost::filesystem::exists(pws_refused.path()));
+    f(88,0.f);save();CHECK_THROWS(export_pws_v1_with_template(pws_source.string(),path.string(),pws_refused.string()));CHECK_FALSE(boost::filesystem::exists(pws_refused.path()));
+    bytes=baseline;save();
     bytes[12]=2;save();CHECK_THROWS(inspect_pws_v1(path.string()));bytes[12]=1;
     u(104,4);save();CHECK_THROWS(inspect_pws_v1(path.string()));u(104,1);
     u(156,15);save();CHECK_THROWS(inspect_pws_v1(path.string()));u(156,14);

@@ -50,4 +50,7 @@ bool export_cbddlp_v2_with_template(const std::string& sl1_source,const std::str
     const std::string& destination,const std::function<bool(int)>& progress={});
 bool export_ctb_v2_with_template(const std::string& sl1_source,const std::string& ctb_template,
     const std::string& destination,const std::function<bool(int)>& progress={});
+// Strict binary legacy export with a matching, user-provided target machine template. No machine identity or motion fields exist in v1.
+bool export_photon_v1_with_template(const std::string& sl1_source,const std::string& photon_template,
+    const std::string& destination,const std::function<bool(int)>& progress={});
 } // namespace Slic3r

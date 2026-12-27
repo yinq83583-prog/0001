@@ -3345,7 +3345,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_CTB_INSPECT");
                 const auto fixture=into_path(requested);
                 if(fixture.parent_path()==into_path(model_path).parent_path() &&
-                   (fixture.filename()=="workspace-ctb-smoke.ctb"||fixture.filename()=="workspace-cbddlp-smoke.cbddlp"||fixture.filename()=="workspace-cbddlp-aa-smoke.cbddlp"||fixture.filename()=="workspace-photon-v1-smoke.photon")){path=into_u8(requested);smoke_mode=true;}
+                   (fixture.filename()=="workspace-ctb-smoke.ctb"||fixture.filename()=="workspace-cbddlp-smoke.cbddlp"||fixture.filename()=="workspace-cbddlp-aa-smoke.cbddlp"||fixture.filename()=="workspace-photon-v1-smoke.photon"||fixture.filename()=="workspace-photon-v1-template.photon")){path=into_u8(requested);smoke_mode=true;}
             }
             if(path.empty()) {
                 wxFileDialog file(this,_L("Select unencrypted CTB, CBDDLP or legacy Photon archive"),"","","CTB/CBDDLP/Photon (*.ctb;*.cbddlp;*.photon)|*.ctb;*.cbddlp;*.photon",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
@@ -3374,7 +3374,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     _L("Black / gray / white pixels")+wxString::Format(": %llu / %llu / %llu\n",static_cast<unsigned long long>(inspected.black),
                         static_cast<unsigned long long>(inspected.gray),static_cast<unsigned long long>(inspected.white))+
                     (inspected.cbddlp?_L("Each original bilevel plane is verified separately; no estimated combined grayscale or exposure is generated. This is not printer compatibility or safety validation."):_L("Section bounds and full 7-bit exposure runs verified. CTB v2 has no stored layer checksum; this is not printer compatibility or safety validation."));
-                if(inspected.version==1){report+="\n"+_L("Original repeated Z records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(inspected.repeated_z_records))+_L("Original decreasing Z records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(inspected.decreasing_z_records))+_L("Original record order is retained. Legacy v1 cannot be used as a printer-file export template.");}
+                const bool legacy=inspected.version==1;const bool legacy_schedule=legacy&&!inspected.repeated_z_records&&!inspected.decreasing_z_records&&inspected.bottom_layers>0;
+                if(legacy){report+="\n"+_L("Original repeated Z records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(inspected.repeated_z_records))+_L("Original decreasing Z records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(inspected.decreasing_z_records))+(legacy_schedule?_L("Original record order is retained. Legacy v1 does not store a printer identity or motion profile."):_L("Original record order is retained. Legacy v1 cannot be used as a printer-file export template."));}
                 auto* detail=new wxTextCtrl(&dialog,wxID_ANY,report,wxDefaultPosition,FromDIP(wxSize(820,150)),wxTE_MULTILINE|wxTE_READONLY);
                 detail->SetName("entropy-sla-ctb-detail");layout->Add(detail,0,wxALL|wxEXPAND,FromDIP(8));
                 auto* row=new wxBoxSizer(wxHORIZONTAL);
@@ -3395,11 +3396,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* save_zip=new wxButton(&dialog,wxID_ANY,_L("Export original exposure planes ZIP"));
                 save_zip->SetName("entropy-sla-ctb-original-zip");original_exports->Add(save_zip,0,wxALL,FromDIP(4));
                 layout->Add(original_exports,0,wxEXPAND|wxALL,FromDIP(4));
-                auto* convert=new wxButton(&dialog,wxID_ANY,inspected.cbddlp?_L("Convert SL1 using this CBDDLP v2 template"):_L("Convert SL1 using this CTB v2 template"));
-                convert->SetName("entropy-sla-ctb-convert");convert->Enable(inspected.version==2&&!inspected.machine.empty()&&inspected.plane_count==1);
+                auto* convert=new wxButton(&dialog,wxID_ANY,legacy?_L("Convert SL1 using this legacy Photon template"):inspected.cbddlp?_L("Convert SL1 using this CBDDLP v2 template"):_L("Convert SL1 using this CTB v2 template"));
+                convert->SetName("entropy-sla-ctb-convert");convert->Enable((legacy_schedule||(inspected.version==2&&!inspected.machine.empty()))&&inspected.plane_count==1);
                 layout->Add(convert,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* conversion_status=new wxStaticText(&dialog,wxID_ANY,
-                    inspected.version==1?_L("Legacy Photon v1 is read-only. Original exposure PNG/ZIP can be saved; no printer file is generated."):inspected.plane_count>1?_L("Multi-plane CBDDLP is inspection-only. Original individual planes are displayed without combining them."):(inspected.cbddlp?_L("Only exact binary exposure (0 or 255) and matching CBDDLP template settings are supported; no thresholding or gray rounding."):_L("Only exact 7-bit exposure values and matching template settings are supported; no gray rounding.")));
+                    legacy?(legacy_schedule?_L("Only an exact binary exposure and a matching, user-verified target printer template are supported. Machine identity and motion are not stored."):_L("Legacy Photon v1 is read-only. Original exposure PNG/ZIP can be saved; no printer file is generated.")):inspected.plane_count>1?_L("Multi-plane CBDDLP is inspection-only. Original individual planes are displayed without combining them."):(inspected.cbddlp?_L("Only exact binary exposure (0 or 255) and matching CBDDLP template settings are supported; no thresholding or gray rounding."):_L("Only exact 7-bit exposure values and matching template settings are supported; no gray rounding.")));
                 conversion_status->SetName("entropy-sla-ctb-conversion-status");
                 conversion_status->Wrap(FromDIP(800));layout->Add(conversion_status,0,wxEXPAND|wxALL,FromDIP(4));
                 auto export_destination=[&](const char* env,const char* fixture_name,const wxString& title,const wxString& filename,const wxString& wildcard){
@@ -3439,7 +3440,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
                 convert->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
-                    if(inspected.version!=2||inspected.plane_count!=1)return;
+                    if(!convert->IsEnabled()||inspected.plane_count!=1)return;
                     try {
                         std::string source_path,destination;bool conversion_smoke=false;
                         wxString source_fixture,target_fixture;
@@ -3449,27 +3450,28 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             const auto file=std::filesystem::u8path(path);
                             const auto src=std::filesystem::u8path(into_u8(source_fixture)),dest=std::filesystem::u8path(into_u8(target_fixture));
                             if(src.parent_path()==file.parent_path() && dest.parent_path()==file.parent_path() &&
-                               src.filename()==(inspected.cbddlp?"workspace-cbddlp-source.sl1":"workspace-ctb-source.sl1") && dest.filename()==(inspected.cbddlp?"workspace-cbddlp-converted.cbddlp":"workspace-ctb-converted.ctb")) {
+                               src.filename()==(inspected.cbddlp?"workspace-cbddlp-source.sl1":"workspace-ctb-source.sl1") && dest.filename()==(legacy?"workspace-photon-v1-converted.photon":inspected.cbddlp?"workspace-cbddlp-converted.cbddlp":"workspace-ctb-converted.ctb")) {
                                 source_path=into_u8(source_fixture);destination=into_u8(target_fixture);conversion_smoke=true;
                             }
                         }
                         if(source_path.empty()) {
+                            if(legacy&&wxMessageBox(_L("Use only a template already verified on the intended printer. Legacy Photon v1 has no printer identity or motion settings. Verify the output before printing."),_L("Confirm legacy Photon target template"),wxYES_NO|wxNO_DEFAULT|wxICON_WARNING,&dialog)!=wxYES)return;
                             wxFileDialog source(&dialog,_L("Choose native SL1 exposure archive"),"","","SL1 (*.sl1)|*.sl1",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                             if(source.ShowModal()!=wxID_OK)return;
                             source_path=into_u8(source.GetPath());
-                            wxFileDialog target(&dialog,inspected.cbddlp?_L("Save CBDDLP with template settings"):_L("Save CTB with template settings"),"",inspected.cbddlp?"result.cbddlp":"result.ctb",inspected.cbddlp?"CBDDLP (*.cbddlp)|*.cbddlp":"CTB (*.ctb)|*.ctb",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                            wxFileDialog target(&dialog,legacy?_L("Save Photon with template settings"):inspected.cbddlp?_L("Save CBDDLP with template settings"):_L("Save CTB with template settings"),"",legacy?"result.photon":inspected.cbddlp?"result.cbddlp":"result.ctb",legacy?"Photon (*.photon)|*.photon":inspected.cbddlp?"CBDDLP (*.cbddlp)|*.cbddlp":"CTB (*.ctb)|*.ctb",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                             if(target.ShowModal()!=wxID_OK)return;
                             destination=into_u8(target.GetPath());
                         }
                         bool saved=false;
-                        if(conversion_smoke)saved=inspected.cbddlp?export_cbddlp_v2_with_template(source_path,path,destination):export_ctb_v2_with_template(source_path,path,destination);
+                        if(conversion_smoke)saved=legacy?export_photon_v1_with_template(source_path,path,destination):inspected.cbddlp?export_cbddlp_v2_with_template(source_path,path,destination):export_ctb_v2_with_template(source_path,path,destination);
                         else {
-                            wxProgressDialog progress(inspected.cbddlp?_L("Convert SL1 using this CBDDLP v2 template"):_L("Convert SL1 using this CTB v2 template"),
+                            wxProgressDialog progress(legacy?_L("Convert SL1 using this legacy Photon template"):inspected.cbddlp?_L("Convert SL1 using this CBDDLP v2 template"):_L("Convert SL1 using this CTB v2 template"),
                                 _L("Validating template and verifying all converted exposure pixels..."),100,&dialog,wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);
-                            saved=inspected.cbddlp?export_cbddlp_v2_with_template(source_path,path,destination,[&](int n){return progress.Update(n);}):export_ctb_v2_with_template(source_path,path,destination,[&](int n){return progress.Update(n);});
+                            saved=legacy?export_photon_v1_with_template(source_path,path,destination,[&](int n){return progress.Update(n);}):inspected.cbddlp?export_cbddlp_v2_with_template(source_path,path,destination,[&](int n){return progress.Update(n);}):export_ctb_v2_with_template(source_path,path,destination,[&](int n){return progress.Update(n);});
                         }
-                        conversion_status->SetLabel(saved?(inspected.cbddlp?_L("CBDDLP saved and verified with template settings. Verify on the intended printer before use."):_L("CTB saved and verified with template settings. Verify on the intended printer before use.")) :
-                            (inspected.cbddlp?_L("CBDDLP conversion canceled. No output created."):_L("CTB conversion canceled. No output created.")));
+                        conversion_status->SetLabel(saved?(legacy?_L("Photon saved with exact verified pixels. Printer identity and motion are not verified."):inspected.cbddlp?_L("CBDDLP saved and verified with template settings. Verify on the intended printer before use."):_L("CTB saved and verified with template settings. Verify on the intended printer before use.")) :
+                            (legacy?_L("Photon conversion canceled. No output created."):inspected.cbddlp?_L("CBDDLP conversion canceled. No output created."):_L("CTB conversion canceled. No output created.")));
                     }catch(const std::exception& e){
                         if(std::string(e.what())=="The SL1 contains gray values not exactly representable in CTB v2 (7-bit). No lossy conversion was performed.")
                             conversion_status->SetLabel(_L("The SL1 contains gray values not exactly representable in CTB v2 (7-bit). No lossy conversion was performed."));

@@ -808,6 +808,39 @@ TEST_CASE("Unencrypted CTB v2 verifies offsets and exact seven-bit exposure runs
     std::ifstream cbd_in(std::filesystem::u8path(cbd_file.string()),std::ios::binary);
     const std::vector<uint8_t> cbd_unchanged((std::istreambuf_iterator<char>(cbd_in)),std::istreambuf_iterator<char>());
     CHECK(cbd_unchanged==cbd_template);
+    // Legacy v1: exactly the documented 108-byte header, two records,
+    // actual monotone layer schedule and strict original binary masks.
+    std::vector<uint8_t> photon(184,0);
+    put32(photon,0,0x12fd0019);put32(photon,4,1);putfloat(photon,8,4.f);putfloat(photon,12,2.f);putfloat(photon,16,20.f);
+    putfloat(photon,32,.05f);putfloat(photon,36,3.f);putfloat(photon,40,20.f);putfloat(photon,44,1.f);
+    put32(photon,48,1);put32(photon,52,4);put32(photon,56,2);put32(photon,64,108);put32(photon,68,2);put32(photon,80,1);
+    for(size_t i=0;i<2;++i){const size_t o=108+i*36;putfloat(photon,o,float(i+1)*.05f);putfloat(photon,o+4,i?3.f:20.f);putfloat(photon,o+8,1.f);put32(photon,o+12,uint32_t(180+i*2));put32(photon,o+16,2);}
+    photon[180]=0x84;photon[181]=4;photon[182]=4;photon[183]=0x84;
+    ScopedTemporaryFile photon_template(".photon"),photon_output(".photon"),photon_refused(".photon");
+    write(photon_template.string(),photon);
+    REQUIRE(export_photon_v1_with_template(cbd_sl1.string(),photon_template.string(),photon_output.string()));
+    const auto legacy_output=inspect_ctb_family(photon_output.string());REQUIRE(legacy_output.version==1);CHECK(legacy_output.machine.empty());CHECK(legacy_output.layer_count==2);
+    for(size_t i=0;i<cbd_masks.size();++i){
+        const auto image=read_ctb_family_layer(photon_output.string(),legacy_output,i);
+        CHECK(std::equal(image.pixels.begin(),image.pixels.end(),cbd_masks[i].begin(),cbd_masks[i].end()));
+        CHECK(legacy_output.layers[i].exposure==(i?3.f:20.f));CHECK(legacy_output.layers[i].light_off==1.f);
+    }
+    std::ifstream photon_in(std::filesystem::u8path(photon_template.string()),std::ios::binary);
+    const std::vector<uint8_t> photon_unchanged((std::istreambuf_iterator<char>(photon_in)),std::istreambuf_iterator<char>());photon_in.close();
+    CHECK(photon_unchanged==photon);
+    CHECK_THROWS(export_photon_v1_with_template(cbd_sl1.string(),photon_template.string(),photon_output.string()));
+    CHECK_THROWS(export_photon_v1_with_template(sl1.string(),photon_template.string(),photon_refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(photon_refused.path()));
+    CHECK_THROWS(export_photon_v1_with_template(cbd_sl1.string(),cbd_file.string(),photon_refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(photon_refused.path()));
+    CHECK_FALSE(export_photon_v1_with_template(cbd_sl1.string(),photon_template.string(),photon_refused.string(),[](int n){return n<65;}));
+    CHECK_FALSE(boost::filesystem::exists(photon_refused.path()));
+    auto bad_legacy=photon;putfloat(bad_legacy,144,.05f);write(photon_template.string(),bad_legacy);
+    CHECK_THROWS(export_photon_v1_with_template(cbd_sl1.string(),photon_template.string(),photon_refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(photon_refused.path()));
+    bad_legacy=photon;putfloat(bad_legacy,148,4.f);write(photon_template.string(),bad_legacy);
+    CHECK_THROWS(export_photon_v1_with_template(cbd_sl1.string(),photon_template.string(),photon_refused.string()));
+    CHECK_FALSE(boost::filesystem::exists(photon_refused.path()));
     CHECK((encode_cbddlp_v2_exposure(std::vector<uint8_t>{0,0,255,255,0})==std::vector<uint8_t>{2,0x82,1}));
     CHECK((encode_cbddlp_v2_exposure(std::vector<uint8_t>(126,255))==std::vector<uint8_t>{0xfd,0x81}));
     CHECK_THROWS(encode_cbddlp_v2_exposure(std::vector<uint8_t>{0,1,255}));

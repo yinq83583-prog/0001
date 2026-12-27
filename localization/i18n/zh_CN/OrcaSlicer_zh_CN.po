@@ -43167,3 +43167,27 @@ msgstr "旧版 Photon v1 仅只读。可保存原曝光 PNG/ZIP，不生成打�
 
 msgid "CTB / CBDDLP / Photon archive integrity"
 msgstr "CTB / CBDDLP / Photon 作业完整性"
+
+msgid "Original record order is retained. Legacy v1 does not store a printer identity or motion profile."
+msgstr "保留原始记录顺序。旧版 v1 不包含打印机身份或运动配置。"
+
+msgid "Convert SL1 using this legacy Photon template"
+msgstr "使用此旧版 Photon 模板转换 SL1"
+
+msgid "Only an exact binary exposure and a matching, user-verified target printer template are supported. Machine identity and motion are not stored."
+msgstr "仅支持原始二值曝光及用户已验证的匹配目标打印机模板。文件不包含设备身份和运动配置。"
+
+msgid "Use only a template already verified on the intended printer. Legacy Photon v1 has no printer identity or motion settings. Verify the output before printing."
+msgstr "请仅使用已在目标打印机验证的模板。旧版 Photon v1 不包含设备身份或运动设置；打印前请验证输出。"
+
+msgid "Confirm legacy Photon target template"
+msgstr "确认旧版 Photon 目标设备模板"
+
+msgid "Save Photon with template settings"
+msgstr "按模板设置保存 Photon"
+
+msgid "Photon saved with exact verified pixels. Printer identity and motion are not verified."
+msgstr "Photon 已保存并逐像素验证；设备身份和运动配置尚未验证。"
+
+msgid "Photon conversion canceled. No output created."
+msgstr "Photon 转换已取消，未生成文件。"

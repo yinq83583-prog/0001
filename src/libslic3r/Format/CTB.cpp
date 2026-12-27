@@ -355,46 +355,54 @@ struct CtbPreviewTemplate {
 };
 }
 static bool export_ctb_family_impl(const std::string& sl1_source,const std::string& ctb_template,
-    const std::string& destination,const std::function<bool(int)>& progress,bool cbddlp)
+    const std::string& destination,const std::function<bool(int)>& progress,bool cbddlp,bool legacy=false)
 {
     auto proceed=[&](int v){return !progress || progress(v);};
     const auto target=std::filesystem::u8path(destination);
     auto ext=target.extension().string();std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char x){return char(std::tolower(x));});
-    require(ext==(cbddlp?".cbddlp":".ctb")&&!std::filesystem::exists(target),"Choose a new output filename with the exact template format extension.");
+    require(ext==(legacy?".photon":cbddlp?".cbddlp":".ctb")&&!std::filesystem::exists(target),"Choose a new output filename with the exact template format extension.");
     const auto source_path=std::filesystem::u8path(sl1_source);
     const auto source_size=std::filesystem::file_size(source_path);const auto source_stamp=std::filesystem::last_write_time(source_path);
     auto source_same=[&]{return std::filesystem::file_size(source_path)==source_size && std::filesystem::last_write_time(source_path)==source_stamp;};
     const auto source=inspect_sl1_archive(sl1_source,[&](size_t i,size_t n){return proceed(int(15*i/n));});
     if(source.canceled)return false;
-    const auto profile=inspect_ctb_family_impl(ctb_template,[&](size_t i,size_t n){return proceed(15+int(15*i/n));},cbddlp);
+    const auto profile=inspect_ctb_family_impl(ctb_template,[&](size_t i,size_t n){return proceed(15+int(15*i/n));},cbddlp,legacy);
     if(profile.canceled)return false;
-    require(profile.cbddlp==cbddlp&&profile.plane_count==1,"Only same-format single-level CTB/CBDDLP templates can be exported; multi-level exposure is inspection-only.");
+    require(profile.cbddlp==cbddlp&&profile.plane_count==1&&profile.version==(legacy?1u:2u),"Only same-format single-level CTB/CBDDLP templates can be exported; multi-level exposure is inspection-only.");
     auto matches=[](double a,double b){return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=1.e-4*std::max(1.,std::abs(a));};
     // UVtools' actual CTB ProjectorType is normal or horizontal mirror only.
     require(!source.portrait && !source.mirror_y && source.mirror_x==profile.mirrored &&
         source.width==profile.width && source.height==profile.height &&
         matches(source.display_width_mm,profile.platform_x) && matches(source.display_height_mm,profile.platform_y) &&
         matches(source.layer_height,profile.layer_height) && matches(source.initial_layer_height_mm,source.layer_height) &&
-        source.expected_layers==profile.layer_count && !profile.machine.empty() &&
+        source.expected_layers==profile.layer_count && (legacy||!profile.machine.empty()) &&
         matches(source.exposure_seconds,profile.common_exposure) && matches(source.initial_exposure_seconds,profile.bottom_exposure),
         "SL1 raster axes, display size, layer count, height, exposure or mirror flags do not match the CTB template.");
     for(size_t i=0;i<profile.layers.size();++i)
         require(profile.layers[i].exposure>0 && std::abs(double(profile.layers[i].z)-double(i+1)*source.layer_height)<=
             .0002+2.e-7*double(i+1)*source.layer_height,"CTB template Z schedule or exposure is incompatible.");
+    if(legacy){
+        require(!profile.repeated_z_records&&!profile.decreasing_z_records&&profile.bottom_layers>0&&profile.common_exposure>0&&profile.bottom_exposure>0,"Legacy Photon template has an unsupported exposure schedule.");
+        for(size_t i=0;i<profile.layers.size();++i)require(matches(profile.layers[i].exposure,i<profile.bottom_layers?profile.bottom_exposure:profile.common_exposure)&&profile.layers[i].z<=profile.platform_z,"Legacy Photon template has nonstandard layer exposure or Z settings.");
+    }
     const auto template_path=std::filesystem::u8path(ctb_template);
     auto template_same=[&]{return std::filesystem::file_size(template_path)==profile.file_size &&
         std::filesystem::last_write_time(template_path)==profile.modified;};
     require(template_same(),"CTB template changed after inspection.");
     std::ifstream in(template_path,std::ios::binary);require(bool(in),"Cannot open CTB template.");
-    std::array<uint8_t,header_size> header{};read_at(in,0,header.data(),header.size(),profile.file_size);
+    const size_t output_header_size=legacy?legacy_header_size:header_size;
+    std::array<uint8_t,header_size> header{};read_at(in,0,header.data(),output_header_size,profile.file_size);
     // Only the published v2 layout: header, 60-byte print parameters,
     // 76-byte slicer info, ASCII machine name, optional preview(s), table/data.
+    std::array<uint8_t,60> ext1{};std::array<uint8_t,76> ext2{};
+    std::vector<CtbSectionRange> ranges;
+    add_range(ranges,0,output_header_size,profile.file_size);
+    if(!legacy){
     require(le32(header.data()+88)==60 && le32(header.data()+108)==76 &&
         le32(header.data()+20)==0 && le32(header.data()+24)==0 &&
         le16(header.data()+96)>0 && le16(header.data()+98)>0,
         "The CTB template has unsupported metadata layout or light settings.");
     const uint32_t ext1_offset=le32(header.data()+84),ext2_offset=le32(header.data()+104);
-    std::array<uint8_t,60> ext1{};std::array<uint8_t,76> ext2{};
     read_at(in,ext1_offset,ext1.data(),ext1.size(),profile.file_size);
     read_at(in,ext2_offset,ext2.data(),ext2.size(),profile.file_size);
     for(size_t off:{0u,4u,8u,12u,16u,32u,36u})
@@ -403,11 +411,10 @@ static bool export_ctb_family_impl(const std::string& sl1_source,const std::stri
         le32(ext1.data()+40)==profile.bottom_layers && le32(ext2.data()+64)==0,
         "Incomplete CTB template motion settings or unsupported extension.");
     const uint32_t machine_offset=le32(ext2.data()+28),machine_size=le32(ext2.data()+32);
-    std::vector<CtbSectionRange> ranges;
-    add_range(ranges,0,header.size(),profile.file_size);
     add_range(ranges,ext1_offset,ext1.size(),profile.file_size);
     add_range(ranges,ext2_offset,ext2.size(),profile.file_size);
     add_range(ranges,machine_offset,machine_size,profile.file_size);
+    }
     add_range(ranges,profile.layer_table,uint64_t(profile.layer_count)*layer_record_size,profile.file_size);
     for(const auto& l:profile.layers)add_range(ranges,l.offset,l.size,profile.file_size,true);
     std::vector<CtbPreviewTemplate> previews;
@@ -436,12 +443,14 @@ static bool export_ctb_family_impl(const std::string& sl1_source,const std::stri
     require(bool(out),"Cannot open temporary CTB file.");
     auto write=[&](const uint8_t* p,size_t n){out.write(reinterpret_cast<const char*>(p),std::streamsize(n));require(bool(out),"Cannot write CTB output.");};
     auto position=[&]{const auto p=out.tellp();require(p>=0 && uint64_t(p)<=max_file,"CTB output exceeds limits.");return uint32_t(p);};
-    write(header.data(),header.size());
+    write(header.data(),output_header_size);
+    if(!legacy){
     std::fill(ext1.begin()+20,ext1.begin()+32,0); // old resin estimate is not transferred
     put32(header.data()+84,position());write(ext1.data(),ext1.size());
     const uint32_t new_ext2=position();put32(header.data()+104,new_ext2);
     put32(ext2.data()+28,new_ext2+uint32_t(ext2.size()));write(ext2.data(),ext2.size());
     write(reinterpret_cast<const uint8_t*>(profile.machine.data()),profile.machine.size());
+    }
     const uint32_t table=position();put32(header.data()+64,table);
     std::vector<std::array<uint8_t,layer_record_size>> definitions(profile.layer_count);
     std::array<uint8_t,layer_record_size> empty{};
@@ -474,25 +483,27 @@ static bool export_ctb_family_impl(const std::string& sl1_source,const std::stri
         write(preview.header.data(),preview.header.size());write(data.data(),data.size());
     }
     out.seekp(table);for(const auto& d:definitions)write(d.data(),d.size());
-    out.seekp(0);write(header.data(),header.size());out.close();require(bool(out),"Cannot finish temporary CTB output.");
+    out.seekp(0);write(header.data(),output_header_size);out.close();require(bool(out),"Cannot finish temporary CTB output.");
     if(!proceed(65))return false;
     const auto tmp=ctb_utf8(temp.path);
-    const auto checked=inspect_ctb_family_impl(tmp,[&](size_t i,size_t n){return proceed(65+int(15*i/n));},cbddlp);
+    const auto checked=inspect_ctb_family_impl(tmp,[&](size_t i,size_t n){return proceed(65+int(15*i/n));},cbddlp,legacy);
     if(checked.canceled)return false;
-    require(checked.cbddlp==cbddlp&&checked.plane_count==1&&checked.width==profile.width && checked.height==profile.height && checked.machine==profile.machine &&
+    require(checked.cbddlp==cbddlp&&checked.version==profile.version&&checked.plane_count==1&&checked.width==profile.width && checked.height==profile.height && checked.machine==profile.machine &&
         checked.layers.size()==source.expected_layers && checked.previews==profile.previews,"CTB output metadata mismatch.");
     std::ifstream staged(temp.path,std::ios::binary);require(bool(staged),"Cannot verify CTB output.");
-    std::array<uint8_t,header_size> check_header{};read_at(staged,0,check_header.data(),check_header.size(),checked.file_size);
+    std::array<uint8_t,header_size> check_header{};read_at(staged,0,check_header.data(),output_header_size,checked.file_size);
     require(check_header==header,"CTB output header changed.");
+    if(!legacy){
     std::array<uint8_t,60> check1{};std::array<uint8_t,76> check2{};
     read_at(staged,le32(header.data()+84),check1.data(),check1.size(),checked.file_size);
     read_at(staged,le32(header.data()+104),check2.data(),check2.size(),checked.file_size);
     require(check1==ext1 && check2==ext2,"CTB output template settings changed.");
+    }
     const auto verified=inspect_sl1_archive(sl1_source,[&](size_t i,size_t n){return proceed(80+int(19*i/n));},
         [&](size_t i,const std::vector<uint8_t>& png_bytes) {
             png::ImageGreyscale image{};
             require(png::decode_png(png::ReadBuf{png_bytes.data(),png_bytes.size()},image),"Cannot verify original SL1 exposure.");
-            const auto actual=read_ctb_family_v2_layer(tmp,checked,i);
+            const auto actual=read_ctb_family_layer(tmp,checked,i);
             require(actual.pixels==image.buf,"CTB output changed exposure values.");
             std::array<uint8_t,layer_record_size> a{},b{};
             read_at(in,uint64_t(profile.layer_table)+i*layer_record_size,a.data(),a.size(),profile.file_size);
@@ -650,5 +661,8 @@ bool export_ctb_v2_with_template(const std::string& source,const std::string& te
 }
 bool export_cbddlp_v2_with_template(const std::string& source,const std::string& templ,const std::string& destination,const std::function<bool(int)>& progress){
     return export_ctb_family_impl(source,templ,destination,progress,true);
+}
+bool export_photon_v1_with_template(const std::string& source,const std::string& templ,const std::string& destination,const std::function<bool(int)>& progress){
+    return export_ctb_family_impl(source,templ,destination,progress,true,true);
 }
 } // namespace Slic3r

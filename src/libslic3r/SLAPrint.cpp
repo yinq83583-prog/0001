@@ -2241,13 +2241,14 @@ ExPolygons SLAPrint::support_chain_layer_polygons(size_t layer,bool reachable) c
     return reachable?std::move(result.reachable_geometry):std::move(result.unlinked_geometry);
 }
 
-SLAMergedChainReport SLAPrint::merged_chain_report(size_t vertex_budget,size_t pair_budget) const
+SLAMergedChainReport SLAPrint::merged_chain_report(size_t vertex_budget,size_t pair_budget,size_t selected_layer) const
 {
     if(!exposure_stack_ready())throw SlicingError(L("Complete SLA slicing before checking plate geometry."));
     SLAMergedChainReport report;
     auto denied=[](bool limited){SLAMergedChainReport bad;bad.limited=limited;bad.invalid=!limited;return bad;};
     if(m_printer_input.size()>20000)return denied(true);
-    ExPolygons reachable;const ExPolygons empty;
+    ExPolygons reachable;const ExPolygons empty;size_t display_budget=100000;
+    auto spend=[&](const ExPolygons& polygons,size_t& budget){for(const auto& p:polygons){size_t n=p.contour.size();for(const auto& h:p.holes)n+=h.size();if(n>budget)return false;budget-=n;}return true;};
     for(size_t i=0;i<m_printer_input.size();++i){
         const auto& layer=m_printer_input[i];if(layer.slices().empty())return denied(false);
         const double height=layer.slices().front().get().layer_height(),bottom=unscaled<double>(layer.level())-height;
@@ -2261,12 +2262,28 @@ SLAMergedChainReport SLAPrint::merged_chain_report(size_t vertex_budget,size_t p
         if(root.regions!=local.regions||local.unlinked_regions>root.unlinked_regions)return denied(false);
         reachable=root.reachable;report.regions+=root.regions;report.unlinked_regions+=root.unlinked_regions;
         report.locally_isolated_regions+=local.unlinked_regions;report.inherited_unlinked_regions+=root.unlinked_regions-local.unlinked_regions;
+        if(root.unlinked_regions>local.unlinked_regions)report.inherited_layer_indices.push_back(i);
+        if(i==selected_layer){
+            if(!spend(regions,vertex_budget)||!spend(root.reachable,vertex_budget)||!spend(local.reachable,vertex_budget)||!spend(root.reachable,vertex_budget))return denied(true);
+            // Region sets are actual merged integer contours on the physical plate. The local-reachable minus root-reachable class is inherited only.
+            report.unlinked_geometry=diff_ex(regions,root.reachable);
+            report.inherited_geometry=diff_ex(local.reachable,root.reachable);
+            if(!spend(report.unlinked_geometry,vertex_budget)||!spend(report.inherited_geometry,vertex_budget)||!spend(report.unlinked_geometry,display_budget)||!spend(report.inherited_geometry,display_budget))return denied(true);
+        }
         report.volume_mm3+=root.area_mm2*height;report.unlinked_volume_mm3+=root.unlinked_area_mm2*height;
         if(root.unlinked_regions){++report.affected_layers;report.affected_layer_indices.push_back(i);
             if(root.unlinked_area_mm2>report.peak_area_mm2){report.peak_area_mm2=root.unlinked_area_mm2;report.peak_layer=i+1;}}
         ++report.checked_layers;
     }
     return report;
+}
+
+ExPolygons SLAPrint::merged_chain_layer_polygons(size_t layer,bool inherited_only) const
+{
+    if(!exposure_stack_ready()||layer>=m_printer_input.size())return {};
+    auto result=merged_chain_report(10000000,500000,layer);
+    if(result.invalid||result.limited)throw SlicingError(L("Whole-print layer reachability incomplete; no partial classification."));
+    return inherited_only?std::move(result.inherited_geometry):std::move(result.unlinked_geometry);
 }
 
 SLASupportOverlapReport SLAPrint::support_overlap_report(size_t vertex_budget,size_t pair_budget) const

@@ -13751,7 +13751,7 @@ void GLCanvas3D::_render_sla_island_overlay()
         if (!m_sla_island_triangles.empty()) {
             GLModel::Geometry data;
             data.format = {GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3};
-            data.color = m_sla_support_chain_overlay==1?ColorRGBA(.91f,.10f,.78f,1.f):m_sla_support_chain_overlay==2?ColorRGBA(.12f,.94f,.36f,1.f):m_sla_weak_contact_overlay ? ColorRGBA(1.f,.60f,.06f,1.f) : ColorRGBA(1.f,0.12f,0.20f,1.f);
+            data.color = m_sla_support_chain_overlay==1?ColorRGBA(.91f,.10f,.78f,1.f):m_sla_support_chain_overlay==2?ColorRGBA(.12f,.94f,.36f,1.f):m_sla_support_chain_overlay==3?ColorRGBA(.15f,.50f,1.f,1.f):m_sla_support_chain_overlay==4?ColorRGBA(.50f,.23f,.90f,1.f):m_sla_weak_contact_overlay ? ColorRGBA(1.f,.60f,.06f,1.f) : ColorRGBA(1.f,0.12f,0.20f,1.f);
             data.reserve_vertices(m_sla_island_triangles.size());
             data.reserve_indices(m_sla_island_triangles.size());
             for (size_t i = 0; i + 2 < m_sla_island_triangles.size(); i += 3) {

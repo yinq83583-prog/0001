@@ -154,7 +154,8 @@ struct SLASupportChainReport {
 struct SLAMergedChainReport {
     size_t checked_layers=0,regions=0,unlinked_regions=0,locally_isolated_regions=0,inherited_unlinked_regions=0,affected_layers=0,peak_layer=0;
     double volume_mm3=0.,unlinked_volume_mm3=0.,peak_area_mm2=0.;
-    std::vector<size_t> affected_layer_indices;
+    std::vector<size_t> affected_layer_indices,inherited_layer_indices;
+    ExPolygons unlinked_geometry,inherited_geometry;
     bool invalid=false,limited=false;
 };
 struct SLASupportOverlapReport {
@@ -912,7 +913,8 @@ public:
     SLASupportOverlapReport support_overlap_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
     SLASupportChainReport support_chain_report(size_t vertex_budget=10000000,size_t pair_budget=500000,size_t selected_layer=size_t(-1)) const;
     ExPolygons support_chain_layer_polygons(size_t layer,bool reachable) const;
-    SLAMergedChainReport merged_chain_report(size_t vertex_budget=10000000,size_t pair_budget=500000) const;
+    SLAMergedChainReport merged_chain_report(size_t vertex_budget=10000000,size_t pair_budget=500000,size_t selected_layer=size_t(-1)) const;
+    ExPolygons merged_chain_layer_polygons(size_t layer,bool inherited_only) const;
     void export_geometry_components(Zipper &zipper) const;
 
     void set_printer(SLAArchive *archiver);

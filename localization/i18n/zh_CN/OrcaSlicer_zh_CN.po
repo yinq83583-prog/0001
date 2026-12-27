@@ -43020,3 +43020,24 @@ msgstr "整盘未连通峰值层"
 
 msgid "Uses actual merged model, support and raft regions. A region can touch the previous layer but inherit an earlier unlinked region. Later geometric reconnection does not prove earlier print success; not a strength verdict."
 msgstr "使用实际合并模型、支撑、底筏区域。某区域虽接触前层却可能继承更早未连通区域；后续重新相连不表示早先已打印成功，也非强度结论。"
+
+msgid "Show blue inherited unlinked regions"
+msgstr "显示蓝色继承未连通区域"
+
+msgid "Show violet unlinked merged regions"
+msgstr "显示紫色整盘未连通区域"
+
+msgid "Previous merged reachability layer"
+msgstr "上一整盘可达性层"
+
+msgid "Next merged reachability layer"
+msgstr "下一整盘可达性层"
+
+msgid "Merged reachability layer %llu / %llu"
+msgstr "整盘可达性层 %llu / %llu"
+
+msgid "No matching merged reachability region on this layer"
+msgstr "本层无对应整盘可达性区域"
+
+msgid "Show inherited unlinked layers"
+msgstr "显示继承未连通层"

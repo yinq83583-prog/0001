@@ -4506,7 +4506,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* merged_chain_row=new wxBoxSizer(wxHORIZONTAL);
             auto* merged_chain=new wxButton(&dialog,wxID_ANY,_L("Review whole-print layer reachability"));merged_chain->SetName("entropy-sla-merged-chain");
             auto* merged_peak=new wxButton(&dialog,wxID_ANY,_L("Go to peak unlinked print layer"));merged_peak->SetName("entropy-sla-merged-chain-peak");merged_peak->Enable(false);
-            merged_chain_row->Add(merged_chain,0,wxALL,FromDIP(4));merged_chain_row->Add(merged_peak,0,wxALL,FromDIP(4));layout->Add(merged_chain_row,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* inherited_show=new wxButton(&dialog,wxID_ANY,_L("Show inherited unlinked layers"));inherited_show->SetName("entropy-sla-merged-chain-inherited");inherited_show->Enable(false);
+            merged_chain_row->Add(merged_chain,0,wxALL,FromDIP(4));merged_chain_row->Add(merged_peak,0,wxALL,FromDIP(4));merged_chain_row->Add(inherited_show,0,wxALL,FromDIP(4));layout->Add(merged_chain_row,0,wxEXPAND|wxALL,FromDIP(4));
             std::vector<SLAExactComponentChoice> exact_choices;
             auto* exact_row=new wxBoxSizer(wxHORIZONTAL);
             auto* exact_first=new wxChoice(&dialog,wxID_ANY);exact_first->SetName("entropy-sla-exact-first");
@@ -4530,7 +4531,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* exact_all=new wxButton(&dialog,wxID_ANY,_L("Review all cross-instance exact overlaps"));
             exact_all->SetName("entropy-sla-exact-all");exact_all->Enable(!exact_choices.empty());layout->Add(exact_all,0,wxEXPAND|wxALL,FromDIP(4));
             std::optional<size_t> focus_layer,peak_layer,worst_layer,inner_peak_layer,chain_peak_layer,merged_peak_layer;
-            std::vector<size_t> weak_layers,chain_unlinked_layers,chain_reachable_layers;double weak_ratio=0.;bool focus_weak=false;int focus_support=0;
+            std::vector<size_t> weak_layers,chain_unlinked_layers,chain_reachable_layers,merged_unlinked_layers,merged_inherited_layers;double weak_ratio=0.;bool focus_weak=false;int focus_support=0;
             const int report_plate=m_plater->get_partplate_list().get_curr_plate_index();
             const size_t report_stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
             exact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,exact_first,exact_second,exact_union,&message](wxCommandEvent&){
@@ -4647,8 +4648,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             });
             chain_peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(chain_peak_layer){focus_layer=chain_peak_layer;focus_weak=false;focus_support=1;dialog.EndModal(wxID_OK);}});
             chain_reachable->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!chain_reachable_layers.empty()){focus_layer=chain_reachable_layers.front();focus_weak=false;focus_support=2;dialog.EndModal(wxID_OK);}});
-            merged_chain->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,merged_peak,&message,&merged_peak_layer](wxCommandEvent&){
-                merged_peak_layer.reset();merged_peak->Enable(false);
+            merged_chain->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,merged_peak,inherited_show,&message,&merged_peak_layer,&merged_unlinked_layers,&merged_inherited_layers](wxCommandEvent&){
+                merged_peak_layer.reset();merged_peak->Enable(false);inherited_show->Enable(false);merged_unlinked_layers.clear();merged_inherited_layers.clear();
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=report_stamp){detail->SetValue(message+"\n"+_L("Plate geometry changed. Reopen the print report."));return;}
                 try{wxBusyCursor busy;const auto c=m_plater->sla_print().merged_chain_report();if(c.invalid||c.limited){detail->SetValue(message+"\n"+_L("Whole-print layer reachability incomplete; no partial classification."));return;}
                     wxString text="\n\n"+_L("Whole-print native reachability from the build plate")+"\n";
@@ -4656,11 +4657,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     row(_L("Whole-print layers reviewed"),c.checked_layers);row(_L("Actual merged regions reviewed"),c.regions);row(_L("Unlinked merged regions"),c.unlinked_regions);
                     row(_L("Locally isolated regions"),c.locally_isolated_regions);row(_L("Inherited unlinked regions"),c.inherited_unlinked_regions);row(_L("Unlinked merged layers"),c.affected_layers);
                     text+=_L("Total merged slice volume")+wxString::Format(": %.3f mm³\n",c.volume_mm3)+_L("Unlinked merged slice volume")+wxString::Format(": %.3f mm³\n",c.unlinked_volume_mm3)+_L("Peak unlinked merged area")+wxString::Format(": %.3f mm²\n",c.peak_area_mm2);
+                    merged_unlinked_layers=c.affected_layer_indices;merged_inherited_layers=c.inherited_layer_indices;inherited_show->Enable(!merged_inherited_layers.empty());
                     if(c.peak_layer){row(_L("Peak unlinked merged layer"),c.peak_layer);merged_peak_layer=c.peak_layer-1;merged_peak->Enable(true);}
                     text+=_L("Uses actual merged model, support and raft regions. A region can touch the previous layer but inherit an earlier unlinked region. Later geometric reconnection does not prove earlier print success; not a strength verdict.");detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
                 }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
             });
-            merged_peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(merged_peak_layer){focus_layer=merged_peak_layer;focus_weak=false;dialog.EndModal(wxID_OK);}});
+            merged_peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(merged_peak_layer){focus_layer=merged_peak_layer;focus_weak=false;focus_support=4;dialog.EndModal(wxID_OK);}});
+            inherited_show->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!merged_inherited_layers.empty()){focus_layer=merged_inherited_layers.front();focus_weak=false;focus_support=3;dialog.EndModal(wxID_OK);}});
             contact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,contact_ratio,contact_worst,&message,&worst_layer,&weak_layers,&weak_ratio](wxCommandEvent&){
                 worst_layer.reset();weak_layers.clear();weak_ratio=0.;contact_worst->Enable(false);
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
@@ -4801,7 +4804,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             dialog.ShowModal();
             if(focus_layer && exposure_ready() && m_plater->get_partplate_list().get_curr_plate_index()==report_plate &&
                m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp==report_stamp){
-                if(focus_support)m_plater->show_sla_island_layers(focus_support==1?chain_unlinked_layers:chain_reachable_layers,0.,*focus_layer,0.,focus_support);
+                if(focus_support)m_plater->show_sla_island_layers(focus_support==1?chain_unlinked_layers:focus_support==2?chain_reachable_layers:focus_support==3?merged_inherited_layers:merged_unlinked_layers,0.,*focus_layer,0.,focus_support);
                 else if(focus_weak)m_plater->show_sla_island_layers(weak_layers,.01,*focus_layer,weak_ratio);
                 else m_plater->focus_sla_preview_layer(*focus_layer);
             }

@@ -540,9 +540,9 @@ bool Preview::show_sla_island_layers(const std::vector<size_t>& layers, double m
     m_sla_island_min_area = min_area;
     m_sla_weak_contact_ratio=weak_ratio;m_sla_support_chain_mode=support_mode;
     const bool weak=weak_ratio>0.;
-    m_sla_show_islands->SetLabel(support_mode==1?_L("Show magenta unlinked supports"):support_mode==2?_L("Show green reachable supports"):weak?_L("Show orange weak contacts"):_L("Show red islands"));
-    m_sla_previous_island->SetLabel(support_mode?_L("Previous support connectivity layer"):weak?_L("Previous weak contact layer"):_L("Previous island layer"));
-    m_sla_next_island->SetLabel(support_mode?_L("Next support connectivity layer"):weak?_L("Next weak contact layer"):_L("Next island layer"));
+    m_sla_show_islands->SetLabel(support_mode==1?_L("Show magenta unlinked supports"):support_mode==2?_L("Show green reachable supports"):support_mode==3?_L("Show blue inherited unlinked regions"):support_mode==4?_L("Show violet unlinked merged regions"):weak?_L("Show orange weak contacts"):_L("Show red islands"));
+    m_sla_previous_island->SetLabel(support_mode>=3?_L("Previous merged reachability layer"):support_mode?_L("Previous support connectivity layer"):weak?_L("Previous weak contact layer"):_L("Previous island layer"));
+    m_sla_next_island->SetLabel(support_mode>=3?_L("Next merged reachability layer"):support_mode?_L("Next support connectivity layer"):weak?_L("Next weak contact layer"):_L("Next island layer"));
     m_sla_overlay_layer = size_t(-1);
     m_sla_show_islands->SetValue(true);
     m_sla_show_islands->Enable(true);
@@ -583,10 +583,10 @@ void Preview::update_sla_island_overlay(size_t layer)
     const auto it = std::lower_bound(m_sla_island_layers.begin(), m_sla_island_layers.end(), layer);
     const bool affected = it != m_sla_island_layers.end() && *it == layer;
     m_sla_island_status->SetLabel(affected ?
-        wxString::Format(m_sla_support_chain_mode?_L("Support connectivity layer %llu / %llu"):m_sla_weak_contact_ratio>0.?_L("Weak contact layer %llu / %llu"):_L("Island layer %llu / %llu"),
+        wxString::Format(m_sla_support_chain_mode>=3?_L("Merged reachability layer %llu / %llu"):m_sla_support_chain_mode?_L("Support connectivity layer %llu / %llu"):m_sla_weak_contact_ratio>0.?_L("Weak contact layer %llu / %llu"):_L("Island layer %llu / %llu"),
             static_cast<unsigned long long>(it - m_sla_island_layers.begin() + 1),
             static_cast<unsigned long long>(m_sla_island_layers.size())) :
-        (m_sla_support_chain_mode?_L("No matching support connectivity region on this layer"):m_sla_weak_contact_ratio>0.?_L("No weak contact region on this layer"):_L("No disconnected region on this layer")));
+        (m_sla_support_chain_mode>=3?_L("No matching merged reachability region on this layer"):m_sla_support_chain_mode?_L("No matching support connectivity region on this layer"):m_sla_weak_contact_ratio>0.?_L("No weak contact region on this layer"):_L("No disconnected region on this layer")));
     if (!affected) {
         m_sla_overlay_layer = size_t(-1);
         m_canvas->set_sla_island_triangles({});
@@ -597,7 +597,7 @@ void Preview::update_sla_island_overlay(size_t layer)
     if (m_sla_overlay_layer == layer) return;
     try{
         const bool weak=m_sla_weak_contact_ratio>0.;
-        const auto polygons=m_sla_support_chain_mode?m_process->sla_print()->support_chain_layer_polygons(layer,m_sla_support_chain_mode==2):weak?m_process->sla_print()->weak_contact_layer_polygons(layer,m_sla_weak_contact_ratio,m_sla_island_min_area):
+        const auto polygons=m_sla_support_chain_mode>=3?m_process->sla_print()->merged_chain_layer_polygons(layer,m_sla_support_chain_mode==3):m_sla_support_chain_mode?m_process->sla_print()->support_chain_layer_polygons(layer,m_sla_support_chain_mode==2):weak?m_process->sla_print()->weak_contact_layer_polygons(layer,m_sla_weak_contact_ratio,m_sla_island_min_area):
             m_process->sla_print()->island_layer_polygons(layer,m_sla_island_min_area);
         auto triangles=triangulate_expolygons_3d(polygons,m_sla_layers[layer]+0.012,false);
         if((weak||m_sla_support_chain_mode)&&triangles.size()>600000)throw std::runtime_error("Layer analysis overlay exceeds its display limit.");

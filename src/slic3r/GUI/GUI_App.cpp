@@ -7368,6 +7368,24 @@ void GUI_App::post_init()
                     if (!plater_->render_sla_island_preview())
                         throw std::runtime_error("Next-island action did not restore risk geometry");
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: red island geometry presented, regions=" << islands.disconnected_regions;
+                    const auto inherited=plater_->sla_print().merged_chain_report();
+                    if(inherited.invalid||inherited.limited||inherited.inherited_layer_indices.empty()||plater_->sla_print().merged_chain_layer_polygons(inherited.inherited_layer_indices.front(),true).empty())
+                        throw std::runtime_error("Actual disconnected fixture did not produce inherited unlinked geometry");
+                    auto* report_action=wxWindow::FindWindowByName("entropy-sla-print-report",mainframe);if(report_action)report_action->UpdateWindowUI();
+                    if(!report_action||!report_action->IsEnabled())throw std::runtime_error("Actual inherited risk report unavailable");
+                    timer->Stop();auto shown=std::make_shared<bool>(false);
+                    CallAfter([shown]{auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));if(!dialog)return;
+                        auto* check=wxWindow::FindWindowByName("entropy-sla-merged-chain",dialog);auto* show=wxWindow::FindWindowByName("entropy-sla-merged-chain-inherited",dialog);
+                        if(check&&show){wxCommandEvent click(wxEVT_BUTTON,check->GetId());click.SetEventObject(check);check->GetEventHandler()->ProcessEvent(click);
+                            if(show->IsEnabled()){*shown=true;wxCommandEvent jump(wxEVT_BUTTON,show->GetId());jump.SetEventObject(show);show->GetEventHandler()->ProcessEvent(jump);return;}}
+                        dialog->EndModal(wxID_CANCEL);});
+                    wxCommandEvent inherited_report_click(wxEVT_BUTTON,report_action->GetId());inherited_report_click.SetEventObject(report_action);report_action->GetEventHandler()->ProcessEvent(inherited_report_click);
+                    auto* show_inherited=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-show-islands",mainframe));
+                    if(!*shown||!show_inherited||show_inherited->GetLabel()!=_L("Show blue inherited unlinked regions")||!plater_->render_sla_island_preview())throw std::runtime_error("Actual inherited blue region was not rendered");
+                    show_inherited->SetValue(false);wxCommandEvent hide_inherited(wxEVT_CHECKBOX,show_inherited->GetId());hide_inherited.SetEventObject(show_inherited);show_inherited->GetEventHandler()->ProcessEvent(hide_inherited);
+                    if(plater_->render_sla_island_preview())throw std::runtime_error("Inherited overlay remained rendered while hidden");
+                    if(!plater_->show_sla_island_layers(islands.affected_layer_indices,.01,islands.affected_layer_indices.front())||!plater_->render_sla_island_preview())throw std::runtime_error("Original red island overlay could not be restored");
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual inherited unlinked blue geometry rendered and hidden";timer->Start(1800);
                     auto* repair_button = wxWindow::FindWindowByName("entropy-sla-island-repair", mainframe);
                     if (repair_button) repair_button->UpdateWindowUI();
                     if (!repair_button || !repair_button->IsEnabled())

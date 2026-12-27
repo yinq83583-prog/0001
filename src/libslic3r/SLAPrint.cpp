@@ -1294,6 +1294,62 @@ SLACavityWallPath analyze_sla_cavity_wall_path(const ExPolygons& model,const ExP
     return out;
 }
 
+SLACavityWallRayReview verify_sla_cavity_wall_ray(const TriangleMesh& original,const TriangleMesh& shell,
+    const SLACavityWallPath& path,double z_mm,double tolerance_mm)
+{
+    SLACavityWallRayReview out;
+    if(!path.valid||!path.cavity_boundary.allFinite()||!path.exterior_boundary.allFinite()||!std::isfinite(z_mm)||
+        !std::isfinite(path.material_length_mm)||path.material_length_mm<.02||!std::isfinite(tolerance_mm)||tolerance_mm<=0.||tolerance_mm>.25)
+        return out;
+    if(original.empty()||shell.empty()){out.geometry_unavailable=true;return out;}
+    if(original.its.indices.size()>500000||shell.its.indices.size()>500000||original.its.vertices.size()>1000000||shell.its.vertices.size()>1000000){
+        out.limited=true;return out;
+    }
+    const Vec2d delta=path.cavity_boundary-path.exterior_boundary;const double length=delta.norm();
+    if(!std::isfinite(length)||length<.02||std::abs(length-path.material_length_mm)>1.e-4)return out;
+    const Vec2d unit=delta/length;const Vec3d inward(unit.x(),unit.y(),0.);
+    const Vec3d predicted_entry(path.exterior_boundary.x(),path.exterior_boundary.y(),z_mm),
+        predicted_exit(path.cavity_boundary.x(),path.cavity_boundary.y(),z_mm);
+    constexpr double start_offset=.5;
+    const Vec3d start=predicted_entry-inward*start_offset;
+    struct Hit{double t;Vec3d point,normal;int sign;};
+    auto collect=[&](const sla::IndexedMesh& mesh,double stop,std::vector<Hit>& result,size_t& count){
+        const auto hits=mesh.query_ray_hits(start,inward);
+        if(hits.size()>2048){out.limited=true;return false;}
+        for(const auto& hit:hits){
+            if(!hit.is_hit()||!std::isfinite(hit.distance())||hit.distance()<0.)continue;
+            if(hit.distance()>stop)break;
+            const Vec3d n=hit.normal();
+            if(!n.allFinite()||n.squaredNorm()<1.e-12)return false;
+            const Vec3d normal=n.normalized();const double dot=normal.dot(inward);
+            if(!std::isfinite(dot)||std::abs(dot)<.1)return false; // grazing or ambiguous
+            const int sign=dot>0.?1:-1;
+            if(!result.empty()&&std::abs(hit.distance()-result.back().t)<=1.e-4){
+                if(sign!=result.back().sign||normal.dot(result.back().normal)<.98)return false;
+                continue; // consistent duplicate seam hit
+            }
+            result.push_back({hit.distance(),hit.position(),normal,sign});++count;
+        }
+        return true;
+    };
+    const sla::IndexedMesh original_index(original),shell_index(shell);
+    std::vector<Hit> original_hits,shell_hits;
+    out.evaluated=true;
+    if(!collect(original_index,start_offset+tolerance_mm,original_hits,out.original_hits)||
+       !collect(shell_index,start_offset+length+tolerance_mm,shell_hits,out.shell_hits))return out;
+    if(original_hits.size()!=1||original_hits.front().sign!=-1||shell_hits.size()!=2||
+       shell_hits[0].sign!=-1||shell_hits[1].sign!=1)return out;
+    const auto& enter=original_hits.front();const auto& shell_enter=shell_hits.front();const auto& shell_exit=shell_hits.back();
+    out.entry_error_mm=(shell_enter.point-predicted_entry).norm();out.exit_error_mm=(shell_exit.point-predicted_exit).norm();
+    if(out.entry_error_mm>tolerance_mm||out.exit_error_mm>tolerance_mm||
+       (enter.point-shell_enter.point).norm()>tolerance_mm||enter.normal.dot(shell_enter.normal)<.8||
+       std::abs((shell_exit.t-shell_enter.t)-length)>2*tolerance_mm||shell_exit.t<=shell_enter.t)return out;
+    out.entry=enter.point;out.exit=shell_exit.point;out.inward_axis=inward;out.outward_normal=enter.normal;
+    out.wall_mm=shell_exit.t-shell_enter.t;out.angle_deg=std::acos(std::clamp(-enter.normal.dot(inward),-1.,1.))*180./PI;
+    out.axis_eligible=std::isfinite(out.angle_deg)&&out.angle_deg<=60.+1.e-6;out.valid=true;
+    return out;
+}
+
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2,size_t cavity_component,size_t cavity_layer)
 {
     SLACavityReport report;
@@ -3139,7 +3195,16 @@ SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_vol
         layers.push_back({&m_model_slices[id],record.slice_level(),record.layer_height()});
     }
     if (layers.size()!=m_model_slices.size()) { SLACavityReport report; report.invalid_layers=true; return report; }
-    return analyze_sla_cavities(layers,pair_limit,include_volume,pocket_layer,vent_area_threshold_mm2,cavity_component,cavity_layer);
+    auto report=analyze_sla_cavities(layers,pair_limit,include_volume,pocket_layer,vent_area_threshold_mm2,cavity_component,cavity_layer);
+    if(report.evaluated&&report.selected_cavity_wall_path.valid){
+        // Never validate against the solid fallback if the real hollowed or
+        // drilled mesh was not available to the native pipeline.
+        if(!is_step_done(slaposDrillHoles)||(m_hollowing_data&&m_hollowing_data->hollow_mesh_with_holes_trimmed.empty()))
+            report.selected_cavity_wall_ray.geometry_unavailable=true;
+        else report.selected_cavity_wall_ray=verify_sla_cavity_wall_ray(transformed_mesh(),get_mesh_to_print(),
+            report.selected_cavity_wall_path,report.selected_cavity_z_mm);
+    }
+    return report;
 }
 
 sla::WallThicknessReport SLAPrintObject::wall_thickness_report(double threshold_mm, size_t sample_limit) const

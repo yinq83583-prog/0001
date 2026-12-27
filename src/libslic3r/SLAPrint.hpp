@@ -264,6 +264,16 @@ struct SLACavityWallPath {
 };
 SLACavityWallPath analyze_sla_cavity_wall_path(const ExPolygons& model,const ExPolygons& cavity,
     const ExPolygons& layer_exterior,size_t pair_limit=100000,size_t candidate_limit=256);
+// Real original and current shell mesh centerline verification. No
+// cylinder radius or surrounding support clearance is evaluated.
+struct SLACavityWallRayReview {
+    bool evaluated=false,valid=false,limited=false,geometry_unavailable=false,axis_eligible=false;
+    size_t original_hits=0,shell_hits=0;
+    Vec3d entry=Vec3d::Zero(),exit=Vec3d::Zero(),inward_axis=Vec3d::Zero(),outward_normal=Vec3d::Zero();
+    double wall_mm=0.,angle_deg=0.,entry_error_mm=0.,exit_error_mm=0.;
+};
+SLACavityWallRayReview verify_sla_cavity_wall_ray(const TriangleMesh& original,const TriangleMesh& shell,
+    const SLACavityWallPath& path,double z_mm,double tolerance_mm=.15);
 struct SLACavityReport {
     size_t layers = 0, checked_layers = 0, void_sections = 0, inner_void_sections = 0;
     size_t pair_checks = 0, exterior_connected_inner_sections = 0, enclosed_components = 0;
@@ -310,6 +320,7 @@ struct SLACavityReport {
     std::vector<double> selected_cavity_area_by_layer;
     ExPolygons selected_cavity_outlines;
     SLACavityWallPath selected_cavity_wall_path;
+    SLACavityWallRayReview selected_cavity_wall_ray;
 };
 SLACavityReport analyze_sla_cavities(const std::vector<SLACavityLayerView>& layers,
     size_t pair_limit = 500000, bool include_volume = false, size_t pocket_layer = 0,double vent_area_threshold_mm2=0.,size_t cavity_component=0,size_t cavity_layer=0);

@@ -4290,7 +4290,22 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                     message+=_L("Exterior boundary XY")+wxString::Format(": %.3f, %.3f mm\n",path.exterior_boundary.x(),path.exterior_boundary.y());
                                 }else message+=_L("No direct in-plane crossing verified in the examined candidates.")+"\n";
                                 if(path.limited)message+=_L("Wall path search reached its geometry budget.")+"\n";
-                                message+=_L("The actual centerline was clipped against model material in this layer. A drill diameter, 3D surface, support clearance and drainage path still need verification; no hole is created.")+"\n";
+                                message+=_L("The actual centerline was clipped against model material in this layer. No hole is created.")+"\n";
+                                if(path.valid){
+                                    const auto& ray=report.selected_cavity_wall_ray;
+                                    message+="\n"+_L("True 3D wall centerline verification")+"\n";
+                                    count(_L("Original surface intersection groups"),ray.original_hits);count(_L("Current shell intersection groups"),ray.shell_hits);
+                                    if(ray.valid){
+                                        message+=_L("Actual 3D material crossing length")+wxString::Format(": %.3f mm\n",ray.wall_mm);
+                                        message+=_L("Actual outer surface XYZ")+wxString::Format(": %.3f, %.3f, %.3f mm\n",ray.entry.x(),ray.entry.y(),ray.entry.z());
+                                        message+=_L("Actual cavity surface XYZ")+wxString::Format(": %.3f, %.3f, %.3f mm\n",ray.exit.x(),ray.exit.y(),ray.exit.z());
+                                        message+=_L("Axis angle to original inward normal")+wxString::Format(": %.3f°\n",ray.angle_deg);
+                                        message+=(ray.axis_eligible?_L("Centerline axis is within the existing drain tilt range."):_L("Centerline axis is outside the existing drain tilt range."))+"\n";
+                                    }else if(ray.geometry_unavailable)message+=_L("Current native shell geometry is unavailable; no solid fallback is assumed.")+"\n";
+                                    else if(ray.limited)message+=_L("3D wall verification reached its mesh or ray limit.")+"\n";
+                                    else message+=_L("The original surface and current shell did not verify an unambiguous entry and exit.")+"\n";
+                                    message+=_L("Only the centerline is checked. Drill diameter, nearby support clearance and drainage path still require verification.")+"\n";
+                                }
                             }
 
                             constexpr int w=600,h=90,margin=8,baseline=h-12,columns=w-2*margin;wxBitmap bitmap(w,h,24);

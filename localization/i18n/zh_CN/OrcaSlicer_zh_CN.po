@@ -43374,3 +43374,45 @@ msgstr "壁路径搜索达到几何计算上限。"
 
 msgid "The actual centerline was clipped against model material in this layer. A drill diameter, 3D surface, support clearance and drainage path still need verification; no hole is created."
 msgstr "已通过本层实际材料轮廓裁切验证中心线。仍需验证孔径、三维表面、支撑净距和排液路径；未创建孔。"
+
+msgid "The actual centerline was clipped against model material in this layer. No hole is created."
+msgstr "已通过本层实际材料裁切检查中心线，未创建孔。"
+
+msgid "True 3D wall centerline verification"
+msgstr "真实三维穿壁中心线复核"
+
+msgid "Original surface intersection groups"
+msgstr "原始模型表面交点组"
+
+msgid "Current shell intersection groups"
+msgstr "当前外壳交点组"
+
+msgid "Actual 3D material crossing length"
+msgstr "实际三维穿越材料长度"
+
+msgid "Actual outer surface XYZ"
+msgstr "实际外表面 XYZ"
+
+msgid "Actual cavity surface XYZ"
+msgstr "实际内腔表面 XYZ"
+
+msgid "Axis angle to original inward normal"
+msgstr "轴线与原始向内法线夹角"
+
+msgid "Centerline axis is within the existing drain tilt range."
+msgstr "中心线轴向位于现有排液孔倾斜角范围内。"
+
+msgid "Centerline axis is outside the existing drain tilt range."
+msgstr "中心线轴向超出现有排液孔倾斜角范围。"
+
+msgid "Current native shell geometry is unavailable; no solid fallback is assumed."
+msgstr "当前原生外壳几何不可用，不以实体模型替代。"
+
+msgid "3D wall verification reached its mesh or ray limit."
+msgstr "三维穿壁复核达到网格或射线计算上限。"
+
+msgid "The original surface and current shell did not verify an unambiguous entry and exit."
+msgstr "原始表面和当前外壳未能验证唯一明确的进入、退出交点。"
+
+msgid "Only the centerline is checked. Drill diameter, nearby support clearance and drainage path still require verification."
+msgstr "仅验证中心线；孔径、附近支撑净距及排液路径仍需验证。"

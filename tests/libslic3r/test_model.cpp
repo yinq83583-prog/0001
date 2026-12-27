@@ -4164,6 +4164,11 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     const auto actual_last=print.objects().front()->cavity_report(500000,false,0,0.,1,selected_actual.selected_cavity_last_layer);
     CHECK(actual_last.selected_cavity_layer==selected_actual.selected_cavity_last_layer);CHECK(actual_last.selected_cavity_area_mm2==Catch::Approx(36.).margin(.05));
     REQUIRE(actual_last.selected_cavity_wall_path.valid);CHECK(actual_last.selected_cavity_wall_path.material_length_mm==Catch::Approx(2.).margin(.05));
+    REQUIRE(actual_last.selected_cavity_wall_ray.evaluated);REQUIRE(actual_last.selected_cavity_wall_ray.valid);CHECK(actual_last.selected_cavity_wall_ray.axis_eligible);
+    CHECK(actual_last.selected_cavity_wall_ray.wall_mm==Catch::Approx(2.).margin(.05));
+    CHECK(actual_last.selected_cavity_wall_ray.shell_hits==2);CHECK(actual_last.selected_cavity_wall_ray.original_hits==1);
+    CHECK(actual_last.selected_cavity_wall_ray.outward_normal.dot(actual_last.selected_cavity_wall_ray.inward_axis)<-.9);
+
 
     const auto actual_clear=print.objects().front()->cavity_report(500000,false,0,0.,1,1);
     CHECK(actual_clear.selected_cavity_area_mm2==0.);CHECK(actual_clear.selected_cavity_outlines.empty());
@@ -6569,4 +6574,22 @@ TEST_CASE("PW0 v1 direct four-bit original masks distinguish raw and stored-chec
     bad=checked;bad[0]=raw[0];write_variant(path.string(),bad);CHECK_THROWS(inspect_pw0_v1(path.string()));
     bad=raw;bad[0].push_back(0);write_variant(path.string(),bad);CHECK_THROWS(inspect_pw0_v1(path.string()));
     bad=raw;bad[0][1]=9;write_variant(path.string(),bad);CHECK_THROWS(inspect_pw0_v1(path.string()));
+}
+
+TEST_CASE("SLA planar cavity path verifies true original entry and shell exit in 3D", "[Model][SLA]")
+{
+    TriangleMesh original=make_cube(10,10,10),shell=original;
+    TriangleMesh inner=make_cube(6,6,6);inner.translate(2.f,2.f,2.f);
+    for(auto& face:inner.its.indices)std::swap(face[1],face[2]);its_merge(shell.its,inner.its);
+    SLACavityWallPath path;path.valid=true;path.exterior_boundary=Vec2d(0.,5.);path.cavity_boundary=Vec2d(2.,5.);path.material_length_mm=2.;
+    const auto verified=verify_sla_cavity_wall_ray(original,shell,path,5.);
+    REQUIRE(verified.evaluated);REQUIRE(verified.valid);CHECK(verified.axis_eligible);CHECK(verified.wall_mm==Catch::Approx(2.));CHECK(verified.angle_deg==Catch::Approx(0.).margin(.001));
+    CHECK((verified.entry-Vec3d(0.,5.,5.)).norm()<1.e-5);CHECK((verified.exit-Vec3d(2.,5.,5.)).norm()<1.e-5);
+    CHECK(verified.original_hits==1);CHECK(verified.shell_hits==2);CHECK(verified.outward_normal.dot(verified.inward_axis)==Catch::Approx(-1.));
+    auto shifted=path;shifted.exterior_boundary=Vec2d(.4,5.);shifted.material_length_mm=1.6;
+    CHECK_FALSE(verify_sla_cavity_wall_ray(original,shell,shifted,5.).valid);
+    CHECK_FALSE(verify_sla_cavity_wall_ray(original,original,path,5.).valid);
+    TriangleMesh shifted_source=original;shifted_source.translate(.4f,0.f,0.f);CHECK_FALSE(verify_sla_cavity_wall_ray(shifted_source,shell,path,5.).valid);
+    CHECK(verify_sla_cavity_wall_ray(original,TriangleMesh{},path,5.).geometry_unavailable);
+    CHECK_FALSE(verify_sla_cavity_wall_ray(original,shell,path,0.).valid);
 }

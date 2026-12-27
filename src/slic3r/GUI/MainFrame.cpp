@@ -4422,6 +4422,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         // Native plate report. Save the immutable snapshot shown, not a
         // potentially changed plate after a file dialog.
+        auto requested_origin_repair=std::make_shared<std::optional<size_t>>();
         auto* print_report = new wxButton(workspace, wxID_ANY, _L("SLA print report"));
         print_report->SetName("entropy-sla-print-report");
         workspace_sizer->Add(print_report, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
@@ -4430,7 +4431,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if (print_report->IsShown()!=visible) { print_report->Show(visible); workspace->Layout(); }
             evt.Enable(exposure_ready());
         });
-        print_report->Bind(wxEVT_BUTTON,[this,exposure_ready,requested_origin_repair,repair_islands](wxCommandEvent&) {
+        print_report->Bind(wxEVT_BUTTON,[this,exposure_ready,requested_origin_repair](wxCommandEvent&) {
             if (!exposure_ready()) return;
             SLAPrintReport report;
             try {
@@ -4830,7 +4831,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(focus_layer && exposure_ready() && m_plater->get_partplate_list().get_curr_plate_index()==report_plate &&
                m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp==report_stamp){
                 if(focus_origin){m_plater->show_sla_island_layers(source_layers,0.,*focus_layer);
-                    if(repair_origin){*requested_origin_repair=*focus_layer;wxCommandEvent click(wxEVT_BUTTON,repair_islands->GetId());click.SetEventObject(repair_islands);repair_islands->GetEventHandler()->ProcessEvent(click);}}
+                    if(repair_origin){auto* repair_action=wxWindow::FindWindowByName("entropy-sla-island-repair",this);if(repair_action)repair_action->UpdateWindowUI();if(repair_action&&repair_action->IsEnabled()){*requested_origin_repair=*focus_layer;wxCommandEvent click(wxEVT_BUTTON,repair_action->GetId());click.SetEventObject(repair_action);repair_action->GetEventHandler()->ProcessEvent(click);}}}
                 else if(focus_support)m_plater->show_sla_island_layers(focus_support==1?chain_unlinked_layers:focus_support==2?chain_reachable_layers:focus_support==3?merged_inherited_layers:merged_unlinked_layers,0.,*focus_layer,0.,focus_support);
                 else if(focus_weak)m_plater->show_sla_island_layers(weak_layers,.01,*focus_layer,weak_ratio);
                 else m_plater->focus_sla_preview_layer(*focus_layer);
@@ -5445,7 +5446,6 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 m_plater->show_sla_island_layers(report.affected_layer_indices, min_area, report.findings[size_t(idx)].layer);
         });
 
-        auto requested_origin_repair=std::make_shared<std::optional<size_t>>();
         auto* repair_islands = new wxButton(workspace, wxID_ANY, _L("Add island supports"));
         repair_islands->SetName("entropy-sla-island-repair");
         workspace_sizer->Add(repair_islands, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));

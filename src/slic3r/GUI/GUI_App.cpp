@@ -4292,6 +4292,18 @@ void GUI_App::post_init()
                             if(!printed->is_step_done(slaposObjectSlice)||printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp){static bool requested=false;if(!requested){requested=true;BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: candidate explicit native object slice requested after modal close";plater_->reslice_SLA_until_step(slaposObjectSlice,*object);}return;}
                             const auto after=printed->cavity_report();
                             if(!after.evaluated||after.enclosed_components!=0||object->sla_drain_holes.size()!=1)throw std::runtime_error("Actual confirmed candidate did not connect closed cavity on reslice");
+                            if(!printed->is_step_done(slaposSliceSupports)){plater_->reslice_SLA_until_step(slaposSliceSupports,*object);return;}
+                            plater_->select_all();auto* audit_button=wxWindow::FindWindowByName("entropy-sla-wall-thickness",mainframe);
+                            if(!audit_button)throw std::runtime_error("Actual candidate audit dialog unavailable");
+                            timer->Stop();auto audited=std::make_shared<bool>(false);
+                            CallAfter([audited](){auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));if(!dialog)return;
+                                auto* review=wxWindow::FindWindowByName("entropy-sla-candidate-bore-review",dialog);auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-wall-detail",dialog));
+                                if(review&&review->IsEnabled()&&detail){wxCommandEvent e(wxEVT_BUTTON,review->GetId());e.SetEventObject(review);review->GetEventHandler()->ProcessEvent(e);const auto val=detail->GetValue();*audited=val.Contains(_L("Actual placed candidate review")+": #1")&&val.Contains(_L("Enclosed components before / after")+": 1 / 0")&&val.Contains(_L("Original sampled bore core volume"))&&val.Contains(_L("Model sampled bore residual"))&&val.Contains(_L("Support and pad sampled bore residual"));}
+                                dialog->EndModal(wxID_OK);});
+                            wxCommandEvent audit_click(wxEVT_BUTTON,audit_button->GetId());audit_click.SetEventObject(audit_button);audit_button->GetEventHandler()->ProcessEvent(audit_click);
+                            if(!*audited)throw std::runtime_error("Actual candidate post-reslice audit did not report baseline and bore residual");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual placed candidate before after cavity counts and bore residual review verified";
+                            timer->Start(1800);
                             *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
                             if(!plater_->can_undo())throw std::runtime_error("Candidate drain placement not undoable");
                             *repair_stage=2041;plater_->undo();return;

@@ -4211,8 +4211,12 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     REQUIRE(placed_cavity.evaluated);CHECK(placed_cavity.enclosed_components==0);
     const auto drilled_holes=print.objects().front()->transformed_drainhole_points();REQUIRE(drilled_holes.size()==1);
     CHECK(drilled_holes.front().height==Catch::Approx(3.2).margin(.05));CHECK(drilled_holes.front().radius==Catch::Approx(1.));
+    const auto placed_review=print.review_cavity_bore_placement(object->id(),chosen_id,placement);
+    REQUIRE(placed_review.evaluated);CHECK(placed_review.before_components==1);CHECK(placed_review.after_components==0);CHECK(placed_review.before_enclosed_volume_mm3>200.);CHECK(placed_review.after_enclosed_volume_mm3==0.);
+    CHECK(placed_review.original_core_mm3>0.);CHECK(placed_review.model_residual_mm3<.05);CHECK(placed_review.support_residual_mm3==0.);
     CHECK_FALSE(print.prepare_cavity_bore_placement(object->id(),chosen_id,1,middle,2.).valid);
     object->sla_drain_holes.clear();process_placement();
+    CHECK(print.review_cavity_bore_placement(object->id(),chosen_id,placement).stale);
     CHECK(print.objects().front()->cavity_report().enclosed_components==1);
     auto* neighbor=object->add_instance();neighbor->set_offset(Vec3d(25.,25.,0.));
     auto* other_plate=object->add_instance();other_plate->set_offset(Vec3d(25.,25.,0.));

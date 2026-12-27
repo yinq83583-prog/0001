@@ -245,6 +245,7 @@ try {
                 $log -notmatch 'Workspace smoke: actual selected bore same-plate other-instance envelope report verified' -or
                 $log -notmatch 'Workspace smoke: actual candidate bore wireframe rendered 97 lines and cleared edited or restored geometry' -or
                 $log -notmatch 'Workspace smoke: actual candidate drain canceled then confirmed native extended cutter resliced and undo restored closed cavity' -or
+                $log -notmatch 'Workspace smoke: actual placed candidate before after cavity counts and bore residual review verified' -or
                 $log -notmatch 'Workspace smoke: stale SLA cavity outlines cleared after geometry reslice' -or
                 $log -notmatch 'Workspace smoke: real enclosed SLA cavity volume presented, components=[1-9].*, triangles=[1-9]' -or
                 $log -notmatch 'Workspace smoke: stale SLA cavity volumes cleared after geometry reslice' -or

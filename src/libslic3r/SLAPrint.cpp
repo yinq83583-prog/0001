@@ -2295,7 +2295,39 @@ SLABorePlacementPlan SLAPrint::prepare_cavity_bore_placement(ObjectID selected_o
     if(!obstacles.evaluated||!obstacles.clear||!peers.evaluated||!peers.clear)return plan;
     for(const auto& existing:object->model_object()->sla_drain_holes)
         if((tr*existing.pos.cast<double>()-center.entry).squaredNorm()<.25)return plan;
-    plan.valid=true;plan.hole=hole;plan.actual_outer_extension_mm=extension;plan.inner_depth_mm=hole.height;plan.diameter_mm=2.*hole.radius;return plan;
+    plan.hole=hole;plan.actual_outer_extension_mm=extension;plan.inner_depth_mm=hole.height;plan.diameter_mm=2.*hole.radius;
+    plan.object_id=selected_object.id;plan.instance_id=selected_instance;plan.source_stamp=object->step_state_with_timestamp(slaposObjectSlice).timestamp;
+    plan.before_components=report.enclosed_components;plan.before_enclosed_volume_mm3=report.enclosed_volume_mm3;
+    plan.shift=object->instances().front().shift;plan.rotation=object->instances().front().rotation;plan.left_handed=object->is_left_handed();
+    plan.source_mesh=object->transformed_mesh().its;
+    for(const auto& key:object->config().keys())plan.source_config.emplace_back(key,object->config().opt_serialize(key));
+    plan.expected_holes=object->model_object()->sla_drain_holes;plan.expected_holes.push_back(hole);plan.hole_index=plan.expected_holes.size();
+    plan.valid=true;return plan;
+}
+
+SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,const SLABorePlacementPlan& baseline) const
+{
+    SLABorePlacementReview out;
+    const auto* object=get_print_object_by_model_object_id(selected_object);
+    if(!baseline.valid||baseline.object_id!=selected_object.id||baseline.instance_id!=selected_instance||!object||!object->model_object()||object->instances().size()!=1||
+       object->instances().front().instance_id.id!=selected_instance||object->model_object()->sla_drain_holes!=baseline.expected_holes||
+       object->instances().front().shift!=baseline.shift||object->instances().front().rotation!=baseline.rotation||object->is_left_handed()!=baseline.left_handed){out.stale=true;return out;}
+    if(!object->is_step_done(slaposObjectSlice)||!object->is_step_done(slaposSliceSupports)||object->step_state_with_timestamp(slaposObjectSlice).timestamp==baseline.source_stamp){out.waiting=true;return out;}
+    const auto& actual=object->transformed_mesh().its;const auto& expected=baseline.source_mesh;
+    if(actual.vertices.size()!=expected.vertices.size()||actual.indices.size()!=expected.indices.size()){out.stale=true;return out;}
+    for(size_t i=0;i<actual.vertices.size();++i)if(!(actual.vertices[i].array()==expected.vertices[i].array()).all()){out.stale=true;return out;}
+    for(size_t i=0;i<actual.indices.size();++i)if(!(actual.indices[i].array()==expected.indices[i].array()).all()){out.stale=true;return out;}
+    std::vector<std::pair<std::string,std::string>> config;
+    for(const auto& key:object->config().keys())config.emplace_back(key,object->config().opt_serialize(key));
+    if(config!=baseline.source_config){out.stale=true;return out;}
+    const auto cavities=object->cavity_report();
+    const auto cores=object->drain_core_report(baseline.hole_index,0,true);
+    if(!cavities.evaluated||cavities.limited||!cores.evaluated||cores.limited){out.limited=cavities.limited||cores.limited;return out;}
+    const auto it=std::find_if(cores.holes.begin(),cores.holes.end(),[&](const auto& f){return f.hole_index==baseline.hole_index;});
+    if(it==cores.holes.end()||!it->original_shell_layers||it->original_core_mm3<=0.)return out;
+    out.evaluated=true;out.hole_index=baseline.hole_index;out.before_components=baseline.before_components;out.after_components=cavities.enclosed_components;
+    out.before_enclosed_volume_mm3=baseline.before_enclosed_volume_mm3;out.after_enclosed_volume_mm3=cavities.enclosed_volume_mm3;
+    out.original_core_mm3=it->original_core_mm3;out.model_residual_mm3=it->model_residual_mm3;out.support_residual_mm3=it->support_residual_mm3;out.connectivity=it->connectivity;return out;
 }
 
 SLAGeometryComponents SLAPrint::geometry_components() const

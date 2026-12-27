@@ -3925,6 +3925,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         // Thickness screening uses the actual selected model's native
         // transformed/drilled 3D mesh and does not require supports enabled.
+        auto last_bore_placement=std::make_shared<std::optional<SLABorePlacementPlan>>();
         auto* walls=new wxButton(workspace,wxID_ANY,_L("SLA wall / cavity"));
         walls->SetName("entropy-sla-wall-thickness");
         workspace_sizer->Add(walls,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
@@ -3933,7 +3934,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if (walls->IsShown()!=visible) { walls->Show(visible); workspace->Layout(); }
             evt.Enable(points_ready());
         });
-        walls->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&) {
+        walls->Bind(wxEVT_BUTTON,[this,points_ready,last_bore_placement](wxCommandEvent&) {
             if (!points_ready()) return;
             const int index=m_plater->get_selection().get_object_idx();
             const auto& objects=m_plater->model().objects;
@@ -4027,6 +4028,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* bore_place=new wxButton(&dialog,wxID_ANY,_L("Place verified candidate drain hole"));bore_place->SetName("entropy-sla-cavity-bore-place");bore_place->Enable(false);layout->Add(bore_place,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* confirm_bore=new wxButton(&dialog,wxID_ANY,_L("Confirm placement"));confirm_bore->SetName("entropy-sla-candidate-drain-confirm");confirm_bore->Enable(false);layout->Add(confirm_bore,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* cancel_bore=new wxButton(&dialog,wxID_ANY,_L("Cancel candidate placement"));cancel_bore->SetName("entropy-sla-candidate-drain-cancel");cancel_bore->Enable(false);layout->Add(cancel_bore,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto* bore_review=new wxButton(&dialog,wxID_ANY,_L("Compare last placed drain hole"));bore_review->SetName("entropy-sla-candidate-bore-review");bore_review->Enable(last_bore_placement->has_value());layout->Add(bore_review,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* bore_preview=new wxCheckBox(&dialog,wxID_ANY,_L("Show candidate drain bore in 3D (X-ray)"));bore_preview->SetName("entropy-sla-cavity-bore-preview");bore_preview->SetValue(one_instance&&view);bore_preview->Enable(one_instance&&view);layout->Add(bore_preview,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* browse=new wxBoxSizer(wxHORIZONTAL);
             browse->Add(new wxStaticText(&dialog,wxID_ANY,_L("Model layer (0 = peak)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
@@ -4545,16 +4547,39 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             cancel_bore->Bind(wxEVT_BUTTON,[pending_bore_plan,confirm_bore,cancel_bore,scan_cavities](wxCommandEvent&){
                 pending_bore_plan->reset();confirm_bore->Enable(false);cancel_bore->Enable(false);scan_cavities();
             });
-            confirm_bore->Bind(wxEVT_BUTTON,[this,candidate_plan,current_bore_object,pending_bore_plan,bore_place,confirm_bore,cancel_bore,detail,committed_bore,&dialog](wxCommandEvent&){
+            confirm_bore->Bind(wxEVT_BUTTON,[this,candidate_plan,current_bore_object,pending_bore_plan,bore_place,confirm_bore,cancel_bore,detail,committed_bore,&dialog,last_bore_placement](wxCommandEvent&){
                 if(!pending_bore_plan->has_value())return;
                 auto fresh=candidate_plan();auto* object=current_bore_object();const auto& plan=pending_bore_plan->value();
                 if(!object||!fresh.valid||fresh.hole!=plan.hole||std::abs(fresh.actual_outer_extension_mm-plan.actual_outer_extension_mm)>.001){pending_bore_plan->reset();bore_place->Enable(false);confirm_bore->Enable(false);cancel_bore->Enable(false);detail->SetValue(_L("The verified candidate changed before confirmation. No drain hole was added."));return;}
                 m_plater->take_snapshot("Place verified SLA candidate drain hole");
                 object->sla_drain_holes.push_back(fresh.hole);
+                *last_bore_placement=std::move(fresh);
                 pending_bore_plan->reset();
                 if(auto* v=m_plater->get_view3D_canvas3D())v->clear_sla_cavity_outlines();
                 *committed_bore=true;
                 dialog.EndModal(wxID_OK);
+            });
+            bore_review->Bind(wxEVT_BUTTON,[this,object_id,instance_id,last_bore_placement,detail](wxCommandEvent&){
+                if(!last_bore_placement->has_value()||!m_plater||m_plater->printer_technology()!=ptSLA||m_plater->background_process().running()||m_plater->is_background_process_update_scheduled()||!m_plater->get_ui_job_worker().is_idle()){
+                    detail->SetValue(_L("Wait for native SLA processing or place a verified candidate first."));return;}
+                SLABorePlacementReview report;
+                try{wxBusyCursor busy;report=m_plater->sla_print().review_cavity_bore_placement(object_id,instance_id,last_bore_placement->value());}
+                catch(const std::exception& e){detail->SetValue(from_u8(e.what()));return;}
+                if(report.stale){detail->SetValue(_L("Last candidate baseline no longer matches this model, placement, holes or settings. No before/after comparison."));return;}
+                if(report.waiting){
+                    for(auto* object:m_plater->model().objects)if(object&&object->id()==object_id){m_plater->reslice_SLA_until_step(slaposSliceSupports,*object);break;}
+                    detail->SetValue(_L("Native model and support slicing requested; check again when processing finishes."));return;
+                }
+                if(!report.evaluated){detail->SetValue(report.limited?_L("Candidate comparison reached its work limit."):_L("Native candidate comparison is unverified."));return;}
+                wxString value=_L("Actual placed candidate review")+wxString::Format(": #%llu\n",static_cast<unsigned long long>(report.hole_index));
+                value+=_L("Enclosed components before / after")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(report.before_components),static_cast<unsigned long long>(report.after_components));
+                value+=_L("Enclosed void volume before / after")+wxString::Format(": %.3f / %.3f mm³\n",report.before_enclosed_volume_mm3,report.after_enclosed_volume_mm3);
+                value+=_L("Original sampled bore core volume")+wxString::Format(": %.3f mm³\n",report.original_core_mm3);
+                value+=_L("Model sampled bore residual")+wxString::Format(": %.3f mm³\n",report.model_residual_mm3);
+                value+=_L("Support and pad sampled bore residual")+wxString::Format(": %.3f mm³\n",report.support_residual_mm3);
+                value+=_L("Sampled bore connectivity")+": "+(report.connectivity.evaluated?(report.connectivity.continuous?_L("Continuous sampled passage"):_L("No monotone sampled passage")):_L("Not verified (missing or insufficient sampled records)"))+"\n";
+                value+=_L("Comparison uses actual native slices and the saved source baseline. Cavity counts are whole-model; core sampling and connectivity do not prove physical drain flow.");
+                detail->SetValue(value);
             });
             cavities->Bind(wxEVT_BUTTON,[scan_cavities](wxCommandEvent&){scan_cavities();});
             show_cavity->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});

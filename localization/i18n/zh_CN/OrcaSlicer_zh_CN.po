@@ -43662,6 +43662,58 @@ msgid "The verified candidate changed before confirmation. No drain hole was add
 msgstr "确认前已验证候选孔发生变化，未添加排液孔。"
 
 
+msgid "Compare last placed drain hole"
+msgstr "对比最近放置的排液孔"
+
+
+msgid "Wait for native SLA processing or place a verified candidate first."
+msgstr "请等待原生SLA处理完成，或先放置已验证候选排液孔。"
+
+
+msgid "Last candidate baseline no longer matches this model, placement, holes or settings. No before/after comparison."
+msgstr "上一次候选基准与当前模型、位置、排液孔或设置不一致，不进行前后对比。"
+
+
+msgid "Candidate comparison reached its work limit."
+msgstr "候选孔前后对比超出计算限制。"
+
+
+msgid "Native candidate comparison is unverified."
+msgstr "原生候选孔前后对比未获验证。"
+
+
+msgid "Actual placed candidate review"
+msgstr "实际已放置候选孔复核"
+
+
+msgid "Enclosed components before / after"
+msgstr "封闭空腔数量：前 / 后"
+
+
+msgid "Enclosed void volume before / after"
+msgstr "封闭空腔体积：前 / 后"
+
+
+msgid "Original sampled bore core volume"
+msgstr "原始采样孔芯体积"
+
+
+msgid "Model sampled bore residual"
+msgstr "模型采样孔芯残留"
+
+
+msgid "Support and pad sampled bore residual"
+msgstr "支撑与底筏采样孔芯残留"
+
+
+msgid "Sampled bore connectivity"
+msgstr "采样孔芯连通性"
+
+
+msgid "Comparison uses actual native slices and the saved source baseline. Cavity counts are whole-model; core sampling and connectivity do not prove physical drain flow."
+msgstr "使用实际原生切片与保存的原始基准进行对比。空腔数量为整模型统计；孔芯采样与连通性不证明实际排液。"
+
+
 msgid "Confirm placement"
 msgstr "确认放置"
 

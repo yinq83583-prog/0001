@@ -322,6 +322,14 @@ struct SLABorePlacementPlan {
     bool valid=false;
     sla::DrainHole hole;
     double actual_outer_extension_mm=0.,inner_depth_mm=0.,diameter_mm=0.;
+    size_t object_id=0,instance_id=0,source_stamp=0,before_components=0,hole_index=0;
+    double before_enclosed_volume_mm3=0.;
+    Point shift=Point(0,0);
+    float rotation=0.f;
+    bool left_handed=false;
+    indexed_triangle_set source_mesh;
+    std::vector<std::pair<std::string,std::string>> source_config;
+    sla::DrainHoles expected_holes;
 };
 struct SLACavityReport {
     size_t layers = 0, checked_layers = 0, void_sections = 0, inner_void_sections = 0;
@@ -416,6 +424,12 @@ struct SLADrainCoreReport {
     std::vector<SLADrainCoreFinding> holes;
     SLADrainCoreSection section;
     bool evaluated=false,limited=false,geometry_unavailable=false;
+};
+struct SLABorePlacementReview {
+    bool evaluated=false,stale=false,waiting=false,limited=false;
+    size_t before_components=0,after_components=0,hole_index=0;
+    double before_enclosed_volume_mm3=0.,after_enclosed_volume_mm3=0.,original_core_mm3=0.,model_residual_mm3=0.,support_residual_mm3=0.;
+    SLADrainConnectivity connectivity;
 };
 SLADrainCoreReport analyze_sla_drain_cores(const TriangleMesh& original,const sla::DrainHoles& holes,
     const std::vector<SLADrainCoreLayerView>& layers,size_t work_limit=12000000,size_t contour_limit=2000000,
@@ -995,6 +1009,7 @@ public:
     SLAPlateCollisionReport plate_collision_report() const;
     SLABorePlateReview review_bore_plate_obstacles(ObjectID selected_object,size_t selected_instance,const SLACavityWallRayReview& center,const SLACavityBoreReview& bore) const;
     SLABorePlacementPlan prepare_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm) const;
+    SLABorePlacementReview review_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,const SLABorePlacementPlan& baseline) const;
     std::vector<SLAExactComponentChoice> plate_exact_components() const;
     SLAExactOverlapResult plate_exact_overlap(size_t first,size_t second,bool try_shell_union=false) const;
     SLAExactPlateReport plate_exact_collision_report(bool try_shell_union=false,size_t pair_budget=32,size_t face_budget=1000000) const;

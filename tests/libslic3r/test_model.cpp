@@ -6262,5 +6262,11 @@ TEST_CASE("SLA bore core review distinguishes real model and support slice resid
     REQUIRE(hole.samples.size()==2);CHECK(hole.samples[0].slice_record==7);CHECK(hole.samples[1].slice_record==9);
     CHECK(hole.model_peak.slice_record==7);CHECK(hole.support_peak.slice_record==7);CHECK(hole.model_peak.z_mm==Catch::Approx(1.));
     CHECK(hole.model_peak.model_area_mm2>4.);CHECK(hole.samples[1].support_area_mm2==0.);
+    const auto selected=analyze_sla_drain_cores(box,holes,sample,12000000,2000000,1,7);REQUIRE(selected.evaluated);
+    REQUIRE(selected.section.sample.slice_record==7);CHECK(selected.section.hole_index==1);CHECK_FALSE(selected.section.core.empty());
+    CHECK_FALSE(selected.section.original_overlap.empty());CHECK_FALSE(selected.section.model_overlap.empty());CHECK_FALSE(selected.section.support_overlap.empty());
+    double area=0.;for(const auto& poly:selected.section.model_overlap)area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+    CHECK(area==Catch::Approx(selected.section.sample.model_area_mm2));
+    const auto empty=analyze_sla_drain_cores(box,holes,sample,12000000,2000000,1,8);REQUIRE(empty.evaluated);CHECK(empty.section.hole_index==0);CHECK(empty.section.core.empty());
     const auto denied=analyze_sla_drain_cores(box,holes,sample,1);CHECK_FALSE(denied.evaluated);CHECK(denied.limited);CHECK(denied.holes.empty());
 }

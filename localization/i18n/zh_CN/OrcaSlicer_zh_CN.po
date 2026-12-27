@@ -42873,3 +42873,24 @@ msgstr "所选排液孔逐采样记录截面面积（mm²）"
 
 msgid "Native model and support slicing requested; check again when processing finishes."
 msgstr "已请求原生模型与支撑切片，请等待处理完成后再次检查。"
+
+msgid "Native record (0 = curve)"
+msgstr "原生切片记录（0 = 曲线）"
+
+msgid "Select a drain hole before a native record."
+msgstr "请先选择排液孔，再指定原生切片记录。"
+
+msgid "Native record has no sampled bore section for this hole."
+msgstr "该记录没有此孔的实际采样截面。"
+
+msgid "Actual selected section geometry"
+msgstr "选定实际截面几何"
+
+msgid "Original, model, support/raft intersection areas (mm²)"
+msgstr "原壳、模型、支撑/底筏交集面积（mm²）"
+
+msgid "Gray: actual bore core. Left cyan: original shell. Middle amber: model. Right magenta: support/raft. Identical physical scale; contours only."
+msgstr "灰：实际孔内通道；左青：原壳；中橙：模型；右品红：支撑/底筏。同一物理比例，仅轮廓。"
+
+msgid "Actual bore intersection outlines in native slice plane"
+msgstr "原生切片平面的排液孔实际交集轮廓"

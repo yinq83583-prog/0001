@@ -2721,7 +2721,7 @@ const std::vector<sla::SupportPoint>& SLAPrintObject::get_support_points() const
 }
 
 SLADrainCoreReport analyze_sla_drain_cores(const TriangleMesh& original,const sla::DrainHoles& holes,
-    const std::vector<SLADrainCoreLayerView>& layers,size_t work_limit,size_t contour_limit)
+    const std::vector<SLADrainCoreLayerView>& layers,size_t work_limit,size_t contour_limit,size_t selected_hole,size_t selected_record)
 {
     SLADrainCoreReport report;
     if(original.its.indices.empty()||original.its.vertices.empty()||layers.empty()){report.geometry_unavailable=true;return report;}
@@ -2732,14 +2732,16 @@ SLADrainCoreReport analyze_sla_drain_cores(const TriangleMesh& original,const sl
     if(its_num_open_edges(original.its)!=0){report.geometry_unavailable=true;return report;}
     for(size_t i=0;i<layers.size();++i)if(!std::isfinite(layers[i].z_mm)||!std::isfinite(layers[i].thickness_mm)||
         layers[i].thickness_mm<=0.||(i&&layers[i].z_mm<=layers[i-1].z_mm)){report.geometry_unavailable=true;return report;}
-    size_t work=work_limit,contour=contour_limit;std::vector<SLADrainCoreFinding> findings;
+    size_t work=work_limit,contour=contour_limit;std::vector<SLADrainCoreFinding> findings;SLADrainCoreSection selected_section;
     auto vertices=[](const ExPolygons& section){size_t total=0;for(const auto& poly:section){
         total+=poly.contour.points.size();for(const auto& hole:poly.holes)total+=hole.points.size();}return total;};
     const double mm2_scale=SCALING_FACTOR*SCALING_FACTOR;
-    auto intersection_area=[&](const ExPolygons& core,const ExPolygons& other,double& area){
+    auto intersection_area=[&](const ExPolygons& core,const ExPolygons& other,double& area,ExPolygons* geometry=nullptr){
         const size_t n=vertices(core),o=vertices(other);
         if(n>contour||o>contour-n)return false;contour-=n+o;
-        area=0.;if(!other.empty())for(const auto& poly:intersection_ex(core,other))area+=poly.area()*mm2_scale;
+        area=0.;if(!other.empty()){
+            auto clipped=intersection_ex(core,other);for(const auto& poly:clipped)area+=poly.area()*mm2_scale;
+            if(geometry){const size_t n_out=vertices(clipped);if(n_out>contour)return false;contour-=n_out;*geometry=std::move(clipped);}}
         return std::isfinite(area)&&area>=0.;
     };
     for(size_t index=0;index<holes.size();++index){
@@ -2769,14 +2771,18 @@ SLADrainCoreReport analyze_sla_drain_cores(const TriangleMesh& original,const sl
         for(size_t j=0;j<levels.size();++j){
             if(cores[j].empty())continue;
             ++finding.sampled_layers;const auto& layer=layers[source_indices[j]];
+            const size_t record_id=layer.slice_record?layer.slice_record:source_indices[j]+1;
+            const bool capture=selected_hole==index+1&&selected_record==record_id;
             double original_area=0.,model_area=0.,support_area=0.;
-            if(!intersection_area(cores[j],raw[j],original_area)||
-                (layer.model&&!intersection_area(cores[j],*layer.model,model_area))||
-                (layer.support&&!intersection_area(cores[j],*layer.support,support_area))){report.limited=true;return report;}
+            if(!intersection_area(cores[j],raw[j],original_area,capture?&selected_section.original_overlap:nullptr)||
+                (layer.model&&!intersection_area(cores[j],*layer.model,model_area,capture?&selected_section.model_overlap:nullptr))||
+                (layer.support&&!intersection_area(cores[j],*layer.support,support_area,capture?&selected_section.support_overlap:nullptr))){report.limited=true;return report;}
             if(original_area>1.e-6)++finding.original_shell_layers;
             if(model_area>1.e-6)++finding.model_residual_layers;
             if(support_area>1.e-6)++finding.support_residual_layers;
-            const SLADrainCoreSample sample{layer.slice_record?layer.slice_record:source_indices[j]+1,layer.z_mm,original_area,model_area,support_area};
+            const SLADrainCoreSample sample{record_id,layer.z_mm,original_area,model_area,support_area};
+            if(capture){const size_t n=vertices(cores[j]);if(n>contour){report.limited=true;return report;}contour-=n;
+                selected_section.hole_index=index+1;selected_section.sample=sample;selected_section.core=cores[j];}
             finding.samples.push_back(sample);
             // First physical layer wins equal maxima; absence remains record zero.
             if(model_area>1.e-6&&model_area>finding.model_peak.model_area_mm2)finding.model_peak=sample;
@@ -2787,10 +2793,10 @@ SLADrainCoreReport analyze_sla_drain_cores(const TriangleMesh& original,const sl
         }
         findings.push_back(finding);
     }
-    report.holes=std::move(findings);report.evaluated=true;return report;
+    report.holes=std::move(findings);report.section=std::move(selected_section);report.evaluated=true;return report;
 }
 
-SLADrainCoreReport SLAPrintObject::drain_core_report() const
+SLADrainCoreReport SLAPrintObject::drain_core_report(size_t selected_hole,size_t selected_record) const
 {
     if(!is_step_done(slaposObjectSlice)||!is_step_done(slaposSliceSupports)||!m_model_object){
         SLADrainCoreReport report;report.geometry_unavailable=true;return report;}
@@ -2805,7 +2811,7 @@ SLADrainCoreReport SLAPrintObject::drain_core_report() const
         if(!model&&!support)continue;
         layers.push_back({model?&record.get_slice(soModel):nullptr,support?&record.get_slice(soSupport):nullptr,record.slice_level(),record.layer_height(),slice_record});
     }
-    return analyze_sla_drain_cores(transformed_mesh(),holes,layers);
+    return analyze_sla_drain_cores(transformed_mesh(),holes,layers,12000000,2000000,selected_hole,selected_record);
 }
 
 SLACavityReport SLAPrintObject::cavity_report(size_t pair_limit,bool include_volume,size_t pocket_layer,double vent_area_threshold_mm2) const

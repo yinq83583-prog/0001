@@ -4784,7 +4784,8 @@ void GUI_App::post_init()
                                 auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-wall-detail",dialog));
                                 auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-vent-chart",dialog));
                                 auto* selected=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-core-hole",dialog));
-                                if(button&&detail&&chart&&selected){
+                                auto* record=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-core-record",dialog));
+                                if(button&&detail&&chart&&selected&&record){
                                     wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
                                     const auto& hole=bore.holes[0];*core_checked=detail->GetValue().Contains(_L("Actual drain bore cores checked")+": 1")&&
                                         detail->GetValue().Contains(wxString::Format("#1 | %.3f | %.3f | %.3f",hole.original_core_mm3,hole.model_residual_mm3,hole.support_residual_mm3))&&
@@ -4797,6 +4798,14 @@ void GUI_App::post_init()
                                             detail->GetValue().Contains(_L("No positive sampled residual"))&&chart->IsShown()&&chart->GetBitmap().IsOk();
                                         if(*core_checked){auto pixels=chart->GetBitmap().ConvertToImage();size_t cyan=0;for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x)if(pixels.GetRed(x,y)==56&&pixels.GetGreen(x,y)==216&&pixels.GetBlue(x,y)==237)++cyan;*core_checked=cyan>0;}
                                     }
+                                    if(*core_checked){const auto it=std::find_if(hole.samples.begin(),hole.samples.end(),[](const SLADrainCoreSample& sample){return sample.original_area_mm2>1.e-6;});
+                                        if(it==hole.samples.end())*core_checked=false;else{
+                                            record->SetValue(int(it->slice_record));button->GetEventHandler()->ProcessEvent(click);
+                                            *core_checked=detail->GetValue().Contains(_L("Actual selected section geometry")+wxString::Format(": #1 / %llu, Z %.3f mm",static_cast<unsigned long long>(it->slice_record),it->z_mm))&&
+                                                detail->GetValue().Contains(_L("Original, model, support/raft intersection areas (mm²)")+wxString::Format(": %.3f | %.3f | %.3f",it->original_area_mm2,it->model_area_mm2,it->support_area_mm2))&&chart->IsShown()&&chart->GetBitmap().IsOk();
+                                            if(*core_checked){auto pixels=chart->GetBitmap().ConvertToImage();size_t cyan=0,gray=0;for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x){if(pixels.GetRed(x,y)==56&&pixels.GetGreen(x,y)==216&&pixels.GetBlue(x,y)==237)++cyan;if(pixels.GetRed(x,y)==145&&pixels.GetGreen(x,y)==158&&pixels.GetBlue(x,y)==175)++gray;}*core_checked=cyan>0&&gray>0;}
+                                        }
+                                    }
                                 }
                                 dialog->EndModal(*core_checked?wxID_OK:wxID_CANCEL);
                             });
@@ -4804,6 +4813,7 @@ void GUI_App::post_init()
                             if(!*core_checked)throw std::runtime_error("Actual drain bore core chart did not show sampled raw and residual volumes");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual tilted drain bore core reviewed native model and support slices";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: selected actual bore sections show native record range and separate residual peaks";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: selected actual bore record displays native core and clipped section outlines";
                             timer->Start(1800);
 
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: automatic tilted SLA taper verified entry and far exit layers="<<checked;

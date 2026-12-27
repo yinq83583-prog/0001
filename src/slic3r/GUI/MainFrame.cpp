@@ -3920,6 +3920,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             drain_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Drain hole (0 = all volumes)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
             auto* drain_hole=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(85,-1)),wxSP_ARROW_KEYS,0,64,0);
             drain_hole->SetName("entropy-sla-drain-core-hole");drain_row->Add(drain_hole,0,wxALL,FromDIP(4));
+            drain_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Native record (0 = curve)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            auto* drain_record=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,0,1000000,0);
+            drain_record->SetName("entropy-sla-drain-core-record");drain_row->Add(drain_record,0,wxALL,FromDIP(4));
             layout->Add(drain_row,0,wxEXPAND|wxALL,FromDIP(4));
             auto* vent_row=new wxBoxSizer(wxHORIZONTAL);
             vent_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Minimum inter-layer vent opening (mm², 0 = off)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
@@ -3993,7 +3996,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             detail->SetName("entropy-sla-wall-detail");
             layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
             layout->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(4));
-            drain_scan->Bind(wxEVT_BUTTON,[this,object_id,points_ready,detail,vent_chart,vent_chart_label,clear_vent_chart,drain_hole,&dialog](wxCommandEvent&){
+            drain_scan->Bind(wxEVT_BUTTON,[this,object_id,points_ready,detail,vent_chart,vent_chart_label,clear_vent_chart,drain_hole,drain_record,&dialog](wxCommandEvent&){
                 clear_vent_chart();
                 if(!points_ready()){detail->SetValue(_L("Wait for native SLA processing to finish and check again."));return;}
                 const auto* po=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
@@ -4006,7 +4009,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     detail->SetValue(_L("Process the selected SLA model before checking walls."));return;
                 }
                 try{
-                    SLADrainCoreReport report;{wxBusyCursor busy;report=po->drain_core_report();}
+                    const size_t selected=size_t(drain_hole->GetValue()),record=size_t(drain_record->GetValue());
+                    if(record&&!selected){detail->SetValue(_L("Select a drain hole before a native record."));return;}
+                    SLADrainCoreReport report;{wxBusyCursor busy;report=po->drain_core_report(selected,record);}
                     if(!report.evaluated){detail->SetValue(report.limited?_L("Drain core review exceeded its geometry budget; no partial result."):_L("Drain core review requires complete native model and support slices."));return;}
                     wxString value=_L("Actual drain bore cores checked")+wxString::Format(": %llu\n",static_cast<unsigned long long>(report.holes.size()))+
                         _L("Hole | sampled layers | original shell layers | model residual layers | support/raft residual layers")+"\n";
@@ -4015,7 +4020,6 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     value+="\n"+_L("Hole | original core overlap | model residual | support/raft residual (mm³)")+"\n";
                     for(const auto& hole:report.holes)value+=wxString::Format("#%llu | %.3f | %.3f | %.3f\n",static_cast<unsigned long long>(hole.hole_index),hole.original_core_mm3,hole.model_residual_mm3,hole.support_residual_mm3);
                     value+="\n"+_L("Cyan: original shell overlap. Amber: model residual. Magenta: support/raft residual. The sampled 60% bore core is not a drainage or strength proof; no original-shell overlap means no verified bore coverage.");
-                    const size_t selected=size_t(drain_hole->GetValue());
                     if(selected>report.holes.size()){detail->SetValue(_L("Selected drain hole is not present."));return;}
                     if(selected){
                         const auto& hole=report.holes[selected-1];
@@ -4026,6 +4030,30 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         peak(_L("Model residual peak"),hole.model_peak,hole.model_peak.model_area_mm2);
                         peak(_L("Support/raft residual peak"),hole.support_peak,hole.support_peak.support_area_mm2);
                         if(!hole.samples.empty())value+=_L("Sampled native records (first to last)")+wxString::Format(": %llu–%llu, Z %.3f–%.3f mm\n",static_cast<unsigned long long>(hole.samples.front().slice_record),static_cast<unsigned long long>(hole.samples.back().slice_record),hole.samples.front().z_mm,hole.samples.back().z_mm);
+                        if(record){
+                            const auto& section=report.section;
+                            if(section.hole_index!=selected||section.sample.slice_record!=record||section.core.empty()){
+                                detail->SetValue(_L("Native record has no sampled bore section for this hole."));return;}
+                            const auto& sample=section.sample;
+                            value+="\n"+_L("Actual selected section geometry")+wxString::Format(": #%llu / %llu, Z %.3f mm\n",static_cast<unsigned long long>(selected),static_cast<unsigned long long>(record),sample.z_mm);
+                            value+=_L("Original, model, support/raft intersection areas (mm²)")+wxString::Format(": %.3f | %.3f | %.3f\n",sample.original_area_mm2,sample.model_area_mm2,sample.support_area_mm2);
+                            value+=_L("Gray: actual bore core. Left cyan: original shell. Middle amber: model. Right magenta: support/raft. Identical physical scale; contours only.");detail->SetValue(value);
+                            constexpr int w=630,h=100;wxBitmap bitmap(w,h,24);if(bitmap.IsOk()){
+                                double minx=1.e100,miny=1.e100,maxx=-1.e100,maxy=-1.e100;
+                                for(const auto& poly:section.core)for(const auto& point:poly.contour.points){minx=std::min(minx,double(point.x()));maxx=std::max(maxx,double(point.x()));miny=std::min(miny,double(point.y()));maxy=std::max(maxy,double(point.y()));}
+                                const double scale=std::min((w/3.-20.)/std::max(1.,maxx-minx),(h-18.)/std::max(1.,maxy-miny));
+                                const double cx=(minx+maxx)*.5,cy=(miny+maxy)*.5;
+                                {wxMemoryDC dc(bitmap);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
+                                auto draw=[&](const ExPolygons& polys,int panel,const wxColour& color,int stroke){dc.SetPen(wxPen(color,stroke));
+                                    auto ring=[&](const Polygon& contour){const auto& pts=contour.points;for(size_t i=0;i<pts.size();++i){const auto& a=pts[i];const auto& b=pts[(i+1)%pts.size()];
+                                        const auto px=[&](const Point& pt){return int(std::lround((panel+.5)*(w/3.)+(double(pt.x())-cx)*scale));};
+                                        const auto py=[&](const Point& pt){return int(std::lround(h*.5-(double(pt.y())-cy)*scale));};dc.DrawLine(px(a),py(a),px(b),py(b));}};
+                                    for(const auto& poly:polys){ring(poly.contour);for(const auto& inner:poly.holes)ring(inner);}};
+                                for(int panel=0;panel<3;++panel)draw(section.core,panel,wxColour(145,158,175),3);
+                                draw(section.original_overlap,0,wxColour(56,216,237),1);draw(section.model_overlap,1,wxColour(244,123,61),1);draw(section.support_overlap,2,wxColour(220,76,189),1);dc.SelectObject(wxNullBitmap);}
+                                vent_chart->SetBitmap(bitmap);vent_chart->Show();vent_chart_label->SetLabel(_L("Actual bore intersection outlines in native slice plane"));vent_chart_label->Show();dialog.Layout();
+                            }return;
+                        }
                         detail->SetValue(value);
                         if(hole.samples.empty())return;
                         constexpr int w=630,h=100;wxBitmap bitmap(w,h,24);if(bitmap.IsOk()){

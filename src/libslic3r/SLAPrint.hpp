@@ -286,12 +286,19 @@ struct SLADrainCoreFinding {
     std::vector<SLADrainCoreSample> samples;
     SLADrainCoreSample model_peak,support_peak;
 };
+struct SLADrainCoreSection {
+    size_t hole_index=0;
+    SLADrainCoreSample sample;
+    ExPolygons core,original_overlap,model_overlap,support_overlap;
+};
 struct SLADrainCoreReport {
     std::vector<SLADrainCoreFinding> holes;
+    SLADrainCoreSection section;
     bool evaluated=false,limited=false,geometry_unavailable=false;
 };
 SLADrainCoreReport analyze_sla_drain_cores(const TriangleMesh& original,const sla::DrainHoles& holes,
-    const std::vector<SLADrainCoreLayerView>& layers,size_t work_limit=12000000,size_t contour_limit=2000000);
+    const std::vector<SLADrainCoreLayerView>& layers,size_t work_limit=12000000,size_t contour_limit=2000000,
+    size_t selected_hole=0,size_t selected_record=0);
 
 // A read-only proposal for a completed exposure stack. Each edit appends real
 // surface contacts while retaining existing points (in model object coordinates).
@@ -392,7 +399,7 @@ public:
     sla::SupportMemberExactOverlap exact_support_component_overlap(size_t first,size_t second) const;
     sla::WallThicknessReport wall_thickness_report(double threshold_mm, size_t sample_limit = 40000) const;
     SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false,size_t pocket_layer = 0,double vent_area_threshold_mm2=0.) const;
-    SLADrainCoreReport drain_core_report() const;
+    SLADrainCoreReport drain_core_report(size_t selected_hole=0,size_t selected_record=0) const;
 
     // The public Slice record structure. It corresponds to one printable layer.
     class SliceRecord {

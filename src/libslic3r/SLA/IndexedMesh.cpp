@@ -1214,7 +1214,7 @@ bool remove_manual_subtree(std::vector<ManualCrossbraceLink>& entries,size_t sou
 
 ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<ManualCrossbraceLink>& entries,size_t source_index,
     const ManualCrossbraceLink& root_proposal,const ManualSupportDependencyGraph& graph,const std::vector<SupportMember>& members,
-    const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm)
+    const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm,bool scale_descendant_diameters)
 {
     ManualSubtreeRelocationPlan report;
     auto reject=[&](const char* why,size_t index){report.failure_reason=why;report.blocked_request=index+1;return report;};
@@ -1223,6 +1223,9 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
        graph.output_axes.size()!=entries.size()||graph.verified_outputs!=entries.size()||
        !std::isfinite(safety_mm)||safety_mm<0.)return reject("source graph",source_index);
     const auto& old_root=entries[source_index];
+    if(scale_descendant_diameters&&(old_root.diameter_percent<50||old_root.diameter_percent>100||
+       root_proposal.diameter_percent<50||root_proposal.diameter_percent>100))return reject("diameter scale range",source_index);
+    const double diameter_scale=scale_descendant_diameters?double(root_proposal.diameter_percent)/old_root.diameter_percent:1.;
     if(root_proposal.first!=old_root.first||root_proposal.second!=old_root.second||
        root_proposal.first_manual!=old_root.first_manual||root_proposal.second_manual!=old_root.second_manual||
        root_proposal.chain_anchor!=old_root.chain_anchor||(root_proposal.joint_percent!=0)!=(old_root.joint_percent!=0))return reject("root identity",source_index);
@@ -1264,7 +1267,7 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
     struct Remap { CrossbraceAxisKey old_axis,new_axis;bool reverse=false; };
     std::vector<Remap> remaps;
     auto plans=entries;std::vector<bool> done(entries.size(),false);
-    size_t moved=0,rods=0,adjusted=0;int max_adjustment=0;
+    size_t moved=0,rods=0,adjusted=0,scaled=0;int max_adjustment=0;
     auto is_start=[&](const SupportMember& member,const CrossbraceAxisKey& key){
         return std::array<int,3>{int(std::llround(member.start.x()*1000.)),int(std::llround(member.start.y()*1000.)),
             int(std::llround(member.start.z()*1000.))}==std::array<int,3>{key[0],key[1],key[2]};
@@ -1280,6 +1283,11 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
                 auto mapped=std::find_if(remaps.begin(),remaps.end(),[&](const Remap& row){return row.old_axis==key;});
                 if(mapped==remaps.end())return reject("unmapped parent",i);
                 key=mapped->new_axis;if(mapped->reverse)height=100-height;
+                if(scale_descendant_diameters){
+                    const int new_diameter=int(std::lround(double(spec.diameter_percent)*diameter_scale));
+                    if(new_diameter<50||new_diameter>100)return reject("descendant diameter exceeds range",i);
+                    if(new_diameter!=spec.diameter_percent){++scaled;spec.diameter_percent=new_diameter;}
+                }
             }
             // Preserve the original mapped percentage first. If the parent's
             // new geometry makes that attachment physically impossible,
@@ -1343,7 +1351,7 @@ ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<Man
     for(const auto& spec:plans)if(!add_manual_crossbrace_link(verified,spec))return reject("duplicate candidate request",source_index);
     if(serialize_manual_crossbrace_links(verified)==graph.source_metadata)return reject("unchanged",source_index);
     report.links=std::move(verified);report.moved_requests=moved;report.proposed_rods=rods;report.adjusted_descendants=adjusted;
-    report.max_anchor_adjustment_percent=max_adjustment;report.valid=true;return report;
+    report.max_anchor_adjustment_percent=max_adjustment;report.scaled_descendants=scaled;report.diameter_scale=diameter_scale;report.valid=true;return report;
 }
 
 bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,

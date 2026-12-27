@@ -6111,20 +6111,21 @@ void GUI_App::post_init()
                                 const auto graph=sla::analyze_manual_support_dependencies(requests,all,config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm);
                                 if(!graph.complete)throw std::runtime_error("Actual v6 dependency graph is not complete for subtree relocation");
                                 const auto root=requests[1];
+                                const int new_diameter=root.diameter_percent<100?root.diameter_percent+1:root.diameter_percent-1;
                                 auto candidate=root;sla::ManualSubtreeRelocationPlan plan;
                                 std::map<std::string,size_t> blocked_reasons;
                                 for(int offset=1;offset<=15&&!plan.valid;++offset)
                                     for(int a=-offset;a<=offset&&!plan.valid;++a)
                                         for(int b=-offset;b<=offset&&!plan.valid;++b){
                                             if(std::max(std::abs(a),std::abs(b))!=offset)continue;
-                                            candidate=root;candidate.first_height+=a;candidate.second_height+=b;
+                                            candidate=root;candidate.first_height+=a;candidate.second_height+=b;candidate.diameter_percent=new_diameter;
                                             if(candidate.first_height<10||candidate.first_height>90||candidate.second_height<10||candidate.second_height>90)continue;
                                             plan=sla::plan_manual_subtree_relocation(requests,1,candidate,graph,all,indexed,
-                                                config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
+                                                config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm,true);
                                             if(!plan.valid)++blocked_reasons[plan.failure_reason+" #"+std::to_string(plan.blocked_request)];
                                         }
                                 if(!plan.valid)for(const auto& [reason,count]:blocked_reasons)BOOST_LOG_TRIVIAL(error)<<"Subtree relocation candidate rejected: "<<reason<<" count="<<count;
-                                if(!plan.valid||plan.moved_requests!=2||plan.proposed_rods!=2)throw std::runtime_error("Actual v6 has no verified two-request subtree relocation");
+                                if(!plan.valid||plan.moved_requests!=2||plan.proposed_rods!=2||plan.scaled_descendants!=1)throw std::runtime_error("Actual v6 has no verified two-request subtree relocation and proportional diameter edit");
                                 const int ha=candidate.first_height,hb=candidate.second_height;
                                 *dependency_expected=saved->value;*subtree_expected=sla::serialize_manual_crossbrace_links(plan.links);
                                 *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
@@ -6132,12 +6133,12 @@ void GUI_App::post_init()
                                 if(quality)quality->UpdateWindowUI();
                                 if(!quality||!quality->IsEnabled())throw std::runtime_error("Subtree relocation editor unavailable");
                                 timer->Stop();auto checked=std::make_shared<bool>(false);
-                                CallAfter([checked,ha,hb]{
+                                CallAfter([checked,ha,hb,new_diameter]{
                                     auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
                                     if(!dlg)return;
                                     auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",dlg);
                                     if(!button||!button->IsEnabled()){dlg->EndModal(wxID_CANCEL);return;}
-                                    wxGetApp().CallAfter([checked,ha,hb]{
+                                    wxGetApp().CallAfter([checked,ha,hb,new_diameter]{
                                         auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
                                         if(!edit)return;
                                         auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
@@ -6147,12 +6148,15 @@ void GUI_App::post_init()
                                         auto* h2=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-second-height",edit));
                                         auto* preview=wxWindow::FindWindowByName("entropy-sla-manual-preview",edit);
                                         auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-preview-detail",edit));
-                                        if(op&&op->GetCount()==11&&op->GetString(10).Contains(_L("Move connected subtree (preserve descendants)"))&&first&&second&&h1&&h2&&preview&&detail){
+                                        auto* scale=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-manual-scale-descendants",edit));
+                                        auto* diameter_field=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-diameter",edit));
+                                        if(op&&op->GetCount()==11&&op->GetString(10).Contains(_L("Move connected subtree (preserve descendants)"))&&first&&second&&h1&&h2&&preview&&detail&&scale&&diameter_field){
                                             op->SetSelection(10);wxCommandEvent choose(wxEVT_CHOICE,op->GetId());choose.SetEventObject(op);choose.SetInt(10);op->GetEventHandler()->ProcessEvent(choose);
                                             h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));
+                                            diameter_field->SetValue(wxString::Format("%d",new_diameter));scale->SetValue(true);
                                             wxCommandEvent draw(wxEVT_BUTTON,preview->GetId());draw.SetEventObject(preview);preview->GetEventHandler()->ProcessEvent(draw);
                                             *checked=!first->IsEnabled()&&!second->IsEnabled()&&detail->GetValue().Contains(_L("Verified remapped subtree requests and rods")+": 2 | 2")&&
-                                                detail->GetValue().Contains(_L("Automatically adjusted descendant anchors"));
+                                                detail->GetValue().Contains(_L("Automatically adjusted descendant anchors"))&&scale->IsEnabled()&&detail->GetValue().Contains(_L("Scaled descendant diameters")+": 1 |");
                                         }
                                         edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
                                     });
@@ -6249,6 +6253,12 @@ void GUI_App::post_init()
                             if(!sla::analyze_manual_support_dependencies(requests,all,config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm).complete)
                                 throw std::runtime_error("Actual moved subtree did not retain verified dependency graph");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual connected subtree relocation remapped child and descendant, four rods retained";
+                            std::vector<sla::ManualCrossbraceLink> prior;
+                            if(!sla::parse_manual_crossbrace_links(*dependency_expected,prior)||prior.size()!=3||prior[0].diameter_percent!=requests[0].diameter_percent||
+                               prior[1].diameter_percent==requests[1].diameter_percent||prior[2].diameter_percent==requests[2].diameter_percent||
+                               requests[2].diameter_percent!=int(std::lround(double(prior[2].diameter_percent)*requests[1].diameter_percent/prior[1].diameter_percent)))
+                                throw std::runtime_error("Actual subtree did not preserve root and scale descendant diameters");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual subtree proportional diameters rebuilt and preserved unrelated root";
                             if(!plater_->can_undo())throw std::runtime_error("Connected subtree relocation not undoable");
                             *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=306;plater_->undo();return;
                         }

@@ -2632,6 +2632,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 series_hint->Wrap(FromDIP(550));box->Add(series_hint,0,wxEXPAND|wxALL,FromDIP(8));
                 auto* hint=new wxStaticText(&edit,wxID_ANY,_L("Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."));
                 hint->Wrap(FromDIP(550));box->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* scale_subtree=new wxCheckBox(&edit,wxID_ANY,_L("Scale descendant diameters with selected subtree root"));
+                scale_subtree->SetName("entropy-sla-manual-scale-descendants");scale_subtree->SetValue(false);
+                box->Add(scale_subtree,0,wxALL|wxEXPAND,FromDIP(4));
                 auto* preview_link=new wxButton(&edit,wxID_ANY,_L("Preview actual connection geometry"));
                 preview_link->SetName("entropy-sla-manual-preview");box->Add(preview_link,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
                 auto* preview_row=new wxBoxSizer(wxHORIZONTAL);
@@ -2686,7 +2689,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         }
                         if(moving){
                             subtree=sla::plan_manual_subtree_relocation(manual_links,*moving,*spec,dependency_graph,inspected_members,indexed,
-                                config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
+                                config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm,scale_subtree->GetValue());
                             if(!subtree.valid){preview_details->ChangeValue(_L("Connected subtree relocation is obstructed, unchanged or cannot preserve every verified descendant.")+"\n"+wxString::Format("#%llu ",static_cast<unsigned long long>(subtree.blocked_request))+from_u8(subtree.failure_reason));return;}
                         }
                         if(!report.geometry_valid){preview_details->ChangeValue(_L("Proposed link is outside the native slope, length, diameter or joint limits."));return;}
@@ -2698,6 +2701,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                 static_cast<unsigned long long>(subtree.moved_requests),static_cast<unsigned long long>(subtree.proposed_rods));
                             detail+=_L("Automatically adjusted descendant anchors")+wxString::Format(": %llu | %d%%\n",
                                 static_cast<unsigned long long>(subtree.adjusted_descendants),subtree.max_anchor_adjustment_percent);
+                            if(scale_subtree->GetValue())detail+=_L("Scaled descendant diameters")+wxString::Format(": %llu | %.2f%%\n",static_cast<unsigned long long>(subtree.scaled_descendants),subtree.diameter_scale*100.);
+
                         }
 
                         if(relocating)detail+=_L("Other member clearance for relocation")+": "+
@@ -2742,6 +2747,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         }
                     }catch(const std::exception& ex){preview_details->ChangeValue(from_u8(ex.what()));}
                 });
+                scale_subtree->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){clear_preview();});
                 for(auto* field:{first_height,second_height,diameter,repeat,repeat_step,joint_percent,joint_x,joint_y,joint_z})
                     field->Bind(wxEVT_TEXT,[&](wxCommandEvent& event){clear_preview();event.Skip();});
                 for(auto* choice:{first,second})choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent& event){clear_preview();event.Skip();});
@@ -2752,6 +2758,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     const bool modifying=(op>count&&op<=2*count)||moving.has_value();
                     const bool editable=(op==0 || modifying) && available_pillars.size()>=2;
                     preview_link->Enable(editable);clear_preview();
+                    scale_subtree->SetValue(false);scale_subtree->Enable(moving.has_value()&&editable);
                     if(modifying) {
                         const auto& link=manual_links[moving?*moving:size_t(op-count-1)];
                         auto find_pillar=[&](const sla::CrossbraceAxisKey& key,bool manual)->int {
@@ -2883,7 +2890,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         for(const auto& item:available_pillars)ground=std::min({ground,item.member.start.z(),item.member.end.z()});
                         const sla::IndexedMesh indexed(latest->get_mesh_to_print().its);
                         auto plan=sla::plan_manual_subtree_relocation(manual_links,*moving,*spec,dependency_graph,inspected_members,indexed,
-                            config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm);
+                            config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm,scale_subtree->GetValue());
                         if(plan.valid){next=std::move(plan.links);valid=true;}
                     }
                 }

@@ -3464,6 +3464,30 @@ TEST_CASE("SLA manual pillar connection uses actual endpoints and real generated
     REQUIRE(moved_report.manual_links_applied==3);CHECK(moved_report.manual_crossbridges==4);
     CHECK(std::count_if(moved_report.inspections.begin(),moved_report.inspections.end(),[&](const auto& row){
         return row.member.kind==SupportMemberKind::ManualCrossbridge&&sla::crossbrace_axis_key(row.member.start,row.member.end)==std::optional<sla::CrossbraceAxisKey>{new_chain_anchor};})==1);
+    // Strengthening the selected root also proportionally updates its actual
+    // descendants only, with the same original clearance and rebuild gates.
+    sla::ManualSubtreeRelocationPlan scaled_subtree;
+    const int desired=middle.diameter_percent<100?middle.diameter_percent+1:middle.diameter_percent-1;
+    for(int offset=0;offset<=15&&!scaled_subtree.valid;++offset)
+        for(int a=-offset;a<=offset&&!scaled_subtree.valid;++a)
+            for(int b=-offset;b<=offset&&!scaled_subtree.valid;++b){
+                if(std::max(std::abs(a),std::abs(b))!=offset)continue;
+                auto proposal=middle;proposal.first_height+=a;proposal.second_height+=b;proposal.diameter_percent=desired;
+                if(proposal.first_height<10||proposal.first_height>90||proposal.second_height<10||proposal.second_height>90)continue;
+                scaled_subtree=sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,proposal,graph,chain_members,mesh,PI/4,20.,-17.,.5,true);
+            }
+    REQUIRE(scaled_subtree.valid);CHECK(scaled_subtree.scaled_descendants==1);REQUIRE(scaled_subtree.links.size()==3);
+    CHECK(scaled_subtree.links[0].diameter_percent==chain_cfg.manual_crossbrace_links[0].diameter_percent);
+    CHECK(scaled_subtree.links[1].diameter_percent==desired);
+    CHECK(scaled_subtree.links[2].diameter_percent==int(std::lround(chain_cfg.manual_crossbrace_links[2].diameter_percent*scaled_subtree.diameter_scale)));
+    auto scaled_cfg=chain_cfg;scaled_cfg.manual_crossbrace_links=scaled_subtree.links;
+    const auto scaled_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,scaled_cfg));REQUIRE(scaled_tree);
+    const auto scaled_report=scaled_tree->member_clearance_report();CHECK(scaled_report.manual_links_applied==3);CHECK(scaled_report.manual_crossbridges==4);
+    std::vector<SupportMember> scaled_members;for(const auto& row:scaled_report.inspections)scaled_members.push_back(row.member);
+    CHECK(sla::analyze_manual_support_dependencies(scaled_subtree.links,scaled_members,PI/4,20.,-17.).complete);
+    auto invalid_diameter=middle;invalid_diameter.diameter_percent=101;
+    const auto rejected_scale=sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,invalid_diameter,graph,chain_members,mesh,PI/4,20.,-17.,.5,true);
+    CHECK_FALSE(rejected_scale.valid);CHECK(rejected_scale.links.empty());
     auto invalid_root=middle;invalid_root.first_height=0;
     CHECK_FALSE(sla::plan_manual_subtree_relocation(chain_cfg.manual_crossbrace_links,1,invalid_root,graph,chain_members,mesh,PI/4,20.,-17.,.5).valid);
 

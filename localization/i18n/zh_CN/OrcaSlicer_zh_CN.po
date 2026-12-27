@@ -42750,3 +42750,9 @@ msgstr "仅按模型几何推荐朝向"
 
 msgid "Magenta: peak isolated area. Cyan: peak uncovered area. Green marker: lowest island peak, then island count, uncovered peak and section peak. Not actual supports or device exposure."
 msgstr "品红：孤岛峰值面积。青色：未覆盖峰值面积。绿色标记：依次比较孤岛峰值、孤岛数量、未覆盖峰值及截面峰值。不代表实际支撑或设备曝光。"
+
+msgid "Scale descendant diameters with selected subtree root"
+msgstr "随选中子树根杆同比例调整后代直径"
+
+msgid "Scaled descendant diameters"
+msgstr "已同比例调整的后代杆直径"

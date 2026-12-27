@@ -322,13 +322,14 @@ bool remove_manual_subtree(std::vector<ManualCrossbraceLink>& entries,size_t sou
 struct ManualSubtreeRelocationPlan {
     std::vector<ManualCrossbraceLink> links;
     size_t moved_requests=0,proposed_rods=0,blocked_request=0,adjusted_descendants=0;
+    size_t scaled_descendants=0;double diameter_scale=1.;
     int max_anchor_adjustment_percent=0;
     std::string failure_reason;
     bool valid=false;
 };
 ManualSubtreeRelocationPlan plan_manual_subtree_relocation(const std::vector<ManualCrossbraceLink>& entries,size_t source_index,
     const ManualCrossbraceLink& root_proposal,const ManualSupportDependencyGraph& graph,const std::vector<SupportMember>& members,
-    const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm);
+    const IndexedMesh& model,double slope_rad,double max_length,double minimum_z,double safety_mm,bool scale_descendant_diameters=false);
 // Relocate an actual v5 child, excluding only its own uniquely matched old
 // generated rod from conservative straight-member clearance screening.
 struct ManualDependentRelocationPreview {

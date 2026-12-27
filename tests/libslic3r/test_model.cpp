@@ -4197,6 +4197,28 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(volume==Catch::Approx(actual.enclosed_volume_mm3).margin(.05));
     CHECK(actual.temporary_pocket_sections==0);
 
+    const size_t chosen_id=object->instances.front()->id().id;
+    const auto alone=print.review_bore_plate_obstacles(object->id(),chosen_id,actual_bore.selected_cavity_wall_ray,actual_bore.selected_cavity_bore);
+    REQUIRE(alone.evaluated);CHECK(alone.clear);CHECK(alone.other_instances==0);
+    CHECK_FALSE(print.review_bore_plate_obstacles(object->id(),0,actual_bore.selected_cavity_wall_ray,actual_bore.selected_cavity_bore).evaluated);
+    auto* neighbor=object->add_instance();neighbor->set_offset(Vec3d(25.,25.,0.));
+    auto* other_plate=object->add_instance();other_plate->set_offset(Vec3d(25.,25.,0.));
+    REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{object->instances.front()->id(),neighbor->id()}));
+    auto reprocess=[&]{print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));print.set_task(PrintBase::TaskParams{});print.process();print.finalize();REQUIRE(print.exposure_stack_ready());};
+    reprocess();
+    const auto duplicate_bore=print.objects().front()->cavity_report(500000,false,0,0.,1,middle,2.);
+    REQUIRE(duplicate_bore.selected_cavity_bore.valid);
+    const auto collision=print.review_bore_plate_obstacles(object->id(),chosen_id,duplicate_bore.selected_cavity_wall_ray,duplicate_bore.selected_cavity_bore);
+    REQUIRE(collision.evaluated);CHECK_FALSE(collision.clear);CHECK(collision.other_instances==1);CHECK(collision.obstructed_components==1);CHECK(collision.unverified_components==0);
+    REQUIRE(collision.findings.size()==1);CHECK(collision.findings.front().instance_id==neighbor->id().id);CHECK(collision.findings.front().kind==0);CHECK(collision.findings.front().review.overlap_mm3>0.);
+    neighbor->set_offset(Vec3d(55.,25.,0.));neighbor->set_rotation(Vec3d(0.,0.,PI/2.));
+    reprocess();
+    const auto moved_bore=print.objects().front()->cavity_report(500000,false,0,0.,1,middle,2.);
+    REQUIRE(moved_bore.selected_cavity_bore.valid);
+    const auto moved=print.review_bore_plate_obstacles(object->id(),chosen_id,moved_bore.selected_cavity_wall_ray,moved_bore.selected_cavity_bore);
+    REQUIRE(moved.evaluated);CHECK(moved.clear);CHECK(moved.other_instances==1);CHECK(moved.separated_components==1);CHECK(moved.findings.empty());
+    (void)other_plate;
+
     // Closed, consistently wound 10x10x10 cup: 6x6 void, open at top,
     // 2mm bottom, no future exterior path until final upper opening.
     indexed_triangle_set cup;

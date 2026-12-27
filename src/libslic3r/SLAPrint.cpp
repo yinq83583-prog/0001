@@ -2176,6 +2176,63 @@ SLAGeometryComponents sla_instance_geometry(const SLAPrintObject& object,const S
 }
 }
 
+SLABorePlateReview SLAPrint::review_bore_plate_obstacles(ObjectID selected_object,size_t selected_instance,
+    const SLACavityWallRayReview& center,const SLACavityBoreReview& bore) const
+{
+    SLABorePlateReview out;
+    if(!center.valid||!bore.valid||!selected_instance)return out;
+    const SLAPrintObject* chosen=get_print_object_by_model_object_id(selected_object);
+    if(!chosen)return out;
+    const auto it=std::find_if(chosen->instances().begin(),chosen->instances().end(),[&](const auto& i){return i.instance_id.id==selected_instance;});
+    if(it==chosen->instances().end())return out;
+    auto ready=[](const SLAPrintObject& object){
+        if(!object.is_step_done(slaposDrillHoles)||object.get_mesh_to_print().empty()||
+           (object.config().hollowing_enable.value&&(&object.get_mesh_to_print()==&object.transformed_mesh())))return false;
+        if(object.config().supports_enable.value&&(!object.is_step_done(slaposSupportTree)||object.support_mesh().empty()))return false;
+        if(object.config().pad_enable.value&&(!object.is_step_done(slaposPad)||object.pad_mesh().empty()))return false;
+        return true;
+    };
+    if(!ready(*chosen))return out;
+    // Exactly the same common physical bed frame as native geometry export.
+    const auto tr=Geometry::assemble_transform(Vec3d(unscaled<double>(it->shift.x()),unscaled<double>(it->shift.y()),0.),
+        double(it->rotation)*Vec3d::UnitZ(),Vec3d::Ones(),chosen->is_left_handed()?Vec3d(-1.,1.,1.):Vec3d::Ones());
+    double zmin=chosen->get_mesh_to_print().bounding_box().min.z();
+    for(const auto* mesh:{&chosen->support_mesh(),&chosen->pad_mesh()})if(!mesh->empty())zmin=std::min(zmin,double(mesh->bounding_box().min.z()));
+    if(!std::isfinite(zmin))return out;
+    SLACavityWallRayReview world=center;world.entry=tr*center.entry;world.entry.z()-=zmin;world.exit=tr*center.exit;world.exit.z()-=zmin;
+    world.inward_axis=tr.linear()*center.inward_axis;world.outward_normal=tr.linear()*center.outward_normal;
+    if(!world.entry.allFinite()||!world.inward_axis.allFinite()||std::abs(world.inward_axis.norm()-1.)>1.e-6)return out;
+    for(const auto* object:m_objects)if(object)for(const auto& instance:object->instances())
+        if(object!=chosen||instance.instance_id.id!=selected_instance)++out.other_instances;
+    if(out.other_instances>64){out.limited=true;return out;}
+    out.evaluated=true;size_t source_faces=0,source_vertices=0;
+    for(const auto* object:m_objects)if(object)for(const auto& instance:object->instances()){
+        if(object==chosen&&instance.instance_id.id==selected_instance)continue;
+        if(!ready(*object)){++out.unavailable_instances;continue;}
+        const std::array<const TriangleMesh*,3> raw={&object->get_mesh_to_print(),&object->support_mesh(),&object->pad_mesh()};
+        size_t faces=0,vertices=0;bool bad=false;
+        for(const auto* mesh:raw){
+            if(mesh->its.indices.size()>500000-faces||mesh->its.vertices.size()>1000000-vertices){bad=true;break;}
+            faces+=mesh->its.indices.size();vertices+=mesh->its.vertices.size();
+        }
+        if(bad||faces>500000-source_faces||vertices>1000000-source_vertices){out.limited=true;++out.unavailable_instances;continue;}
+        source_faces+=faces;source_vertices+=vertices;
+        const auto transformed=sla_instance_geometry(*object,instance);
+        const std::array<const TriangleMesh*,3> parts={&transformed.model,&transformed.supports,&transformed.pad};
+        for(int kind=0;kind<3;++kind){
+            if(parts[size_t(kind)]->empty())continue;
+            const auto result=review_sla_bore_clearance(world,bore,true,parts[size_t(kind)],false,nullptr);
+            const auto obstacle=result.support;++out.checked_components;out.limited|=obstacle.limited;
+            if(result.evaluated&&obstacle.status==SLABoreObstacleStatus::Separated)++out.separated_components;
+            else if(result.evaluated&&obstacle.status==SLABoreObstacleStatus::EnvelopeOverlap)++out.obstructed_components;
+            else ++out.unverified_components;
+            if(obstacle.status!=SLABoreObstacleStatus::Separated)out.findings.push_back({instance.instance_id.id,kind,obstacle});
+        }
+    }
+    out.clear=!out.limited&&!out.unavailable_instances&&!out.unverified_components&&!out.obstructed_components;
+    return out;
+}
+
 SLAGeometryComponents SLAPrint::geometry_components() const
 {
     if (!exposure_stack_ready())

@@ -43564,3 +43564,55 @@ msgstr "多边形体积及端盖薄层为真实实体交集，不保证液体流
 
 msgid "A 32-sided conservative envelope with a 0.05 mm margin reviews this object's support and pad. The shell review uses polygonal volume and end slabs; other instances and fluid drainage are not proven. No hole is created."
 msgstr "采用32边、0.05 mm余量的保守包络体复核本对象支撑与底筏。壳体复核使用多边形体积和端盖薄层；尚未证明其他实例净空和液体排出。不会创建排液孔。"
+
+
+msgid "Same-plate other-instance bore obstacle review"
+msgstr "同一打印盘其他实例孔径障碍复核"
+
+
+msgid "Other instances"
+msgstr "其他实例"
+
+
+msgid "Other components checked"
+msgstr "已检查其他组件"
+
+
+msgid "Other components separated"
+msgstr "已分离的其他组件"
+
+
+msgid "Other envelope obstructions"
+msgstr "其他包络体障碍"
+
+
+msgid "Other components unverified"
+msgstr "未验证的其他组件"
+
+
+msgid "Other instances unavailable"
+msgstr "其他实例几何不可用"
+
+
+msgid "Instance"
+msgstr "实例"
+
+
+msgid "Other-instance envelope result"
+msgstr "其他实例包络体结果"
+
+
+msgid "No other-instance obstruction in checked plate"
+msgstr "当前打印盘未检测到其他实例障碍"
+
+
+msgid "Other-instance plate geometry or selected frame unavailable"
+msgstr "其他实例打印盘几何或选定坐标系不可用"
+
+
+msgid "Plate obstacle review exceeded its instance or mesh limit."
+msgstr "打印盘障碍复核超出实例或网格限制。"
+
+
+msgid "A 32-sided conservative envelope with a 0.05 mm margin reviews current plate components. The shell review uses polygonal volume and end slabs; fluid drainage is not proven. No hole is created."
+msgstr "采用32边、0.05 mm余量的保守包络体复核当前打印盘组件。壳体复核使用多边形体积和端盖薄层；尚未证明液体排出，不会创建排液孔。"

@@ -4249,10 +4249,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 const auto* po=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
                 if (!po) { detail->SetValue(_L("Slice the selected SLA model before cavity analysis.")); return; }
-                SLACavityReport report;
+                SLACavityReport report;SLABorePlateReview bore_plate;
                 try {
                     wxBusyCursor busy;
                     report=po->cavity_report(500000,show_volume->GetValue(),requested_layer,min_vent,requested_component,requested_layer,requested_diameter);
+                    if(report.selected_cavity_bore.valid) bore_plate=m_plater->sla_print().review_bore_plate_obstacles(object_id,instance_id,report.selected_cavity_wall_ray,report.selected_cavity_bore);
                 } catch (const std::exception& e) {
                     detail->SetValue(from_u8(e.what())); return;
                 }
@@ -4344,8 +4345,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                             message+=_L("Same-object support and pad envelope review")+"\n";
                                             describe(_L("Support envelope status"),obstacles.support);describe(_L("Pad envelope status"),obstacles.pad);
                                             message+=_L("Bore envelope obstacle result")+": "+(obstacles.evaluated&&obstacles.clear?_L("No enabled obstacle within envelope"):_L("Not cleared"))+"\n";
+                                            message+=_L("Same-plate other-instance bore obstacle review")+"\n";
+                                            if(bore_plate.evaluated){
+                                                count(_L("Other instances"),bore_plate.other_instances);count(_L("Other components checked"),bore_plate.checked_components);
+                                                count(_L("Other components separated"),bore_plate.separated_components);count(_L("Other envelope obstructions"),bore_plate.obstructed_components);
+                                                count(_L("Other components unverified"),bore_plate.unverified_components);count(_L("Other instances unavailable"),bore_plate.unavailable_instances);
+                                                for(const auto& f:bore_plate.findings)describe(_L("Instance")+wxString::Format(" #%llu / ",static_cast<unsigned long long>(f.instance_id))+(f.kind==0?_L("Model"):f.kind==1?_L("Supports"):_L("Pad")),f.review);
+                                                message+=_L("Other-instance envelope result")+": "+(bore_plate.clear?_L("No other-instance obstruction in checked plate"):_L("Not cleared"))+"\n";
+                                            }else message+=_L("Other-instance plate geometry or selected frame unavailable")+"\n";
+                                            if(bore_plate.limited)message+=_L("Plate obstacle review exceeded its instance or mesh limit.")+"\n";
                                         }
-                                        message+=_L("A 32-sided conservative envelope with a 0.05 mm margin reviews this object's support and pad. The shell review uses polygonal volume and end slabs; other instances and fluid drainage are not proven. No hole is created.")+"\n";
+                                        message+=_L("A 32-sided conservative envelope with a 0.05 mm margin reviews current plate components. The shell review uses polygonal volume and end slabs; fluid drainage is not proven. No hole is created.")+"\n";
                                     }
                                 }
                             }

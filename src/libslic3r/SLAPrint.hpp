@@ -307,6 +307,16 @@ struct SLACavityBoreSolidReview {
 };
 SLACavityBoreSolidReview review_sla_bore_solid(const TriangleMesh& shell,const SLACavityWallRayReview& center,
     const SLACavityBoreReview& bore);
+struct SLABorePlateFinding {
+    size_t instance_id=0;
+    int kind=0; // 0 model, 1 support, 2 pad
+    SLABoreObstacleReview review;
+};
+struct SLABorePlateReview {
+    bool evaluated=false,clear=false,limited=false;
+    size_t other_instances=0,checked_components=0,separated_components=0,obstructed_components=0,unverified_components=0,unavailable_instances=0;
+    std::vector<SLABorePlateFinding> findings;
+};
 struct SLACavityReport {
     size_t layers = 0, checked_layers = 0, void_sections = 0, inner_void_sections = 0;
     size_t pair_checks = 0, exterior_connected_inner_sections = 0, enclosed_components = 0;
@@ -977,6 +987,7 @@ public:
         std::optional<size_t> weak_layer={},double weak_ratio=.20,std::optional<size_t> island_layer={},const std::vector<size_t>& island_layers={}) const;
     SLAGeometryComponents geometry_components() const;
     SLAPlateCollisionReport plate_collision_report() const;
+    SLABorePlateReview review_bore_plate_obstacles(ObjectID selected_object,size_t selected_instance,const SLACavityWallRayReview& center,const SLACavityBoreReview& bore) const;
     std::vector<SLAExactComponentChoice> plate_exact_components() const;
     SLAExactOverlapResult plate_exact_overlap(size_t first,size_t second,bool try_shell_union=false) const;
     SLAExactPlateReport plate_exact_collision_report(bool try_shell_union=false,size_t pair_budget=32,size_t face_budget=1000000) const;

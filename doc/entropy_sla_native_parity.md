@@ -316,3 +316,8 @@ Build 214 additionally warns in the scrollable polygon parameter dialog to Save 
 ### Build 214 actual GUI fixture repair — fresh real surface after polygon undo
 
 Windows compilation and all 95 native cases / 37,057 assertions passed, including mixed v3 native/legacy geometry and actual world-axis calculations. The GUI's existing polygon fixture passed but the immediately following world-axis mouse gesture did not produce a hole after undo. Explicitly request the actual native slice before a second independent pick, select a genuinely visible native triangle surface with the actual raycaster and verified unchanged requested world axis, then use the real mouse event. Log actual click rejection reasons without weakening checks or changing the direction algorithm.
+
+
+### Build 214 second repair — native screen point allocator
+
+The first GUI fixture repair failed C++ compilation because CameraUtils::project returns the native `Points` vector with its scalable allocator, not std::vector<Point>. Use the exact native type, preserving the full raycast/selection and unchanged axis regression.

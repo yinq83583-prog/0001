@@ -4248,7 +4248,7 @@ void GUI_App::post_init()
                                 candidates.emplace_back(n.z(),scene*((a+b+c)/3.));
                             }
                             std::sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){return a.first>b.first;});
-                            std::vector<Point> screen;
+                            Points screen;
                             for(const auto& candidate:candidates){
                                 const auto projected=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{candidate.second});
                                 if(projected.size()!=1)continue;

@@ -2315,7 +2315,17 @@ SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_
     if(!object->is_step_done(slaposObjectSlice)||!object->is_step_done(slaposSliceSupports)||object->step_state_with_timestamp(slaposObjectSlice).timestamp==baseline.source_stamp){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: native slice records not ready or stamp unchanged";out.waiting=true;return out;}
     const auto& actual=object->transformed_mesh().its;const auto& expected=baseline.source_mesh;
     if(actual.vertices.size()!=expected.vertices.size()||actual.indices.size()!=expected.indices.size()){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source mesh size changed";out.stale=true;return out;}
-    for(size_t i=0;i<actual.vertices.size();++i)if(!(actual.vertices[i].array()==expected.vertices[i].array()).all()){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source mesh vertices changed";out.stale=true;return out;}
+    // The actual GUI model update recomputes the same native float
+    // transform after committing a drain. Preserve exact topology and
+    // bound physical roundoff to the existing 0.002 mm anchor tolerance.
+    double vertex_error=0.;
+    for(size_t i=0;i<actual.vertices.size();++i){
+        const double error=(actual.vertices[i].cast<double>()-expected.vertices[i].cast<double>()).norm();
+        if(!std::isfinite(error)){out.stale=true;return out;}
+        vertex_error=std::max(vertex_error,error);
+    }
+    if(vertex_error>.002){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source mesh physical vertex change exceeds 0.002 mm, max="<<vertex_error;out.stale=true;return out;}
+    BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: same source topology, physical vertex roundoff max="<<vertex_error;
     for(size_t i=0;i<actual.indices.size();++i)if(!(actual.indices[i].array()==expected.indices[i].array()).all()){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source mesh indices changed";out.stale=true;return out;}
     std::vector<std::pair<std::string,std::string>> config;
     for(const auto& key:object->config().keys())config.emplace_back(key,object->config().opt_serialize(key));

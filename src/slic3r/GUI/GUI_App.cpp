@@ -4180,7 +4180,7 @@ void GUI_App::post_init()
                             const auto other=std::find_if(models.begin(),models.end(),[&](const auto* x){return x&&x->id().id==*cross_mini_lower_uid;});
                             if(other==models.end())throw std::runtime_error("Actual saved cross-model target unavailable");
                             auto* lower=*other;
-                            const auto* value=object->config.get().option<ConfigOptionString>("support_cross_mini_links");
+                            const auto* cross_saved_value=object->config.get().option<ConfigOptionString>("support_cross_mini_links");
                             if(*repair_stage==232001){
                                 const auto pos=std::find(models.begin(),models.end(),object);if(pos==models.end())return;
                                 view->get_selection().add_instance(unsigned(pos-models.begin()),0,true);
@@ -4218,7 +4218,7 @@ void GUI_App::post_init()
                                 *repair_stage=232002;timer->Start(1800);return;
                             }
                             if(*repair_stage==232002){
-                                if(!value||value->value.empty())throw std::runtime_error("Saved cross-model link disappeared before slicing");
+                                if(!cross_saved_value||cross_saved_value->value.empty())throw std::runtime_error("Saved cross-model link disappeared before slicing");
                                 *repair_stage=232003;plater_->reslice();return;
                             }
                             if(*repair_stage==232003){
@@ -4231,7 +4231,7 @@ void GUI_App::post_init()
                                 plater_->undo();*repair_stage=232004;plater_->reslice();return;
                             }
                             if(!plater_->sla_print().exposure_stack_ready())return;
-                            if((value&&!value->value.empty())||!plater_->sla_print().cross_mini_plate_solids().empty()||
+                            if((cross_saved_value&&!cross_saved_value->value.empty())||!plater_->sla_print().cross_mini_plate_solids().empty()||
                                !plater_->sla_print().geometry_components().supports.empty()||plater_->sla_print().print_statistics().support_used_material>.0001)
                                 throw std::runtime_error("Actual cross-model support undo did not restore source exposure");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual cross-model support add saved two identities and native exposure geometry, undo restored original plate";

@@ -102,6 +102,8 @@
 #include "slic3r/GUI/UserNotification.hpp"
 #include <map>
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Semver.hpp"
 #include <set>
 #include "libslic3r/libslic3r.h"
 #include "slic3r/GUI/PrinterWebView.hpp"
@@ -4303,6 +4305,21 @@ void GUI_App::post_init()
                             wxCommandEvent audit_click(wxEVT_BUTTON,audit_button->GetId());audit_click.SetEventObject(audit_button);audit_button->GetEventHandler()->ProcessEvent(audit_click);
                             if(!*audited)throw std::runtime_error("Actual candidate post-reslice audit did not report baseline and bore residual");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual placed candidate before after cavity counts and bore residual review verified";
+                            wxString saved_model_path;if(!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&saved_model_path))throw std::runtime_error("Missing candidate project path");
+                            const auto candidate_project=into_path(saved_model_path).parent_path()/"workspace-candidate-drain.3mf";
+                            if(plater_->export_3mf(candidate_project,SaveStrategy::Zip64|SaveStrategy::Silence)!=0||!boost::filesystem::exists(candidate_project)||!boost::filesystem::file_size(candidate_project))throw std::runtime_error("Actual native candidate project save failed");
+                            Model reopened;reopened.set_backup_path((candidate_project.parent_path()/"candidate-reopened-backup").string());DynamicPrintConfig loaded_cfg;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+                            PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+                            bool is_bbl=false,is_orca=false;Semver loaded_version;
+                            if(!load_bbs_3mf(candidate_project.string().c_str(),&loaded_cfg,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,&loaded_version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig))throw std::runtime_error("Actual native candidate project reopen failed");
+                            if(reopened.objects.size()!=1||reopened.objects.front()->instances.size()!=1||reopened.objects.front()->sla_drain_holes.size()!=1)throw std::runtime_error("Actual native candidate 3MF lost model or hole");
+                            const auto& source_hole=object->sla_drain_holes.front();const auto& loaded_hole=reopened.objects.front()->sla_drain_holes.front();
+                            const auto source_matrix=object->instances.front()->get_matrix(),loaded_matrix=reopened.objects.front()->instances.front()->get_matrix();
+                            if(std::abs(source_hole.radius-loaded_hole.radius)>.001||std::abs(source_hole.height-loaded_hole.height)>.001||std::abs(source_hole.end_radius-loaded_hole.end_radius)>.001||
+                               !(source_matrix*source_hole.pos.cast<double>()).isApprox(loaded_matrix*loaded_hole.pos.cast<double>(),1.e-5)||
+                               (source_matrix.linear().inverse().transpose()*source_hole.normal.cast<double>()).normalized().dot((loaded_matrix.linear().inverse().transpose()*loaded_hole.normal.cast<double>()).normalized())<.99999)
+                                throw std::runtime_error("Actual native 3MF candidate physical cutter metadata mismatch");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual confirmed candidate saved native 3MF reopened with identical physical drain metadata";
                             timer->Start(1800);
                             *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
                             if(!plater_->can_undo())throw std::runtime_error("Candidate drain placement not undoable");

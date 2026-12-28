@@ -33,6 +33,10 @@
 #include <limits>
 #include <cstdio>
 #include "libslic3r/Format/SL1.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Format/3mf.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/Semver.hpp"
 #include "libslic3r/Format/GOO.hpp"
 #include "libslic3r/Format/CTB.hpp"
 #include "libslic3r/Format/PHZ.hpp"
@@ -4221,6 +4225,34 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     auto lifted_baseline=placement;lifted_baseline.source_instance_matrix.translation().z()+=10.;const auto lowered_review=print.review_cavity_bore_placement(object->id(),chosen_id,lifted_baseline,object);REQUIRE(lowered_review.evaluated);CHECK(lowered_review.source_bottom_z_delta_mm==Catch::Approx(-10.));
     auto shifted_baseline=placement;shifted_baseline.source_instance_matrix.translation().x()+=.03;CHECK(print.review_cavity_bore_placement(object->id(),chosen_id,shifted_baseline,object).stale);
     auto changed_baseline=placement;changed_baseline.source_mesh.vertices.front().x()+=.03f;CHECK(print.review_cavity_bore_placement(object->id(),chosen_id,changed_baseline,object).stale);
+    {
+        ScopedSlic3rTemporaryDir temp("entropy_candidate_bore_3mf");
+        model.set_backup_path((temp.path()/"native-backup").string());
+        DynamicPrintConfig save_config=DynamicPrintConfig::full_print_config();save_config.apply(static_cast<const SLAPrinterConfig&>(options),true);
+        save_config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+        const auto transform=object->instances.front()->get_matrix();
+        const Vec3d expected_anchor=transform*placement.hole.pos.cast<double>();
+        const Vec3d expected_axis=(transform.linear().inverse().transpose()*placement.hole.normal.cast<double>()).normalized();
+        const auto check_reloaded=[&](Model& reopened,const DynamicPrintConfig& cfg){
+            REQUIRE(reopened.objects.size()==1);auto* saved=reopened.objects.front();REQUIRE(saved->instances.size()==1);REQUIRE(saved->sla_drain_holes.size()==1);
+            const auto& h=saved->sla_drain_holes.front();CHECK(h.radius==Catch::Approx(placement.hole.radius));CHECK(h.height==Catch::Approx(placement.hole.height));CHECK(h.end_radius==0.f);
+            const auto matrix=saved->instances.front()->get_matrix();CHECK((matrix*h.pos.cast<double>()).isApprox(expected_anchor,1.e-5));
+            CHECK((matrix.linear().inverse().transpose()*h.normal.cast<double>()).normalized().dot(expected_axis)>.99999);
+            SL1Archive archive2;SLAPrint print2;print2.set_printer(&archive2);print2.apply(reopened,cfg);print2.set_task(PrintBase::TaskParams{});print2.process();print2.finalize();REQUIRE(print2.exposure_stack_ready());
+            REQUIRE(print2.objects().size()==1);const auto result=print2.objects().front()->cavity_report();REQUIRE(result.evaluated);CHECK(result.enclosed_components==0);
+            const auto holes=print2.objects().front()->transformed_drainhole_points();REQUIRE(holes.size()==1);CHECK(holes.front().height==Catch::Approx(3.2).margin(.05));
+            const auto core=print2.objects().front()->drain_core_report(1,0,true);REQUIRE(core.evaluated);REQUIRE(core.holes.size()==1);CHECK(core.holes.front().original_core_mm3>0.);CHECK(core.holes.front().model_residual_mm3<.05);
+        };
+        const std::string path=(temp.path()/"native-candidate.3mf").string();
+        StoreParams sp;sp.path=path.c_str();sp.model=&model;sp.config=&save_config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+        Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded_cfg;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+        PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+        bool is_bbl=false,is_orca=false;Semver version;REQUIRE(load_bbs_3mf(path.c_str(),&loaded_cfg,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+        check_reloaded(reopened,loaded_cfg);
+        const std::string legacy=(temp.path()/"legacy-candidate.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&model,&save_config,false));
+        Model reopened_legacy;DynamicPrintConfig legacy_cfg;ConfigSubstitutionContext legacy_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+        REQUIRE(load_3mf(legacy.c_str(),legacy_cfg,legacy_ctxt,&reopened_legacy,false));check_reloaded(reopened_legacy,legacy_cfg);
+    }
     CHECK_FALSE(print.prepare_cavity_bore_placement(object->id(),chosen_id,1,middle,2.).valid);
     object->sla_drain_holes.clear();process_placement();
     CHECK(print.review_cavity_bore_placement(object->id(),chosen_id,placement,object).stale);

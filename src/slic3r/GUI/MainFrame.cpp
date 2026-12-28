@@ -1367,7 +1367,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto original=volume->mesh().its;
             auto safe_replace=[](const ModelObject& o){
                 if(o.instances.size()!=1||o.sla_points_status==sla::PointsStatus::UserModified||!o.sla_drain_holes.empty())return false;
-                for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links"}){
+                for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links","support_manual_mini_links"}){
                     const auto* opt=o.config.get().option<ConfigOptionString>(key);if(opt&&!opt->value.empty())return false;
                 }
                 return true;
@@ -1808,6 +1808,123 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             object->sla_support_points = std::move(kept);
             object->sla_points_status = sla::PointsStatus::UserModified;
             m_plater->reslice_SLA_supports(*object);
+        });
+        auto* mini_button=new wxButton(workspace,wxID_ANY,_L("Miniature model-to-model supports"));
+        mini_button->SetName("entropy-sla-mini-supports");
+        workspace_sizer->Add(mini_button,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        mini_button->Bind(wxEVT_UPDATE_UI,[this,mini_button,workspace,points_ready](wxUpdateUIEvent& e){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(mini_button->IsShown()!=visible){mini_button->Show(visible);workspace->Layout();}
+            e.Enable(points_ready()&&m_plater->get_selection().is_single_full_instance());
+            if(visible){
+                const auto* canvas=m_plater->get_view3D_canvas3D();
+                const wxString label=canvas&&canvas->sla_mini_support_tool()?_L("Miniature supports: click mode"):_L("Miniature model-to-model supports");
+                if(mini_button->GetLabel()!=label){mini_button->SetLabel(label);workspace->Layout();}
+            }
+        });
+        mini_button->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
+            if(!points_ready()||!m_plater->get_selection().is_single_full_instance())return;
+            auto* canvas=m_plater->get_view3D_canvas3D();if(!canvas)return;
+            if(canvas->sla_mini_support_tool()){canvas->configure_sla_mini_support_tool(false,{3.,.5,.35,.08,.08});return;}
+            const int oi=m_plater->get_selection().get_object_idx(),ii=m_plater->get_selection().get_instance_idx();
+            auto& objects=m_plater->model().objects;
+            if(oi<0||ii!=0||size_t(oi)>=objects.size()||objects[size_t(oi)]->instances.size()!=1){
+                wxMessageBox(_L("Select one independent physical model for miniature supports."),_L("Miniature model-to-model supports"),wxOK|wxICON_INFORMATION,this);return;
+            }
+            auto* object=objects[size_t(oi)];const auto id=object->id();const size_t inst=object->instances.front()->id().id;
+            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_mini_links");
+            const std::string original=saved?saved->value:std::string{};
+            std::vector<sla::MiniSupportRequest> existing;
+            const bool metadata_valid=sla::parse_mini_support_requests(original,existing);
+            const auto* po=m_plater->sla_print().get_print_object_by_model_object_id(id);
+            const bool ready=po&&po->config().supports_enable.getBool()&&po->is_step_done(slaposSupportTree)&&!po->get_mesh_to_print().empty()&&po->trafo().matrix().allFinite()&&std::abs(po->trafo().linear().determinant())>1e-12;
+            const size_t stamp=ready?po->step_state_with_timestamp(slaposSupportTree).timestamp:0;
+            wxDialog dialog(this,wxID_ANY,_L("Miniature model-to-model supports"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-mini-dialog");auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Short supports connect a verified horizontal underside to a nearby upward model surface, never the build plate. Unverified contacts and overlaps are rejected. Manual click mode or bounded automatic candidates."));
+            note->Wrap(FromDIP(520));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(7));
+            auto* input=new wxFlexGridSizer(5,2,FromDIP(5),FromDIP(5));input->AddGrowableCol(1);
+            const std::array<wxString,5> labels={_L("Maximum gap (mm)"),_L("Miniature shaft diameter (mm)"),_L("Both tip diameters (mm)"),_L("Upper penetration (mm)"),_L("Lower penetration (mm)")};
+            const std::array<wxString,5> defaults={"3","0.5","0.35","0.08","0.08"};
+            std::array<wxTextCtrl*,5> fields{};
+            for(size_t i=0;i<fields.size();++i){input->Add(new wxStaticText(&dialog,wxID_ANY,labels[i]),0,wxALIGN_CENTER_VERTICAL);fields[i]=new wxTextCtrl(&dialog,wxID_ANY,defaults[i]);input->Add(fields[i],1,wxEXPAND);}
+            layout->Add(input,0,wxEXPAND|wxALL,FromDIP(7));
+            auto* status=new wxStaticText(&dialog,wxID_ANY,metadata_valid?_L("Saved miniature supports")+wxString::Format(": %llu",static_cast<unsigned long long>(existing.size())):_L("Invalid saved miniature supports. Clear or repair their settings."));
+            status->SetName("entropy-sla-mini-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(7));
+            if(!ready)layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Generate and verify native supports before adding miniature supports. Saved requests can still be cleared.")),0,wxEXPAND|wxALL,FromDIP(7));
+            auto* list=new wxCheckListBox(&dialog,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(520,150)));list->SetName("entropy-sla-mini-candidates");
+            layout->Add(list,1,wxEXPAND|wxALL,FromDIP(7));
+            auto* row=new wxBoxSizer(wxHORIZONTAL);
+            auto* preview=new wxButton(&dialog,wxID_ANY,_L("Find automatic candidates"));preview->SetName("entropy-sla-mini-preview");
+            auto* apply=new wxButton(&dialog,wxID_ANY,_L("Apply selected candidates"));apply->SetName("entropy-sla-mini-apply");
+            auto* manual=new wxButton(&dialog,wxID_ANY,_L("Enable manual click"));manual->SetName("entropy-sla-mini-manual");
+            auto* clear=new wxButton(&dialog,wxID_ANY,_L("Clear saved miniature supports"));clear->SetName("entropy-sla-mini-clear");
+            preview->Enable(ready&&metadata_valid);manual->Enable(ready&&metadata_valid&&existing.size()<64);apply->Enable(false);clear->Enable(!original.empty());
+            row->Add(preview,0,wxALL,FromDIP(3));row->Add(apply,0,wxALL,FromDIP(3));row->Add(manual,0,wxALL,FromDIP(3));
+            layout->Add(row,0,wxEXPAND|wxALL,FromDIP(4));auto* bottom=new wxBoxSizer(wxHORIZONTAL);bottom->Add(clear,0,wxALL,FromDIP(3));bottom->AddStretchSpacer();bottom->Add(new wxButton(&dialog,wxID_CANCEL,_L("Cancel")),0,wxALL,FromDIP(3));layout->Add(bottom,0,wxEXPAND|wxALL,FromDIP(4));
+            std::array<double,5> selected_dimensions{};std::vector<sla::MiniSupportPlan> candidates;std::vector<sla::MiniSupportRequest> proposed;
+            auto read=[&](std::array<double,5>& dims)->std::optional<sla::MiniSupportRequest>{
+                for(size_t i=0;i<dims.size();++i)if(!fields[i]->GetValue().ToDouble(&dims[i])||!std::isfinite(dims[i]))return {};
+                sla::MiniSupportRequest r;r.max_gap=dims[0];r.shaft_diameter=dims[1];r.tip_diameter=dims[2];r.upper_penetration=dims[3];r.lower_penetration=dims[4];
+                return sla::valid_mini_support_request(r)?std::optional<sla::MiniSupportRequest>{r}:std::nullopt;
+            };
+            auto current=[&]()->const SLAPrintObject*{
+                if(!points_ready()||!m_plater->get_selection().is_single_full_instance()||m_plater->get_selection().get_object_idx()!=oi||
+                    m_plater->get_selection().get_instance_idx()!=ii||size_t(oi)>=objects.size()||!(objects[size_t(oi)]->id()==id)||
+                    objects[size_t(oi)]->instances.size()!=1||objects[size_t(oi)]->instances.front()->id().id!=inst)return nullptr;
+                const auto* now=m_plater->sla_print().get_print_object_by_model_object_id(id);
+                return now&&now->is_step_done(slaposSupportTree)&&now->step_state_with_timestamp(slaposSupportTree).timestamp==stamp?now:nullptr;
+            };
+            preview->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                list->Clear();candidates.clear();apply->Disable();
+                const auto dimensions=read(selected_dimensions);const auto* now=current();
+                if(!dimensions||!now||existing.size()>=64){status->SetLabel(_L("Invalid miniature support settings or source changed."));return;}
+                if(now->support_mesh().its.indices.size()>1000000){status->SetLabel(_L("Miniature support clearance review exceeded the mesh limit."));return;}
+                wxBusyCursor busy;
+                const sla::IndexedMesh model(now->get_mesh_to_print().its);std::unique_ptr<sla::IndexedMesh> support;
+                if(!now->support_mesh().empty())support=std::make_unique<sla::IndexedMesh>(now->support_mesh().its);
+                const auto& cfg=now->config();const bool around=cfg.pad_enable.getBool()&&cfg.pad_around_object.getBool();
+                const double ground=model.ground_level()+(around?cfg.pad_wall_thickness.getFloat():-cfg.support_object_elevation.getFloat());
+                auto result=sla::find_mini_support_candidates(model,*dimensions,ground,support.get(),2.,64-existing.size());
+                candidates=std::move(result.plans);
+                for(const auto& plan:candidates){const Vec3d local=now->trafo().inverse()*plan.upper;
+                    list->Append(wxString::Format("X %.3f  Y %.3f  Z %.3f  |  %.2f mm",local.x(),local.y(),local.z(),plan.gap));
+                    list->Check(list->GetCount()-1,true);
+                }
+                status->SetLabel(_L("Verified automatic candidates")+wxString::Format(": %llu",static_cast<unsigned long long>(candidates.size()))+(result.limited?wxString("  ")+_L("Search limited"):wxString{}));
+                apply->Enable(!candidates.empty());dialog.Layout();
+            });
+            manual->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!read(selected_dimensions)||!current()){status->SetLabel(_L("Invalid miniature support settings or source changed."));return;}dialog.EndModal(wxID_APPLY);});
+            apply->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                std::array<double,5> dims{};auto r=read(dims);const auto* now=current();
+                if(!r||dims!=selected_dimensions||!now){status->SetLabel(_L("Parameters or source changed. Find candidates again."));return;}
+                proposed=existing;
+                for(size_t i=0;i<candidates.size();++i)if(list->IsChecked(unsigned(i))){r->upper=now->trafo().inverse()*candidates[i].upper;proposed.push_back(*r);}
+                if(proposed.size()==existing.size()||sla::serialize_mini_support_requests(proposed).empty())return;
+                dialog.EndModal(wxID_OK);
+            });
+            clear->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(wxMessageBox(_L("Clear all saved miniature support requests? Other supports are unchanged."),_L("Miniature model-to-model supports"),wxYES_NO|wxNO_DEFAULT|wxICON_QUESTION,&dialog)==wxYES)dialog.EndModal(wxID_DELETE);
+            });
+            dialog.SetSizerAndFit(layout);dialog.CentreOnParent();
+            const int result=dialog.ShowModal();if(result!=wxID_OK&&result!=wxID_APPLY&&result!=wxID_DELETE)return;
+            if(!points_ready()||!m_plater->get_selection().is_single_full_instance()||m_plater->get_selection().get_object_idx()!=oi||
+                m_plater->get_selection().get_instance_idx()!=ii||size_t(oi)>=objects.size()||!(objects[size_t(oi)]->id()==id)||
+                objects[size_t(oi)]->instances.size()!=1||objects[size_t(oi)]->instances.front()->id().id!=inst)return;
+            object=objects[size_t(oi)];
+            const auto* unchanged=object->config.get().option<ConfigOptionString>("support_manual_mini_links");
+            if((unchanged?unchanged->value:std::string{})!=original)return;
+            if(result==wxID_APPLY){
+                if(!current())return;canvas->configure_sla_mini_support_tool(true,selected_dimensions);
+                if(auto* notifications=wxGetApp().notification_manager())notifications->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,
+                    _u8L("Ctrl+Alt+click a visible downward model face to add one verified miniature support; Esc cancels."));
+                return;
+            }
+            if(result==wxID_OK&&!current())return;
+            m_plater->take_snapshot(result==wxID_DELETE?"Clear SLA miniature supports":"Add SLA miniature supports");
+            const auto encoded=result==wxID_DELETE?std::string{}:sla::serialize_mini_support_requests(proposed);
+            if(result==wxID_OK&&encoded.empty())return;
+            object->config.set_key_value("support_manual_mini_links",new ConfigOptionString(encoded));m_plater->reslice_SLA_supports(*object);
         });
         auto* contact_classes=new wxButton(workspace,wxID_ANY,_L("Support contact categories"));
         contact_classes->SetName("entropy-sla-contact-classes");

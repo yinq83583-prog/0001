@@ -1862,9 +1862,60 @@ void GLCanvas3D::cancel_sla_point_drag()
     m_dirty = true;
 }
 
+void GLCanvas3D::configure_sla_mini_support_tool(bool enabled,const std::array<double,5>& dimensions)
+{
+    configure_sla_support_brush(0,m_sla_brush_distance,m_sla_brush_tip_radius*2.);
+    sla::MiniSupportRequest check;check.max_gap=dimensions[0];check.shaft_diameter=dimensions[1];check.tip_diameter=dimensions[2];
+    check.upper_penetration=dimensions[3];check.lower_penetration=dimensions[4];
+    m_sla_mini_dimensions=dimensions;m_sla_mini_tool=enabled&&sla::valid_mini_support_request(check);
+    set_as_dirty();
+}
+
+bool GLCanvas3D::place_sla_mini_support(const Vec2d& screen)
+{
+    auto* plater=wxGetApp().plater();
+    if(!m_sla_mini_tool||!plater||!m_model||!m_process||m_process->running()||current_printer_technology()!=ptSLA||
+       !m_selection.is_single_full_instance()||plater->is_export_gcode_scheduled()||plater->is_background_process_update_scheduled()||
+       !plater->get_ui_job_worker().is_idle())return false;
+    const int oi=m_selection.get_object_idx(),ii=m_selection.get_instance_idx();
+    if(oi<0||ii!=0||size_t(oi)>=m_model->objects.size())return false;
+    auto* object=m_model->objects[size_t(oi)];if(!object||object->instances.size()!=1)return false;
+    const auto hit=pick_sla_visible_face(screen);if(!hit)return false;
+    const auto* print=sla_print();const auto* po=print?print->get_print_object_by_model_object_id(object->id()):nullptr;
+    if(!po||!po->config().supports_enable.getBool()||!po->is_step_done(slaposSupportTree)||po->get_mesh_to_print().empty()||
+        !po->trafo().matrix().allFinite()||std::abs(po->trafo().linear().determinant())<1e-12)return false;
+    const auto* volume=m_volumes.volumes[size_t(hit->raycaster_id)];
+    Transform3d scene=volume->get_instance_transformation().get_matrix();scene.translation().z()+=volume->get_sla_shift_z();
+    if(!scene.matrix().allFinite()||std::abs(scene.linear().determinant())<1e-12)return false;
+    sla::MiniSupportRequest request;request.upper=po->trafo()*scene.inverse()*hit->position.cast<double>();
+    request.max_gap=m_sla_mini_dimensions[0];request.shaft_diameter=m_sla_mini_dimensions[1];request.tip_diameter=m_sla_mini_dimensions[2];
+    request.upper_penetration=m_sla_mini_dimensions[3];request.lower_penetration=m_sla_mini_dimensions[4];
+    if(!sla::valid_mini_support_request(request))return false;
+    const sla::IndexedMesh model(po->get_mesh_to_print().its);
+    const auto& cfg=po->config();
+    const bool around=cfg.pad_enable.getBool()&&cfg.pad_around_object.getBool();
+    const double ground=model.ground_level()+(around?cfg.pad_wall_thickness.getFloat():-cfg.support_object_elevation.getFloat());
+    const auto plan=sla::plan_mini_support(model,request,ground);if(!plan)return false;
+    if(!po->support_mesh().empty()){
+        if(po->support_mesh().its.indices.size()>1000000)return false;
+        const sla::IndexedMesh support(po->support_mesh().its);
+        if(!sla::mini_support_clear_of_support_mesh(*plan,support,.03))return false;
+    }
+    const auto* old=object->config.get().option<ConfigOptionString>("support_manual_mini_links");
+    std::vector<sla::MiniSupportRequest> requests;
+    if(!sla::parse_mini_support_requests(old?old->value:std::string{},requests)||requests.size()>=64)return false;
+    request.upper=po->trafo().inverse()*plan->upper;
+    requests.push_back(request);const auto encoded=sla::serialize_mini_support_requests(requests);if(encoded.empty())return false;
+    plater->take_snapshot("Add SLA miniature support");
+    object->config.set_key_value("support_manual_mini_links",new ConfigOptionString(encoded));
+    m_sla_mini_tool=false;
+    plater->reslice_SLA_supports(*object);set_as_dirty();return true;
+}
+
 void GLCanvas3D::configure_sla_support_brush(int mode, double distance, double diameter)
 {
     cancel_sla_point_drag();
+    m_sla_mini_tool=false;
     m_sla_brush_mode = std::clamp(mode, 0, 8);
     if (std::isfinite(distance)) m_sla_brush_distance = std::clamp(distance, 0.2, 30.);
     if (std::isfinite(diameter)) m_sla_brush_tip_radius = 0.5 * std::clamp(diameter, 0.05, 5.);
@@ -5332,6 +5383,7 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
         render();
     if (!imgui_claimed)
     {
+        if(evt.GetEventType()==wxEVT_KEY_DOWN&&keyCode==WXK_ESCAPE&&m_sla_mini_tool){m_sla_mini_tool=false;set_as_dirty();return;}
         if (evt.GetEventType() == wxEVT_KEY_DOWN && keyCode == WXK_ESCAPE &&
             (m_sla_pending_point_move || m_sla_point_box || m_sla_brush_stroke)) {
             cancel_sla_point_drag();
@@ -6015,6 +6067,17 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     if (evt.ButtonDown() && wxWindow::FindFocus() != m_canvas)
         // Grab keyboard focus on any mouse click event.
         m_canvas->SetFocus();
+
+    if(m_sla_mini_tool&&evt.LeftDown()&&evt.ControlDown()&&evt.AltDown()&&!evt.ShiftDown()&&
+        m_canvas_type==CanvasView3D&&!m_design_canvas&&current_printer_technology()==ptSLA&&
+        !mouse_in_layer_editing&&!other_drag_active&&!imgui_mouse_claimed&&m_gizmos.get_current()==nullptr){
+        m_mouse.ignore_left_up=true;
+        if(!place_sla_mini_support(pos.cast<double>()))
+            if(auto* notifications=wxGetApp().notification_manager())
+                notifications->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::WarningNotificationLevel,
+                    _u8L("No verified miniature support path. Select a clear horizontal downward model face above a nearby upward surface."));
+        return;
+    }
 
     // A configured brush owns the Ctrl+Alt gesture on the selected SLA
     // instance. Shift still invokes the existing box/delete operation.

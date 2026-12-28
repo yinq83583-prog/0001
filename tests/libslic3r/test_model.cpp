@@ -5067,6 +5067,61 @@ TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual sli
 }
 
 
+TEST_CASE("SLA miniature supports verify both model contacts and generate actual native support slices", "[Model][SLA]")
+{
+    auto lower=make_cube(10,10,2),upper=make_cube(10,10,2);
+    upper.translate(0.f,0.f,4.5f);its_merge(lower.its,upper.its);
+    const sla::IndexedMesh model(lower.its);
+    sla::MiniSupportRequest request;request.upper=Vec3d(5,5,4.5);
+    const auto plan=sla::plan_mini_support(model,request,0.);
+    REQUIRE(plan);CHECK(plan->gap==Catch::Approx(2.5).margin(.001));
+    CHECK(plan->lower.isApprox(Vec3d(5,5,2),1e-5));
+    CHECK(plan->segments.front().start.z()==Catch::Approx(1.92));
+    CHECK(plan->segments.back().end.z()==Catch::Approx(4.58));
+    CHECK(plan->segments[1].start_radius==Catch::Approx(.25));
+    auto short_request=request;short_request.max_gap=2.;CHECK_FALSE(sla::plan_mini_support(model,short_request,0.));
+    auto wrong=request;wrong.upper=Vec3d(5,5,6.5);CHECK_FALSE(sla::plan_mini_support(model,wrong,0.));
+    auto edge=request;edge.upper=Vec3d(.04,5,4.5);CHECK_FALSE(sla::plan_mini_support(model,edge,0.));
+    CHECK_FALSE(sla::plan_mini_support(model,request,2.));
+    auto obstructed=lower.its;auto obstacle=make_cube(.2,.2,.8);obstacle.translate(5.08f,5.08f,2.5f);its_merge(obstructed,obstacle.its);
+    CHECK_FALSE(sla::plan_mini_support(sla::IndexedMesh(obstructed),request,0.));
+    const auto candidates=sla::find_mini_support_candidates(model,request,0.,nullptr,2.,64);
+    REQUIRE(!candidates.plans.empty());
+    for(size_t i=0;i<candidates.plans.size();++i){
+        CHECK(candidates.plans[i].gap==Catch::Approx(2.5).margin(.001));
+        for(size_t j=0;j<i;++j)CHECK(sla::mini_support_pair_clear(candidates.plans[i],candidates.plans[j],.03));
+    }
+    const auto encoded=sla::serialize_mini_support_requests({request});REQUIRE_FALSE(encoded.empty());
+    std::vector<sla::MiniSupportRequest> saved;REQUIRE(sla::parse_mini_support_requests(encoded,saved));REQUIRE(saved.size()==1);CHECK(saved.front().upper.isApprox(request.upper));
+    CHECK_FALSE(sla::parse_mini_support_requests(encoded+" bad",saved));CHECK(saved.empty());
+    CHECK(sla::serialize_mini_support_requests({request,request}).empty());
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=0.;cfg.manual_mini_supports={request};
+    const auto tree=sla::SupportTree::create(sla::SupportableMesh(lower.its,{},cfg));REQUIRE(tree);
+    const auto& actual=tree->retrieve_mesh(sla::MeshType::Support);REQUIRE_FALSE(actual.indices.empty());
+    CHECK(std::abs(its_volume(actual))>.3);const auto bb=bounding_box(actual);
+    CHECK(bb.min.z()==Catch::Approx(1.92).margin(.01));CHECK(bb.max.z()==Catch::Approx(4.58).margin(.01));
+    const auto layers=tree->slice({1.8f,2.1f,3.2f,4.4f,4.7f},0.f);REQUIRE(layers.size()==5);
+    CHECK(layers.front().empty());CHECK(layers.back().empty());REQUIRE(layers[2].size()==1);
+    CHECK(layers[2].front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(PI*.25*.25).margin(.015));
+    auto invalid=cfg;invalid.manual_mini_supports={short_request};CHECK_THROWS(sla::SupportTree::create(sla::SupportableMesh(lower.its,{},invalid)));
+    const sla::IndexedMesh existing(actual);CHECK_FALSE(sla::mini_support_clear_of_support_mesh(*plan,existing,.03));
+
+    Model project;auto* object=project.add_object();object->add_volume(lower,false);object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    object->config.set_key_value("support_manual_mini_links",new ConfigOptionString(encoded));
+    ScopedSlic3rTemporaryDir temp("entropy_mini_3mf");project.set_backup_path((temp.path()/"native-backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const std::string path=(temp.path()/"mini-native.3mf").string();
+    StoreParams sp;sp.path=path.c_str();sp.model=&project;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool is_bbl=false,is_orca=false;Semver version;REQUIRE(load_bbs_3mf(path.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==1);const auto* native=reopened.objects.front()->config.get().option<ConfigOptionString>("support_manual_mini_links");REQUIRE(native);CHECK(native->value==encoded);
+    const std::string old=(temp.path()/"mini-legacy.3mf").string();REQUIRE(store_3mf(old.c_str(),&project,&config,false));
+    Model legacy;DynamicPrintConfig legacy_cfg;ConfigSubstitutionContext legacy_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(old.c_str(),legacy_cfg,legacy_ctxt,&legacy,false));REQUIRE(legacy.objects.size()==1);
+    const auto* legacy_value=legacy.objects.front()->config.get().option<ConfigOptionString>("support_manual_mini_links");REQUIRE(legacy_value);CHECK(legacy_value->value==encoded);
+}
+
 TEST_CASE("SLA contact classes preserve native island flags without guessing other provenance", "[Model][SLA]")
 {
     const sla::SupportPoints points{

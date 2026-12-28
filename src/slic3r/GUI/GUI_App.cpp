@@ -3510,6 +3510,123 @@ void GUI_App::post_init()
                                object->volumes.front()->mesh().its.indices!=mesh_before.indices)
                                 throw std::runtime_error("Circular mesh measurement changed source geometry");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual circular edge miss cleared result and preserved geometry";
+                            // Independent real two-slab fixture: model-to-model
+                            // gap 2.5mm, one ordinary bed support away from it.
+                            const auto* before=plater_->sla_print().get_print_object_by_model_object_id(object->id());
+                            *repair_stamp=before?before->step_state_with_timestamp(slaposSupportTree).timestamp:0;
+                            auto slabs=make_cube(10,10,2),roof=make_cube(10,10,2);roof.translate(0.f,0.f,4.5f);its_merge(slabs.its,roof.its);
+                            object->delete_volume(1);auto* volume=object->volumes.front();
+                            volume->set_mesh(std::move(slabs));volume->set_transformation(Geometry::Transformation(Transform3d::Identity()));
+                            volume->set_new_unique_id();volume->calculate_convex_hull();volume->invalidate_convex_hull_2d();
+                            Transform3d mini_pose=Transform3d::Identity();mini_pose.translation()=object->instances.front()->get_offset();mini_pose.translation().z()=0.;
+                            object->instances.front()->set_transformation(Geometry::Transformation(mini_pose));object->invalidate_bounding_box();
+                            object->sla_drain_holes.clear();
+                            *repair_points={sla::SupportPoint(Vec3f(1,1,0),.2f,false)};object->replace_sla_support_points(*repair_points);
+                            object->config.set_key_value("supports_enable",new ConfigOptionBool(true));
+                            object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("support_buildplate_only",new ConfigOptionBool(true));
+                            object->config.set_key_value("support_object_elevation",new ConfigOptionFloat(5.));
+                            object->config.set_key_value("support_head_front_diameter",new ConfigOptionFloat(.4));
+                            object->config.set_key_value("support_pillar_diameter",new ConfigOptionFloat(1.));
+                            for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links","support_manual_mini_links"})object->config.set_key_value(key,new ConfigOptionString(""));
+                            auto& models=plater_->model().objects;const auto index=std::find(models.begin(),models.end(),object);
+                            if(index==models.end())throw std::runtime_error("Miniature fixture object lost");
+                            *repair_stage=220001;plater_->changed_mesh(int(index-models.begin()));plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage==220001||*repair_stage==220003){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            if(printed->support_mesh().empty()||object->sla_support_points!=*repair_points)throw std::runtime_error("Miniature fixture lost ordinary native support");
+                            const auto* old=object->config.get().option<ConfigOptionString>("support_manual_mini_links");
+                            if(old&&!old->value.empty())throw std::runtime_error("Miniature fixture original metadata not clear");
+                            const double volume=std::abs(its_volume(printed->support_mesh().its));
+                            if(*repair_stage==220001)*lattice_volume_before=volume;
+                            else if(std::abs(volume-*lattice_volume_before)>.01)throw std::runtime_error("Miniature automatic undo did not restore ordinary support geometry");
+                            plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-mini-supports",mainframe);
+                            if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                            const bool manual=*repair_stage==220003;
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            timer->Stop();auto handled=std::make_shared<bool>(false);
+                            CallAfter([handled,manual]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-mini-dialog"));if(!dialog)return;
+                                auto click=[](wxWindow* b){wxCommandEvent e(wxEVT_BUTTON,b->GetId());e.SetEventObject(b);b->GetEventHandler()->ProcessEvent(e);};
+                                if(manual){
+                                    auto* enable=wxWindow::FindWindowByName("entropy-sla-mini-manual",dialog);
+                                    if(enable&&enable->IsEnabled()){*handled=true;click(enable);return;}
+                                }else{
+                                    auto* preview=wxWindow::FindWindowByName("entropy-sla-mini-preview",dialog);
+                                    auto* apply=wxWindow::FindWindowByName("entropy-sla-mini-apply",dialog);
+                                    auto* list=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-mini-candidates",dialog));
+                                    if(preview&&preview->IsEnabled()&&apply&&list){
+                                        click(preview);
+                                        if(apply->IsEnabled()&&list->GetCount()>0){
+                                            for(unsigned i=0;i<list->GetCount();++i)list->Check(i,i==0);
+                                            *handled=true;click(apply);return;
+                                        }
+                                    }
+                                }
+                                dialog->EndModal(wxID_CANCEL);
+                            });
+                            wxCommandEvent e(wxEVT_BUTTON,button->GetId());e.SetEventObject(button);button->GetEventHandler()->ProcessEvent(e);
+                            if(!*handled)throw std::runtime_error("Actual miniature support dialog did not complete requested action");
+                            if(manual){
+                                auto* view=plater_->get_view3D_canvas3D();
+                                if(!view||!view->sla_mini_support_tool())throw std::runtime_error("Actual miniature manual click mode not enabled");
+                                if(auto* notifications=plater_->get_notification_manager())notifications->remove_notification_of_type(NotificationType::CustomNotification);
+                                view->select_view("front");view->zoom_to_selection();
+                                auto& camera=plater_->get_camera();const Vec3d target=camera.get_target();
+                                camera.look_at(target+camera.get_distance()*Vec3d(0.,-1.,-.3).normalized(),target,Vec3d::UnitZ());view->set_as_dirty();view->render(false);
+                                const int oi=plater_->get_selection().get_object_idx();const GLVolume* visible=nullptr;
+                                for(const auto* v:view->get_volumes().volumes)if(v&&v->object_idx()==oi&&v->instance_idx()==0&&v->volume_idx()>=0&&v->is_active&&!v->disabled&&!v->is_modifier){visible=v;break;}
+                                if(!visible)throw std::runtime_error("Actual miniature fixture not visible");
+                                Transform3d scene=visible->get_instance_transformation().get_matrix();scene.translation().z()+=visible->get_sla_shift_z();
+                                const sla::IndexedMesh source(printed->get_mesh_to_print().its);
+                                std::optional<Vec2d> pixel;
+                                for(double x:{2.,4.,6.,8.})for(double y:{.4,.7,1.}){
+                                    if(pixel)continue;const auto at=CameraUtils::project(camera,std::vector<Vec3d>{scene*Vec3d(x,y,4.5)});
+                                    if(at.size()!=1)continue;const Vec2d q(double(int(at[0].x())),double(int(at[0].y())));
+                                    const auto hit=view->pick_sla_visible_face(q);if(!hit)continue;
+                                    sla::MiniSupportRequest r;r.upper=printed->trafo()*scene.inverse()*hit->position.cast<double>();
+                                    if(sla::plan_mini_support(source,r,source.ground_level()-5.))pixel=q;
+                                }
+                                if(!pixel)throw std::runtime_error("No actual visible eligible downward miniature fixture contact");
+                                auto mouse=[&](wxEventType type,bool down){wxMouseEvent ev(type);ev.SetEventObject(view->get_wxglcanvas());ev.SetX(int(pixel->x()));ev.SetY(int(pixel->y()));ev.SetControlDown(true);ev.SetAltDown(true);ev.SetLeftDown(down);view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(ev);};
+                                mouse(wxEVT_MOTION,false);view->render(false);mouse(wxEVT_LEFT_DOWN,true);mouse(wxEVT_LEFT_UP,false);
+                            }
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_mini_links");std::vector<sla::MiniSupportRequest> requests;
+                            if(!saved||!sla::parse_mini_support_requests(saved->value,requests)||requests.size()!=1)throw std::runtime_error("Actual miniature placement did not save one native request");
+                            *repair_stage=manual?220004:220002;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==220002||*repair_stage==220004){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_mini_links");std::vector<sla::MiniSupportRequest> requests;
+                            if(!saved||!sla::parse_mini_support_requests(saved->value,requests)||requests.size()!=1||object->sla_support_points!=*repair_points)throw std::runtime_error("Actual miniature support metadata or ordinary contact changed");
+                            const sla::IndexedMesh model(printed->get_mesh_to_print().its);requests[0].upper=printed->trafo()*requests[0].upper;
+                            const auto plan=sla::plan_mini_support(model,requests[0],model.ground_level()-5.);
+                            if(!plan||std::abs(plan->gap-2.5)>.01||std::abs(its_volume(printed->support_mesh().its))<=*lattice_volume_before+.1)
+                                throw std::runtime_error("Actual miniature native support geometry was not produced");
+                            const auto report=printed->support_quality().member_clearance;
+                            for(const auto& segment:plan->segments){
+                                bool found=false;
+                                for(const auto& item:report.inspections){const auto& m=item.member;
+                                    if(m.start.isApprox(segment.start,1e-5)&&m.end.isApprox(segment.end,1e-5)&&std::abs(m.start_radius-segment.start_radius)<1e-6&&std::abs(m.end_radius-segment.end_radius)<1e-6){found=true;break;}
+                                }
+                                if(!found)throw std::runtime_error("Actual miniature native member geometry differs from plan");
+                            }
+                            *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            *repair_stage=*repair_stage==220002?220003:220005;
+                            if(!plater_->can_undo())throw std::runtime_error("Actual miniature placement not undoable");plater_->undo();
+                            if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                        }
+                        if(*repair_stage==220005){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            const auto* old=object->config.get().option<ConfigOptionString>("support_manual_mini_links");
+                            if((old&&!old->value.empty())||object->sla_support_points!=*repair_points||std::abs(std::abs(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
+                                throw std::runtime_error("Actual miniature manual undo failed to restore original native support");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual automatic and clicked miniature model-to-model supports generated native members and both undos restored ordinary support";
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");
                             const auto* value=tab->get_config()->option("support_pillar_diameter");

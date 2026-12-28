@@ -705,6 +705,8 @@ private:
         double distance, tip_radius;
         std::vector<Vec2d> outline; // viewport lasso modes: recorded until release
     };
+    bool m_sla_mini_tool=false;
+    std::array<double,5> m_sla_mini_dimensions{3.,.5,.35,.08,.08};
     int m_sla_brush_mode{0}; // 0 off, 1 paint, 2 erase, 3 outline, 4 region, 5 visible plane, 6 mesh topology, 7 curved patch, 8 smooth wrap
     double m_sla_brush_distance{2.0};
     double m_sla_brush_tip_radius{0.4};
@@ -1133,6 +1135,9 @@ public:
     bool is_sla_face_alignment_mode() const { return current_printer_technology()==ptSLA; }
     std::optional<SceneRaycaster::HitResult> pick_sla_visible_face(const Vec2d &screen) const;
     bool align_sla_visible_face(const Vec2d &screen);
+    bool sla_mini_support_tool() const {return m_sla_mini_tool;}
+    void configure_sla_mini_support_tool(bool enabled,const std::array<double,5>& dimensions);
+    bool place_sla_mini_support(const Vec2d& screen);
     int sla_support_brush_mode() const { return m_sla_brush_mode; }
     double sla_support_brush_distance() const { return m_sla_brush_distance; }
     double sla_support_brush_tip_diameter() const { return 2. * m_sla_brush_tip_radius; }

@@ -611,6 +611,7 @@ void SLAPrint::Steps::support_tree(SLAPrintObject &po)
     }
 
     po.m_supportdata->cfg = make_support_cfg(po.m_config);
+    for(auto& mini:po.m_supportdata->cfg.manual_mini_supports)mini.upper=po.trafo()*mini.upper;
 //    po.m_supportdata->emesh.load_holes(po.transformed_drainhole_points());
 
     // scaling for the sub operations

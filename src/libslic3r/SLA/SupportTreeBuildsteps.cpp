@@ -3,6 +3,9 @@
 #include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/SLA/SupportTreeBuilder.hpp"
 #include "libslic3r/SLA/SupportPoint.hpp"
+#include "libslic3r/Exception.hpp"
+#include "libslic3r/I18N.hpp"
+#include <memory>
 #include <array>
 #include <functional>
 #include <cstddef>
@@ -80,11 +83,14 @@ SupportTreeBuildsteps::SupportTreeBuildsteps(SupportTreeBuilder &   builder,
 bool SupportTreeBuildsteps::execute(SupportTreeBuilder &   builder,
                                     const SupportableMesh &sm)
 {
-    if(sm.pts.empty()) return false;
+    if(sm.pts.empty()&&sm.cfg.manual_mini_supports.empty()&&sm.cfg.mini_support_metadata_valid)return false;
 
     builder.ground_level = sm.emesh.ground_level() - sm.cfg.object_elevation_mm;
 
     SupportTreeBuildsteps alg(builder, sm);
+    if(sm.pts.empty()){
+        alg.append_manual_mini_supports();builder.merged_mesh();return true;
+    }
 
     // Let's define the individual steps of the processing. We can experiment
     // later with the ordering and the dependencies between them.
@@ -1319,6 +1325,40 @@ void SupportTreeBuildsteps::interconnect_pillars()
 
             m_pillar_index.foreach(cascadefn);
         }
+    }
+}
+
+void SupportTreeBuildsteps::append_manual_mini_supports()
+{
+    if(!m_cfg.mini_support_metadata_valid)
+        throw SlicingError(L("Invalid saved miniature supports. Clear or repair their settings."));
+    if(m_cfg.manual_mini_supports.empty())return;
+    if(m_cfg.manual_mini_supports.size()>64)
+        throw SlicingError(L("Too many requested miniature supports."));
+    // Review the actual complete existing support mesh including heads,
+    // pillars, bases, braces and anchors, before adding any new component.
+    const auto& existing=m_builder.merged_mesh();
+    m_thr();
+    if(existing.indices.size()>1000000)
+        throw SlicingError(L("Miniature support clearance review exceeded the mesh limit."));
+    std::unique_ptr<IndexedMesh> index;
+    if(!existing.indices.empty())index=std::make_unique<IndexedMesh>(existing);
+    std::vector<MiniSupportPlan> plans;plans.reserve(m_cfg.manual_mini_supports.size());
+    for(const auto& request:m_cfg.manual_mini_supports){
+        m_thr();
+        const auto plan=plan_mini_support(m_mesh,request,m_builder.ground_level);
+        if(!plan|| (index&&!mini_support_clear_of_support_mesh(*plan,*index,.03)))
+            throw SlicingError(L("A saved miniature support has no verified clear model-to-model path. Edit or clear miniature supports before slicing."));
+        for(const auto& prior:plans)if(!mini_support_pair_clear(prior,*plan,.03))
+            throw SlicingError(L("Saved miniature supports overlap. Edit or clear them before slicing."));
+        plans.push_back(*plan);
+    }
+    // Atomic: no support is appended until every requested column has a
+    // verified physical path and is separated from all other supports.
+    index.reset();
+    for(const auto& plan:plans)for(const auto& member:plan.segments){
+        if(member.kind==SupportMemberKind::Bridge)m_builder.add_bridge(member.start,member.end,member.start_radius);
+        else m_builder.add_diffbridge(member.start,member.end,member.start_radius,member.end_radius);
     }
 }
 

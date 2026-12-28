@@ -2135,7 +2135,7 @@ void ModelObject::clone_for_cut(ModelObject **obj)
     // These per-object edits are keyed by the original physical support
     // member axes. Neither cut piece may reuse them after the mesh and
     // instance coordinate frames change. Preserve ordinary SLA settings.
-    for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links"})
+    for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links","support_manual_mini_links"})
         if((*obj)->config.get().option<ConfigOptionString>(key))
             (*obj)->config.set_key_value(key,new ConfigOptionString(""));
     (*obj)->clear_volumes();

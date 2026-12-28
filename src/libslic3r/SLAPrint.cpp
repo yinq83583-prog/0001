@@ -93,6 +93,7 @@ sla::SupportTreeConfig make_support_cfg(const SLAPrintObjectConfig& c)
     // Invalid or old-version metadata never partially changes the tree.
     sla::parse_crossbrace_width_overrides(c.support_crossbrace_width_overrides.value,scfg.crossbrace_width_overrides);
     sla::parse_manual_crossbrace_links(c.support_manual_crossbrace_links.value,scfg.manual_crossbrace_links);
+    scfg.mini_support_metadata_valid=sla::parse_mini_support_requests(c.support_manual_mini_links.value,scfg.manual_mini_supports);
     sla::parse_crossbrace_suppressions(c.support_crossbrace_suppressions.value,scfg.crossbrace_suppressions);
     switch(c.support_pillar_connection_mode.getInt()) {
     case slapcmZigZag:
@@ -688,13 +689,15 @@ StringObjectException SLAPrint::validate(std::vector<StringObjectException> *war
         const ModelObject *mo = po->model_object();
         bool supports_en = po->config().supports_enable.getBool();
 
+        sla::SupportTreeConfig cfg = make_support_cfg(po->config());
+        if(supports_en&&!cfg.mini_support_metadata_valid)
+            return {L("Invalid saved miniature supports. Clear or repair their settings."),po};
+
         if(supports_en &&
            mo->sla_points_status == sla::PointsStatus::UserModified &&
-           mo->sla_support_points.empty())
+           mo->sla_support_points.empty() && cfg.manual_mini_supports.empty())
             return {L("Cannot proceed without support points! "
                      "Add support points or disable support generation."), po};
-
-        sla::SupportTreeConfig cfg = make_support_cfg(po->config());
 
         double elv = cfg.object_elevation_mm;
 
@@ -3370,6 +3373,7 @@ bool SLAPrintObject::invalidate_state_by_config_options(const std::vector<t_conf
             || opt_key == "support_crossbrace_diameter_percent"
             || opt_key == "support_crossbrace_width_overrides"
             || opt_key == "support_manual_crossbrace_links"
+            || opt_key == "support_manual_mini_links"
             || opt_key == "support_crossbrace_suppressions"
             || opt_key == "support_buildplate_only"
             || opt_key == "support_base_diameter"

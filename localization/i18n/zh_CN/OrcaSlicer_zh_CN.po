@@ -44091,3 +44091,87 @@ msgstr "蓝色：其他 / 未分类"
 
 msgid "Shows actual contact markers through the model, not support solids. Native data has an island flag only; other contacts are not classified as overhang, stabilization or reinforcement. Hiding markers never deletes supports."
 msgstr "透视显示实际接触点标记，不是支撑实体。原生数据仅保存孤岛标记；其他接触点不能据此认定为悬垂、稳定或加固。隐藏标记不会删除支撑。"
+
+msgid "Manual miniature supports"
+msgstr "手动小柱支撑"
+
+msgid "Invalid saved miniature supports. Clear or repair their settings."
+msgstr "已保存的小柱数据无效，请清除或修正设置。"
+
+msgid "Too many requested miniature supports."
+msgstr "请求的小柱数量超限。"
+
+msgid "Miniature support clearance review exceeded the mesh limit."
+msgstr "小柱净空检查超出网格工作量限制。"
+
+msgid "A saved miniature support has no verified clear model-to-model path. Edit or clear miniature supports before slicing."
+msgstr "已保存的小柱没有通过验证的模型间净空路径；请编辑或清除小柱后切片。"
+
+msgid "Saved miniature supports overlap. Edit or clear them before slicing."
+msgstr "已保存的小柱存在重叠，请编辑或清除后切片。"
+
+msgid "Miniature model-to-model supports"
+msgstr "模型间短小柱支撑"
+
+msgid "Miniature supports: click mode"
+msgstr "小柱：点击放置模式"
+
+msgid "Select one independent physical model for miniature supports."
+msgstr "请选择一个独立物理模型放置小柱。"
+
+msgid "Short supports connect a verified horizontal underside to a nearby upward model surface, never the build plate. Unverified contacts and overlaps are rejected. Manual click mode or bounded automatic candidates."
+msgstr "小柱连接已验证的水平下表面和附近朝上模型表面，不连接平台。无法验证的接触及重叠将被拒绝。支持手动点选或有限自动候选。"
+
+msgid "Maximum gap (mm)"
+msgstr "最大间隙 (mm)"
+
+msgid "Miniature shaft diameter (mm)"
+msgstr "小柱柱径 (mm)"
+
+msgid "Both tip diameters (mm)"
+msgstr "双端接触直径 (mm)"
+
+msgid "Upper penetration (mm)"
+msgstr "上端嵌入深度 (mm)"
+
+msgid "Lower penetration (mm)"
+msgstr "下端嵌入深度 (mm)"
+
+msgid "Saved miniature supports"
+msgstr "已保存小柱"
+
+msgid "Generate and verify native supports before adding miniature supports. Saved requests can still be cleared."
+msgstr "添加小柱前请生成并验证原生支撑；仍可清除已保存小柱。"
+
+msgid "Find automatic candidates"
+msgstr "查找自动小柱候选"
+
+msgid "Apply selected candidates"
+msgstr "应用所选候选"
+
+msgid "Enable manual click"
+msgstr "启用手动点选"
+
+msgid "Clear saved miniature supports"
+msgstr "清除已保存小柱"
+
+msgid "Invalid miniature support settings or source changed."
+msgstr "小柱参数无效或源模型已变化。"
+
+msgid "Verified automatic candidates"
+msgstr "已验证自动候选"
+
+msgid "Search limited"
+msgstr "已达到搜索上限"
+
+msgid "Parameters or source changed. Find candidates again."
+msgstr "参数或源模型已变化，请重新查找候选。"
+
+msgid "Clear all saved miniature support requests? Other supports are unchanged."
+msgstr "清除全部已保存小柱请求？其他支撑保持不变。"
+
+msgid "Ctrl+Alt+click a visible downward model face to add one verified miniature support; Esc cancels."
+msgstr "Ctrl+Alt 点击可见朝下模型面添加一根已验证小柱，Esc 取消。"
+
+msgid "No verified miniature support path. Select a clear horizontal downward model face above a nearby upward surface."
+msgstr "没有通过验证的小柱路径，请选择上方水平朝下面及附近无遮挡朝上表面。"

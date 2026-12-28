@@ -2257,6 +2257,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionString, support_crossbrace_suppressions))
     // Versioned manual brace requests connecting two generated pillars.
     ((ConfigOptionString, support_manual_crossbrace_links))
+    ((ConfigOptionString, support_manual_mini_links))
 
     // Generate only ground facing supports
     ((ConfigOptionBool, support_buildplate_only))

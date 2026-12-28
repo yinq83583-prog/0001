@@ -1,5 +1,7 @@
 #include "IndexedMesh.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Polygon.hpp"
 #include "Concurrency.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/libslic3r.h"
@@ -20,6 +22,7 @@
 #include <numeric>
 #include <array>
 #include <map>
+#include <set>
 #include <cstdint>
 #include <vector>
 #include <sstream>
@@ -865,6 +868,186 @@ double clear_pillar_override_radius(const IndexedMesh& model,const std::vector<S
         }else if(distance>nominal+r+1.e-5 && distance<=bound)return nominal;
     }
     return proposed;
+}
+
+bool valid_mini_support_request(const MiniSupportRequest& r)
+{
+    return r.upper.allFinite()&&r.upper.cwiseAbs().maxCoeff()<=100000.&&
+        std::isfinite(r.max_gap)&&r.max_gap>=.2&&r.max_gap<=20.&&
+        std::isfinite(r.shaft_diameter)&&r.shaft_diameter>=.1&&r.shaft_diameter<=3.&&
+        std::isfinite(r.tip_diameter)&&r.tip_diameter>=.05&&r.tip_diameter<=r.shaft_diameter&&
+        std::isfinite(r.upper_penetration)&&r.upper_penetration>=.02&&r.upper_penetration<=.4&&
+        std::isfinite(r.lower_penetration)&&r.lower_penetration>=.02&&r.lower_penetration<=.4;
+}
+
+bool parse_mini_support_requests(const std::string& value,std::vector<MiniSupportRequest>& out)
+{
+    out.clear();if(value.empty())return true;
+    std::istringstream stream(value);stream.imbue(std::locale::classic());
+    std::string version;size_t count=0;if(!(stream>>version>>count)||version!="v1"||count>64)return false;
+    std::vector<MiniSupportRequest> parsed;parsed.reserve(count);
+    for(size_t i=0;i<count;++i){
+        MiniSupportRequest r;if(!(stream>>r.upper.x()>>r.upper.y()>>r.upper.z()>>r.max_gap>>r.shaft_diameter>>r.tip_diameter>>r.upper_penetration>>r.lower_penetration)||
+            !valid_mini_support_request(r))return false;
+        if(std::any_of(parsed.begin(),parsed.end(),[&](const auto& p){return (p.upper-r.upper).norm()<.02;}))return false;
+        parsed.push_back(r);
+    }
+    std::string tail;if(stream>>tail)return false;out=std::move(parsed);return true;
+}
+
+std::string serialize_mini_support_requests(const std::vector<MiniSupportRequest>& requests)
+{
+    if(requests.empty())return {};
+    if(requests.size()>64)return {};
+    std::ostringstream stream;stream.imbue(std::locale::classic());stream.precision(std::numeric_limits<double>::max_digits10);
+    stream<<"v1 "<<requests.size();
+    for(const auto& r:requests){
+        if(!valid_mini_support_request(r))return {};
+        stream<<" "<<r.upper.x()<<" "<<r.upper.y()<<" "<<r.upper.z()<<" "<<r.max_gap<<" "<<r.shaft_diameter<<" "<<r.tip_diameter<<" "<<r.upper_penetration<<" "<<r.lower_penetration;
+    }
+    std::vector<MiniSupportRequest> verified;
+    return parse_mini_support_requests(stream.str(),verified)?stream.str():std::string{};
+}
+
+// Reject any actual triangle's BVH box meeting the open shaft or interior
+// penetration slab. This is intentionally conservative (not a sparse ray
+// approximation accepting unknown geometry).
+static bool mini_open_box_clear(const IndexedMesh& model,const Vec3d& center,double radius,double lo_z,double hi_z)
+{
+    if(hi_z<=lo_z)return false;
+    const Vec3f lo(float(center.x()-radius),float(center.y()-radius),float(lo_z));
+    const Vec3f hi(float(center.x()+radius),float(center.y()+radius),float(hi_z));
+    bool clear=true;model.visit_intersecting_faces(lo,hi,[&](size_t){clear=false;return false;});return clear;
+}
+
+static bool mini_contact_footprint(const IndexedMesh& model,const Vec3d& center,double radius,bool upper)
+{
+    const auto* mesh=model.get_triangle_mesh();if(!mesh||mesh->indices.empty())return false;
+    constexpr double plane_tol=.002;
+    const Vec3f lo(float(center.x()-radius-.001),float(center.y()-radius-.001),float(center.z()-plane_tol));
+    const Vec3f hi(float(center.x()+radius+.001),float(center.y()+radius+.001),float(center.z()+plane_tol));
+    Polygons faces;size_t visited=0;bool limited=false;
+    model.visit_intersecting_faces(lo,hi,[&](size_t fi){
+        if(++visited>8192||fi>=mesh->indices.size()){limited=true;return false;}
+        const auto& face=mesh->indices[fi];Polygon polygon;
+        for(int k=0;k<3;++k){
+            if(face[k]<0||size_t(face[k])>=mesh->vertices.size()){limited=true;return false;}
+            const auto& v=mesh->vertices[size_t(face[k])];
+            if(!v.allFinite()){limited=true;return false;}
+            if(std::abs(double(v.z())-center.z())>plane_tol)return true;
+            polygon.points.emplace_back(scaled(double(v.x())),scaled(double(v.y())));
+        }
+        const Vec3d normal=model.normal_by_face_id(int(fi));
+        if(!normal.allFinite()||(upper?normal.z()>-.99:normal.z()<.99))return true;
+        if(std::abs(polygon.area())<1.)return true;
+        polygon.make_counter_clockwise();faces.push_back(std::move(polygon));return true;
+    });
+    if(limited||faces.empty())return false;
+    // Require an entire square enclosing the intended circular tip, so an
+    // uncovered slit between sampled points cannot be accepted.
+    Polygon square;
+    for(const auto& p:std::array<Vec2d,4>{Vec2d(center.x()-radius,center.y()-radius),
+        Vec2d(center.x()+radius,center.y()-radius),Vec2d(center.x()+radius,center.y()+radius),Vec2d(center.x()-radius,center.y()+radius)})
+        square.points.emplace_back(scaled(p.x()),scaled(p.y()));
+    square.make_counter_clockwise();
+    return diff_ex(Polygons{square},union_ex(faces)).empty();
+}
+
+std::optional<MiniSupportPlan> plan_mini_support(const IndexedMesh& model,const MiniSupportRequest& r,double ground_z)
+{
+    if(!valid_mini_support_request(r)||!std::isfinite(ground_z))return {};
+    const auto* mesh=model.get_triangle_mesh();if(!mesh||mesh->indices.empty()||mesh->indices.size()>1000000)return {};
+    int face=-1;Vec3d upper;const double error=model.squared_distance(r.upper,face,upper);
+    if(face<0||!std::isfinite(error)||error>.0001||!upper.allFinite())return {};
+    const Vec3d top_normal=model.normal_by_face_id(face);
+    if(!top_normal.allFinite()||top_normal.z()>-.99)return {};
+    const Vec3d down=-Vec3d::UnitZ(),up=Vec3d::UnitZ();
+    constexpr double epsilon=.004;
+    const auto lower_hit=model.query_ray_hit(upper+epsilon*down,down);
+    if(!lower_hit.is_hit()||!lower_hit.is_valid()||lower_hit.is_inside()||!lower_hit.normal().allFinite()||lower_hit.normal().z()<.99)return {};
+    const Vec3d lower=lower_hit.position();
+    const double gap=upper.z()-lower.z();
+    if(!lower.allFinite()||lower.z()<ground_z+.05||gap<.15||gap>r.max_gap+1e-5)return {};
+    const double tip=r.tip_diameter*.5,shaft=r.shaft_diameter*.5,tip_box=tip+.006,shaft_box=std::max(tip,shaft)+.015;
+    if(!mini_contact_footprint(model,upper,tip_box,true)||!mini_contact_footprint(model,lower,tip_box,false)||
+        !mini_open_box_clear(model,upper,shaft_box,lower.z()+epsilon,upper.z()-epsilon))return {};
+    // Verify closed oriented material and a collision-free penetration slab
+    // on each intended contact side; do not drill into a nearby inner wall.
+    auto penetration_ok=[&](const Vec3d& p,const Vec3d& dir,double penetration){
+        const auto hit=model.query_ray_hit(p+epsilon*dir,dir);
+        if(!hit.is_hit()||!hit.is_valid()||!hit.is_inside()||!std::isfinite(hit.distance())||hit.distance()+epsilon<=penetration+.003)return false;
+        const double a=p.z()+epsilon*dir.z(),b=p.z()+(penetration+.003)*dir.z();
+        return mini_open_box_clear(model,p,tip_box,std::min(a,b),std::max(a,b));
+    };
+    if(!penetration_ok(upper,up,r.upper_penetration)||!penetration_ok(lower,down,r.lower_penetration))return {};
+    const double head=std::min({.7,r.shaft_diameter,gap*.35});
+    MiniSupportPlan plan;plan.upper=upper;plan.lower=lower;plan.gap=gap;
+    const Vec3d a=lower-r.lower_penetration*up,b=lower+head*up,c=upper-head*up,d=upper+r.upper_penetration*up;
+    plan.segments={SupportMember{a,b,tip,shaft,SupportMemberKind::TaperedBridge},
+                   SupportMember{b-.005*up,c+.005*up,shaft,shaft,SupportMemberKind::Bridge},
+                   SupportMember{c,d,shaft,tip,SupportMemberKind::TaperedBridge}};
+    return plan;
+}
+
+bool mini_support_clear_of_support_mesh(const MiniSupportPlan& plan,const IndexedMesh& supports,double safety)
+{
+    const auto* mesh=supports.get_triangle_mesh();if(!mesh||mesh->indices.empty())return true;
+    const auto& a=plan.segments.front();const auto& b=plan.segments.back();
+    return crossbrace_envelope_clear(supports,a.start,b.end,std::max(a.end_radius,b.start_radius),safety);
+}
+
+bool mini_support_pair_clear(const MiniSupportPlan& a,const MiniSupportPlan& b,double safety)
+{
+    if(!std::isfinite(safety)||safety<0.)return false;
+    const auto& aa=a.segments.front();const auto& ab=a.segments.back();const auto& ba=b.segments.front();const auto& bb=b.segments.back();
+    if(ab.end.z()+safety<ba.start.z()||bb.end.z()+safety<aa.start.z())return true;
+    return (a.upper-b.upper).head<2>().norm()>aa.end_radius+ba.end_radius+safety;
+}
+
+MiniSupportCandidates find_mini_support_candidates(const IndexedMesh& model,const MiniSupportRequest& dimensions,double ground_z,
+    const IndexedMesh* supports,double spacing,size_t limit)
+{
+    MiniSupportCandidates out;
+    const auto* mesh=model.get_triangle_mesh();
+    if(!mesh||!valid_mini_support_request(dimensions)||!std::isfinite(spacing)||spacing<.5||spacing>20.||!limit||limit>64)return out;
+    if(mesh->indices.size()>250000){out.limited=true;return out;}
+    size_t attempts=0,grid_work=0;std::set<std::array<long long,3>> visited;
+    auto consider=[&](const Vec3d& p){
+        if(out.plans.size()>=limit||attempts>=1500){out.limited=true;return;}
+        if(!p.allFinite()||p.cwiseAbs().maxCoeff()>100000.)return;
+        const std::array<long long,3> key={std::llround(p.x()/spacing),std::llround(p.y()/spacing),std::llround(p.z()/.01)};
+        if(!visited.insert(key).second)return;
+        ++attempts;auto r=dimensions;r.upper=p;const auto plan=plan_mini_support(model,r,ground_z);
+        if(!plan)return;
+        if(supports&&!mini_support_clear_of_support_mesh(*plan,*supports,.03))return;
+        for(const auto& prior:out.plans)
+            if(!mini_support_pair_clear(prior,*plan,.03)||
+                ((prior.upper-plan->upper).head<2>().norm()<spacing&&std::abs(prior.upper.z()-plan->upper.z())<.01))return;
+        out.plans.push_back(*plan);
+    };
+    for(size_t i=0;i<mesh->indices.size()&&!out.limited;++i){
+        const auto& f=mesh->indices[i];std::array<Vec3d,3> p;
+        bool valid=true;for(int k=0;k<3;++k){
+            if(f[k]<0||size_t(f[k])>=mesh->vertices.size()){valid=false;break;}
+            p[k]=mesh->vertices[size_t(f[k])].cast<double>();if(!p[k].allFinite()||p[k].cwiseAbs().maxCoeff()>100000.){valid=false;break;}
+        }
+        if(!valid)continue;
+        const Vec3d normal=model.normal_by_face_id(int(i));
+        if(!normal.allFinite()||normal.z()>-.99||std::abs(p[0].z()-p[1].z())>.002||std::abs(p[0].z()-p[2].z())>.002)continue;
+        consider((p[0]+p[1]+p[2])/3.);
+        const Vec3d lo=p[0].cwiseMin(p[1]).cwiseMin(p[2]),hi=p[0].cwiseMax(p[1]).cwiseMax(p[2]);
+        const auto cross=[](const Vec2d& a,const Vec2d& b){return a.x()*b.y()-a.y()*b.x();};
+        const Vec2d a=p[0].head<2>(),b=p[1].head<2>(),c=p[2].head<2>();
+        const double orient=cross(b-a,c-a);if(std::abs(orient)<1e-9)continue;
+        for(double x=std::ceil(lo.x()/spacing)*spacing;x<=hi.x()+1e-8&&!out.limited;x+=spacing)
+            for(double y=std::ceil(lo.y()/spacing)*spacing;y<=hi.y()+1e-8&&!out.limited;y+=spacing){
+                if(++grid_work>100000){out.limited=true;break;}
+                const Vec2d q(x,y);
+                if(cross(b-a,q-a)*orient>=-1e-8&&cross(c-b,q-b)*orient>=-1e-8&&cross(a-c,q-c)*orient>=-1e-8)
+                    consider(Vec3d(x,y,p[0].z()));
+            }
+    }
+    return out;
 }
 
 static bool valid_manual_axis_key(const CrossbraceAxisKey& key)

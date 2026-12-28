@@ -56,6 +56,8 @@ struct SupportTreeConfig
     int crossbrace_diameter_percent = 100;
     std::vector<CrossbraceWidthOverride> crossbrace_width_overrides;
     std::vector<ManualCrossbraceLink> manual_crossbrace_links;
+    std::vector<MiniSupportRequest> manual_mini_supports;
+    bool mini_support_metadata_valid=true;
     std::vector<CrossbraceAxisKey> crossbrace_suppressions;
 
     // Only generate pillars that can be routed to ground

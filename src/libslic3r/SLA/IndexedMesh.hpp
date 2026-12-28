@@ -342,6 +342,31 @@ struct ManualDependentRelocationPreview {
 ManualDependentRelocationPreview preview_manual_dependent_relocation(const ManualCrossbraceLink& current,
     const ManualCrossbraceLink& proposed,const std::vector<SupportMember>& members,const IndexedMesh& model,
     double slope_rad,double max_length,double minimum_z,double safety_mm);
+// An explicitly requested short model-to-model vertical support. The stored
+// upper coordinate is object-local; the solver accepts its transformed
+// print-space counterpart. Dimensions are physical millimetres.
+struct MiniSupportRequest {
+    Vec3d upper=Vec3d::Zero();
+    double max_gap=3.,shaft_diameter=.5,tip_diameter=.35;
+    double upper_penetration=.08,lower_penetration=.08;
+};
+struct MiniSupportPlan {
+    Vec3d upper=Vec3d::Zero(),lower=Vec3d::Zero();
+    std::array<SupportMember,3> segments;
+    double gap=0.;
+};
+bool parse_mini_support_requests(const std::string& value,std::vector<MiniSupportRequest>& out);
+std::string serialize_mini_support_requests(const std::vector<MiniSupportRequest>& requests);
+bool valid_mini_support_request(const MiniSupportRequest& request);
+// Conservative verified horizontal-contact subset. Returns no plan if the
+// complete contact footprint, intervening clearance or penetration cannot be
+// verified against real model triangles. An old custom-engine shape is not assumed.
+std::optional<MiniSupportPlan> plan_mini_support(const IndexedMesh& model,const MiniSupportRequest& physical,double ground_z);
+bool mini_support_clear_of_support_mesh(const MiniSupportPlan& plan,const IndexedMesh& supports,double safety_mm);
+bool mini_support_pair_clear(const MiniSupportPlan& a,const MiniSupportPlan& b,double safety_mm);
+struct MiniSupportCandidates {std::vector<MiniSupportPlan> plans;bool limited=false;};
+MiniSupportCandidates find_mini_support_candidates(const IndexedMesh& model,const MiniSupportRequest& dimensions,double ground_z,
+    const IndexedMesh* supports=nullptr,double spacing_mm=2.,size_t limit=64);
 // A branch may touch only its two uniquely matched generated target axes.
 bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,
     const CrossbraceAxisKey& first,const CrossbraceAxisKey& second);

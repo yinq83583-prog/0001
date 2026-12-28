@@ -840,6 +840,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 m_plater->get_ui_job_worker().is_idle() &&
                 !m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false);
         };
+        auto* support_diagram=new wxButton(workspace,wxID_ANY,_L("Support parameter diagram"));
+        support_diagram->SetName("entropy-sla-open-support-parameter-diagram");
+        workspace_sizer->Add(support_diagram,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        support_diagram->Bind(wxEVT_UPDATE_UI,[this,support_diagram,workspace](wxUpdateUIEvent& e){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(support_diagram->IsShown()!=visible){support_diagram->Show(visible);workspace->Layout();}
+            e.Enable(visible&&wxGetApp().get_tab(Preset::TYPE_SLA_PRINT)!=nullptr);
+        });
+        support_diagram->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){
+            if(!m_plater||m_plater->printer_technology()!=ptSLA)return;
+            if(auto* tab=dynamic_cast<TabSLAPrint*>(wxGetApp().get_tab(Preset::TYPE_SLA_PRINT)))tab->show_support_parameter_diagram(this);
+        });
         auto* orientation_advice=new wxButton(workspace,wxID_ANY,_L("SLA orientation comparison"));
         orientation_advice->SetName("entropy-sla-orientation-advice");workspace_sizer->Add(orientation_advice,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         auto orientation_ready=[this,points_ready]{

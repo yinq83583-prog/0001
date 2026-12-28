@@ -832,6 +832,7 @@ public:
 	ogStaticText* m_support_object_elevation_description_line = nullptr;
 
     void		build() override;
+    void show_support_parameter_diagram(wxWindow* parent);
 	void		reload_config() override;
 	void		update_description_lines() override;
 	void		toggle_options() override;

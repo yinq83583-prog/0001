@@ -1291,6 +1291,7 @@ void GUI_App::post_init()
         auto diagram_original=std::make_shared<std::string>();
         auto diagram_replacement=std::make_shared<std::string>();
         auto diagram_hash=std::make_shared<uint64_t>(0);
+        auto diagram_wait=std::make_shared<int>(0);
         auto repair_stamp = std::make_shared<size_t>(0);
         auto repair_before = std::make_shared<size_t>(0);
         auto lattice_volume_before=std::make_shared<double>(0.);
@@ -1318,7 +1319,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, diagram_original, diagram_replacement, diagram_hash, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, diagram_original, diagram_replacement, diagram_hash, diagram_wait, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -3515,12 +3516,20 @@ void GUI_App::post_init()
                             if(!value)throw std::runtime_error("Actual SLA pillar parameter unavailable");
                             *diagram_original=value->serialize();
                             *diagram_replacement=std::abs(tab->get_config()->opt_float("support_pillar_diameter")-2.)<.01?"2.5":"2";
-                            *repair_stage=218001;tab->activate_option("support_pillar_diameter",wxString());return;
+                            auto* open=wxWindow::FindWindowByName("entropy-sla-open-support-parameter-diagram",mainframe);
+                            if(open)open->UpdateWindowUI();
+                            if(!open||!open->IsEnabled())throw std::runtime_error("Actual SLA support parameter diagram workspace button unavailable");
+                            wxCommandEvent open_event(wxEVT_BUTTON,open->GetId());open_event.SetEventObject(open);open->GetEventHandler()->ProcessEvent(open_event);
+                            *diagram_wait=0;*repair_stage=218001;return;
                         }
                         if(*repair_stage==218001||*repair_stage==218002||*repair_stage==218003){
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
-                            auto* diagram=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-support-parameter-diagram",mainframe));
-                            if(!tab||!diagram||!diagram->IsShownOnScreen())return;
+                            auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-parameter-diagram-dialog"));
+                            auto* diagram=dialog?dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-support-parameter-diagram",dialog)):nullptr;
+                            if(++*diagram_wait>15)throw std::runtime_error("Actual modeless support parameter diagram did not update in stage "+std::to_string(*repair_stage)+
+                                "; dialog="+std::to_string(dialog!=nullptr)+", bitmap="+std::to_string(diagram!=nullptr)+
+                                ", visible="+std::to_string(diagram&&diagram->IsShownOnScreen()));
+                            if(!tab||!tab->get_config()||!diagram||!diagram->IsShownOnScreen())return;
                             const double current=tab->get_config()->opt_float("support_pillar_diameter");
                             if(!diagram->GetToolTipText().Contains(_L("Pillar diameter")+wxString::Format(": %.2f mm",current)))return;
                             const auto image=diagram->GetBitmap().ConvertToImage();
@@ -3534,15 +3543,16 @@ void GUI_App::post_init()
                                 hash^=pixels[3*(y*width+x)+k];hash*=1099511628211ULL;
                             }
                             if(*repair_stage==218001){
-                                *diagram_hash=hash;*repair_stage=218002;
+                                *diagram_hash=hash;*diagram_wait=0;*repair_stage=218002;
                                 tab->apply_preset_config_values({{"support_pillar_diameter",*diagram_replacement}});return;
                             }
                             if(*repair_stage==218002){
                                 if(std::abs(current-std::stod(*diagram_replacement))>.001||hash==*diagram_hash)return;
-                                *repair_stage=218003;
+                                *diagram_wait=0;*repair_stage=218003;
                                 tab->apply_preset_config_values({{"support_pillar_diameter",*diagram_original}});return;
                             }
                             if(std::abs(current-std::stod(*diagram_original))>.001||hash!=*diagram_hash)return;
+                            dialog->Close();
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA process support parameter diagram updated rendered profile with native preset and restored original";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;

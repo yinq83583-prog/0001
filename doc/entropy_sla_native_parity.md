@@ -321,3 +321,8 @@ Windows compilation and all 95 native cases / 37,057 assertions passed, includin
 ### Build 214 second repair — native screen point allocator
 
 The first GUI fixture repair failed C++ compilation because CameraUtils::project returns the native `Points` vector with its scalable allocator, not std::vector<Point>. Use the exact native type, preserving the full raycast/selection and unchanged axis regression.
+
+
+### Build 214 third fixture repair — independent closed top-face geometry
+
+The corrected native Points compile and all 95 native/37,057 assertions passed again, but the reused previous roof fixture yielded no eligible visible world-axis hit. After preserving its complete polygon test and undo, replace only the temporary test fixture with a fresh watertight 20 mm cube, explicitly selected instance, real native reslice, actual top-surface candidate pixels and actual raycast normals. Retain the exact requested world -Z/X10/Y-5 axis, reject invalid hits and log actual hit counts; the real gesture, reslice, undo and all prior gates remain. This does not change the direction algorithm or weaken the user-facing checks.

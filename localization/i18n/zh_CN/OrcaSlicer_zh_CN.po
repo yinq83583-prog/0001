@@ -44229,3 +44229,67 @@ msgstr "小柱连接经验证的相对模型平面，不连接平台。最大60�
 
 msgid "No verified miniature support path. Select a clear downward planar face above a nearby upward face; check slope, penetration and clearance."
 msgstr "没有通过验证的小柱路径。请选择附近朝上表面上方的清晰朝下平面，并检查坡度、嵌入及净空。"
+
+
+msgid "Reference sizes from the original software. Native head width is converted to its exposed length; material, penetration and elevation are not calibrated by these choices."
+msgstr "原版尺寸参考。原生接触头连接宽度按外露长度折算；这些选择不代表树脂、嵌入或离台工艺已校准。"
+
+
+msgid "Light supports"
+msgstr "细支撑"
+
+
+msgid "Medium supports"
+msgstr "中支撑"
+
+
+msgid "Heavy supports"
+msgstr "粗支撑"
+
+
+msgid "Reload current values"
+msgstr "重新读取当前值"
+
+
+msgid "Restore opening values"
+msgstr "恢复打开时的数值"
+
+
+msgid "Apply support settings"
+msgstr "应用支撑参数"
+
+
+msgid "Minimum contact spacing"
+msgstr "最小接触点间距"
+
+
+msgid "Showing current native preset. Edits are preview-only until applied."
+msgstr "显示当前原生工艺。应用前的编辑仅用于预览。"
+
+
+msgid "Native preset changed. Reload before applying pending edits."
+msgstr "原生工艺已变化，请重新读取后再应用待编辑参数。"
+
+
+msgid "Invalid support parameters. Previous valid preview retained."
+msgstr "支撑参数无效，保留上一个有效预览。"
+
+
+msgid "Pending preview only. Apply to the native SLA process."
+msgstr "待应用预览，确认后写入原生SLA工艺。"
+
+
+msgid "Enter valid penetration and elevation before choosing a reference size."
+msgstr "选择参考尺寸前请输入有效嵌入深度和离台高度。"
+
+
+msgid "Reference head length is incompatible with the current penetration."
+msgstr "参考头部外露长度与当前嵌入深度不兼容。"
+
+
+msgid "Native support setting update rejected"
+msgstr "原生支撑参数更新被拒绝"
+
+
+msgid "Applied actual native support settings."
+msgstr "已应用实际原生支撑参数。"

@@ -1293,6 +1293,8 @@ void GUI_App::post_init()
         auto diagram_replacement=std::make_shared<std::string>();
         auto diagram_hash=std::make_shared<uint64_t>(0);
         auto diagram_wait=std::make_shared<int>(0);
+        auto center_before=std::make_shared<std::array<double,8>>();
+        auto center_layer=std::make_shared<double>(0.);
         auto repair_stamp = std::make_shared<size_t>(0);
         auto repair_before = std::make_shared<size_t>(0);
         auto lattice_volume_before=std::make_shared<double>(0.);
@@ -1320,7 +1322,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, diagram_original, diagram_replacement, diagram_hash, diagram_wait, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -3721,8 +3723,80 @@ void GUI_App::post_init()
                                 tab->apply_preset_config_values({{"support_pillar_diameter",*diagram_original}});return;
                             }
                             if(std::abs(current-std::stod(*diagram_original))>.001||hash!=*diagram_hash)return;
-                            dialog->Close();
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA process support parameter diagram updated rendered profile with native preset and restored original";
+                            const std::array<const char*,8> keys={"support_head_front_diameter","support_head_penetration","support_head_width","support_pillar_diameter","support_base_diameter","support_base_height","support_object_elevation","support_points_minimal_distance"};
+                            for(size_t k=0;k<keys.size();++k)(*center_before)[k]=tab->get_config()->opt_float(keys[k]);
+                            *center_layer=tab->get_config()->opt_float("layer_height");
+                            auto* preset=wxWindow::FindWindowByName("entropy-sla-support-preset-light",dialog);
+                            if(!preset||!preset->IsEnabled())throw std::runtime_error("Actual support parameter center light reference unavailable");
+                            wxCommandEvent preset_event(wxEVT_BUTTON,preset->GetId());preset_event.SetEventObject(preset);preset->GetEventHandler()->ProcessEvent(preset_event);
+                            *diagram_wait=0;*repair_stage=223001;return;
+                        }
+                        if(*repair_stage>=223001&&*repair_stage<=223007){
+                            auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
+                            auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-parameter-diagram-dialog"));
+                            auto* diagram=dialog?dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-support-parameter-diagram",dialog)):nullptr;
+                            if(++*diagram_wait>15){
+                                auto* status=dialog?dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-center-status",dialog)):nullptr;
+                                throw std::runtime_error("Actual support parameter center stage "+std::to_string(*repair_stage)+" did not settle: "+(status?into_u8(status->GetLabel()):"missing dialog"));
+                            }
+                            if(!tab||!tab->get_config()||!diagram||!diagram->IsShownOnScreen())return;
+                            const std::array<const char*,8> keys={"support_head_front_diameter","support_head_penetration","support_head_width","support_pillar_diameter","support_base_diameter","support_base_height","support_object_elevation","support_points_minimal_distance"};
+                            const std::array<const char*,8> fields={"entropy-sla-center-tip","entropy-sla-center-penetration","entropy-sla-center-head-width","entropy-sla-center-pillar","entropy-sla-center-base","entropy-sla-center-base-height","entropy-sla-center-elevation","entropy-sla-center-spacing"};
+                            using Values=std::array<double,8>;Values actual{},entered{};
+                            for(size_t i=0;i<keys.size();++i){
+                                actual[i]=tab->get_config()->opt_float(keys[i]);
+                                auto* field=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName(fields[i],dialog));
+                                if(!field||!field->GetValue().ToDouble(&entered[i]))return;
+                            }
+                            auto same=[](const Values& a,const Values& b){for(size_t i=0;i<a.size();++i)if(std::abs(a[i]-b[i])>1e-6)return false;return true;};
+                            auto click=[&](const char* name){
+                                auto* button=wxWindow::FindWindowByName(name,dialog);
+                                if(!button||!button->IsEnabled())throw std::runtime_error(std::string("Actual support center button unavailable: ")+name);
+                                wxCommandEvent event(wxEVT_BUTTON,button->GetId());event.SetEventObject(button);button->GetEventHandler()->ProcessEvent(event);
+                            };
+                            const auto reference=[&](int index){
+                                const std::array<std::array<double,6>,3> refs={std::array<double,6>{.35,2.5,.8,3.5,.6,2.8},
+                                    std::array<double,6>{.6,3.,1.3,5.,.8,3.5},std::array<double,6>{.9,3.5,1.8,6.,1.,5.}};
+                                const auto& r=refs[size_t(index)];Values expected=*center_before;
+                                expected[0]=r[0];expected[2]=r[1]-r[0]-r[2]+expected[1];expected[3]=r[2];expected[4]=r[3];expected[5]=r[4];expected[7]=r[5];return expected;
+                            };
+                            if(std::abs(tab->get_config()->opt_float("layer_height")-*center_layer)>1e-6)
+                                throw std::runtime_error("Support parameter center changed unrelated native layer height");
+                            if(*repair_stage>=223001&&*repair_stage<=223003){
+                                const auto expected=reference(*repair_stage-223001);
+                                if(!same(actual,*center_before))throw std::runtime_error("Reference support preset preview prematurely modified actual settings");
+                                if(!same(entered,expected)||!diagram->GetToolTipText().Contains(_L("Pillar diameter")+wxString::Format(": %.2f mm",expected[3])))return;
+                                if(*repair_stage==223001){click("entropy-sla-support-preset-medium");*repair_stage=223002;}
+                                else if(*repair_stage==223002){click("entropy-sla-support-preset-heavy");*repair_stage=223003;}
+                                else {auto* field=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-center-base-height",dialog));if(!field)throw std::runtime_error("Actual editable native base height field missing");field->SetValue("1.05");*repair_stage=223004;}
+                                *diagram_wait=0;return;
+                            }
+                            auto expected=reference(2);expected[5]=1.05;
+                            if(*repair_stage==223004){
+                                if(!same(actual,*center_before))throw std::runtime_error("Editable support preview prematurely modified native preset");
+                                if(!same(entered,expected)||!diagram->GetToolTipText().Contains(_L("Base height")+": 1.05 mm"))return;
+                                click("entropy-sla-center-apply");*diagram_wait=0;*repair_stage=223005;return;
+                            }
+                            if(*repair_stage==223005){
+                                if(!same(actual,expected)||!diagram->GetToolTipText().Contains(_L("Base height")+": 1.05 mm"))return;
+                                click("entropy-sla-center-restore");*diagram_wait=0;*repair_stage=223006;return;
+                            }
+                            if(*repair_stage==223006){
+                                if(!same(actual,expected))throw std::runtime_error("Restore-opening preview prematurely changed actual preset");
+                                if(!same(entered,*center_before))return;
+                                click("entropy-sla-center-apply");*diagram_wait=0;*repair_stage=223007;return;
+                            }
+                            if(!same(actual,*center_before)||!same(entered,*center_before)||
+                                !diagram->GetToolTipText().Contains(_L("Pillar diameter")+wxString::Format(": %.2f mm",(*center_before)[3])))return;
+                            const auto image=diagram->GetBitmap().ConvertToImage();if(!image.IsOk()||!image.GetData())return;
+                            uint64_t hash=1469598103934665603ULL;
+                            for(int y=0;y<image.GetHeight();++y)for(int x=0;x<image.GetWidth()*37/100;++x)for(int k=0;k<3;++k){
+                                hash^=image.GetData()[3*(y*image.GetWidth()+x)+k];hash*=1099511628211ULL;
+                            }
+                            if(hash!=*diagram_hash)return;
+                            dialog->Close();
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA support parameter center previewed three references edited a field applied only native settings and restored opening values";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }

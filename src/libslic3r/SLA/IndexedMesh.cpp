@@ -1292,6 +1292,45 @@ MiniSupportCandidates find_mini_support_candidates(const IndexedMesh& model,cons
     return out;
 }
 
+bool valid_cross_mini_identity(const std::string& identity)
+{
+    return identity.size()==32&&std::any_of(identity.begin(),identity.end(),[](char ch){return ch!='0';})&&
+        std::all_of(identity.begin(),identity.end(),[](char ch){return (ch>='0'&&ch<='9')||(ch>='a'&&ch<='f');});
+}
+
+bool parse_cross_mini_links(const std::string& value,std::vector<CrossMiniSavedLink>& out)
+{
+    out.clear();if(value.empty())return true;
+    if(value.size()>16384)return false;
+    std::istringstream stream(value);stream.imbue(std::locale::classic());
+    std::string version;size_t count=0;if(!(stream>>version>>count)||version!="v1"||!count||count>64)return false;
+    std::vector<CrossMiniSavedLink> parsed;parsed.reserve(count);
+    for(size_t i=0;i<count;++i){
+        CrossMiniSavedLink link;auto& r=link.request;
+        if(!(stream>>link.lower_identity>>r.upper.x()>>r.upper.y()>>r.upper.z()>>
+            link.lower_local.x()>>link.lower_local.y()>>link.lower_local.z()>>r.max_gap>>r.shaft_diameter>>r.tip_diameter>>
+            r.upper_penetration>>r.lower_penetration>>r.lower_tip_diameter>>r.upper_head_length>>r.lower_head_length)||
+            !valid_cross_mini_identity(link.lower_identity)||!valid_mini_support_request(r)||!link.lower_local.allFinite()||
+            link.lower_local.cwiseAbs().maxCoeff()>100000.)return false;
+        if(std::any_of(parsed.begin(),parsed.end(),[&](const auto& prior){return (prior.request.upper-r.upper).norm()<.02;}))return false;
+        parsed.push_back(std::move(link));
+    }
+    std::string tail;if(stream>>tail)return false;out=std::move(parsed);return true;
+}
+
+std::string serialize_cross_mini_links(const std::vector<CrossMiniSavedLink>& links)
+{
+    if(links.empty())return {};
+    if(links.size()>64)return {};
+    std::ostringstream stream;stream.imbue(std::locale::classic());stream.precision(17);
+    stream<<"v1 "<<links.size();
+    for(const auto& l:links){const auto& r=l.request;
+        stream<<' '<<l.lower_identity<<' '<<r.upper.x()<<' '<<r.upper.y()<<' '<<r.upper.z()<<' '<<l.lower_local.x()<<' '<<l.lower_local.y()<<' '<<l.lower_local.z()<<' '<<r.max_gap<<' '<<r.shaft_diameter<<' '<<r.tip_diameter<<' '<<r.upper_penetration<<' '<<r.lower_penetration<<' '<<r.lower_tip_diameter<<' '<<r.upper_head_length<<' '<<r.lower_head_length;
+    }
+    std::vector<CrossMiniSavedLink> validated;const auto value=stream.str();
+    return parse_cross_mini_links(value,validated)?value:std::string{};
+}
+
 CrossMiniReport find_cross_instance_mini_candidates(const std::vector<CrossMiniInstanceView>& instances,size_t upper_index,
     const MiniSupportRequest& dimensions,double spacing,size_t limit,const CrossMiniExactRequest* exact)
 {

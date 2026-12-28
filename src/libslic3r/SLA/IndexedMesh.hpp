@@ -411,6 +411,16 @@ struct CrossMiniReport {
     size_t instances=0,unavailable=0;
     std::vector<CrossMiniCandidate> candidates;
 };
+// Persistent geometry-bound cross-object link. Identities are object-scoped
+// random 128-bit hexadecimal tokens persisted in 3MF; duplicates are errors.
+struct CrossMiniSavedLink {
+    std::string lower_identity;
+    MiniSupportRequest request; // upper point in original source-model coordinates
+    Vec3d lower_local=Vec3d::Zero();
+};
+bool valid_cross_mini_identity(const std::string& identity);
+bool parse_cross_mini_links(const std::string& value,std::vector<CrossMiniSavedLink>& out);
+std::string serialize_cross_mini_links(const std::vector<CrossMiniSavedLink>& links);
 struct CrossMiniExactRequest {
     size_t lower_instance=0;
     Vec3d expected_lower=Vec3d::Zero();

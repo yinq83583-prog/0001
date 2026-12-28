@@ -44533,3 +44533,99 @@ msgstr "原候选已无法通过精确验证。"
 
 msgid "Closed support solid exported in current plate coordinates; no support added."
 msgstr "已按当前打印盘坐标导出封闭支撑实体；未添加支撑。"
+
+
+msgid "Cross-model support object identity"
+msgstr "跨模型支撑对象标识"
+
+
+msgid "Cross-model miniature supports"
+msgstr "跨模型短支撑"
+
+
+msgid "Review actual current-plate model, support and pad geometry. Preview or export a candidate without changing the project, or explicitly add a verified cross-model support to native slicing. Saved links are revalidated on every complete slice."
+msgstr "检查当前打印盘实际模型、支撑及底筏。可不修改工程地预览、导出候选，或明确添加已验证的跨模型支撑进入原生切片。每次完整切片都会重新验证保存的连接。"
+
+
+msgid "Add selected cross-model support to project"
+msgstr "添加选中的跨模型支撑到工程"
+
+
+msgid "Remove this model's saved cross-model supports"
+msgstr "删除本模型已保存的跨模型支撑"
+
+
+msgid "Cross-model support writing requires two unique single-instance objects."
+msgstr "跨模型支撑写入需要两个唯一的单实例对象。"
+
+
+msgid "Cross-model support geometry does not match its actual print layers."
+msgstr "跨模型支撑几何与实际打印层不匹配。"
+
+
+msgid "Cross-model support plate exceeds the verified geometry limit."
+msgstr "跨模型支撑打印盘超出已验证几何限制。"
+
+
+msgid "Invalid cross-model support identity."
+msgstr "跨模型支撑对象标识无效。"
+
+
+msgid "Invalid or ambiguous saved cross-model support source."
+msgstr "保存的跨模型支撑来源无效或有歧义。"
+
+
+msgid "Cross-model support source geometry does not match its actual print layers."
+msgstr "跨模型支撑上方来源几何与实际打印层不匹配。"
+
+
+msgid "Cross-model support target missing, duplicated, or on another plate."
+msgstr "跨模型支撑下方目标缺失、重复或位于其他打印盘。"
+
+
+msgid "Cross-model support target geometry does not match its actual print layers."
+msgstr "跨模型支撑下方目标几何与实际打印层不匹配。"
+
+
+msgid "Cross-model support contact or clearance changed. Review or remove the saved link."
+msgstr "跨模型支撑接触或净空发生变化。请重新检查或删除保存的连接。"
+
+
+msgid "Saved cross-model supports intersect or lack clearance."
+msgstr "已保存的跨模型支撑相交或净空不足。"
+
+
+msgid "Cross-model support failed closed-solid validation."
+msgstr "跨模型支撑未通过封闭实体验证。"
+
+
+msgid "Cross-model supports currently require zero XY and elephant-foot correction."
+msgstr "当前跨模型支撑要求 XY 和象脚补偿为零。"
+
+
+msgid "Cross-model support layer count exceeds verified limits."
+msgstr "跨模型支撑层数超过已验证限制。"
+
+
+msgid "Invalid cross-model support layer grid."
+msgstr "跨模型支撑实际层网格无效。"
+
+
+msgid "Cross-model support requires matching physical layer planes."
+msgstr "跨模型支撑需要一致的实际打印层平面。"
+
+
+msgid "Cross-model support has no physical exposure section."
+msgstr "跨模型支撑没有实际曝光截面。"
+
+
+msgid "Missing cross-model support layer provenance."
+msgstr "缺少跨模型支撑实际层来源。"
+
+
+msgid "Cross-model support does not connect both actual model exposure layers."
+msgstr "跨模型支撑未连接两个模型的实际曝光层。"
+
+
+msgid "Cross-model support has a disconnected actual exposure layer."
+msgstr "跨模型支撑存在断开的实际曝光层。"

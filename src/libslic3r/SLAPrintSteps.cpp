@@ -846,6 +846,80 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
 
     print_statistics.clear();
 
+    // Cross-model links are rebuilt only after every current-plate object's
+    // actual geometry and ordinary supports/pad have completed. Insert their
+    // real closed-solid sections into the same support union used for
+    // statistics, preview and final exposure. Never hide an invalid link.
+    std::vector<std::pair<size_t,size_t>> cross_owners;
+    const auto cross_solids=m_print->cross_mini_plate_solids(&cross_owners);
+    std::vector<ExPolygons> cross_slices;
+    if(!cross_solids.empty()){
+        if(std::abs(printer_config.absolute_correction.getFloat())>1.e-9||
+           std::abs(printer_config.elefant_foot_compensation.getFloat())>1.e-9)
+            throw Slic3r::SlicingError(L("Cross-model supports currently require zero XY and elephant-foot correction."));
+        if(printer_input.empty()||printer_input.size()>12000)
+            throw Slic3r::SlicingError(L("Cross-model support layer count exceeds verified limits."));
+        std::vector<float> levels;levels.reserve(printer_input.size());
+        for(const auto& layer:printer_input){
+            if(layer.slices().empty())throw Slic3r::SlicingError(L("Invalid cross-model support layer grid."));
+            const auto& first=layer.slices().front().get();
+            const double height=first.layer_height(),level=unscaled<double>(layer.level())-height*.5;
+            if(!std::isfinite(height)||height<=0.||!std::isfinite(level)||(!levels.empty()&&level<=levels.back()))
+                throw Slic3r::SlicingError(L("Invalid cross-model support layer grid."));
+            for(const auto& ref:layer.slices()){
+                const auto& rec=ref.get();const auto& front=rec.print_obj()->get_slice_index().front();
+                const double ground=unscaled<double>(front.print_level())-double(front.layer_height());
+                if(std::abs(rec.layer_height()-height)>1.e-5||std::abs(double(rec.slice_level())-ground-level)>.001)
+                    throw Slic3r::SlicingError(L("Cross-model support requires matching physical layer planes."));
+            }
+            levels.push_back(float(level));
+        }
+        cross_slices.resize(levels.size());
+        MeshSlicingParamsEx params;params.closing_radius=0.f;
+        if(cross_owners.size()!=cross_solids.size())throw Slic3r::SlicingError(L("Missing cross-model support layer provenance."));
+        auto overlaps=[](const ExPolygons& a,const ExPolygons& b){
+            if(a.empty()||b.empty())return false;
+            const auto intersection=intersection_ex(a,b);
+            return std::any_of(intersection.begin(),intersection.end(),[](const ExPolygon& p){return area(p)*SCALING_FACTOR*SCALING_FACTOR>1.e-7;});
+        };
+        auto owner_overlap=[&](size_t layer,size_t owner,const ExPolygons& support){
+            if(layer>=printer_input.size())return false;
+            for(const auto& ref:printer_input[layer].slices()){
+                const auto& r=ref.get();
+                if(r.print_obj()->model_object()->id().id==owner&&overlaps(support,get_all_polygons(r,soModel)))return true;
+            }
+            return false;
+        };
+        for(size_t solid_index=0;solid_index<cross_solids.size();++solid_index){
+            const auto& solid=cross_solids[solid_index];const auto& owner=cross_owners[solid_index];
+            throw_if_canceled();
+            const auto box=solid.bounding_box();
+            const auto first=std::lower_bound(levels.begin(),levels.end(),box.min.z());
+            const auto last=std::upper_bound(first,levels.end(),box.max.z());
+            if(first==last)throw Slic3r::SlicingError(L("Cross-model support has no physical exposure section."));
+            const std::vector<float> heights(first,last);
+            auto slices=slice_mesh_ex(solid.its,heights,params,[this](){throw_if_canceled();});
+            if(slices.size()!=heights.size()||std::none_of(slices.begin(),slices.end(),[](const auto& layer){return !layer.empty();}))
+                throw Slic3r::SlicingError(L("Cross-model support has no physical exposure section."));
+            size_t lo=0,hi=slices.size()-1;while(lo<slices.size()&&slices[lo].empty())++lo;while(hi>lo&&slices[hi].empty())--hi;
+            const size_t first_index=size_t(first-levels.begin())+lo,last_index=size_t(first-levels.begin())+hi;
+            // Continuous positive-area intersections on the actual native
+            // exposure grid, with both verified individual model owners.
+            if(lo>=slices.size()||
+               (!owner_overlap(first_index,owner.second,slices[lo])&&
+                (first_index==0||!owner_overlap(first_index-1,owner.second,slices[lo])))||
+               (!owner_overlap(last_index,owner.first,slices[hi])&&
+                !owner_overlap(last_index+1,owner.first,slices[hi])))
+                throw Slic3r::SlicingError(L("Cross-model support does not connect both actual model exposure layers."));
+            for(size_t i=lo+1;i<=hi;++i)if(!overlaps(slices[i-1],slices[i]))
+                throw Slic3r::SlicingError(L("Cross-model support has a disconnected actual exposure layer."));
+            for(size_t i=0;i<slices.size();++i){
+                auto& layer=cross_slices[size_t(first-levels.begin())+i];
+                for(auto& p:slices[i])layer.emplace_back(std::move(p));
+            }
+        }
+    }
+
     const double area_fill = printer_config.area_fill.getFloat()*0.01;// 0.5 (50%);
     const double fast_tilt = printer_config.fast_tilt_time.getFloat();// 5.0;
     const double slow_tilt = printer_config.slow_tilt_time.getFloat();// 8.0;
@@ -880,7 +954,7 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
 
             // write vars
             &mutex, &models_volume, &supports_volume, &slow_layers,
-            &fast_layers, &layers_times](size_t sliced_layer_cnt)
+            &fast_layers, &layers_times, &cross_slices](size_t sliced_layer_cnt)
     {
         PrintLayer &layer = m_print->m_printer_input[sliced_layer_cnt];
 
@@ -924,6 +998,9 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
             for(ExPolygon& p_tmp : supportslices) supports_polygons.emplace_back(std::move(p_tmp));
 
         }
+
+        if(!cross_slices.empty())for(const auto& polygon:cross_slices[sliced_layer_cnt])
+            supports_polygons.emplace_back(polygon);
 
         model_polygons = union_ex(model_polygons);
         double layer_model_area = 0;

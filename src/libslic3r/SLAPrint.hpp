@@ -1037,6 +1037,8 @@ public:
     SLAGeometryComponents geometry_components() const;
     SLAPlateCollisionReport plate_collision_report() const;
     SLABorePlateReview review_bore_plate_obstacles(ObjectID selected_object,size_t selected_instance,const SLACavityWallRayReview& center,const SLACavityBoreReview& bore) const;
+    std::optional<Transform3d> cross_mini_local_to_plate(ObjectID object_id,size_t instance_id) const;
+    std::vector<TriangleMesh> cross_mini_plate_solids(std::vector<std::pair<size_t,size_t>>* owners=nullptr) const;
     SLACrossMiniAudit review_cross_mini_candidates(ObjectID selected_object,size_t selected_instance,const sla::MiniSupportRequest& dimensions,double spacing=2.,size_t limit=64,const sla::CrossMiniExactRequest* exact=nullptr) const;
     SLASharedBoreReview review_shared_cavity_bore(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm,const ModelObject* authoritative_source=nullptr) const;
     SLABorePlacementPlan prepare_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm,const ModelObject* authoritative_source=nullptr) const;

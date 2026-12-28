@@ -5556,6 +5556,89 @@ TEST_CASE("Actual SLA current plate cross-model candidate audit does not change 
     CHECK(a->sla_support_points.empty());CHECK(b->sla_support_points.empty());
 }
 
+TEST_CASE("Saved cross-model support links are revalidated and merged into actual SLA exposure and project roundtrip", "[Model][SLA]")
+{
+    Model model;auto* upper=model.add_object();upper->name="Cross support upper";
+    auto roof=make_cube(10,10,2);roof.translate(0.f,0.f,4.5f);
+    auto stand=make_cube(4,4,4.5);stand.translate(-7.f,4.f,0.f);roof.merge(stand);
+    upper->add_volume(roof,false);auto* ui=upper->add_instance();ui->set_offset(Vec3d(35,25,0));
+    auto* lower=model.add_object();lower->name="Cross support lower";lower->add_volume(make_cube(10,10,2),false);
+    auto* li=lower->add_instance();li->set_offset(Vec3d(35,25,0));
+    for(auto* object:{upper,lower})for(const char* key:{"supports_enable","pad_enable","hollowing_enable"})object->config.set_key_value(key,new ConfigOptionBool(false));
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;options.supports_enable.value=false;options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.25;options.initial_layer_height.value=.25;options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=400;options.display_pixels_y.value=320;options.display_orientation.value=sladoLandscape;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    DynamicPrintConfig config(static_cast<const SLAPrinterConfig&>(options));
+    auto apply=[&](SLAPrint& print,Model& source){print.apply(source,config);print.set_task(PrintBase::TaskParams{});print.process();print.finalize();};
+    auto energy=[](const SLAPrint& print){
+        uint64_t sum=0;for(size_t i=0;i<print.print_layers().size();++i){const auto bytes=print.exposure_layer(i);
+            png::ImageGreyscale raster{};REQUIRE(png::decode_png(png::ReadBuf{bytes.data(),bytes.size()},raster));
+            sum+=std::accumulate(raster.buf.begin(),raster.buf.end(),uint64_t(0));}
+        return sum;
+    };
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);apply(print,model);
+    REQUIRE(print.exposure_stack_ready());const auto base_energy=energy(print);CHECK(print.print_statistics().support_used_material==0.);
+    sla::MiniSupportRequest dims;dims.shaft_diameter=.9;dims.tip_diameter=.5;dims.upper_penetration=.12;dims.lower_penetration=.12;
+    const auto audit=print.review_cross_mini_candidates(upper->id(),ui->id().id,dims);
+    REQUIRE(audit.review.evaluated);REQUIRE_FALSE(audit.review.candidates.empty());const auto& candidate=audit.review.candidates.front();
+    const auto ut=print.cross_mini_local_to_plate(upper->id(),ui->id().id),lt=print.cross_mini_local_to_plate(lower->id(),li->id().id);REQUIRE(ut);REQUIRE(lt);
+    const std::string source_id="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",target_id="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    dims.upper=ut->inverse()*candidate.plan.upper;
+    const sla::CrossMiniSavedLink link{target_id,dims,lt->inverse()*candidate.plan.lower};
+    const auto encoded=sla::serialize_cross_mini_links({link});REQUIRE_FALSE(encoded.empty());
+    std::vector<sla::CrossMiniSavedLink> saved;REQUIRE(sla::parse_cross_mini_links(encoded,saved));REQUIRE(saved.size()==1);
+    CHECK(saved.front().lower_identity==target_id);CHECK(saved.front().request.upper.isApprox(dims.upper));CHECK(saved.front().lower_local.isApprox(link.lower_local));
+    CHECK_FALSE(sla::parse_cross_mini_links(encoded+" garbage",saved));CHECK(saved.empty());
+    CHECK(sla::serialize_cross_mini_links({link,link}).empty());
+    upper->config.set_key_value("support_cross_mini_identity",new ConfigOptionString(source_id));
+    lower->config.set_key_value("support_cross_mini_identity",new ConfigOptionString(target_id));
+    upper->config.set_key_value("support_cross_mini_links",new ConfigOptionString(encoded));
+    apply(print,model);REQUIRE(print.exposure_stack_ready());CHECK(print.print_statistics().support_used_material>.25);
+    const auto linked_energy=energy(print);CHECK(linked_energy>base_energy);
+    const auto components=print.geometry_components();REQUIRE_FALSE(components.supports.empty());CHECK(components.supports.its.indices.size()==360);
+    CHECK(print.cross_mini_plate_solids().size()==1);
+    auto check_reopened=[&](Model& reopened){
+        REQUIRE(reopened.objects.size()==2);
+        const auto* source=reopened.objects.front()->config.get().option<ConfigOptionString>("support_cross_mini_links");
+        const auto* target=reopened.objects.back()->config.get().option<ConfigOptionString>("support_cross_mini_identity");
+        REQUIRE(source);REQUIRE(target);CHECK(source->value==encoded);CHECK(target->value==target_id);
+        SL1Archive reopened_archive;SLAPrint reopened_print;reopened_print.set_printer(&reopened_archive);apply(reopened_print,reopened);
+        REQUIRE(reopened_print.exposure_stack_ready());CHECK(reopened_print.cross_mini_plate_solids().size()==1);
+        CHECK(energy(reopened_print)==linked_energy);
+    };
+    ScopedSlic3rTemporaryDir temp("entropy_cross_mini_3mf");model.set_backup_path((temp.path()/"native-backup").string());
+    DynamicPrintConfig full=DynamicPrintConfig::full_print_config();full.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const auto native=(temp.path()/"cross-native.3mf").string();StoreParams sp;sp.path=native.c_str();sp.model=&model;sp.config=&full;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"reopened-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    check_reopened(reopened);
+    const auto legacy_file=(temp.path()/"cross-legacy.3mf").string();REQUIRE(store_3mf(legacy_file.c_str(),&model,&full,false));
+    Model legacy;DynamicPrintConfig legacy_config;ConfigSubstitutionContext legacy_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(legacy_file.c_str(),legacy_config,legacy_ctxt,&legacy,false));check_reopened(legacy);
+    // Real lower model displacement invalidates the exact stored contact;
+    // an ordinary complete slice must not silently lose the saved support.
+    li->set_offset(Vec3d(35.4,25,0));
+    SL1Archive bad_archive;SLAPrint bad;bad.set_printer(&bad_archive);CHECK_THROWS(apply(bad,model));CHECK_FALSE(bad.exposure_stack_ready());
+    li->set_offset(Vec3d(35,25,0));
+    SL1Archive excluded_archive;SLAPrint excluded;excluded.set_printer(&excluded_archive);
+    REQUIRE(excluded.set_plate_context(Point(0,0),std::vector<ObjectID>{ui->id()}));CHECK_THROWS(apply(excluded,model));CHECK_FALSE(excluded.exposure_stack_ready());
+    auto* duplicate=model.add_object();duplicate->name="Duplicated cross support identity";duplicate->add_volume(make_cube(4,4,2),false);
+    duplicate->add_instance()->set_offset(Vec3d(65,25,0));duplicate->config.set_key_value("support_cross_mini_identity",new ConfigOptionString("cccccccccccccccccccccccccccccccc"));
+    SL1Archive duplicate_archive;SLAPrint duplicate_print;duplicate_print.set_printer(&duplicate_archive);
+    REQUIRE(duplicate_print.set_plate_context(Point(0,0),std::vector<ObjectID>{ui->id(),li->id()}));
+    apply(duplicate_print,model);REQUIRE(duplicate_print.exposure_stack_ready());CHECK(energy(duplicate_print)==linked_energy);
+    // A metadata-only duplicate on a different plate must invalidate the
+    // already complete exposure, not simply be ignored as inactive.
+    duplicate->config.set_key_value("support_cross_mini_identity",new ConfigOptionString(target_id));
+    CHECK_THROWS(apply(duplicate_print,model));CHECK_FALSE(duplicate_print.exposure_stack_ready());
+    REQUIRE(model.delete_object(duplicate));
+    // Clearing the link restores the real original exposure and support cost.
+    upper->config.set_key_value("support_cross_mini_links",new ConfigOptionString(""));
+    apply(print,model);REQUIRE(print.exposure_stack_ready());CHECK(print.print_statistics().support_used_material==0.);CHECK(energy(print)==base_energy);
+}
+
 TEST_CASE("SLA miniature supports verify tilted planar contact footprints and sufficient penetration", "[Model][SLA]")
 {
     auto make_tilted=[](double angle){

@@ -446,6 +446,16 @@ SLAPrint::ApplyStatus SLAPrint::apply(const Model &model, DynamicPrintConfig con
             // Update the ModelObject instance, possibly invalidate the linked PrintObjects.
             assert(it_status->status == ModelObjectStatus::Old || it_status->status == ModelObjectStatus::Moved);
             const ModelObject &model_object_new       = *model.objects[idx_model_object];
+            // Geometry associations are plate-global. An identity changed
+            // on an object outside this active plate can make a previously
+            // unique target ambiguous; invalidate final exposure as well.
+            auto association_value=[](const ModelObject& object,const char* name){
+                const auto* option=object.config.get().option<ConfigOptionString>(name);
+                return option?option->value:std::string{};
+            };
+            if(association_value(model_object,"support_cross_mini_identity")!=association_value(model_object_new,"support_cross_mini_identity")||
+               association_value(model_object,"support_cross_mini_links")!=association_value(model_object_new,"support_cross_mini_links"))
+                update_apply_status(this->invalidate_step(slapsMergeSlicesAndEval));
             it_print_object_status = print_object_status.lower_bound(PrintObjectStatus(model_object.id()));
             if (it_print_object_status != print_object_status.end() && it_print_object_status->id != model_object.id())
                 it_print_object_status = print_object_status.end();
@@ -2204,6 +2214,78 @@ SLAGeometryComponents sla_instance_geometry(const SLAPrintObject& object,const S
 }
 }
 
+std::optional<Transform3d> SLAPrint::cross_mini_local_to_plate(ObjectID object_id,size_t instance_id) const
+{
+    const auto* object=get_print_object_by_model_object_id(object_id);
+    if(!object||object->instances().size()!=1||object->instances().front().instance_id.id!=instance_id||
+        !object->is_step_done(slaposDrillHoles)||object->get_mesh_to_print().empty()||object->get_slice_index().empty())return {};
+    const auto& instance=object->instances().front();
+    auto transform=Geometry::assemble_transform(
+        Vec3d(unscaled<double>(instance.shift.x()),unscaled<double>(instance.shift.y()),0.),
+        double(instance.rotation)*Vec3d::UnitZ(),Vec3d::Ones(),object->is_left_handed()?Vec3d(-1.,1.,1.):Vec3d::Ones());
+    double zmin=object->get_mesh_to_print().bounding_box().min.z();
+    for(const auto* mesh:{&object->support_mesh(),&object->pad_mesh()})if(!mesh->empty())zmin=std::min(zmin,double(mesh->bounding_box().min.z()));
+    const auto& first=object->get_slice_index().front();
+    const double actual_ground=unscaled<double>(first.print_level())-double(first.layer_height());
+    // Geometry export and physical exposure must agree on the Z origin.
+    // Never silently shift a persisted link at slicing time.
+    if(!std::isfinite(zmin)||!std::isfinite(actual_ground)||std::abs(zmin-actual_ground)>.001)return {};
+    transform.translation().z()-=float(zmin);
+    Transform3d local=transform*object->trafo();
+    if(!local.matrix().allFinite()||std::abs(local.linear().determinant())<1.e-12)return {};
+    return local;
+}
+
+std::vector<TriangleMesh> SLAPrint::cross_mini_plate_solids(std::vector<std::pair<size_t,size_t>>* owners) const
+{
+    if(owners)owners->clear();
+    std::vector<TriangleMesh> solids;std::vector<sla::MiniSupportPlan> plans;
+    bool any=false;
+    for(const auto* object:m_objects)if(object&&!object->config().support_cross_mini_links.value.empty())any=true;
+    if(!any)return solids;
+    if(m_objects.size()>64)throw SlicingError(L("Cross-model support plate exceeds the verified geometry limit."));
+    std::map<std::string,size_t> identities;
+    for(const auto* object:m_model.objects)if(object){
+        const auto* id=object->config.get().option<ConfigOptionString>("support_cross_mini_identity");
+        if(id&&!id->value.empty()){
+            if(!sla::valid_cross_mini_identity(id->value))throw SlicingError(L("Invalid cross-model support identity."));
+            ++identities[id->value];
+        }
+    }
+    for(const auto* source:m_objects)if(source&&!source->config().support_cross_mini_links.value.empty()){
+        const auto& identity=source->config().support_cross_mini_identity.value;
+        std::vector<sla::CrossMiniSavedLink> links;
+        if(!source->model_object()||source->instances().size()!=1||!sla::valid_cross_mini_identity(identity)||
+           identities[identity]!=1||!sla::parse_cross_mini_links(source->config().support_cross_mini_links.value,links)||
+           links.size()>64-solids.size())throw SlicingError(L("Invalid or ambiguous saved cross-model support source."));
+        const auto uid=source->instances().front().instance_id.id;
+        const auto upper_transform=cross_mini_local_to_plate(source->model_object()->id(),uid);
+        if(!upper_transform)throw SlicingError(L("Cross-model support source geometry does not match its actual print layers."));
+        for(const auto& link:links){
+            const SLAPrintObject* target=nullptr;size_t matches=0;
+            for(const auto* object:m_objects)if(object&&object!=source&&object->config().support_cross_mini_identity.value==link.lower_identity){target=object;++matches;}
+            if(identities[link.lower_identity]!=1||matches!=1||!target||!target->model_object()||target->instances().size()!=1)
+                throw SlicingError(L("Cross-model support target missing, duplicated, or on another plate."));
+            const auto lid=target->instances().front().instance_id.id;
+            const auto lower_transform=cross_mini_local_to_plate(target->model_object()->id(),lid);
+            if(!lower_transform)throw SlicingError(L("Cross-model support target geometry does not match its actual print layers."));
+            auto request=link.request;request.upper=(*upper_transform)*link.request.upper;
+            const sla::CrossMiniExactRequest exact{lid,(*lower_transform)*link.lower_local};
+            const auto review=review_cross_mini_candidates(source->model_object()->id(),uid,request,2.,1,&exact);
+            if(!review.review.evaluated||review.review.candidates.size()!=1)
+                throw SlicingError(L("Cross-model support contact or clearance changed. Review or remove the saved link."));
+            const auto& plan=review.review.candidates.front().plan;
+            if(std::any_of(plans.begin(),plans.end(),[&](const auto& old){return !sla::mini_support_pair_clear(old,plan,.03);}))
+                throw SlicingError(L("Saved cross-model supports intersect or lack clearance."));
+            auto solid=sla::make_cross_mini_solid(plan);
+            if(solid.empty())throw SlicingError(L("Cross-model support failed closed-solid validation."));
+            plans.push_back(plan);solids.push_back(std::move(solid));
+            if(owners)owners->emplace_back(source->model_object()->id().id,target->model_object()->id().id);
+        }
+    }
+    return solids;
+}
+
 SLACrossMiniAudit SLAPrint::review_cross_mini_candidates(ObjectID selected_object,size_t selected_instance,
     const sla::MiniSupportRequest& dimensions,double spacing,size_t limit,const sla::CrossMiniExactRequest* exact) const
 {
@@ -2552,6 +2634,7 @@ SLAGeometryComponents SLAPrint::geometry_components() const
             if(!parts.pad.empty())result.pad.merge(parts.pad);
         }
     }
+    for(const auto& solid:cross_mini_plate_solids())result.supports.merge(solid);
     if(result.model.empty())throw SlicingError(L("No printable SLA model geometry."));
     return result;
 }
@@ -3385,6 +3468,9 @@ bool SLAPrintObject::invalidate_state_by_config_options(const std::vector<t_conf
     std::vector<SLAPrintObjectStep> steps;
     bool invalidated = false;
     for (const t_config_option_key &opt_key : opt_keys) {
+        if(opt_key=="support_cross_mini_identity"||opt_key=="support_cross_mini_links"){
+            invalidated|=m_print->invalidate_step(slapsMergeSlicesAndEval);continue;
+        }
         if (   opt_key == "hollowing_enable"
             || opt_key == "hollowing_keep_largest_cavity"
             || opt_key == "hollowing_lattice_enable"

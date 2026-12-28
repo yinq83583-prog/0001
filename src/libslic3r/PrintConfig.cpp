@@ -9634,6 +9634,16 @@ void PrintConfigDef::init_sla_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionString(""));
 
+    def = this->add("support_cross_mini_identity", coString);
+    def->label = L("Cross-model support object identity");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("support_cross_mini_links", coString);
+    def->label = L("Cross-model miniature supports");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString(""));
+
     def = this->add("support_buildplate_only", coBool);
     //def->label = L("");
     //def->category = L("");

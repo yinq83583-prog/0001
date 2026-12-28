@@ -2154,8 +2154,19 @@ ModelVolumeType type_from_string(const std::string &s)
                 add_error("Invalid saved native head width metadata");return false;
             }
         }
+        const bool cross_mini_identity_record=type==OBJECT_TYPE&&key=="support_cross_mini_identity";
+        if(cross_mini_identity_record&&!value.empty()&&!sla::valid_cross_mini_identity(value)){
+            add_error("Invalid saved SLA cross-model support identity");return false;
+        }
+        const bool cross_mini_links_record=type==OBJECT_TYPE&&key=="support_cross_mini_links";
+        if(cross_mini_links_record){
+            std::vector<sla::CrossMiniSavedLink> links;
+            if(!sla::parse_cross_mini_links(value,links)){
+                add_error("Invalid saved SLA cross-model support links");return false;
+            }
+        }
         auto itor = std::find(valid_keys.begin(), valid_keys.end(), key);
-        if (itor == valid_keys.end() && !miniature_object_record && !member_size_object_record && !head_width_object_record && !(type == VOLUME_TYPE && boost::starts_with(key, PRECISE_SEAM_CONFIG_PREFIX))) {
+        if (itor == valid_keys.end() && !miniature_object_record && !member_size_object_record && !head_width_object_record && !cross_mini_identity_record && !cross_mini_links_record && !(type == VOLUME_TYPE && boost::starts_with(key, PRECISE_SEAM_CONFIG_PREFIX))) {
             // do nothing if not valid keys
             return true;
         }

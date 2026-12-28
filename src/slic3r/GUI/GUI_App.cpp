@@ -4098,6 +4098,10 @@ void GUI_App::post_init()
                             plate->add_instance(int(lower_index),0,false);
                             if(!plate->contain_instance(int(upper_index),0)||!plate->contain_instance(int(lower_index),0))
                                 throw std::runtime_error("Cross-model actual two instances not registered on current plate");
+                            DynamicPrintConfig verified_process=wxGetApp().preset_bundle->full_config();
+                            verified_process.set_key_value("absolute_correction",new ConfigOptionFloat(0.));
+                            verified_process.set_key_value("elefant_foot_compensation",new ConfigOptionFloat(0.));
+                            mainframe->load_config(verified_process);
                             plater_->changed_objects({upper_index,lower_index});
                             plater_->reslice_SLA_supports(*object);*repair_stage=230001;return;
                         }
@@ -4167,6 +4171,71 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual cross-model miniature candidate review identified two real instances and drew three native members without writing supports";
                             timer->Start(1800);
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual exact cross-model candidate replay produced native closed solid volume and enabled STL export without modifying source";
+                            *repair_stage=232001;timer->Start(1800);return;
+                        }
+                        if(*repair_stage>=232001&&*repair_stage<=232004){
+                            if(plater_->background_process().running()||plater_->is_background_process_update_scheduled())return;
+                            auto* object=find_object();auto* view=plater_->get_view3D_canvas3D();if(!object||!view)return;
+                            const auto& models=plater_->model().objects;
+                            const auto other=std::find_if(models.begin(),models.end(),[&](const auto* x){return x&&x->id().id==*cross_mini_lower_uid;});
+                            if(other==models.end())throw std::runtime_error("Actual saved cross-model target unavailable");
+                            auto* lower=*other;
+                            const auto* value=object->config.get().option<ConfigOptionString>("support_cross_mini_links");
+                            if(*repair_stage==232001){
+                                const auto pos=std::find(models.begin(),models.end(),object);if(pos==models.end())return;
+                                view->get_selection().add_instance(unsigned(pos-models.begin()),0,true);
+                                if(!view->get_selection().is_single_full_instance())return;
+                                auto* button=wxWindow::FindWindowByName("entropy-sla-cross-mini-review",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                                auto submitted=std::make_shared<bool>(false);timer->Stop();
+                                CallAfter([submitted]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-cross-mini-dialog"));if(!dialog)return;
+                                    auto* find=wxWindow::FindWindowByName("entropy-sla-cross-mini-find",dialog);
+                                    auto* list=dynamic_cast<wxListBox*>(wxWindow::FindWindowByName("entropy-sla-cross-mini-list",dialog));
+                                    auto* add=wxWindow::FindWindowByName("entropy-sla-cross-mini-add",dialog);
+                                    if(find&&list&&add){
+                                        wxCommandEvent click(wxEVT_BUTTON,find->GetId());click.SetEventObject(find);find->GetEventHandler()->ProcessEvent(click);
+                                        if(list->GetCount()>0){
+                                            list->SetSelection(0);wxCommandEvent select(wxEVT_LISTBOX,list->GetId());select.SetEventObject(list);select.SetInt(0);list->GetEventHandler()->ProcessEvent(select);
+                                            if(add->IsEnabled()){
+                                                wxCommandEvent apply(wxEVT_BUTTON,add->GetId());apply.SetEventObject(add);add->GetEventHandler()->ProcessEvent(apply);
+                                                *submitted=dialog->GetReturnCode()==wxID_OK;
+                                            }
+                                        }
+                                    }
+                                    if(!*submitted&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                if(!*submitted)throw std::runtime_error("Actual cross-model support add did not commit");
+                                const auto* saved=object->config.get().option<ConfigOptionString>("support_cross_mini_links");
+                                const auto* source_id=object->config.get().option<ConfigOptionString>("support_cross_mini_identity");
+                                const auto* target_id=lower->config.get().option<ConfigOptionString>("support_cross_mini_identity");
+                                std::vector<sla::CrossMiniSavedLink> links;
+                                if(!saved||!sla::parse_cross_mini_links(saved->value,links)||links.size()!=1||
+                                   !source_id||!target_id||!sla::valid_cross_mini_identity(source_id->value)||!sla::valid_cross_mini_identity(target_id->value)||
+                                   source_id->value==target_id->value||links.front().lower_identity!=target_id->value)
+                                    throw std::runtime_error("Actual cross-model project association was not persisted");
+                                *repair_stage=232002;timer->Start(1800);return;
+                            }
+                            if(*repair_stage==232002){
+                                if(!value||value->value.empty())throw std::runtime_error("Saved cross-model link disappeared before slicing");
+                                *repair_stage=232003;plater_->reslice();return;
+                            }
+                            if(*repair_stage==232003){
+                                if(!plater_->sla_print().exposure_stack_ready())return;
+                                const auto solid=plater_->sla_print().cross_mini_plate_solids();
+                                const auto geometry=plater_->sla_print().geometry_components();
+                                if(solid.size()!=1||geometry.supports.its.indices.size()!=360||plater_->sla_print().print_statistics().support_used_material<=.05)
+                                    throw std::runtime_error("Actual saved cross-model support not present in native exposure/cost");
+                                if(!plater_->can_undo())throw std::runtime_error("Actual cross-model support addition not undoable");
+                                plater_->undo();*repair_stage=232004;plater_->reslice();return;
+                            }
+                            if(!plater_->sla_print().exposure_stack_ready())return;
+                            if((value&&!value->value.empty())||!plater_->sla_print().cross_mini_plate_solids().empty()||
+                               !plater_->sla_print().geometry_components().supports.empty()||plater_->sla_print().print_statistics().support_used_material>.0001)
+                                throw std::runtime_error("Actual cross-model support undo did not restore source exposure");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual cross-model support add saved two identities and native exposure geometry, undo restored original plate";
+
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");
                             const auto* value=tab->get_config()->option("support_pillar_diameter");

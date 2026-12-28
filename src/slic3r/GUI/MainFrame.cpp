@@ -108,6 +108,8 @@
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLAPrint.hpp"
+#include <boost/uuid/random_generator.hpp>
+#include <boost/uuid/uuid_io.hpp>
 #include "libslic3r/SLA/SupportBrush.hpp"
 #include "libslic3r/SLA/Rotfinder.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -2013,7 +2015,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto id=objects[size_t(oi)]->id();const size_t instance=objects[size_t(oi)]->instances[size_t(ii)]->id().id;
             wxDialog dialog(this,wxID_ANY,_L("Cross-model miniature candidate review"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-cross-mini-dialog");auto* layout=new wxBoxSizer(wxVERTICAL);
-            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Read-only review of actual model, support and pad geometry on the current print plate. Select an upper model; candidates must reach a distinct physical lower instance with individually verified contact faces and unobstructed geometry. No support is written by this tool."));
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Review actual current-plate model, support and pad geometry. Preview or export a candidate without changing the project, or explicitly add a verified cross-model support to native slicing. Saved links are revalidated on every complete slice."));
             note->Wrap(FromDIP(600));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
             auto* grid=new wxFlexGridSizer(8,2,FromDIP(4),FromDIP(6));grid->AddGrowableCol(1);
             const std::array<wxString,8> labels={_L("Maximum gap (mm)"),_L("Miniature shaft diameter (mm)"),_L("Upper tip diameter (mm)"),_L("Upper penetration (mm)"),_L("Lower penetration (mm)"),
@@ -2035,6 +2037,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             details->SetName("entropy-sla-cross-mini-details");layout->Add(details,0,wxEXPAND|wxALL,FromDIP(6));
             auto* export_solid=new wxButton(&dialog,wxID_ANY,_L("Export reverified short-support solid (STL)"));
             export_solid->SetName("entropy-sla-cross-mini-export");export_solid->Disable();layout->Add(export_solid,0,wxEXPAND|wxALL,FromDIP(6));
+            auto* mutation=new wxBoxSizer(wxHORIZONTAL);
+            auto* add_link=new wxButton(&dialog,wxID_ANY,_L("Add selected cross-model support to project"));
+            add_link->SetName("entropy-sla-cross-mini-add");add_link->Disable();mutation->Add(add_link,1,wxEXPAND|wxALL,FromDIP(3));
+            auto* clear_links=new wxButton(&dialog,wxID_ANY,_L("Remove this model's saved cross-model supports"));
+            clear_links->SetName("entropy-sla-cross-mini-clear");mutation->Add(clear_links,1,wxEXPAND|wxALL,FromDIP(3));
+            const auto* saved=objects[size_t(oi)]->config.get().option<ConfigOptionString>("support_cross_mini_links");
+            clear_links->Enable(saved&&!saved->value.empty());
+            layout->Add(mutation,0,wxEXPAND|wxALL,FromDIP(3));
             layout->Add(dialog.CreateSeparatedButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(6));
             std::optional<SLACrossMiniAudit> audit;std::optional<sla::MiniSupportRequest> audited_dimensions;
             auto selected_source=[&](){
@@ -2047,7 +2057,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return wxString::Format("#%llu",static_cast<unsigned long long>(target));
             };
             action->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
-                audit.reset();audited_dimensions.reset();export_solid->Disable();list->Clear();details->Clear();view->clear_sla_member_inspection();
+                audit.reset();audited_dimensions.reset();export_solid->Disable();add_link->Disable();list->Clear();details->Clear();view->clear_sla_member_inspection();
                 std::array<double,8> dims{};
                 for(size_t i=0;i<dims.size();++i)if(!fields[i]->GetValue().ToDouble(&dims[i])||!std::isfinite(dims[i])){
                     status->SetLabel(_L("Invalid miniature support settings or source changed."));return;
@@ -2078,7 +2088,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return sla::make_cross_mini_solid(replay.review.candidates.front().plan);
             };
             list->Bind(wxEVT_LISTBOX,[&](wxCommandEvent&){
-                view->clear_sla_member_inspection();export_solid->Disable();
+                view->clear_sla_member_inspection();export_solid->Disable();add_link->Disable();
                 const int index=list->GetSelection();
                 if(!audit||!selected_source()||index<0||size_t(index)>=audit->review.candidates.size())return;
                 const auto& c=audit->review.candidates[size_t(index)];const auto& p=c.plan;
@@ -2089,7 +2099,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     auto solid=replay_solid(index);
                     if(!solid.empty()){
                         details->AppendText("\n"+_L("Reverified closed solid volume")+wxString::Format(": %.4f mm³",solid.volume()));
-                        export_solid->Enable();
+                        export_solid->Enable();add_link->Enable();
                     }else details->AppendText("\n"+_L("Exact candidate no longer verified."));
                 }catch(const std::exception& e){details->AppendText("\n"+from_u8(e.what()));}
                 const auto* now=m_plater->sla_print().get_print_object_by_model_object_id(id);
@@ -2112,6 +2122,70 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     const auto error=Slic3r::rename_file(temp.string(),dest.string());if(error)throw std::runtime_error(error.message());
                     status->SetLabel(_L("Closed support solid exported in current plate coordinates; no support added."));dialog.Layout();
                 }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));}
+            });
+            auto identity=[](const ModelObject& object){
+                const auto* value=object.config.get().option<ConfigOptionString>("support_cross_mini_identity");
+                return value?value->value:std::string{};
+            };
+            auto fresh_identity=[&](){
+                for(int attempt=0;attempt<8;++attempt){
+                    std::string value=boost::uuids::to_string(boost::uuids::random_generator()());
+                    value.erase(std::remove(value.begin(),value.end(),'-'),value.end());
+                    if(sla::valid_cross_mini_identity(value)&&std::none_of(objects.begin(),objects.end(),[&](const auto* object){return object&&identity(*object)==value;}))return value;
+                }
+                return std::string{};
+            };
+            add_link->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                const int index=list->GetSelection();
+                if(!audit||!audited_dimensions||!selected_source()||index<0||size_t(index)>=audit->review.candidates.size())return;
+                const auto candidate=audit->review.candidates[size_t(index)];
+                auto* source=objects[size_t(oi)];ModelObject* target=nullptr;size_t target_index=0,matches=0;
+                for(size_t i=0;i<objects.size();++i)if(objects[i]&&objects[i]!=source)
+                    for(const auto* copy:objects[i]->instances)if(copy&&copy->id().id==candidate.lower_instance){target=objects[i];target_index=i;++matches;}
+                if(source->instances.size()!=1||matches!=1||!target||target->instances.size()!=1){
+                    status->SetLabel(_L("Cross-model support writing requires two unique single-instance objects."));return;
+                }
+                try{
+                    auto verified=replay_solid(index);if(verified.empty())throw std::runtime_error(into_u8(_L("Exact candidate no longer verified.")));
+                    const auto upper_transform=m_plater->sla_print().cross_mini_local_to_plate(id,instance);
+                    const auto lower_transform=m_plater->sla_print().cross_mini_local_to_plate(target->id(),candidate.lower_instance);
+                    if(!upper_transform||!lower_transform)throw std::runtime_error(into_u8(_L("Cross-model support geometry does not match its actual print layers.")));
+                    for(const auto& solid:m_plater->sla_print().cross_mini_plate_solids())
+                        if(!sla::mini_support_clear_of_support_mesh(candidate.plan,sla::IndexedMesh(solid),.03))
+                            throw std::runtime_error(into_u8(_L("Saved cross-model supports intersect or lack clearance.")));
+                    auto source_id=identity(*source),target_id=identity(*target);
+                    auto unique=[&](const std::string& value){
+                        return sla::valid_cross_mini_identity(value)&&std::count_if(objects.begin(),objects.end(),[&](const auto* object){return object&&identity(*object)==value;})==1;
+                    };
+                    if((!source_id.empty()&&!unique(source_id))||(!target_id.empty()&&!unique(target_id)))
+                        throw std::runtime_error(into_u8(_L("Invalid or ambiguous saved cross-model support source.")));
+                    if(source_id.empty())source_id=fresh_identity();if(target_id.empty())target_id=fresh_identity();
+                    if(!sla::valid_cross_mini_identity(source_id)||!sla::valid_cross_mini_identity(target_id)||source_id==target_id)
+                        throw std::runtime_error(into_u8(_L("Invalid cross-model support identity.")));
+                    std::vector<sla::CrossMiniSavedLink> links;
+                    const auto* original=source->config.get().option<ConfigOptionString>("support_cross_mini_links");
+                    if(original&&!sla::parse_cross_mini_links(original->value,links))
+                        throw std::runtime_error(into_u8(_L("Invalid or ambiguous saved cross-model support source.")));
+                    auto request=*audited_dimensions;request.upper=upper_transform->inverse()*candidate.plan.upper;
+                    links.push_back({target_id,request,lower_transform->inverse()*candidate.plan.lower});
+                    const auto encoded=sla::serialize_cross_mini_links(links);
+                    if(encoded.empty())throw std::runtime_error(into_u8(_L("Saved cross-model supports intersect or lack clearance.")));
+                    m_plater->take_snapshot("Add cross-model SLA support");
+                    source->config.set_key_value("support_cross_mini_identity",new ConfigOptionString(source_id));
+                    target->config.set_key_value("support_cross_mini_identity",new ConfigOptionString(target_id));
+                    source->config.set_key_value("support_cross_mini_links",new ConfigOptionString(encoded));
+                    dialog.EndModal(wxID_OK);
+                    m_plater->changed_objects({size_t(oi),target_index});m_plater->reslice_SLA_supports(*source);
+                }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));dialog.Layout();}
+            });
+            clear_links->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(!selected_source())return;
+                auto* source=objects[size_t(oi)];
+                const auto* value=source->config.get().option<ConfigOptionString>("support_cross_mini_links");
+                if(!value||value->value.empty())return;
+                m_plater->take_snapshot("Remove cross-model SLA supports");
+                source->config.set_key_value("support_cross_mini_links",new ConfigOptionString(""));
+                dialog.EndModal(wxID_OK);m_plater->changed_objects({size_t(oi)});m_plater->reslice_SLA_supports(*source);
             });
             dialog.SetSizerAndFit(layout);dialog.CentreOnParent();dialog.ShowModal();
             view->clear_sla_member_inspection();

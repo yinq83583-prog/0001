@@ -5158,7 +5158,14 @@ TEST_CASE("SLA custom polygon drain uses actual rotated facets, physical slices 
     bool is_bbl=false,is_orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&cfg,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));check_saved(reopened,cfg,"native polygon project reopened");
     const std::string legacy=(temp.path()/"polygon-legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&model,&save_config,false));
     Model legacy_model;DynamicPrintConfig legacy_cfg;ConfigSubstitutionContext legacy_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
-    REQUIRE(load_3mf(legacy.c_str(),legacy_cfg,legacy_ctxt,&legacy_model,false));check_saved(legacy_model,legacy_cfg,"legacy polygon project reopened");
+    REQUIRE(load_3mf(legacy.c_str(),legacy_cfg,legacy_ctxt,&legacy_model,false));
+    // The existing legacy reader intentionally imports geometry/drain
+    // records, not Metadata/Slic3r_PE.config. Native BBS 3MF above must
+    // preserve the process values. For independent legacy geometry
+    // verification explicitly reslice with the identical known SLA process.
+    REQUIRE_FALSE(legacy_cfg.has("layer_height"));
+    REQUIRE_FALSE(legacy_cfg.has("initial_layer_height"));
+    check_saved(legacy_model,save_config,"legacy polygon geometry reopened, identical explicit SLA process");
 }
 
 TEST_CASE("SLA tilted taper clears tangent cap and preserves actual oblique frustum sections", "[Model][SLA]")

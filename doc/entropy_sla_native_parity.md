@@ -298,3 +298,8 @@ Original user archive source index.html holeSides/holeRotation and SLA-checks.md
 ### Build 213 regression fixture correction — persist actual test layer heights
 
 Windows C++ compilation succeeded and all 36,827 other native assertions passed, including actual polygon per-layer area checks. One hardcoded 16-layer test returned 39 layers on a reloaded project; the fixture's full generic configuration did not explicitly set its SLA process height in saved project data. Save explicit 0.5 mm layer and initial layer heights, independently require the reopened values and retain the exact 16-layer/physical area assertion on each of the original, native 3MF and legacy 3MF reslices. Add source-kind diagnostics instead of weakening any geometry check.
+
+
+### Build 213 second fixture correction — distinguish legacy geometry import from native project settings
+
+The diagnostic confirmed the initial 39-layer result was the legacy loader: the existing `_3MF_Importer` deliberately does not import Metadata/Slic3r_PE.config (its handler is commented out), while it does read geometry and drain records. Native BBS reopen preserved the explicit 0.5 mm heights and passed the real 16-layer check. Retain the existing legacy import policy; assert that legacy heights are absent, explicitly reslice that reloaded geometry using the identical known 0.5 mm SLA configuration, and keep all 16 actual layer/area and saved-shape checks. Do not claim legacy printer/process setting recovery. Native full project remains the recommended way to preserve settings.

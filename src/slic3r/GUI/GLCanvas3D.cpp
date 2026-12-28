@@ -6081,7 +6081,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         if(!place_sla_mini_support(pos.cast<double>()))
             if(auto* notifications=wxGetApp().notification_manager())
                 notifications->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::WarningNotificationLevel,
-                    _u8L("No verified miniature support path. Select a clear horizontal downward model face above a nearby upward surface."));
+                    _u8L("No verified miniature support path. Select a clear downward planar face above a nearby upward face; check slope, penetration and clearance."));
         return;
     }
 

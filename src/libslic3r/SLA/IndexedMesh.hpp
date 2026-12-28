@@ -358,7 +358,8 @@ struct MiniSupportPlan {
 bool parse_mini_support_requests(const std::string& value,std::vector<MiniSupportRequest>& out);
 std::string serialize_mini_support_requests(const std::vector<MiniSupportRequest>& requests);
 bool valid_mini_support_request(const MiniSupportRequest& request);
-// Conservative verified horizontal-contact subset. Returns no plan if the
+// Conservative verified planar-contact subset (up to 60 degrees, with
+// explicit slope-dependent penetration and head clearance). Returns no plan if the
 // complete contact footprint, intervening clearance or penetration cannot be
 // verified against real model triangles. An old custom-engine shape is not assumed.
 std::optional<MiniSupportPlan> plan_mini_support(const IndexedMesh& model,const MiniSupportRequest& physical,double ground_z);

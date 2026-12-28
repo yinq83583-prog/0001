@@ -5159,6 +5159,45 @@ TEST_CASE("SLA miniature supports verify both model contacts and generate actual
 
 }
 
+TEST_CASE("SLA miniature supports verify tilted planar contact footprints and sufficient penetration", "[Model][SLA]")
+{
+    auto make_tilted=[](double angle){
+        const double theta=angle*PI/180.;
+        const Eigen::AngleAxisd rotate(theta,Vec3d::UnitY());
+        auto lower=make_cube(12,12,2),upper=make_cube(12,12,2);
+        const double lift=12.*std::sin(theta),separation=2./std::cos(theta)+2.5;
+        for(auto& p:lower.its.vertices)p=(rotate*p.cast<double>()+Vec3d(0,0,lift)).cast<float>();
+        for(auto& p:upper.its.vertices)p=(rotate*p.cast<double>()+Vec3d(0,0,lift+separation)).cast<float>();
+        const Vec3d target=rotate*Vec3d(6,6,0)+Vec3d(0,0,lift+separation);
+        its_merge(lower.its,upper.its);return std::make_pair(std::move(lower.its),target);
+    };
+    auto fixture=make_tilted(25.);
+    const sla::IndexedMesh model(fixture.first);
+    sla::MiniSupportRequest request;request.upper=fixture.second;request.upper_penetration=.18;request.lower_penetration=.18;
+    const auto plan=sla::plan_mini_support(model,request,0.);
+    REQUIRE(plan);CHECK(plan->gap==Catch::Approx(2.5).margin(.005));
+    CHECK(plan->upper.isApprox(fixture.second,1.e-5));
+    CHECK(plan->lower.x()==Catch::Approx(fixture.second.x()).margin(.001));
+    CHECK(plan->segments.front().start.z()==Catch::Approx(plan->lower.z()-.18).margin(.001));
+    CHECK(plan->segments.back().end.z()==Catch::Approx(plan->upper.z()+.18).margin(.001));
+    auto inadequate=request;inadequate.upper_penetration=.02;CHECK_FALSE(sla::plan_mini_support(model,inadequate,0.));
+    inadequate=request;inadequate.lower_penetration=.02;CHECK_FALSE(sla::plan_mini_support(model,inadequate,0.));
+    auto too_short=request;too_short.max_gap=2.;CHECK_FALSE(sla::plan_mini_support(model,too_short,0.));
+    auto steep=make_tilted(65.);auto steep_request=request;steep_request.upper=steep.second;steep_request.upper_penetration=.4;steep_request.lower_penetration=.4;
+    CHECK_FALSE(sla::plan_mini_support(sla::IndexedMesh(steep.first),steep_request,0.));
+    auto blocked=fixture.first;auto obstacle=make_cube(.12,.12,.4);
+    obstacle.translate(float(plan->upper.x()+.08),float(plan->upper.y()+.08),float((plan->lower.z()+plan->upper.z())*.5));
+    its_merge(blocked,obstacle.its);CHECK_FALSE(sla::plan_mini_support(sla::IndexedMesh(blocked),request,0.));
+    const auto candidates=sla::find_mini_support_candidates(model,request,0.,nullptr,2.,64);
+    REQUIRE_FALSE(candidates.plans.empty());for(const auto& item:candidates.plans)CHECK(item.gap==Catch::Approx(2.5).margin(.005));
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=0.;cfg.manual_mini_supports={request};
+    const auto tree=sla::SupportTree::create(sla::SupportableMesh(fixture.first,{},cfg));REQUIRE(tree);
+    REQUIRE_FALSE(tree->retrieve_mesh(sla::MeshType::Support).indices.empty());
+    const float middle=float((plan->upper.z()+plan->lower.z())*.5);
+    const auto sections=tree->slice({middle},0.f);REQUIRE(sections.size()==1);REQUIRE(sections.front().size()==1);
+    CHECK(sections.front().front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(PI*.25*.25).margin(.015));
+}
+
 TEST_CASE("SLA contact classes preserve native island flags without guessing other provenance", "[Model][SLA]")
 {
     const sla::SupportPoints points{

@@ -1288,6 +1288,7 @@ void GUI_App::post_init()
         auto model_wait_ticks = std::make_shared<int>(0);
         auto raster_ready_ticks = std::make_shared<int>(0);
         auto repair_stage = std::make_shared<int>(0);
+        auto mini_slope_phase=std::make_shared<bool>(false);
         auto diagram_original=std::make_shared<std::string>();
         auto diagram_replacement=std::make_shared<std::string>();
         auto diagram_hash=std::make_shared<uint64_t>(0);
@@ -1319,7 +1320,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, diagram_original, diagram_replacement, diagram_hash, diagram_wait, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, diagram_original, diagram_replacement, diagram_hash, diagram_wait, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -3548,8 +3549,14 @@ void GUI_App::post_init()
                             const bool manual=*repair_stage==220003;
                             *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
                             timer->Stop();auto handled=std::make_shared<bool>(false);
-                            CallAfter([handled,manual]{
+                            CallAfter([handled,manual,slope=*mini_slope_phase]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-mini-dialog"));if(!dialog)return;
+                                if(slope){
+                                    auto* upper=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-mini-upper-depth",dialog));
+                                    auto* lower=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-mini-lower-depth",dialog));
+                                    if(!upper||!lower){dialog->EndModal(wxID_CANCEL);return;}
+                                    upper->SetValue("0.18");lower->SetValue("0.18");
+                                }
                                 auto click=[](wxWindow* b){wxCommandEvent e(wxEVT_BUTTON,b->GetId());e.SetEventObject(b);b->GetEventHandler()->ProcessEvent(e);};
                                 if(manual){
                                     auto* enable=wxWindow::FindWindowByName("entropy-sla-mini-manual",dialog);
@@ -3584,10 +3591,17 @@ void GUI_App::post_init()
                                 const sla::IndexedMesh source(printed->get_mesh_to_print().its);
                                 std::optional<Vec2d> pixel;
                                 for(double x:{2.,4.,6.,8.})for(double y:{.4,.7,1.}){
-                                    if(pixel)continue;const auto at=CameraUtils::project(camera,std::vector<Vec3d>{scene*Vec3d(x,y,4.5)});
+                                    if(pixel)continue;
+                                    Vec3d local(x,y,4.5);
+                                    if(*mini_slope_phase){
+                                        const double theta=25.*PI/180.;const Eigen::AngleAxisd tilt(theta,Vec3d::UnitY());
+                                        local=tilt*Vec3d(x,y,0)+Vec3d(0,0,12.*std::sin(theta)+2./std::cos(theta)+2.5);
+                                    }
+                                    const auto at=CameraUtils::project(camera,std::vector<Vec3d>{scene*local});
                                     if(at.size()!=1)continue;const Vec2d q(double(int(at[0].x())),double(int(at[0].y())));
                                     const auto hit=view->pick_sla_visible_face(q);if(!hit)continue;
                                     sla::MiniSupportRequest r;r.upper=printed->trafo()*scene.inverse()*hit->position.cast<double>();
+                                    if(*mini_slope_phase){r.upper_penetration=.18;r.lower_penetration=.18;}
                                     if(sla::plan_mini_support(source,r,source.ground_level()-5.))pixel=q;
                                 }
                                 if(!pixel)throw std::runtime_error("No actual visible eligible downward miniature fixture contact");
@@ -3627,7 +3641,27 @@ void GUI_App::post_init()
                             const double final_mini_volume=std::abs(double(its_volume(printed->support_mesh().its)));
                             if((old&&!old->value.empty())||object->sla_support_points!=*repair_points||std::abs(final_mini_volume-*lattice_volume_before)>.01)
                                 throw std::runtime_error("Actual miniature manual undo failed to restore original native support");
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual automatic and clicked miniature model-to-model supports generated native members and both undos restored ordinary support";
+                            if(!*mini_slope_phase){
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual automatic and clicked miniature model-to-model supports generated native members and both undos restored ordinary support";
+                                // Execute the same actual automatic/list, clicking, native
+                                // rebuild and undo sequence on a distinct inclined fixture.
+                                const double theta=25.*PI/180.;const Eigen::AngleAxisd tilt(theta,Vec3d::UnitY());
+                                const double lift=12.*std::sin(theta),separation=2./std::cos(theta)+2.5;
+                                auto lower=make_cube(12,12,2),upper=make_cube(12,12,2);
+                                for(auto& p:lower.its.vertices)p=(tilt*p.cast<double>()+Vec3d(0,0,lift)).cast<float>();
+                                for(auto& p:upper.its.vertices)p=(tilt*p.cast<double>()+Vec3d(0,0,lift+separation)).cast<float>();
+                                its_merge(lower.its,upper.its);
+                                auto* v=object->volumes.front();v->set_mesh(TriangleMesh(std::move(lower.its)));
+                                v->set_new_unique_id();v->calculate_convex_hull();v->invalidate_convex_hull_2d();object->invalidate_bounding_box();
+                                const Vec3f root=(tilt*Vec3d(1,1,0)+Vec3d(0,0,lift)).cast<float>();
+                                *repair_points={sla::SupportPoint(root,.2f,false)};object->replace_sla_support_points(*repair_points);
+                                object->config.set_key_value("support_manual_mini_links",new ConfigOptionString(""));
+                                auto& models=plater_->model().objects;const auto index=std::find(models.begin(),models.end(),object);
+                                if(index==models.end())throw std::runtime_error("Actual inclined miniature fixture object lost");
+                                *mini_slope_phase=true;*repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=220001;
+                                plater_->changed_mesh(int(index-models.begin()));plater_->reslice_SLA_supports(*object);return;
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual inclined miniature contacts generated native geometry from automatic and clicked candidates and undo preserved ordinary support";
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");
                             const auto* value=tab->get_config()->option("support_pillar_diameter");

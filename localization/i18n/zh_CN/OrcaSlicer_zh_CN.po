@@ -44223,3 +44223,9 @@ msgstr "应用显示"
 
 msgid "Show the original support and leave editing tools before using solid category display."
 msgstr "使用实体分类显示前，请显示原支撑并退出编辑工具。"
+
+msgid "Short supports connect verified opposed planar model faces, never the build plate. Sloped patches up to 60 degrees require sufficient vertical tip penetration and head clearance. Unverified contacts and overlaps are rejected. Manual click or bounded automatic candidates."
+msgstr "小柱连接经验证的相对模型平面，不连接平台。最大60°斜面需足够的竖直尖端嵌入与接触头净空。无法验证的接触或重叠会拒绝。支持手动点选及有限自动候选。"
+
+msgid "No verified miniature support path. Select a clear downward planar face above a nearby upward face; check slope, penetration and clearance."
+msgstr "没有通过验证的小柱路径。请选择附近朝上表面上方的清晰朝下平面，并检查坡度、嵌入及净空。"

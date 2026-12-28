@@ -953,34 +953,154 @@ static bool mini_contact_footprint(const IndexedMesh& model,const Vec3d& center,
     return diff_ex(Polygons{square},union_ex(faces)).empty();
 }
 
+// A tilted plane's maximum vertical excursion over the enclosing XY square.
+// Using the square (not just a few radial rays) bounds the whole tip/core.
+static double mini_plane_deviation(const Vec3d& normal,double radius)
+{
+    return radius*(std::abs(normal.x())+std::abs(normal.y()))/std::abs(normal.z());
+}
+
+static bool mini_plane_face(const IndexedMesh& model,const indexed_triangle_set& mesh,size_t fi,const Vec3d& center,const Vec3d& normal)
+{
+    if(fi>=mesh.indices.size())return false;
+    const auto& face=mesh.indices[fi];
+    for(int k=0;k<3;++k){
+        if(face[k]<0||size_t(face[k])>=mesh.vertices.size())return false;
+        const Vec3d v=mesh.vertices[size_t(face[k])].cast<double>();
+        if(!v.allFinite()||std::abs(normal.dot(v-center))>.002)return false;
+    }
+    const Vec3d n=model.normal_by_face_id(int(fi));
+    return n.allFinite()&&n.norm()>1.e-9&&n.normalized().dot(normal)>.999;
+}
+
+static bool mini_tilted_footprint(const IndexedMesh& model,const Vec3d& center,const Vec3d& normal,double radius)
+{
+    const auto* mesh=model.get_triangle_mesh();if(!mesh||mesh->indices.empty())return false;
+    const double dz=mini_plane_deviation(normal,radius+.002)+.004;
+    const Vec3f lo(float(center.x()-radius-.002),float(center.y()-radius-.002),float(center.z()-dz));
+    const Vec3f hi(float(center.x()+radius+.002),float(center.y()+radius+.002),float(center.z()+dz));
+    Polygons faces;size_t visited=0;bool limited=false;
+    model.visit_intersecting_faces(lo,hi,[&](size_t fi){
+        if(++visited>8192){limited=true;return false;}
+        if(!mini_plane_face(model,*mesh,fi,center,normal))return true;
+        Polygon polygon;
+        for(int k=0;k<3;++k){
+            const auto& v=mesh->vertices[size_t(mesh->indices[fi][k])];
+            polygon.points.emplace_back(scaled(double(v.x())),scaled(double(v.y())));
+        }
+        if(std::abs(polygon.area())>=1.){polygon.make_counter_clockwise();faces.push_back(std::move(polygon));}
+        return true;
+    });
+    if(limited||faces.empty())return false;
+    Polygon square;
+    for(const auto& p:std::array<Vec2d,4>{Vec2d(center.x()-radius,center.y()-radius),Vec2d(center.x()+radius,center.y()-radius),
+        Vec2d(center.x()+radius,center.y()+radius),Vec2d(center.x()-radius,center.y()+radius)})
+        square.points.emplace_back(scaled(p.x()),scaled(p.y()));
+    square.make_counter_clockwise();
+    return diff_ex(Polygons{square},union_ex(faces)).empty();
+}
+
+// Exact convex clipping after the BVH broad phase: the bounding box of a
+// tilted plate triangle can span the entire gap even when the triangle itself
+// is far outside the local column. Keep uncertain/invalid faces conservative.
+static bool mini_triangle_hits_box(const indexed_triangle_set& mesh,size_t fi,const Vec3d& lo,const Vec3d& hi)
+{
+    if(fi>=mesh.indices.size())return true;
+    std::vector<Vec3d> polygon;polygon.reserve(10);
+    for(int k=0;k<3;++k){
+        const auto id=mesh.indices[fi][k];if(id<0||size_t(id)>=mesh.vertices.size())return true;
+        const Vec3d p=mesh.vertices[size_t(id)].cast<double>();if(!p.allFinite())return true;
+        polygon.push_back(p);
+    }
+    constexpr double fuzz=1.e-7;
+    for(int axis=0;axis<3;++axis)for(int side=0;side<2;++side){
+        if(polygon.empty())return false;
+        const double plane=side?hi[axis]+fuzz:lo[axis]-fuzz;
+        auto dist=[&](const Vec3d& p){return side?plane-p[axis]:p[axis]-plane;};
+        std::vector<Vec3d> clipped;clipped.reserve(12);
+        for(size_t i=0;i<polygon.size();++i){
+            const auto& a=polygon[i];const auto& b=polygon[(i+1)%polygon.size()];
+            const double da=dist(a),db=dist(b);const bool ina=da>=0.,inb=db>=0.;
+            if(ina)clipped.push_back(a);
+            if(ina!=inb){
+                const double denominator=da-db;
+                if(!std::isfinite(denominator)||std::abs(denominator)<1.e-15)return true;
+                const Vec3d q=a+std::clamp(da/denominator,0.,1.)*(b-a);
+                if(!q.allFinite())return true;clipped.push_back(q);
+            }
+        }
+        polygon=std::move(clipped);
+    }
+    return !polygon.empty();
+}
+
+// The entire prospective vertical column prism may meet only its two
+// verified planar contact patches. Any third possible intersecting face or
+// opposing/noncoplanar face is rejected conservatively using native BVH.
+static bool mini_tilted_prism_clear(const IndexedMesh& model,const Vec3d& upper,const Vec3d& un,
+    const Vec3d& lower,const Vec3d& ln,double radius,double lower_depth,double upper_depth)
+{
+    const auto* mesh=model.get_triangle_mesh();if(!mesh)return false;
+    double z0=lower.z()-std::max(lower_depth,mini_plane_deviation(ln,radius))-.004;
+    double z1=upper.z()+std::max(upper_depth,mini_plane_deviation(un,radius))+.004;
+    const Vec3d lo(upper.x()-radius-.0002,upper.y()-radius-.0002,z0-.0002);
+    const Vec3d hi(upper.x()+radius+.0002,upper.y()+radius+.0002,z1+.0002);
+    size_t visits=0;bool clear=true;
+    model.visit_intersecting_faces(lo.cast<float>(),hi.cast<float>(),[&](size_t fi){
+        if(++visits>8192||(!mini_plane_face(model,*mesh,fi,upper,un)&&!mini_plane_face(model,*mesh,fi,lower,ln)&&mini_triangle_hits_box(*mesh,fi,lo,hi))){
+            clear=false;return false;
+        }
+        return true;
+    });
+    return clear;
+}
+
 std::optional<MiniSupportPlan> plan_mini_support(const IndexedMesh& model,const MiniSupportRequest& r,double ground_z)
 {
     if(!valid_mini_support_request(r)||!std::isfinite(ground_z))return {};
     const auto* mesh=model.get_triangle_mesh();if(!mesh||mesh->indices.empty()||mesh->indices.size()>1000000)return {};
     int face=-1;Vec3d upper;const double error=model.squared_distance(r.upper,face,upper);
     if(face<0||!std::isfinite(error)||error>.0001||!upper.allFinite())return {};
-    const Vec3d top_normal=model.normal_by_face_id(face);
-    if(!top_normal.allFinite()||top_normal.z()>-.99)return {};
+    Vec3d top_normal=model.normal_by_face_id(face);
+    if(!top_normal.allFinite()||top_normal.norm()<1.e-9)return {};
+    top_normal.normalize();if(top_normal.z()>-.5)return {};
     const Vec3d down=-Vec3d::UnitZ(),up=Vec3d::UnitZ();
     constexpr double epsilon=.004;
     const auto lower_hit=model.query_ray_hit(upper+epsilon*down,down);
-    if(!lower_hit.is_hit()||!lower_hit.is_valid()||lower_hit.is_inside()||!lower_hit.normal().allFinite()||lower_hit.normal().z()<.99)return {};
+    if(!lower_hit.is_hit()||!lower_hit.is_valid()||lower_hit.is_inside()||!lower_hit.normal().allFinite()||lower_hit.normal().norm()<1.e-9)return {};
+    const Vec3d lower_normal=lower_hit.normal().normalized();if(lower_normal.z()<.5)return {};
     const Vec3d lower=lower_hit.position();
     const double gap=upper.z()-lower.z();
     if(!lower.allFinite()||lower.z()<ground_z+.05||gap<.15||gap>r.max_gap+1e-5)return {};
     const double tip=r.tip_diameter*.5,shaft=r.shaft_diameter*.5,tip_box=tip+.006,shaft_box=std::max(tip,shaft)+.015;
-    if(!mini_contact_footprint(model,upper,tip_box,true)||!mini_contact_footprint(model,lower,tip_box,false)||
-        !mini_open_box_clear(model,upper,shaft_box,lower.z()+epsilon,upper.z()-epsilon))return {};
-    // Verify closed oriented material and a collision-free penetration slab
-    // on each intended contact side; do not drill into a nearby inner wall.
-    auto penetration_ok=[&](const Vec3d& p,const Vec3d& dir,double penetration){
-        const auto hit=model.query_ray_hit(p+epsilon*dir,dir);
-        if(!hit.is_hit()||!hit.is_valid()||!hit.is_inside()||!std::isfinite(hit.distance())||hit.distance()+epsilon<=penetration+.003)return false;
-        const double a=p.z()+epsilon*dir.z(),b=p.z()+(penetration+.003)*dir.z();
-        return mini_open_box_clear(model,p,tip_box,std::min(a,b),std::max(a,b));
-    };
-    if(!penetration_ok(upper,up,r.upper_penetration)||!penetration_ok(lower,down,r.lower_penetration))return {};
     const double head=std::min({.7,r.shaft_diameter,gap*.35});
+    auto material_exit_ok=[&](const Vec3d& p,const Vec3d& dir,double penetration){
+        const auto hit=model.query_ray_hit(p+epsilon*dir,dir);
+        return hit.is_hit()&&hit.is_valid()&&hit.is_inside()&&std::isfinite(hit.distance())&&hit.distance()+epsilon>penetration+.003;
+    };
+    if(!material_exit_ok(upper,up,r.upper_penetration)||!material_exit_ok(lower,down,r.lower_penetration))return {};
+    const bool horizontal=top_normal.head<2>().norm()<1.e-5&&lower_normal.head<2>().norm()<1.e-5;
+    if(horizontal){
+        // Preserve the previously verified horizontal-contact path exactly.
+        if(!mini_contact_footprint(model,upper,tip_box,true)||!mini_contact_footprint(model,lower,tip_box,false)||
+            !mini_open_box_clear(model,upper,shaft_box,lower.z()+epsilon,upper.z()-epsilon)||
+            !mini_open_box_clear(model,upper,tip_box,upper.z()+epsilon,upper.z()+r.upper_penetration+.003)||
+            !mini_open_box_clear(model,lower,tip_box,lower.z()-r.lower_penetration-.003,lower.z()-epsilon))return {};
+    } else {
+        // No inferred contact. Require complete coplanar coverage of a
+        // square enclosing the entire shaft, enough requested center
+        // penetration to cover the whole tip on its slope, and clearance
+        // of the shaft across the two opposed planes including seam overlap.
+        const double top_dev=mini_plane_deviation(top_normal,shaft_box);
+        const double bottom_dev=mini_plane_deviation(lower_normal,shaft_box);
+        if(r.upper_penetration<=mini_plane_deviation(top_normal,tip_box)+.006||
+           r.lower_penetration<=mini_plane_deviation(lower_normal,tip_box)+.006||
+           head<=top_dev+epsilon+.005||head<=bottom_dev+epsilon+.005||
+           lower.z()+bottom_dev+epsilon>=upper.z()-top_dev-epsilon)return {};
+        if(!mini_tilted_footprint(model,upper,top_normal,shaft_box)||
+           !mini_tilted_footprint(model,lower,lower_normal,shaft_box)||
+           !mini_tilted_prism_clear(model,upper,top_normal,lower,lower_normal,shaft_box,r.lower_penetration,r.upper_penetration))return {};
+    }
     MiniSupportPlan plan;plan.upper=upper;plan.lower=lower;plan.gap=gap;
     const Vec3d a=lower-r.lower_penetration*up,b=lower+head*up,c=upper-head*up,d=upper+r.upper_penetration*up;
     plan.segments={SupportMember{a,b,tip,shaft,SupportMemberKind::TaperedBridge},
@@ -1032,8 +1152,9 @@ MiniSupportCandidates find_mini_support_candidates(const IndexedMesh& model,cons
             p[k]=mesh->vertices[size_t(f[k])].cast<double>();if(!p[k].allFinite()||p[k].cwiseAbs().maxCoeff()>100000.){valid=false;break;}
         }
         if(!valid)continue;
-        const Vec3d normal=model.normal_by_face_id(int(i));
-        if(!normal.allFinite()||normal.z()>-.99||std::abs(p[0].z()-p[1].z())>.002||std::abs(p[0].z()-p[2].z())>.002)continue;
+        Vec3d normal=model.normal_by_face_id(int(i));
+        if(!normal.allFinite()||normal.norm()<1.e-9)continue;
+        normal.normalize();if(normal.z()>-.5)continue;
         consider((p[0]+p[1]+p[2])/3.);
         const Vec3d lo=p[0].cwiseMin(p[1]).cwiseMin(p[2]),hi=p[0].cwiseMax(p[1]).cwiseMax(p[2]);
         const auto cross=[](const Vec2d& a,const Vec2d& b){return a.x()*b.y()-a.y()*b.x();};
@@ -1044,7 +1165,7 @@ MiniSupportCandidates find_mini_support_candidates(const IndexedMesh& model,cons
                 if(++grid_work>100000){out.limited=true;break;}
                 const Vec2d q(x,y);
                 if(cross(b-a,q-a)*orient>=-1e-8&&cross(c-b,q-b)*orient>=-1e-8&&cross(a-c,q-c)*orient>=-1e-8)
-                    consider(Vec3d(x,y,p[0].z()));
+                    consider(Vec3d(x,y,p[0].z()-(normal.x()*(x-p[0].x())+normal.y()*(y-p[0].y()))/normal.z()));
             }
     }
     return out;

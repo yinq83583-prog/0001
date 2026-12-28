@@ -1841,13 +1841,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const size_t stamp=ready?po->step_state_with_timestamp(slaposSupportTree).timestamp:0;
             wxDialog dialog(this,wxID_ANY,_L("Miniature model-to-model supports"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-mini-dialog");auto* layout=new wxBoxSizer(wxVERTICAL);
-            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Short supports connect a verified horizontal underside to a nearby upward model surface, never the build plate. Unverified contacts and overlaps are rejected. Manual click mode or bounded automatic candidates."));
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Short supports connect verified opposed planar model faces, never the build plate. Sloped patches up to 60 degrees require sufficient vertical tip penetration and head clearance. Unverified contacts and overlaps are rejected. Manual click or bounded automatic candidates."));
             note->Wrap(FromDIP(520));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(7));
             auto* input=new wxFlexGridSizer(5,2,FromDIP(5),FromDIP(5));input->AddGrowableCol(1);
             const std::array<wxString,5> labels={_L("Maximum gap (mm)"),_L("Miniature shaft diameter (mm)"),_L("Both tip diameters (mm)"),_L("Upper penetration (mm)"),_L("Lower penetration (mm)")};
             const std::array<wxString,5> defaults={"3","0.5","0.35","0.08","0.08"};
             std::array<wxTextCtrl*,5> fields{};
-            for(size_t i=0;i<fields.size();++i){input->Add(new wxStaticText(&dialog,wxID_ANY,labels[i]),0,wxALIGN_CENTER_VERTICAL);fields[i]=new wxTextCtrl(&dialog,wxID_ANY,defaults[i]);input->Add(fields[i],1,wxEXPAND);}
+            const std::array<const char*,5> field_names={"entropy-sla-mini-gap","entropy-sla-mini-shaft","entropy-sla-mini-tip","entropy-sla-mini-upper-depth","entropy-sla-mini-lower-depth"};
+            for(size_t i=0;i<fields.size();++i){input->Add(new wxStaticText(&dialog,wxID_ANY,labels[i]),0,wxALIGN_CENTER_VERTICAL);fields[i]=new wxTextCtrl(&dialog,wxID_ANY,defaults[i]);fields[i]->SetName(field_names[i]);input->Add(fields[i],1,wxEXPAND);}
             layout->Add(input,0,wxEXPAND|wxALL,FromDIP(7));
             auto* status=new wxStaticText(&dialog,wxID_ANY,metadata_valid?_L("Saved miniature supports")+wxString::Format(": %llu",static_cast<unsigned long long>(existing.size())):_L("Invalid saved miniature supports. Clear or repair their settings."));
             status->SetName("entropy-sla-mini-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(7));

@@ -212,6 +212,7 @@ try {
                 $log -notmatch 'Workspace smoke: real SLA circular mesh edge radius=[0-9].*, vertices=64' -or
                 $log -notmatch 'Workspace smoke: actual circular edge miss cleared result and preserved geometry' -or
                 $log -notmatch 'Workspace smoke: actual automatic and clicked miniature model-to-model supports generated native members and both undos restored ordinary support' -or
+                $log -notmatch 'Workspace smoke: actual inclined miniature contacts generated native geometry from automatic and clicked candidates and undo preserved ordinary support' -or
                 $log -notmatch 'Workspace smoke: actual SLA process support parameter diagram updated rendered profile with native preset and restored original' -or
                 $log -notmatch 'Workspace smoke: native manual rod surface contact found in actual support mesh pairs' -or
                 $log -notmatch 'Workspace smoke: real SLA support quality markers presented, markers=[1-9]' -or

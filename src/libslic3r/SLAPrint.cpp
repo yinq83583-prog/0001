@@ -2311,18 +2311,18 @@ SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_
     const auto* object=get_print_object_by_model_object_id(selected_object);
     if(!baseline.valid||baseline.object_id!=selected_object.id||baseline.instance_id!=selected_instance||!object||!object->model_object()||object->instances().size()!=1||
        object->instances().front().instance_id.id!=selected_instance||object->model_object()->sla_drain_holes!=baseline.expected_holes||
-       object->instances().front().shift!=baseline.shift||object->instances().front().rotation!=baseline.rotation||object->is_left_handed()!=baseline.left_handed){out.stale=true;return out;}
-    if(!object->is_step_done(slaposObjectSlice)||!object->is_step_done(slaposSliceSupports)||object->step_state_with_timestamp(slaposObjectSlice).timestamp==baseline.source_stamp){out.waiting=true;return out;}
+       object->instances().front().shift!=baseline.shift||object->instances().front().rotation!=baseline.rotation||object->is_left_handed()!=baseline.left_handed){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: object, instance, saved holes or placement mismatch";out.stale=true;return out;}
+    if(!object->is_step_done(slaposObjectSlice)||!object->is_step_done(slaposSliceSupports)||object->step_state_with_timestamp(slaposObjectSlice).timestamp==baseline.source_stamp){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: native slice records not ready or stamp unchanged";out.waiting=true;return out;}
     const auto& actual=object->transformed_mesh().its;const auto& expected=baseline.source_mesh;
-    if(actual.vertices.size()!=expected.vertices.size()||actual.indices.size()!=expected.indices.size()){out.stale=true;return out;}
-    for(size_t i=0;i<actual.vertices.size();++i)if(!(actual.vertices[i].array()==expected.vertices[i].array()).all()){out.stale=true;return out;}
-    for(size_t i=0;i<actual.indices.size();++i)if(!(actual.indices[i].array()==expected.indices[i].array()).all()){out.stale=true;return out;}
+    if(actual.vertices.size()!=expected.vertices.size()||actual.indices.size()!=expected.indices.size()){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source mesh size changed";out.stale=true;return out;}
+    for(size_t i=0;i<actual.vertices.size();++i)if(!(actual.vertices[i].array()==expected.vertices[i].array()).all()){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source mesh vertices changed";out.stale=true;return out;}
+    for(size_t i=0;i<actual.indices.size();++i)if(!(actual.indices[i].array()==expected.indices[i].array()).all()){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source mesh indices changed";out.stale=true;return out;}
     std::vector<std::pair<std::string,std::string>> config;
     for(const auto& key:object->config().keys())config.emplace_back(key,object->config().opt_serialize(key));
-    if(config!=baseline.source_config){out.stale=true;return out;}
+    if(config!=baseline.source_config){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: native config changed";out.stale=true;return out;}
     const auto cavities=object->cavity_report();
     const auto cores=object->drain_core_report(baseline.hole_index,0,true);
-    if(!cavities.evaluated||cavities.limited||!cores.evaluated||cores.limited){out.limited=cavities.limited||cores.limited;return out;}
+    if(!cavities.evaluated||cavities.limited||!cores.evaluated||cores.limited){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: native cavity or core review unavailable";out.limited=cavities.limited||cores.limited;return out;}
     const auto it=std::find_if(cores.holes.begin(),cores.holes.end(),[&](const auto& f){return f.hole_index==baseline.hole_index;});
     if(it==cores.holes.end()||!it->original_shell_layers||it->original_core_mm3<=0.)return out;
     out.evaluated=true;out.hole_index=baseline.hole_index;out.before_components=baseline.before_components;out.after_components=cavities.enclosed_components;

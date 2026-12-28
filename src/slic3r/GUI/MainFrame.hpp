@@ -67,6 +67,7 @@ class wxBookCtrlBase;
 class wxProgressDialog;
 
 namespace Slic3r {
+struct SLABorePlacementPlan;
 
 namespace GUI
 {
@@ -513,6 +514,7 @@ public:
     BBLTopbar*            m_topbar{ nullptr };
     PrintHostQueueDialog* printhost_queue_dlg() { return m_printhost_queue_dlg; }
     Plater*               m_plater { nullptr };
+    std::shared_ptr<SLABorePlacementPlan> m_last_sla_bore_placement;
     // Lazy pages, created once and kept for the frame's life; their panels are reached
     // through LazyInstance's statics, and show_device() only moves pages in and out of the book.
 #ifdef SLIC3R_CAD

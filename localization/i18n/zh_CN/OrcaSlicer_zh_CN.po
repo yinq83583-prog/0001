@@ -44709,3 +44709,23 @@ msgstr "受净空阻挡的方柱保留实际圆形柱体。"
 
 msgid "Square shaft side lengths (mm)"
 msgstr "方柱两端边长（mm）"
+
+
+msgid "Lower pillar diameter / side (% of top)"
+msgstr "柱体下端直径/边长（相对上端%）"
+
+
+msgid "0 = same as top; 50–150%"
+msgstr "0 = 与上端相同；50–150%"
+
+
+msgid "Individual lower shaft diameter requests"
+msgstr "独立柱体下端尺寸请求"
+
+
+msgid "Individual lower shaft diameters applied"
+msgstr "已应用独立柱体下端尺寸"
+
+
+msgid "Blocked lower shaft dimensions retained the generated width."
+msgstr "受阻的下端尺寸保留原生生成宽度。"

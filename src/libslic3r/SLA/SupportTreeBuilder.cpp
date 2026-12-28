@@ -97,6 +97,8 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_pillar_width_applied{o.m_pillar_width_applied}
     , m_pillar_shape_requested{o.m_pillar_shape_requested}
     , m_pillar_shape_applied{o.m_pillar_shape_applied}
+    , m_pillar_bottom_requested{o.m_pillar_bottom_requested}
+    , m_pillar_bottom_applied{o.m_pillar_bottom_applied}
     , m_pedestal_sizes{std::move(o.m_pedestal_sizes)}
     , m_head_width_requested{o.m_head_width_requested}
     , m_head_width_applied{o.m_head_width_applied}
@@ -169,6 +171,7 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_pillar_width_requested=o.m_pillar_width_requested;
     m_pillar_width_applied=o.m_pillar_width_applied;
     m_pillar_shape_requested=o.m_pillar_shape_requested;m_pillar_shape_applied=o.m_pillar_shape_applied;
+    m_pillar_bottom_requested=o.m_pillar_bottom_requested;m_pillar_bottom_applied=o.m_pillar_bottom_applied;
     m_pedestal_sizes=std::move(o.m_pedestal_sizes);
     m_head_width_requested=o.m_head_width_requested;m_head_width_applied=o.m_head_width_applied;
     m_head_width_limited=o.m_head_width_limited;m_head_width_blocked=o.m_head_width_blocked;
@@ -205,6 +208,7 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_pillar_width_requested=o.m_pillar_width_requested;
     m_pillar_width_applied=o.m_pillar_width_applied;
     m_pillar_shape_requested=o.m_pillar_shape_requested;m_pillar_shape_applied=o.m_pillar_shape_applied;
+    m_pillar_bottom_requested=o.m_pillar_bottom_requested;m_pillar_bottom_applied=o.m_pillar_bottom_applied;
     m_pedestal_sizes=o.m_pedestal_sizes;
     m_head_width_requested=o.m_head_width_requested;m_head_width_applied=o.m_head_width_applied;
     m_head_width_limited=o.m_head_width_limited;m_head_width_blocked=o.m_head_width_blocked;
@@ -235,10 +239,11 @@ void SupportTreeBuilder::add_pillar_base(long pid, double baseheight, double rad
 void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
     const std::vector<CrossbraceWidthOverride>& requests,double safety_mm)
 {
-    m_pillar_width_requested=0;m_pillar_width_applied=0;
+    m_pillar_width_requested=0;m_pillar_width_applied=0;m_pillar_bottom_requested=0;m_pillar_bottom_applied=0;
+    for(const auto& req:requests)if(req.pillar_bottom_percent>0)++m_pillar_bottom_requested;
     for(const auto& req:requests)if(req.percent>0&&req.axis[0]==req.axis[3] && req.axis[1]==req.axis[4] && req.axis[2]<req.axis[5])
         ++m_pillar_width_requested;
-    if(!m_pillar_width_requested || requests.size()>64 ||
+    if((!m_pillar_width_requested&&!m_pillar_bottom_requested) || requests.size()>64 ||
         m_pillars.size()+m_crossbridges.size()+m_bridges.size()+m_diffbridges.size()>50000)return;
     std::vector<SupportMember> actual;actual.reserve(m_pillars.size()+m_crossbridges.size()+m_bridges.size()+m_diffbridges.size());
     for(const auto& p:m_pillars)actual.push_back({p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar});
@@ -251,10 +256,12 @@ void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
     // Review actual native component geometry, including heads and bases,
     // and keep every actual old intersecting connection.
     size_t shrink_faces=0,shrink_components=0,shrink_pairs=0;
-    auto preserve_joints=[&](size_t index,double radius){
+    auto preserve_joints=[&](size_t index,double new_top,double new_bottom){
+        const double radius=std::min(new_top,new_bottom);
         if(index>=m_pillars.size()||!std::isfinite(radius)||radius<=0.)return false;
         const auto& pillar=m_pillars[index];
-        if(pillar.height<=EPSILON||radius>=pillar.r)return false;
+        if(pillar.height<=EPSILON||new_top>pillar.r||new_bottom>pillar.bottom_radius()||
+           (new_top>=pillar.r&&new_bottom>=pillar.bottom_radius()))return false;
         constexpr size_t steps=45;
         auto prep=[](indexed_triangle_set& mesh){
             if(mesh.vertices.empty()||mesh.indices.empty()||mesh.indices.size()>250000||
@@ -262,7 +269,8 @@ void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
                 std::any_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();}))return false;
             its_merge_vertices(mesh);its_remove_degenerate_faces(mesh);return !mesh.indices.empty();
         };
-        auto old_raw=get_mesh(pillar,steps),new_raw=get_mesh(Pillar(pillar.endpoint(),pillar.height,radius),steps);
+        Pillar candidate(pillar.endpoint(),pillar.height,new_top);candidate.lower_r=new_bottom;
+        auto old_raw=get_mesh(pillar,steps),new_raw=get_mesh(candidate,steps);
         if(!prep(old_raw)||!prep(new_raw))return false;
         const TriangleMesh old_mesh(std::move(old_raw)),new_mesh(std::move(new_raw));const auto old_box=old_mesh.bounding_box();
         const IndexedMesh new_index(new_mesh.its);
@@ -351,7 +359,7 @@ void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
         double radius=m_pillars[matched].r;
         if(req.percent<100){
             const double candidate=radius*req.percent/100.;
-            if(preserve_joints(matched,candidate))radius=candidate;
+            if(preserve_joints(matched,candidate,candidate))radius=candidate;
         }else radius=clear_pillar_override_radius(model,actual,matched,req.percent,safety_mm);
         if(std::abs(radius-m_pillars[matched].r)>1.e-8) {
             m_pillars[matched].r=radius;
@@ -359,31 +367,40 @@ void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
             ++m_pillar_width_applied;m_meshcache_valid=false;
         }
     }
+    // Taper is independent of the already regenerated top diameter.
+    // Shrinking remains a true geometric subset; expansion must pass the
+    // same existing-component prism and contact guard as square shafts.
+    size_t expand_components=0,expand_faces=0,expand_pairs=0;
+    for(const auto& request:requests){
+        if(ctl().cancelfn)ctl().cancelfn();
+        if(request.pillar_bottom_percent<50||request.pillar_bottom_percent>150)continue;
+        size_t selected=m_pillars.size(),count=0;
+        for(size_t i=0;i<m_pillars.size();++i)
+            if(crossbrace_axis_key(m_pillars[i].startpoint(),m_pillars[i].endpoint())==std::optional<CrossbraceAxisKey>{request.axis}){selected=i;++count;}
+        if(count!=1)continue;
+        auto& pillar=m_pillars[selected];const double bottom=pillar.r*request.pillar_bottom_percent/100.;
+        if(request.pillar_bottom_percent==100){++m_pillar_bottom_applied;continue;}
+        bool base_sized=true;
+        for(const auto& base:m_pedestals)if((base.pos-pillar.endpoint()).norm()<.0005&&bottom>base.r_bottom)base_sized=false;
+        if(!base_sized)continue;
+        const bool safe=bottom<pillar.r?preserve_joints(selected,pillar.r,bottom):
+            verify_pillar_expanded_prism(model,selected,bottom,safety_mm,expand_components,expand_faces,expand_pairs);
+        if(safe){pillar.lower_r=bottom;++m_pillar_bottom_applied;m_meshcache_valid=false;}
+    }
 }
 
-void SupportTreeBuilder::apply_pillar_shape_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm)
+bool SupportTreeBuilder::verify_pillar_expanded_prism(const IndexedMesh& model,size_t selected,double half_extent,double safety_mm,size_t& components,size_t& faces,size_t& near_pairs)
 {
-    m_pillar_shape_requested=0;m_pillar_shape_applied=0;
-    for(const auto& request:requests)if(request.pillar_shape==1)++m_pillar_shape_requested;
-    if(!m_pillar_shape_requested||requests.size()>64||m_pillars.size()>50000||!std::isfinite(safety_mm)||safety_mm<0.)return;
-    size_t components=0,faces=0,near_pairs=0;
+    if(selected>=m_pillars.size()||!std::isfinite(half_extent)||half_extent<=0.||!std::isfinite(safety_mm)||safety_mm<0.)return false;
+    const auto& pillar=m_pillars[selected];
+    if(pillar.height<=EPSILON||!pedestal_envelope_clear(model,pillar.endpoint(),half_extent,pillar.height,safety_mm))return false;
     constexpr size_t steps=45;
-    for(const auto& request:requests){
-        if(request.pillar_shape!=1)continue;
-        if(ctl().cancelfn)ctl().cancelfn();
-        size_t selected=m_pillars.size(),matches=0;
-        for(size_t i=0;i<m_pillars.size();++i)
-            if(crossbrace_axis_key(m_pillars[i].startpoint(),m_pillars[i].endpoint())==std::optional<CrossbraceAxisKey>{request.axis}){selected=i;++matches;}
-        if(matches!=1)continue;
-        auto& pillar=m_pillars[selected];
-        if(pillar.square||pillar.height<=EPSILON||pillar.r<=0.||!std::isfinite(pillar.r)||
-           !pedestal_envelope_clear(model,pillar.endpoint(),pillar.r,pillar.height,safety_mm))continue;
         // With the same actual side length, the new square contains the
         // old native round cylinder. Existing joints cannot be removed.
         // Every other physical component near the new padded square must
         // either be clear or already touch/intersect the actual old shaft.
         auto raw=get_mesh(pillar,steps);its_merge_vertices(raw);its_remove_degenerate_faces(raw);
-        if(raw.indices.empty())continue;
+        if(raw.indices.empty())return false;
         const TriangleMesh old_mesh(std::move(raw));const SupportPoints no_tips;
         auto review=[&](const auto& component){
             if(ctl().cancelfn)ctl().cancelfn();
@@ -393,11 +410,11 @@ void SupportTreeBuilder::apply_pillar_shape_overrides(const IndexedMesh& model,c
             faces+=mesh.indices.size();
             if(std::any_of(mesh.vertices.begin(),mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite();})||
                std::any_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();}))return false;
-            const BoundingBoxf3 bb=bounding_box(mesh);const Vec3d lo=pillar.endpoint()-Vec3d::Constant(pillar.r+safety_mm+.001),
-                hi=pillar.startpoint()+Vec3d::Constant(pillar.r+safety_mm+.001);
+            const BoundingBoxf3 bb=bounding_box(mesh);const Vec3d lo=pillar.endpoint()-Vec3d::Constant(half_extent+safety_mm+.001),
+                hi=pillar.startpoint()+Vec3d::Constant(half_extent+safety_mm+.001);
             if((bb.max.cast<double>().array()<lo.array()).any()||(bb.min.cast<double>().array()>hi.array()).any())return true;
             const IndexedMesh index(mesh);
-            if(pedestal_envelope_clear(index,pillar.endpoint(),pillar.r,pillar.height,safety_mm))return true;
+            if(pedestal_envelope_clear(index,pillar.endpoint(),half_extent,pillar.height,safety_mm))return true;
             if(++near_pairs>64)return false;
             // Actual triangle surface contact is enough to establish an
             // already present native joint; disjoint uncertain pairs fail.
@@ -420,7 +437,28 @@ void SupportTreeBuilder::apply_pillar_shape_overrides(const IndexedMesh& model,c
         if(clear)for(const auto& bridge:m_crossbridges)if(!review(bridge)){clear=false;break;}
         if(clear)for(const auto& bridge:m_diffbridges)if(!review(bridge)){clear=false;break;}
         if(clear)for(const auto& anchor:m_anchors)if(!review(anchor)){clear=false;break;}
-        if(clear){pillar.square=true;++m_pillar_shape_applied;m_meshcache_valid=false;}
+    return clear;
+}
+
+void SupportTreeBuilder::apply_pillar_shape_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm)
+{
+    m_pillar_shape_requested=0;m_pillar_shape_applied=0;
+    for(const auto& request:requests)if(request.pillar_shape==1)++m_pillar_shape_requested;
+    if(!m_pillar_shape_requested||requests.size()>64||m_pillars.size()>50000||!std::isfinite(safety_mm)||safety_mm<0.)return;
+    size_t components=0,faces=0,near_pairs=0;
+    constexpr size_t steps=45;
+    for(const auto& request:requests){
+        if(request.pillar_shape!=1)continue;
+        if(ctl().cancelfn)ctl().cancelfn();
+        size_t selected=m_pillars.size(),matches=0;
+        for(size_t i=0;i<m_pillars.size();++i)
+            if(crossbrace_axis_key(m_pillars[i].startpoint(),m_pillars[i].endpoint())==std::optional<CrossbraceAxisKey>{request.axis}){selected=i;++matches;}
+        if(matches!=1)continue;
+        auto& pillar=m_pillars[selected];
+        if(pillar.square||pillar.height<=EPSILON||pillar.r<=0.||!std::isfinite(pillar.r))continue;
+        if(verify_pillar_expanded_prism(model,selected,std::max(pillar.r,pillar.bottom_radius()),safety_mm,components,faces,near_pairs)){
+            pillar.square=true;++m_pillar_shape_applied;m_meshcache_valid=false;
+        }
     }
 }
 
@@ -504,7 +542,7 @@ void SupportTreeBuilder::apply_pedestal_size_overrides(const IndexedMesh& model,
             base.r_bottom<base.r_top||base.r_bottom<pillar.r)continue;
         PedestalSizeInspection info;
         info.axis=*axis;info.base=base.pos;info.nominal_diameter=2.*base.r_bottom;info.nominal_height=base.height;
-        info.top_diameter=2.*base.r_top;info.pillar_diameter=2.*pillar.r;
+        info.top_diameter=2.*base.r_top;info.pillar_diameter=2.*pillar.bottom_radius();
         const CrossbraceWidthOverride* requested=nullptr;size_t matches=0;
         for(const auto& r:requests)if(r.axis==*axis&&(r.base_diameter_percent||r.base_height_percent)){requested=&r;++matches;}
         if(matches==1&&requested->base_diameter_percent>=50&&requested->base_diameter_percent<=150&&
@@ -519,7 +557,7 @@ void SupportTreeBuilder::apply_pedestal_size_overrides(const IndexedMesh& model,
             // prism check even at unchanged nominal side or smaller size.
             const bool square=requested->base_shape==1;
             const bool reducing=!square&&radius<=base.r_bottom&&height<=base.height;
-            if(radius>=std::max(base.r_top,pillar.r)&&height>=.1&&height<=pillar.height&&
+            if(radius>=std::max(base.r_top,pillar.bottom_radius())&&height>=.1&&height<=pillar.height&&
                 (reducing||enlargement_clear(base,pi->second.front(),radius,height))){
                 base.r_bottom=radius;base.height=height;base.square=square;++m_pedestal_sizes.applied;m_meshcache_valid=false;
             }
@@ -666,7 +704,7 @@ const indexed_triangle_set &SupportTreeBuilder::merge_and_cleanup()
         m_completed_members.reserve(m_pillars.size()+m_bridges.size()+m_crossbridges.size()+m_diffbridges.size());
         for (const auto& member : m_pillars)
             m_completed_members.push_back({member.startpoint(),member.endpoint(),
-                member.height > EPSILON ? member.r : 0.,member.r,SupportMemberKind::Pillar,member.square});
+                member.height > EPSILON ? member.r : 0.,member.bottom_radius(),SupportMemberKind::Pillar,member.square});
         for (const auto& member : m_bridges)
             m_completed_members.push_back({member.startp,member.endp,member.r,member.r,SupportMemberKind::Bridge});
         for (const auto& member : m_crossbridges)
@@ -694,7 +732,7 @@ indexed_triangle_set native_member_mesh(const SupportMember& m,size_t steps)
 {
     switch(m.kind) {
     case SupportMemberKind::Pillar:
-        {Pillar p(m.end,(m.start-m.end).norm(),m.start_radius);p.square=m.square;return get_mesh(p,steps);}
+        {Pillar p(m.end,(m.start-m.end).norm(),m.start_radius);p.square=m.square;p.lower_r=m.end_radius;return get_mesh(p,steps);}
     case SupportMemberKind::TaperedBridge:
         return get_mesh(DiffBridge(m.start,m.end,m.start_radius,m.end_radius),steps);
     default:
@@ -959,7 +997,7 @@ SupportMemberExactOverlap exact_support_member_overlap(const SupportMember& firs
            !std::isfinite(m.start_radius)||!std::isfinite(m.end_radius)||m.start_radius<=0.||m.end_radius<=0.||
            m.start.cwiseAbs().maxCoeff()>1.e6||m.end.cwiseAbs().maxCoeff()>1.e6||std::max(m.start_radius,m.end_radius)>1.e5)return false;
         switch(m.kind){
-        case SupportMemberKind::Pillar:return (m.start-m.end).head<2>().norm()<1.e-5&&std::abs(m.start_radius-m.end_radius)<1.e-8;
+        case SupportMemberKind::Pillar:return (m.start-m.end).head<2>().norm()<1.e-5;
         case SupportMemberKind::TaperedBridge:return true;
         case SupportMemberKind::Bridge:case SupportMemberKind::Crossbridge:case SupportMemberKind::ManualCrossbridge:
             return std::abs(m.start_radius-m.end_radius)<1.e-8;
@@ -1157,6 +1195,7 @@ SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
     report.pillar_width_overrides_requested=m_pillar_width_requested;
     report.pillar_width_overrides_applied=m_pillar_width_applied;
     report.pillar_shape_overrides_requested=m_pillar_shape_requested;report.pillar_shape_overrides_applied=m_pillar_shape_applied;
+    report.pillar_bottom_overrides_requested=m_pillar_bottom_requested;report.pillar_bottom_overrides_applied=m_pillar_bottom_applied;
     return report;
 }
 

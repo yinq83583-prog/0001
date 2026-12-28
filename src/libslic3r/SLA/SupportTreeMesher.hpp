@@ -72,10 +72,11 @@ inline indexed_triangle_set get_mesh(const Head &h, size_t steps)
 inline indexed_triangle_set get_mesh(const Pedestal &p, size_t steps);
 inline indexed_triangle_set get_mesh(const Pillar &p, size_t steps)
 {
-    if(p.square){Pedestal section(p.endpoint(),p.height,p.r,p.r);section.square=true;return get_mesh(section,steps);}
+    if(p.square){Pedestal section(p.endpoint(),p.height,p.bottom_radius(),p.r);section.square=true;return get_mesh(section,steps);}
     if(p.height > EPSILON) { // Endpoint is below the starting point
         // We just create a bridge geometry with the pillar parameters and
         // move the data.
+        if(std::abs(p.bottom_radius()-p.r)>1.e-9)return halfcone(p.height,p.bottom_radius(),p.r,p.endpoint(),steps);
         return cylinder(p.r, p.height, steps, p.endpoint());
     }
 

@@ -695,7 +695,7 @@ bool parse_crossbrace_width_overrides(const std::string& value,std::vector<Cross
     if(value.size()>8192)return false;
     std::istringstream in(value);in.imbue(std::locale::classic());
     std::string version;int count=0;
-    if(!(in>>version>>count) || (version!="v1"&&version!="v2"&&version!="v3"&&version!="v4") || count<0 || count>64)return false;
+    if(!(in>>version>>count) || (version!="v1"&&version!="v2"&&version!="v3"&&version!="v4"&&version!="v5") || count<0 || count>64)return false;
     std::vector<CrossbraceWidthOverride> parsed;
     parsed.reserve(size_t(count));
     for(int i=0;i<count;++i) {
@@ -703,11 +703,12 @@ bool parse_crossbrace_width_overrides(const std::string& value,std::vector<Cross
         for(int& v:row.axis)if(!(in>>v) || v < -1000000000 || v > 1000000000)return false;
         if(!(in>>row.percent))return false;
         if(version!="v1"&&!(in>>row.base_diameter_percent>>row.base_height_percent))return false;
-        if((version=="v3"||version=="v4")&&!(in>>row.base_shape))return false;
-        if(version=="v4"&&!(in>>row.pillar_shape))return false;
+        if((version=="v3"||version=="v4"||version=="v5")&&!(in>>row.base_shape))return false;
+        if((version=="v4"||version=="v5")&&!(in>>row.pillar_shape))return false;
+        if(version=="v5"&&!(in>>row.pillar_bottom_percent))return false;
         const bool has_base=row.base_diameter_percent!=0||row.base_height_percent!=0;
-        if(row.pillar_shape<0||row.pillar_shape>1||(row.pillar_shape&&(row.axis[0]!=row.axis[3]||row.axis[1]!=row.axis[4]||row.axis[2]>=row.axis[5]))||row.base_shape<0||row.base_shape>1||(row.base_shape&&!has_base)||!valid_width_axis(row.axis)|| (has_base&&!valid_base_size(row.axis,row.base_diameter_percent,row.base_height_percent)) ||
-           (row.percent==0?!has_base&&!row.pillar_shape:(row.percent<50||row.percent>150||
+        if((row.pillar_bottom_percent!=0&&(row.pillar_bottom_percent<50||row.pillar_bottom_percent>150||row.axis[0]!=row.axis[3]||row.axis[1]!=row.axis[4]||row.axis[2]>=row.axis[5]))||row.pillar_shape<0||row.pillar_shape>1||(row.pillar_shape&&(row.axis[0]!=row.axis[3]||row.axis[1]!=row.axis[4]||row.axis[2]>=row.axis[5]))||row.base_shape<0||row.base_shape>1||(row.base_shape&&!has_base)||!valid_width_axis(row.axis)|| (has_base&&!valid_base_size(row.axis,row.base_diameter_percent,row.base_height_percent)) ||
+           (row.percent==0?!has_base&&!row.pillar_shape&&!row.pillar_bottom_percent:(row.percent<50||row.percent>150||
                (row.percent<100&&(version=="v1"||row.axis[0]!=row.axis[3]||row.axis[1]!=row.axis[4]||row.axis[2]>=row.axis[5]))))||
            std::any_of(parsed.begin(),parsed.end(),[&](const auto& item){return item.axis==row.axis;}))return false;
         parsed.push_back(row);
@@ -721,17 +722,19 @@ bool parse_crossbrace_width_overrides(const std::string& value,std::vector<Cross
 std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWidthOverride>& entries)
 {
     if(entries.empty()||entries.size()>64)return {};
+    const bool v5=std::any_of(entries.begin(),entries.end(),[](const auto& row){return row.pillar_bottom_percent!=0;});
     const bool v4=std::any_of(entries.begin(),entries.end(),[](const auto& row){return row.pillar_shape!=0;});
     const bool v3=std::any_of(entries.begin(),entries.end(),[](const auto& row){return row.base_shape!=0;});
     const bool v2=std::any_of(entries.begin(),entries.end(),[](const auto& row){return row.base_diameter_percent||row.base_height_percent||(row.percent>0&&row.percent<100);});
     std::ostringstream out;out.imbue(std::locale::classic());
-    out<<(v4?"v4 ":v3?"v3 ":v2?"v2 ":"v1 ")<<entries.size();
+    out<<(v5?"v5 ":v4?"v4 ":v3?"v3 ":v2?"v2 ":"v1 ")<<entries.size();
     for(const auto& row:entries) {
         for(int v:row.axis)out<<' '<<v;
         out<<' '<<row.percent;
-        if(v2||v3||v4)out<<' '<<row.base_diameter_percent<<' '<<row.base_height_percent;
-        if(v3||v4)out<<' '<<row.base_shape;
-        if(v4)out<<' '<<row.pillar_shape;
+        if(v2||v3||v4||v5)out<<' '<<row.base_diameter_percent<<' '<<row.base_height_percent;
+        if(v3||v4||v5)out<<' '<<row.base_shape;
+        if(v4||v5)out<<' '<<row.pillar_shape;
+        if(v5)out<<' '<<row.pillar_bottom_percent;
     }
     std::vector<CrossbraceWidthOverride> verified;
     return parse_crossbrace_width_overrides(out.str(),verified)?out.str():std::string{};
@@ -744,13 +747,28 @@ bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entrie
     auto row=std::find_if(entries.begin(),entries.end(),[&](const auto& item){return item.axis==key;});
     if(percent==0) {
         if(row!=entries.end()){
-            if((row->base_diameter_percent&&row->base_height_percent)||row->pillar_shape)row->percent=0;
+            if((row->base_diameter_percent&&row->base_height_percent)||row->pillar_shape||row->pillar_bottom_percent)row->percent=0;
             else entries.erase(row);
         }
     } else if(row!=entries.end())row->percent=percent;
     else {
         if(entries.size()>=64)return false;
         entries.push_back({key,percent});
+    }
+    return true;
+}
+
+bool edit_pillar_bottom_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int percent)
+{
+    if((percent!=0&&(percent<50||percent>150))||!valid_width_axis(axis)||axis[0]!=axis[3]||axis[1]!=axis[4]||axis[2]>=axis[5])return false;
+    auto row=std::find_if(entries.begin(),entries.end(),[&](const auto& item){return item.axis==axis;});
+    if(row==entries.end()){
+        if(!percent)return true;
+        if(entries.size()>=64)return false;
+        CrossbraceWidthOverride value;value.axis=axis;value.percent=0;value.pillar_bottom_percent=percent;entries.push_back(value);
+    }else{
+        row->pillar_bottom_percent=percent;
+        if(!percent&&!row->percent&&!row->base_diameter_percent&&!row->base_height_percent&&!row->pillar_shape)entries.erase(row);
     }
     return true;
 }
@@ -765,7 +783,7 @@ bool edit_pillar_shape_override(std::vector<CrossbraceWidthOverride>& entries,co
         CrossbraceWidthOverride value;value.axis=axis;value.percent=0;value.pillar_shape=shape;entries.push_back(value);
     }else{
         row->pillar_shape=shape;
-        if(!shape&&!row->percent&&!row->base_diameter_percent&&!row->base_height_percent)entries.erase(row);
+        if(!shape&&!row->percent&&!row->base_diameter_percent&&!row->base_height_percent&&!row->pillar_bottom_percent)entries.erase(row);
     }
     return true;
 }
@@ -778,7 +796,7 @@ bool edit_pedestal_size_override(std::vector<CrossbraceWidthOverride>& entries,c
     auto row=std::find_if(entries.begin(),entries.end(),[&](const auto& item){return item.axis==axis;});
     if(reset){
         if(row!=entries.end()){
-            if(row->percent||row->pillar_shape){row->base_diameter_percent=0;row->base_height_percent=0;row->base_shape=0;}
+            if(row->percent||row->pillar_shape||row->pillar_bottom_percent){row->base_diameter_percent=0;row->base_height_percent=0;row->base_shape=0;}
             else entries.erase(row);
         }
     }else if(row!=entries.end()){row->base_diameter_percent=diameter;row->base_height_percent=height;row->base_shape=shape;}

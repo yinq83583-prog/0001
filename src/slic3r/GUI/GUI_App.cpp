@@ -4034,7 +4034,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual independent manually saved native head width rerouted and restored via real dialog and two undos preserved original contact";
                             *repair_stamp=0;*repair_stage=229001;return;
                         }
-                        if(*repair_stage>=229001&&*repair_stage<=229005){
+                        if(*repair_stage>=229001&&*repair_stage<=229007){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             if(object->sla_support_points!=*repair_points)throw std::runtime_error("Individual pillar reduction changed original support contacts");
@@ -4101,9 +4101,21 @@ void GUI_App::post_init()
                                 if(!plater_->can_undo())throw std::runtime_error("Actual square shaft is not undoable");
                                 plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
                             }
+                            if(*repair_stage==229006){
+                                std::vector<sla::CrossbraceWidthOverride> taper;
+                                if(found->member.square||std::abs(found->member.start_radius-*shrink_pillar_radius)>1e-6||
+                                   std::abs(found->member.end_radius-*shrink_pillar_radius*.75)>1e-6||
+                                   !sla::parse_crossbrace_width_overrides(encoded,taper)||encoded.rfind("v5 ",0)!=0||taper.size()!=1||
+                                   taper.front().pillar_bottom_percent!=75||report.pillar_bottom_overrides_applied!=1||
+                                   volume>=*lattice_volume_before-.01)throw std::runtime_error("Actual lower pillar diameter did not create a connected native tapered shaft");
+                                *repair_stamp=stamp;*repair_stage=229007;
+                                if(!plater_->can_undo())throw std::runtime_error("Actual tapered pillar change is not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
                             if(!encoded.empty()||report.pillar_width_overrides_requested||report.pillar_width_overrides_applied||
                                 report.pillar_shape_overrides_requested||report.pillar_shape_overrides_applied||found->member.square||
-                                std::abs(found->member.start_radius-*shrink_pillar_radius)>1e-6||std::abs(volume-*lattice_volume_before)>.01)
+                                report.pillar_bottom_overrides_requested||report.pillar_bottom_overrides_applied||
+                                std::abs(found->member.start_radius-*shrink_pillar_radius)>1e-6||std::abs(found->member.end_radius-*shrink_pillar_radius)>1e-6||std::abs(volume-*lattice_volume_before)>.01)
                                 throw std::runtime_error("Actual individual pillar restoration did not restore ordinary native support");
                             if(*repair_stage==229003){
                                 BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual connected native pillar diameter reduced through real member editor and undo restored ordinary support";
@@ -4132,7 +4144,31 @@ void GUI_App::post_init()
                                 timer->Start(1800);if(!*checked)throw std::runtime_error("Actual square pillar editor unavailable");
                                 *repair_stamp=stamp;*repair_stage=229004;return;
                             }
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected native square shaft retained physical side and connections and undo restored round pillar";
+                            if(*repair_stage==229005){
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual selected native square shaft retained physical side and connections and undo restored round pillar";
+                                const int selection=int(found-report.inspections.begin())+1;
+                                plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                                if(quality)quality->UpdateWindowUI();if(!quality||!quality->IsEnabled())return;
+                                timer->Stop();auto checked=std::make_shared<bool>(false);
+                                CallAfter([checked,selection]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));if(!dialog)return;
+                                    auto* members=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-support-member-choice",dialog));
+                                    auto* apply=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-one-brace-apply",dialog));
+                                    auto* percent=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-one-brace-percent",dialog));
+                                    auto* bottom=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-one-pillar-bottom",dialog));
+                                    if(members&&apply&&percent&&bottom&&size_t(selection)<members->GetCount()){
+                                        members->SetSelection(selection);wxCommandEvent choice(wxEVT_CHOICE,members->GetId());choice.SetEventObject(members);choice.SetInt(selection);members->GetEventHandler()->ProcessEvent(choice);
+                                        if(apply->IsEnabled()){apply->SetValue(true);wxCommandEvent check(wxEVT_CHECKBOX,apply->GetId());check.SetEventObject(apply);check.SetInt(1);apply->GetEventHandler()->ProcessEvent(check);
+                                            if(percent->IsEnabled()&&bottom->IsEnabled()){percent->SetValue("0");bottom->SetValue("75");*checked=true;}
+                                        }
+                                    }
+                                    dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);quality->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*checked)throw std::runtime_error("Actual lower pillar diameter editor unavailable");
+                                *repair_stamp=stamp;*repair_stage=229006;return;
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual independent lower pillar diameter produced tapered native shaft and undo restored constant diameter";
                             // Distinct actual current-plate models with a true
                             // vertical gap. A separate closed stand keeps the
                             // upper model's original physical bed frame.

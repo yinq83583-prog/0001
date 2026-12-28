@@ -225,6 +225,7 @@ struct CrossbraceWidthOverride {
     // v3: square base with the same physical nominal side dimension.
     int base_shape=0;
     int pillar_shape=0; // v4 independent real vertical section
+    int pillar_bottom_percent=0; // v5 relative to actual generated top side/diameter
 };
 struct PedestalSizeInspection {
     CrossbraceAxisKey axis{};
@@ -251,6 +252,7 @@ std::optional<CrossbraceAxisKey> crossbrace_axis_key(const Vec3d& a,const Vec3d&
 bool parse_crossbrace_width_overrides(const std::string& value,std::vector<CrossbraceWidthOverride>& out);
 std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWidthOverride>& entries);
 bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& key,int percent);
+bool edit_pillar_bottom_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int percent);
 bool edit_pillar_shape_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int shape);
 bool edit_pedestal_size_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int diameter_percent,int height_percent,int shape=0);
 // Enlarges a single generated vertical pillar without moving its endpoint
@@ -488,6 +490,7 @@ struct SupportMemberClearanceReport {
     size_t crossbrace_suppressions_requested=0,crossbrace_suppressions_applied=0;
     size_t pillar_width_overrides_requested=0,pillar_width_overrides_applied=0;
     size_t pillar_shape_overrides_requested=0,pillar_shape_overrides_applied=0;
+    size_t pillar_bottom_overrides_requested=0,pillar_bottom_overrides_applied=0;
     size_t candidate_pairs = 0, body_proximity_pairs = 0, end_region_pairs = 0;
     bool evaluated = false, limited = false;
     std::vector<SupportMemberInspection> inspections; // first 500 valid, actual source order

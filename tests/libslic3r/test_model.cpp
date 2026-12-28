@@ -3235,6 +3235,63 @@ TEST_CASE("SLA actual native square pillar keeps the shaft side and existing joi
     REQUIRE(old.objects.size()==1);const auto* old_saved=old.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(old_saved);CHECK(old_saved->value==encoded);
 }
 
+TEST_CASE("SLA native independent lower pillar diameter creates a real tapered shaft and preserves existing connections", "[Model][SLA]")
+{
+    auto source=make_cube(30,30,2);const sla::IndexedMesh model(source.its);
+    const Vec3d from(5,5,-10),top(5,5,-2),neighbor(15,5,-10);
+    const auto axis=sla::crossbrace_axis_key(from,top);REQUIRE(axis);
+    std::vector<sla::CrossbraceWidthOverride> request;
+    REQUIRE(sla::edit_pillar_bottom_override(request,*axis,75));
+    const auto encoded=sla::serialize_crossbrace_width_overrides(request);REQUIRE(encoded.rfind("v5 ",0)==0);
+    std::vector<sla::CrossbraceWidthOverride> decoded;REQUIRE(sla::parse_crossbrace_width_overrides(encoded,decoded));REQUIRE(decoded.size()==1);
+    CHECK(decoded.front().pillar_bottom_percent==75);REQUIRE(sla::edit_pillar_shape_override(decoded,*axis,1));
+    REQUIRE(sla::edit_pillar_bottom_override(decoded,*axis,0));REQUIRE(decoded.size()==1);CHECK(decoded.front().pillar_shape==1);
+    CHECK(sla::serialize_crossbrace_width_overrides(decoded).rfind("v4 ",0)==0);
+    sla::Pillar component(from,8.,.5);component.lower_r=.375;
+    TriangleMesh raw(sla::get_mesh(component,45));REQUIRE_FALSE(raw.empty());
+    const double factor=45.*std::sin(2.*PI/45.)*.5;
+    CHECK(raw.volume()==Catch::Approx(factor*8.*(.375*.375+.375*.5+.5*.5)/3.).margin(.001));
+    component.square=true;TriangleMesh square_taper(sla::get_mesh(component,45));
+    CHECK(square_taper.volume()==Catch::Approx(4.*8.*(.375*.375+.375*.5+.5*.5)/3.).margin(.001));
+    MeshSlicingParamsEx params;params.closing_radius=0.f;
+    const auto slices=slice_mesh_ex(raw.its,std::vector<float>{-9.f,-6.f,-3.f},params,[](){});
+    REQUIRE(slices.size()==3);REQUIRE(slices[1].size()==1);
+    CHECK(slices[1].front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(factor*.4375*.4375).margin(.001));
+    auto prepare=[&](sla::SupportTreeBuilder& builder){
+        const auto a=builder.add_pillar(from,8.,.5),b=builder.add_pillar(neighbor,8.,.5);
+        builder.add_pillar_base(a,1.5,2.);builder.add_pillar_base(b,1.5,2.);builder.ground_level=-10.;
+    };
+    sla::SupportTreeBuilder baseline,smaller,larger;prepare(baseline);prepare(smaller);prepare(larger);
+    baseline.apply_pillar_width_overrides(model,{},.02);smaller.apply_pillar_width_overrides(model,request,.02);
+    auto expand=request;REQUIRE(sla::edit_pillar_bottom_override(expand,*axis,150));larger.apply_pillar_width_overrides(model,expand,.02);
+    REQUIRE_FALSE(baseline.merge_and_cleanup().indices.empty());REQUIRE_FALSE(smaller.merge_and_cleanup().indices.empty());REQUIRE_FALSE(larger.merge_and_cleanup().indices.empty());
+    auto verify=[&](sla::SupportTreeBuilder& builder,double bottom){
+        const auto report=builder.member_clearance_report();REQUIRE(report.pillar_bottom_overrides_applied==1);
+        const auto row=std::find_if(report.inspections.begin(),report.inspections.end(),[&](const auto& r){return sla::crossbrace_axis_key(r.member.start,r.member.end)==axis;});
+        REQUIRE(row!=report.inspections.end());CHECK(row->member.start_radius==Catch::Approx(.5));CHECK(row->member.end_radius==Catch::Approx(bottom));
+    };
+    verify(smaller,.375);verify(larger,.75);
+    CHECK(std::abs(its_volume(smaller.retrieve_mesh(sla::MeshType::Support)))<std::abs(its_volume(baseline.retrieve_mesh(sla::MeshType::Support))));
+    CHECK(std::abs(its_volume(larger.retrieve_mesh(sla::MeshType::Support)))>std::abs(its_volume(baseline.retrieve_mesh(sla::MeshType::Support))));
+    auto obstruction=make_cube(.08,.08,.2);obstruction.translate(5.65f,5.f,-9.7f);
+    auto blocked_mesh=source;blocked_mesh.merge(obstruction);
+    sla::SupportTreeBuilder blocked;prepare(blocked);blocked.apply_pillar_width_overrides(sla::IndexedMesh(blocked_mesh.its),expand,.02);
+    REQUIRE_FALSE(blocked.merge_and_cleanup().indices.empty());CHECK(blocked.member_clearance_report().pillar_bottom_overrides_applied==0);
+    for(const auto& row:blocked.member_clearance_report().inspections)CHECK(row.member.start_radius==row.member.end_radius);
+    Model project;auto* object=project.add_object();object->add_volume(source,false);object->add_instance();
+    object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(encoded));
+    ScopedSlic3rTemporaryDir temp("entropy_tapered_pillar_3mf");project.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const auto path=(temp.path()/"taper-native.3mf").string();StoreParams sp;sp.path=path.c_str();sp.model=&project;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(path.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==1);const auto* native=reopened.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(native);CHECK(native->value==encoded);
+    const auto legacy=(temp.path()/"taper-legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&project,&config,false));
+    Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));
+    REQUIRE(old.objects.size()==1);const auto* old_saved=old.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(old_saved);CHECK(old_saved->value==encoded);
+}
+
 TEST_CASE("SLA independent manually saved native head widths reroute atomically and keep the original tree when unverified", "[Model][SLA]")
 {
     const auto cube=make_cube(20,20,10);

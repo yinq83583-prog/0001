@@ -4336,6 +4336,111 @@ void GUI_App::post_init()
                             if(!restored.evaluated||restored.enclosed_components!=1||!object->sla_drain_holes.empty())throw std::runtime_error("One undo did not restore actual closed cavity and hole metadata");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual candidate drain canceled then confirmed native extended cutter resliced and undo restored closed cavity";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual candidate explicit shared-copy count confirmed in native dialog";
+                            // Build a real second source-model copy on the current plate. Keep
+                            // the previously verified single-copy workflow, including its undo.
+                            plater_->take_snapshot("SLA shared drain fixture");
+                            auto* sibling=object->add_instance(*object->instances.front());
+                            sibling->set_offset(sibling->get_offset()+Vec3d(25,0,0));
+                            object->invalidate_bounding_box();
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            plater_->changed_object(*object);
+                            *repair_stage=2042;
+                            plater_->reslice_SLA_until_step(slaposSliceSupports,*object);
+                            return;
+                        }
+                        if(*repair_stage==2042){
+                            auto* object=find_object();auto* view=plater_->get_view3D_canvas3D();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!view||object->instances.size()!=2||
+                               !printed->is_step_done(slaposObjectSlice)||!printed->is_step_done(slaposSliceSupports))return;
+                            if(printed->instances().size()!=2)throw std::runtime_error("Actual current plate shared drain fixture did not include two copies");
+                            const auto cavity=printed->cavity_report(500000,false,0,0.,1,0);
+                            if(!cavity.selected_cavity_valid||cavity.enclosed_components!=1)throw std::runtime_error("Actual shared model cavity fixture unavailable");
+                            const size_t middle=(cavity.selected_cavity_first_layer+cavity.selected_cavity_last_layer)/2;
+                            const auto choice=object->instances.front()->id().id;
+                            const auto joint=plater_->sla_print().review_shared_cavity_bore(object->id(),choice,1,middle,2.,object);
+                            if(!joint.evaluated||!joint.all_clear||joint.clear_instances!=2)throw std::runtime_error("Actual two native copies did not pass physical joint bore fixture review");
+                            const auto plan=plater_->sla_print().prepare_cavity_bore_placement(object->id(),choice,1,middle,2.,object);
+                            if(!plan.valid||plan.source_instances.size()!=2)throw std::runtime_error("Shared physical candidate plan unavailable");
+                            const auto& objects=plater_->model().objects;
+                            const auto found=std::find(objects.begin(),objects.end(),object);
+                            if(found==objects.end())throw std::runtime_error("Shared source model missing");
+                            view->get_selection().add_instance(unsigned(std::distance(objects.begin(),found)),0,true);
+                            if(!view->get_selection().is_single_full_instance()||view->get_selection().get_instance_idx()!=0)return;
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-wall-thickness",mainframe);
+                            if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            timer->Stop();auto accepted=std::make_shared<bool>(false);
+                            CallAfter([this,accepted,middle](){
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-wall-dialog"));if(!dialog)return;
+                                auto* component=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-cavity-component",dialog));
+                                auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-pocket-layer",dialog));
+                                auto* apply=wxWindow::FindWindowByName("entropy-sla-pocket-layer-apply",dialog);
+                                auto* bore=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-cavity-bore-check",dialog));
+                                auto* joint_check=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-cavity-shared-bore-check",dialog));
+                                auto* diameter=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-cavity-bore-diameter",dialog));
+                                auto* place=wxWindow::FindWindowByName("entropy-sla-cavity-bore-place",dialog);
+                                auto* confirm=wxWindow::FindWindowByName("entropy-sla-candidate-drain-confirm",dialog);
+                                auto* cancel=wxWindow::FindWindowByName("entropy-sla-candidate-drain-cancel",dialog);
+                                auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-wall-detail",dialog));
+                                if(component&&layer&&apply&&bore&&joint_check&&diameter&&place&&confirm&&cancel&&detail){
+                                    auto click=[](wxWindow* item){wxCommandEvent e(wxEVT_BUTTON,item->GetId());e.SetEventObject(item);item->GetEventHandler()->ProcessEvent(e);};
+                                    component->SetValue(1);layer->SetValue(int(middle));diameter->SetValue("2.0");bore->SetValue(true);
+                                    joint_check->SetValue(false);click(apply);const bool blocked_without_review=!place->IsEnabled();
+                                    joint_check->SetValue(true);click(apply);
+                                    const bool reviewed=detail->GetValue().Contains(_L("Total source model instances")+": 2")&&detail->GetValue().Contains(_L("Joint instances cleared")+": 2")&&detail->GetValue().Contains(_L("Joint instance review result")+": "+_L("All source instances checked and cleared"));
+                                    if(blocked_without_review&&reviewed&&place->IsEnabled()){
+                                        click(place);
+                                        if(confirm->IsEnabled()&&cancel->IsEnabled()&&detail->GetValue().Contains(_L("Affected shared model copies")+": 2")){
+                                            click(cancel);
+                                            const auto& models=plater_->model().objects;
+                                            const bool canceled=models.size()==1&&models.front()->instances.size()==2&&models.front()->sla_drain_holes.empty()&&!confirm->IsEnabled()&&place->IsEnabled();
+                                            if(canceled){
+                                                click(place);
+                                                if(confirm->IsEnabled()&&detail->GetValue().Contains(_L("Affected shared model copies")+": 2")){
+                                                    click(confirm);*accepted=true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if(dialog->IsModal())dialog->EndModal(wxID_OK);
+                            });
+                            wxCommandEvent event(wxEVT_BUTTON,button->GetId());event.SetEventObject(button);button->GetEventHandler()->ProcessEvent(event);
+                            object=find_object();
+                            if(!*accepted||!object||object->instances.size()!=2||object->sla_drain_holes.size()!=1||object->sla_drain_holes.front()!=plan.hole)
+                                throw std::runtime_error("Real joint confirmation did not preserve both copies and save one shared physical hole");
+                            *repair_stage=2043;if(!timer->Start(1800))throw std::runtime_error("Shared bore verification timer could not start");return;
+                        }
+                        if(*repair_stage==2043){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed)return;
+                            if(!printed->is_step_done(slaposObjectSlice)||printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp){
+                                static bool requested=false;if(!requested){requested=true;plater_->reslice_SLA_until_step(slaposObjectSlice,*object);}return;
+                            }
+                            const auto actual=printed->cavity_report();
+                            if(!actual.evaluated||actual.enclosed_components!=0||object->instances.size()!=2||printed->instances().size()!=2||object->sla_drain_holes.size()!=1)
+                                throw std::runtime_error("Actual two included source copies did not retain shared native drain through reslice");
+                            if(!plater_->can_undo())throw std::runtime_error("Actual joint confirmation not undoable");
+                            *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                            *repair_stage=2044;plater_->undo();return;
+                        }
+                        if(*repair_stage==2044){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed)return;
+                            if(!printed->is_step_done(slaposObjectSlice)||printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp){
+                                static bool requested=false;if(!requested){requested=true;plater_->reslice_SLA_until_step(slaposObjectSlice,*object);}return;
+                            }
+                            if(object->instances.size()!=2||printed->instances().size()!=2||!object->sla_drain_holes.empty()||printed->cavity_report().enclosed_components!=1)
+                                throw std::runtime_error("One undo did not preserve both original shared copies and restore the closed cavity");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real two-copy joint drain blocked without review confirmed once resliced both copies and undo restored cavity";
+                            if(!plater_->can_undo())throw std::runtime_error("Actual shared fixture snapshot missing");
+                            *repair_stage=2045;plater_->undo();return;
+                        }
+                        if(*repair_stage==2045){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposObjectSlice))return;
+                            if(object->instances.size()!=1||printed->instances().size()!=1||!object->sla_drain_holes.empty())throw std::runtime_error("Shared fixture undo did not restore single unmodified model");
                             *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
                             // Test a real watertight open cup before returning to
                             // the original solid fixture. Native layer regions

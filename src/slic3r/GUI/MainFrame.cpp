@@ -4257,12 +4257,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 const auto* po=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
                 if (!po) { detail->SetValue(_L("Slice the selected SLA model before cavity analysis.")); return; }
+                const ModelObject* source=nullptr;
+                for(const auto* o:m_plater->model().objects)if(o&&o->id()==object_id){source=o;break;}
                 SLACavityReport report;SLABorePlateReview bore_plate;SLASharedBoreReview shared_bore;
                 try {
                     wxBusyCursor busy;
                     report=po->cavity_report(500000,show_volume->GetValue(),requested_layer,min_vent,requested_component,requested_layer,requested_diameter);
                     if(report.selected_cavity_bore.valid) bore_plate=m_plater->sla_print().review_bore_plate_obstacles(object_id,instance_id,report.selected_cavity_wall_ray,report.selected_cavity_bore);
-                    if(shared_bore_check->GetValue()&&report.selected_cavity_bore.valid){const ModelObject* source=nullptr;for(const auto* o:m_plater->model().objects)if(o&&o->id()==object_id){source=o;break;}if(source)shared_bore=m_plater->sla_print().review_shared_cavity_bore(object_id,instance_id,requested_component,requested_layer,requested_diameter,source);}
+                    if(source&&shared_bore_check->GetValue()&&report.selected_cavity_bore.valid)shared_bore=m_plater->sla_print().review_shared_cavity_bore(object_id,instance_id,requested_component,requested_layer,requested_diameter,source);
                 } catch (const std::exception& e) {
                     detail->SetValue(from_u8(e.what())); return;
                 }
@@ -4470,7 +4472,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     Pointf3s bore_lines;
                     const bool bore_checks_clear=report.selected_cavity_bore_solid.valid&&report.selected_cavity_bore_solid.inner_cap_clear&&report.selected_cavity_bore_solid.outer_cap_clear&&report.selected_cavity_bore_clearance.evaluated&&report.selected_cavity_bore_clearance.clear&&bore_plate.evaluated&&bore_plate.clear;
-                    bore_place->Enable(instance_id&&bore_checks_clear&&requested_diameter>0.&&requested_component>0&&po->model_object()&&(po->model_object()->instances.size()==1||(shared_bore_check->GetValue()&&shared_bore.evaluated&&shared_bore.all_clear)));
+                    bore_place->Enable(instance_id&&bore_checks_clear&&requested_diameter>0.&&requested_component>0&&source&&(source->instances.size()==1||(shared_bore_check->GetValue()&&shared_bore.evaluated&&shared_bore.all_clear)));
                     if(bore_preview->GetValue()&&requested_diameter>0.&&report.selected_cavity_bore.valid){
                         bore_lines=sla_bore_candidate_wireframe(report.selected_cavity_wall_ray,report.selected_cavity_bore);
                         if(!bore_lines.empty())message+=_L("Candidate wireframe")+": "+(bore_checks_clear?_L("Green: sampled and solid obstacle checks cleared"):_L("Amber: incomplete or obstructed geometry checks"))+"\n";
@@ -4546,9 +4548,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(!selection.is_from_single_instance()||oi<0||ii<0||size_t(oi)>=objects.size()||objects[size_t(oi)]->id()!=object_id||size_t(ii)>=objects[size_t(oi)]->instances.size()||objects[size_t(oi)]->instances[size_t(ii)]->id().id!=instance_id)return nullptr;
                 return objects[size_t(oi)];
             };
-            auto candidate_plan=[this,object_id,instance_id,bore_check,bore_diameter,cavity_component,pocket_layer,current_bore_object,detail]()->SLABorePlacementPlan{
+            auto candidate_plan=[this,object_id,instance_id,bore_check,bore_diameter,cavity_component,pocket_layer,current_bore_object,detail,shared_bore_check]()->SLABorePlacementPlan{
                 double diameter=0.;
-                const auto* source_model=current_bore_object();if(!source_model||!bore_check->GetValue()||!bore_diameter->GetValue().ToDouble(&diameter))return {};
+                const auto* source_model=current_bore_object();if(!source_model||!bore_check->GetValue()||!bore_diameter->GetValue().ToDouble(&diameter)||(source_model->instances.size()!=1&&!shared_bore_check->GetValue()))return {};
                 try{wxBusyCursor busy;return m_plater->sla_print().prepare_cavity_bore_placement(object_id,instance_id,size_t(cavity_component->GetValue()),size_t(pocket_layer->GetValue()),diameter,source_model);}
                 catch(const std::exception& e){detail->SetValue(from_u8(e.what()));return {};}
             };

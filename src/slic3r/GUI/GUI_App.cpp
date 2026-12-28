@@ -4079,8 +4079,8 @@ void GUI_App::post_init()
                             // upper model's original physical bed frame.
                             auto roof=make_cube(10,10,2);roof.translate(0.f,0.f,4.5f);
                             auto stand=make_cube(4,4,4.5);stand.translate(-7.f,4.f,0.f);roof.merge(stand);
-                            auto* volume=object->volumes.front();volume->set_mesh(std::move(roof));volume->set_transformation(Geometry::Transformation(Transform3d::Identity()));
-                            volume->set_new_unique_id();volume->calculate_convex_hull();volume->invalidate_convex_hull_2d();object->invalidate_bounding_box();
+                            auto* fixture_volume=object->volumes.front();fixture_volume->set_mesh(std::move(roof));fixture_volume->set_transformation(Geometry::Transformation(Transform3d::Identity()));
+                            fixture_volume->set_new_unique_id();fixture_volume->calculate_convex_hull();fixture_volume->invalidate_convex_hull_2d();object->invalidate_bounding_box();
                             object->name="Actual upper cross-miniature fixture";object->sla_support_points.clear();object->sla_points_status=sla::PointsStatus::NoPoints;
                             object->sla_drain_holes.clear();for(const char* key:{"supports_enable","pad_enable","hollowing_enable"})object->config.set_key_value(key,new ConfigOptionBool(false));
                             for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links","support_manual_mini_links","support_manual_head_widths"})
@@ -4155,6 +4155,7 @@ void GUI_App::post_init()
                                 if(value&&!value->value.empty())throw std::runtime_error("Read-only cross-model review wrote miniature support data");
                             }
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual cross-model miniature candidate review identified two real instances and drew three native members without writing supports";
+                            timer->Start(1800);
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");
                             const auto* value=tab->get_config()->option("support_pillar_diameter");

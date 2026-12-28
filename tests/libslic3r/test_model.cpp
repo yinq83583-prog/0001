@@ -5152,11 +5152,61 @@ TEST_CASE("SLA miniature supports verify both model contacts and generate actual
     REQUIRE(load_3mf(old.c_str(),legacy_cfg,legacy_ctxt,&legacy,false));REQUIRE(legacy.objects.size()==1);
     const auto* legacy_value=legacy.objects.front()->config.get().option<ConfigOptionString>("support_manual_mini_links");REQUIRE(legacy_value);CHECK(legacy_value->value==encoded);
     CHECK_FALSE(legacy.objects.front()->config.get().has("support_pillar_diameter"));
+    auto custom=request;custom.lower_tip_diameter=.25;custom.upper_head_length=.55;custom.lower_head_length=.3;
+    const auto custom_encoded=sla::serialize_mini_support_requests({custom});REQUIRE(custom_encoded.rfind("v2 ",0)==0);
+    object->config.set_key_value("support_manual_mini_links",new ConfigOptionString(custom_encoded));
+    const std::string new_native=(temp.path()/"mini-native-v2.3mf").string();sp.path=new_native.c_str();REQUIRE(store_bbs_3mf(sp));
+    Model reopened_v2;reopened_v2.set_backup_path((temp.path()/"loaded-v2-backup").string());DynamicPrintConfig loaded_v2;ConfigSubstitutionContext ctxt_v2{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates_v2;std::vector<Preset*> presets_v2;ScopeGuard cleanup_v2([&]{release_PlateData_list(plates_v2);for(auto* preset:presets_v2)delete preset;});
+    bool bbl_v2=false,orca_v2=false;Semver version_v2;
+    REQUIRE(load_bbs_3mf(new_native.c_str(),&loaded_v2,&ctxt_v2,&reopened_v2,&plates_v2,&presets_v2,&bbl_v2,&orca_v2,&version_v2,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened_v2.objects.size()==1);const auto* value_v2=reopened_v2.objects.front()->config.get().option<ConfigOptionString>("support_manual_mini_links");
+    REQUIRE(value_v2);CHECK(value_v2->value==custom_encoded);
+    const std::string old_v2=(temp.path()/"mini-legacy-v2.3mf").string();REQUIRE(store_3mf(old_v2.c_str(),&project,&config,false));
+    Model legacy_v2;DynamicPrintConfig cfg_v2;ConfigSubstitutionContext old_ctxt_v2{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(old_v2.c_str(),cfg_v2,old_ctxt_v2,&legacy_v2,false));REQUIRE(legacy_v2.objects.size()==1);
+    const auto* old_value_v2=legacy_v2.objects.front()->config.get().option<ConfigOptionString>("support_manual_mini_links");REQUIRE(old_value_v2);CHECK(old_value_v2->value==custom_encoded);
     object->config.set_key_value("support_manual_mini_links",new ConfigOptionString("v1 1 5"));
     const std::string malformed=(temp.path()/"mini-malformed.3mf").string();REQUIRE(store_3mf(malformed.c_str(),&project,&config,false));
     Model rejected;DynamicPrintConfig bad_cfg;ConfigSubstitutionContext bad_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
     CHECK_FALSE(load_3mf(malformed.c_str(),bad_cfg,bad_ctxt,&rejected,false));
 
+}
+
+TEST_CASE("SLA miniature supports preserve independent lower contact diameter and exposed head lengths", "[Model][SLA]")
+{
+    auto lower=make_cube(10,10,2),upper=make_cube(10,10,2);upper.translate(0.f,0.f,4.5f);its_merge(lower.its,upper.its);
+    const sla::IndexedMesh model(lower.its);
+    sla::MiniSupportRequest ordinary;ordinary.upper=Vec3d(8,8,4.5);
+    auto custom=ordinary;custom.upper=Vec3d(4,4,4.5);custom.lower_tip_diameter=.25;custom.upper_head_length=.55;custom.lower_head_length=.3;
+    const auto plan=sla::plan_mini_support(model,custom,0.);REQUIRE(plan);
+    CHECK(plan->segments.front().start_radius==Catch::Approx(.125));CHECK(plan->segments.back().end_radius==Catch::Approx(.175));
+    CHECK(plan->segments.front().end.z()-plan->lower.z()==Catch::Approx(.3));
+    CHECK(plan->upper.z()-plan->segments.back().start.z()==Catch::Approx(.55));
+    CHECK(plan->segments[1].end.z()-plan->segments[1].start.z()==Catch::Approx(1.66));
+    auto no_shaft=custom;no_shaft.upper_head_length=2.3;CHECK_FALSE(sla::plan_mini_support(model,no_shaft,0.));
+    auto too_wide=custom;too_wide.lower_tip_diameter=.51;CHECK_FALSE(sla::valid_mini_support_request(too_wide));
+    auto too_short=custom;too_short.lower_head_length=.01;CHECK_FALSE(sla::valid_mini_support_request(too_short));
+    const auto old=sla::serialize_mini_support_requests({ordinary});REQUIRE(old.rfind("v1 ",0)==0);
+    std::vector<sla::MiniSupportRequest> parsed;REQUIRE(sla::parse_mini_support_requests(old,parsed));REQUIRE(parsed.size()==1);
+    CHECK(parsed[0].lower_tip_diameter==0.);CHECK(parsed[0].upper_head_length==0.);CHECK(parsed[0].lower_head_length==0.);
+    const auto mixed=sla::serialize_mini_support_requests({ordinary,custom});REQUIRE(mixed.rfind("v2 ",0)==0);
+    REQUIRE(sla::parse_mini_support_requests(mixed,parsed));REQUIRE(parsed.size()==2);
+    CHECK(parsed[0].lower_tip_diameter==0.);CHECK(parsed[1].lower_tip_diameter==Catch::Approx(.25));
+    CHECK(parsed[1].upper_head_length==Catch::Approx(.55));CHECK(parsed[1].lower_head_length==Catch::Approx(.3));
+    CHECK(sla::serialize_mini_support_requests(parsed)==mixed);
+    CHECK_FALSE(sla::parse_mini_support_requests(mixed.substr(0,mixed.find_last_of(' ')),parsed));CHECK(parsed.empty());
+    CHECK_FALSE(sla::parse_mini_support_requests(mixed+" 0",parsed));CHECK(parsed.empty());
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=0.;cfg.manual_mini_supports={custom};
+    const auto tree=sla::SupportTree::create(sla::SupportableMesh(lower.its,{},cfg));REQUIRE(tree);
+    REQUIRE_FALSE(tree->retrieve_mesh(sla::MeshType::Support).indices.empty());
+    const auto layers=tree->slice({2.1f,3.2f,4.4f},0.f);REQUIRE(layers.size()==3);
+    for(const auto& layer:layers)REQUIRE(layer.size()==1);
+    const double lower_radius=.125+(.25-.125)*.18/.38;
+    const double upper_radius=.25+(.175-.25)*.45/.63;
+    CHECK(layers[0].front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(PI*lower_radius*lower_radius).margin(.015));
+    CHECK(layers[1].front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(PI*.25*.25).margin(.015));
+    CHECK(layers[2].front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(PI*upper_radius*upper_radius).margin(.015));
 }
 
 TEST_CASE("SLA miniature supports verify tilted planar contact footprints and sufficient penetration", "[Model][SLA]")
@@ -5180,6 +5230,10 @@ TEST_CASE("SLA miniature supports verify tilted planar contact footprints and su
     CHECK(plan->lower.x()==Catch::Approx(fixture.second.x()).margin(.001));
     CHECK(plan->segments.front().start.z()==Catch::Approx(plan->lower.z()-.18).margin(.001));
     CHECK(plan->segments.back().end.z()==Catch::Approx(plan->upper.z()+.18).margin(.001));
+    auto asym=request;asym.lower_tip_diameter=.25;asym.upper_head_length=.55;asym.lower_head_length=.3;
+    const auto asym_plan=sla::plan_mini_support(model,asym,0.);REQUIRE(asym_plan);
+    CHECK(asym_plan->segments.front().start_radius==Catch::Approx(.125));
+    auto too_short_head=asym;too_short_head.lower_head_length=.05;CHECK_FALSE(sla::plan_mini_support(model,too_short_head,0.));
     auto inadequate=request;inadequate.upper_penetration=.02;CHECK_FALSE(sla::plan_mini_support(model,inadequate,0.));
     inadequate=request;inadequate.lower_penetration=.02;CHECK_FALSE(sla::plan_mini_support(model,inadequate,0.));
     auto too_short=request;too_short.max_gap=2.;CHECK_FALSE(sla::plan_mini_support(model,too_short,0.));

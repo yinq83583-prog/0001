@@ -1862,11 +1862,12 @@ void GLCanvas3D::cancel_sla_point_drag()
     m_dirty = true;
 }
 
-void GLCanvas3D::configure_sla_mini_support_tool(bool enabled,const std::array<double,5>& dimensions)
+void GLCanvas3D::configure_sla_mini_support_tool(bool enabled,const std::array<double,8>& dimensions)
 {
     configure_sla_support_brush(0,m_sla_brush_distance,m_sla_brush_tip_radius*2.);
     sla::MiniSupportRequest check;check.max_gap=dimensions[0];check.shaft_diameter=dimensions[1];check.tip_diameter=dimensions[2];
     check.upper_penetration=dimensions[3];check.lower_penetration=dimensions[4];
+    check.lower_tip_diameter=dimensions[5];check.upper_head_length=dimensions[6];check.lower_head_length=dimensions[7];
     m_sla_mini_dimensions=dimensions;m_sla_mini_tool=enabled&&sla::valid_mini_support_request(check);
     set_as_dirty();
 }
@@ -1890,6 +1891,7 @@ bool GLCanvas3D::place_sla_mini_support(const Vec2d& screen)
     sla::MiniSupportRequest request;request.upper=po->trafo()*scene.inverse()*hit->position.cast<double>();
     request.max_gap=m_sla_mini_dimensions[0];request.shaft_diameter=m_sla_mini_dimensions[1];request.tip_diameter=m_sla_mini_dimensions[2];
     request.upper_penetration=m_sla_mini_dimensions[3];request.lower_penetration=m_sla_mini_dimensions[4];
+    request.lower_tip_diameter=m_sla_mini_dimensions[5];request.upper_head_length=m_sla_mini_dimensions[6];request.lower_head_length=m_sla_mini_dimensions[7];
     if(!sla::valid_mini_support_request(request))return false;
     const sla::IndexedMesh model(po->get_mesh_to_print().its);
     const auto& cfg=po->config();

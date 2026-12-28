@@ -1289,6 +1289,7 @@ void GUI_App::post_init()
         auto raster_ready_ticks = std::make_shared<int>(0);
         auto repair_stage = std::make_shared<int>(0);
         auto mini_slope_phase=std::make_shared<bool>(false);
+        auto mini_asymmetric_phase=std::make_shared<bool>(false);
         auto diagram_original=std::make_shared<std::string>();
         auto diagram_replacement=std::make_shared<std::string>();
         auto diagram_hash=std::make_shared<uint64_t>(0);
@@ -1322,7 +1323,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -3554,13 +3555,20 @@ void GUI_App::post_init()
                             const bool manual=*repair_stage==220003;
                             *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
                             timer->Stop();auto handled=std::make_shared<bool>(false);
-                            CallAfter([handled,manual,slope=*mini_slope_phase]{
+                            CallAfter([handled,manual,slope=*mini_slope_phase,asymmetric=*mini_asymmetric_phase]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-mini-dialog"));if(!dialog)return;
                                 if(slope){
                                     auto* upper=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-mini-upper-depth",dialog));
                                     auto* lower=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-mini-lower-depth",dialog));
                                     if(!upper||!lower){dialog->EndModal(wxID_CANCEL);return;}
                                     upper->SetValue("0.18");lower->SetValue("0.18");
+                                }
+                                if(asymmetric){
+                                    auto* tip=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-mini-lower-tip",dialog));
+                                    auto* upper=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-mini-upper-head",dialog));
+                                    auto* lower=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-mini-lower-head",dialog));
+                                    if(!tip||!upper||!lower){dialog->EndModal(wxID_CANCEL);return;}
+                                    tip->SetValue("0.25");upper->SetValue("0.55");lower->SetValue("0.3");
                                 }
                                 auto click=[](wxWindow* b){wxCommandEvent e(wxEVT_BUTTON,b->GetId());e.SetEventObject(b);b->GetEventHandler()->ProcessEvent(e);};
                                 if(manual){
@@ -3607,6 +3615,7 @@ void GUI_App::post_init()
                                     const auto hit=view->pick_sla_visible_face(q);if(!hit)continue;
                                     sla::MiniSupportRequest r;r.upper=printed->trafo()*scene.inverse()*hit->position.cast<double>();
                                     if(*mini_slope_phase){r.upper_penetration=.18;r.lower_penetration=.18;}
+                                    if(*mini_asymmetric_phase){r.lower_tip_diameter=.25;r.upper_head_length=.55;r.lower_head_length=.3;}
                                     if(sla::plan_mini_support(source,r,source.ground_level()-5.))pixel=q;
                                 }
                                 if(!pixel)throw std::runtime_error("No actual visible eligible downward miniature fixture contact");
@@ -3626,6 +3635,16 @@ void GUI_App::post_init()
                             const auto plan=sla::plan_mini_support(model,requests[0],model.ground_level()-5.);
                             if(!plan||std::abs(plan->gap-2.5)>.01||std::abs(its_volume(printed->support_mesh().its))<=*lattice_volume_before+.1)
                                 throw std::runtime_error("Actual miniature native support geometry was not produced");
+                            if(*mini_asymmetric_phase){
+                                const auto& spec=requests[0];
+                                if(saved->value.rfind("v2 ",0)!=0||std::abs(spec.lower_tip_diameter-.25)>1e-6||
+                                    std::abs(spec.upper_head_length-.55)>1e-6||std::abs(spec.lower_head_length-.3)>1e-6||
+                                    std::abs(plan->segments.front().start_radius-.125)>1e-6||
+                                    std::abs(plan->segments.back().end_radius-.175)>1e-6||
+                                    std::abs(plan->segments.front().end.z()-plan->lower.z()-.3)>1e-5||
+                                    std::abs(plan->upper.z()-plan->segments.back().start.z()-.55)>1e-5)
+                                    throw std::runtime_error("Actual asymmetric miniature dimensions or v2 metadata did not match the requested values");
+                            }
                             const auto report=printed->support_quality().member_clearance;
                             for(const auto& segment:plan->segments){
                                 bool found=false;
@@ -3672,7 +3691,14 @@ void GUI_App::post_init()
                                 *mini_slope_phase=true;*repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=220001;
                                 plater_->changed_mesh(int(index-models.begin()));plater_->reslice_SLA_supports(*object);return;
                             }
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual inclined miniature contacts generated native geometry from automatic and clicked candidates and undo preserved ordinary support";
+                            if(!*mini_asymmetric_phase){
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual inclined miniature contacts generated native geometry from automatic and clicked candidates and undo preserved ordinary support";
+                                // Keep the complete old default inclined run above.
+                                // Repeat the real automatic and clicked workflow with
+                                // independently requested lower tip and both head lengths.
+                                *mini_asymmetric_phase=true;*repair_stamp=0;*repair_stage=220001;return;
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual asymmetric miniature contact dimensions generated native v2 members via automatic and clicked placement and both undos preserved ordinary support";
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");
                             const auto* value=tab->get_config()->option("support_pillar_diameter");

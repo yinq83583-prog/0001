@@ -1841,13 +1841,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const size_t stamp=ready?po->step_state_with_timestamp(slaposSupportTree).timestamp:0;
             wxDialog dialog(this,wxID_ANY,_L("Miniature model-to-model supports"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-mini-dialog");auto* layout=new wxBoxSizer(wxVERTICAL);
-            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Short supports connect verified opposed planar model faces, never the build plate. Sloped patches up to 60 degrees require sufficient vertical tip penetration and head clearance. Unverified contacts and overlaps are rejected. Manual click or bounded automatic candidates."));
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Short supports connect verified opposed planar model faces, never the build plate. Sloped patches up to 60 degrees require sufficient vertical tip penetration and head clearance. Zero lower tip diameter inherits the upper diameter; zero head length uses the original automatic length. Requested head lengths are exposed axial lengths and must leave an actual shaft. Unverified contacts and overlaps are rejected."));
             note->Wrap(FromDIP(520));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(7));
-            auto* input=new wxFlexGridSizer(5,2,FromDIP(5),FromDIP(5));input->AddGrowableCol(1);
-            const std::array<wxString,5> labels={_L("Maximum gap (mm)"),_L("Miniature shaft diameter (mm)"),_L("Both tip diameters (mm)"),_L("Upper penetration (mm)"),_L("Lower penetration (mm)")};
-            const std::array<wxString,5> defaults={"3","0.5","0.35","0.08","0.08"};
-            std::array<wxTextCtrl*,5> fields{};
-            const std::array<const char*,5> field_names={"entropy-sla-mini-gap","entropy-sla-mini-shaft","entropy-sla-mini-tip","entropy-sla-mini-upper-depth","entropy-sla-mini-lower-depth"};
+            auto* input=new wxFlexGridSizer(8,2,FromDIP(5),FromDIP(5));input->AddGrowableCol(1);
+            const std::array<wxString,8> labels={_L("Maximum gap (mm)"),_L("Miniature shaft diameter (mm)"),_L("Upper tip diameter (mm)"),_L("Upper penetration (mm)"),_L("Lower penetration (mm)"),
+                _L("Lower tip diameter (0 = inherit)"),_L("Upper exposed head length (0 = auto)"),_L("Lower exposed head length (0 = auto)")};
+            const std::array<wxString,8> defaults={"3","0.5","0.35","0.08","0.08","0","0","0"};
+            std::array<wxTextCtrl*,8> fields{};
+            const std::array<const char*,8> field_names={"entropy-sla-mini-gap","entropy-sla-mini-shaft","entropy-sla-mini-tip","entropy-sla-mini-upper-depth","entropy-sla-mini-lower-depth",
+                "entropy-sla-mini-lower-tip","entropy-sla-mini-upper-head","entropy-sla-mini-lower-head"};
             for(size_t i=0;i<fields.size();++i){input->Add(new wxStaticText(&dialog,wxID_ANY,labels[i]),0,wxALIGN_CENTER_VERTICAL);fields[i]=new wxTextCtrl(&dialog,wxID_ANY,defaults[i]);fields[i]->SetName(field_names[i]);input->Add(fields[i],1,wxEXPAND);}
             layout->Add(input,0,wxEXPAND|wxALL,FromDIP(7));
             auto* status=new wxStaticText(&dialog,wxID_ANY,metadata_valid?_L("Saved miniature supports")+wxString::Format(": %llu",static_cast<unsigned long long>(existing.size())):_L("Invalid saved miniature supports. Clear or repair their settings."));
@@ -1863,10 +1865,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             preview->Enable(ready&&metadata_valid);manual->Enable(ready&&metadata_valid&&existing.size()<64);apply->Enable(false);clear->Enable(!original.empty());
             row->Add(preview,0,wxALL,FromDIP(3));row->Add(apply,0,wxALL,FromDIP(3));row->Add(manual,0,wxALL,FromDIP(3));
             layout->Add(row,0,wxEXPAND|wxALL,FromDIP(4));auto* bottom=new wxBoxSizer(wxHORIZONTAL);bottom->Add(clear,0,wxALL,FromDIP(3));bottom->AddStretchSpacer();bottom->Add(new wxButton(&dialog,wxID_CANCEL,_L("Cancel")),0,wxALL,FromDIP(3));layout->Add(bottom,0,wxEXPAND|wxALL,FromDIP(4));
-            std::array<double,5> selected_dimensions{};std::vector<sla::MiniSupportPlan> candidates;std::vector<sla::MiniSupportRequest> proposed;
-            auto read=[&](std::array<double,5>& dims)->std::optional<sla::MiniSupportRequest>{
+            std::array<double,8> selected_dimensions{};std::vector<sla::MiniSupportPlan> candidates;std::vector<sla::MiniSupportRequest> proposed;
+            auto read=[&](std::array<double,8>& dims)->std::optional<sla::MiniSupportRequest>{
                 for(size_t i=0;i<dims.size();++i)if(!fields[i]->GetValue().ToDouble(&dims[i])||!std::isfinite(dims[i]))return {};
                 sla::MiniSupportRequest r;r.max_gap=dims[0];r.shaft_diameter=dims[1];r.tip_diameter=dims[2];r.upper_penetration=dims[3];r.lower_penetration=dims[4];
+                r.lower_tip_diameter=dims[5];r.upper_head_length=dims[6];r.lower_head_length=dims[7];
                 return sla::valid_mini_support_request(r)?std::optional<sla::MiniSupportRequest>{r}:std::nullopt;
             };
             auto current=[&]()->const SLAPrintObject*{
@@ -1897,7 +1900,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             });
             manual->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!read(selected_dimensions)||!current()){status->SetLabel(_L("Invalid miniature support settings or source changed."));return;}dialog.EndModal(wxID_APPLY);});
             apply->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
-                std::array<double,5> dims{};auto r=read(dims);const auto* now=current();
+                std::array<double,8> dims{};auto r=read(dims);const auto* now=current();
                 if(!r||dims!=selected_dimensions||!now){status->SetLabel(_L("Parameters or source changed. Find candidates again."));return;}
                 proposed=existing;
                 for(size_t i=0;i<candidates.size();++i)if(list->IsChecked(unsigned(i))){r->upper=now->trafo().inverse()*candidates[i].upper;proposed.push_back(*r);}

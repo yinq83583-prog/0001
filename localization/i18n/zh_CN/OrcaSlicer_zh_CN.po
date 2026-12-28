@@ -44293,3 +44293,23 @@ msgstr "原生支撑参数更新被拒绝"
 
 msgid "Applied actual native support settings."
 msgstr "已应用实际原生支撑参数。"
+
+
+msgid "Short supports connect verified opposed planar model faces, never the build plate. Sloped patches up to 60 degrees require sufficient vertical tip penetration and head clearance. Zero lower tip diameter inherits the upper diameter; zero head length uses the original automatic length. Requested head lengths are exposed axial lengths and must leave an actual shaft. Unverified contacts and overlaps are rejected."
+msgstr "短支撑仅连接已验证的相对模型平面，不连接打印平台。60°以内斜面需满足竖直嵌入与锥头净空。底部接触直径为 0 时继承上部，头部长度为 0 时沿用原自动长度。设定的头长为外露轴向长度，必须留出实际柱身。未验证的接触及碰撞一律拒绝。"
+
+
+msgid "Upper tip diameter (mm)"
+msgstr "上端接触直径（mm）"
+
+
+msgid "Lower tip diameter (0 = inherit)"
+msgstr "下端接触直径（0 = 继承）"
+
+
+msgid "Upper exposed head length (0 = auto)"
+msgstr "上端外露锥段长度（0 = 自动）"
+
+
+msgid "Lower exposed head length (0 = auto)"
+msgstr "下端外露锥段长度（0 = 自动）"

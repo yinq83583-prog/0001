@@ -349,6 +349,9 @@ struct MiniSupportRequest {
     Vec3d upper=Vec3d::Zero();
     double max_gap=3.,shaft_diameter=.5,tip_diameter=.35;
     double upper_penetration=.08,lower_penetration=.08;
+    // Optional independent lower diameter and exposed axial head lengths.
+    // Zero retains the original symmetric/automatic v1 behavior.
+    double lower_tip_diameter=0.,upper_head_length=0.,lower_head_length=0.;
 };
 struct MiniSupportPlan {
     Vec3d upper=Vec3d::Zero(),lower=Vec3d::Zero();

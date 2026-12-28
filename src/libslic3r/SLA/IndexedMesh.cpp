@@ -877,18 +877,22 @@ bool valid_mini_support_request(const MiniSupportRequest& r)
         std::isfinite(r.shaft_diameter)&&r.shaft_diameter>=.1&&r.shaft_diameter<=3.&&
         std::isfinite(r.tip_diameter)&&r.tip_diameter>=.05&&r.tip_diameter<=r.shaft_diameter&&
         std::isfinite(r.upper_penetration)&&r.upper_penetration>=.02&&r.upper_penetration<=.4&&
-        std::isfinite(r.lower_penetration)&&r.lower_penetration>=.02&&r.lower_penetration<=.4;
+        std::isfinite(r.lower_penetration)&&r.lower_penetration>=.02&&r.lower_penetration<=.4&&
+        std::isfinite(r.lower_tip_diameter)&&(r.lower_tip_diameter==0.||(r.lower_tip_diameter>=.05&&r.lower_tip_diameter<=r.shaft_diameter))&&
+        std::isfinite(r.upper_head_length)&&(r.upper_head_length==0.||(r.upper_head_length>=.05&&r.upper_head_length<=5.))&&
+        std::isfinite(r.lower_head_length)&&(r.lower_head_length==0.||(r.lower_head_length>=.05&&r.lower_head_length<=5.));
 }
 
 bool parse_mini_support_requests(const std::string& value,std::vector<MiniSupportRequest>& out)
 {
     out.clear();if(value.empty())return true;
     std::istringstream stream(value);stream.imbue(std::locale::classic());
-    std::string version;size_t count=0;if(!(stream>>version>>count)||version!="v1"||count>64)return false;
+    std::string version;size_t count=0;if(!(stream>>version>>count)||(version!="v1"&&version!="v2")||count>64)return false;
     std::vector<MiniSupportRequest> parsed;parsed.reserve(count);
     for(size_t i=0;i<count;++i){
-        MiniSupportRequest r;if(!(stream>>r.upper.x()>>r.upper.y()>>r.upper.z()>>r.max_gap>>r.shaft_diameter>>r.tip_diameter>>r.upper_penetration>>r.lower_penetration)||
-            !valid_mini_support_request(r))return false;
+        MiniSupportRequest r;if(!(stream>>r.upper.x()>>r.upper.y()>>r.upper.z()>>r.max_gap>>r.shaft_diameter>>r.tip_diameter>>r.upper_penetration>>r.lower_penetration))return false;
+        if(version=="v2"&&!(stream>>r.lower_tip_diameter>>r.upper_head_length>>r.lower_head_length))return false;
+        if(!valid_mini_support_request(r))return false;
         if(std::any_of(parsed.begin(),parsed.end(),[&](const auto& p){return (p.upper-r.upper).norm()<.02;}))return false;
         parsed.push_back(r);
     }
@@ -900,10 +904,14 @@ std::string serialize_mini_support_requests(const std::vector<MiniSupportRequest
     if(requests.empty())return {};
     if(requests.size()>64)return {};
     std::ostringstream stream;stream.imbue(std::locale::classic());stream.precision(std::numeric_limits<double>::max_digits10);
-    stream<<"v1 "<<requests.size();
+    const bool asymmetric=std::any_of(requests.begin(),requests.end(),[](const auto& r){
+        return r.lower_tip_diameter!=0.||r.upper_head_length!=0.||r.lower_head_length!=0.;
+    });
+    stream<<(asymmetric?"v2 ":"v1 ")<<requests.size();
     for(const auto& r:requests){
         if(!valid_mini_support_request(r))return {};
         stream<<" "<<r.upper.x()<<" "<<r.upper.y()<<" "<<r.upper.z()<<" "<<r.max_gap<<" "<<r.shaft_diameter<<" "<<r.tip_diameter<<" "<<r.upper_penetration<<" "<<r.lower_penetration;
+        if(asymmetric)stream<<" "<<r.lower_tip_diameter<<" "<<r.upper_head_length<<" "<<r.lower_head_length;
     }
     std::vector<MiniSupportRequest> verified;
     return parse_mini_support_requests(stream.str(),verified)?stream.str():std::string{};
@@ -1072,8 +1080,14 @@ std::optional<MiniSupportPlan> plan_mini_support(const IndexedMesh& model,const 
     const Vec3d lower=lower_hit.position();
     const double gap=upper.z()-lower.z();
     if(!lower.allFinite()||lower.z()<ground_z+.05||gap<.15||gap>r.max_gap+1e-5)return {};
-    const double tip=r.tip_diameter*.5,shaft=r.shaft_diameter*.5,tip_box=tip+.006,shaft_box=std::max(tip,shaft)+.015;
-    const double head=std::min({.7,r.shaft_diameter,gap*.35});
+    const double upper_tip=r.tip_diameter*.5,lower_tip=(r.lower_tip_diameter>0.?r.lower_tip_diameter:r.tip_diameter)*.5;
+    const double shaft=r.shaft_diameter*.5,upper_tip_box=upper_tip+.006,lower_tip_box=lower_tip+.006,shaft_box=std::max({upper_tip,lower_tip,shaft})+.015;
+    const double auto_head=std::min({.7,r.shaft_diameter,gap*.35});
+    const double upper_head=r.upper_head_length>0.?r.upper_head_length:auto_head;
+    const double lower_head=r.lower_head_length>0.?r.lower_head_length:auto_head;
+    // Both requested axial lengths must leave a genuine positive shaft;
+    // never silently shorten either specified head to fit the gap.
+    if(gap-upper_head-lower_head<.02)return {};
     auto material_exit_ok=[&](const Vec3d& p,const Vec3d& dir,double penetration){
         const auto hit=model.query_ray_hit(p+epsilon*dir,dir);
         return hit.is_hit()&&hit.is_valid()&&hit.is_inside()&&std::isfinite(hit.distance())&&hit.distance()+epsilon>penetration+.003;
@@ -1082,10 +1096,10 @@ std::optional<MiniSupportPlan> plan_mini_support(const IndexedMesh& model,const 
     const bool horizontal=top_normal.head<2>().norm()<1.e-5&&lower_normal.head<2>().norm()<1.e-5;
     if(horizontal){
         // Preserve the previously verified horizontal-contact path exactly.
-        if(!mini_contact_footprint(model,upper,tip_box,true)||!mini_contact_footprint(model,lower,tip_box,false)||
+        if(!mini_contact_footprint(model,upper,upper_tip_box,true)||!mini_contact_footprint(model,lower,lower_tip_box,false)||
             !mini_open_box_clear(model,upper,shaft_box,lower.z()+epsilon,upper.z()-epsilon)||
-            !mini_open_box_clear(model,upper,tip_box,upper.z()+epsilon,upper.z()+r.upper_penetration+.003)||
-            !mini_open_box_clear(model,lower,tip_box,lower.z()-r.lower_penetration-.003,lower.z()-epsilon))return {};
+            !mini_open_box_clear(model,upper,upper_tip_box,upper.z()+epsilon,upper.z()+r.upper_penetration+.003)||
+            !mini_open_box_clear(model,lower,lower_tip_box,lower.z()-r.lower_penetration-.003,lower.z()-epsilon))return {};
     } else {
         // No inferred contact. Require complete coplanar coverage of a
         // square enclosing the entire shaft, enough requested center
@@ -1093,19 +1107,19 @@ std::optional<MiniSupportPlan> plan_mini_support(const IndexedMesh& model,const 
         // of the shaft across the two opposed planes including seam overlap.
         const double top_dev=mini_plane_deviation(top_normal,shaft_box);
         const double bottom_dev=mini_plane_deviation(lower_normal,shaft_box);
-        if(r.upper_penetration<=mini_plane_deviation(top_normal,tip_box)+.006||
-           r.lower_penetration<=mini_plane_deviation(lower_normal,tip_box)+.006||
-           head<=top_dev+epsilon+.005||head<=bottom_dev+epsilon+.005||
+        if(r.upper_penetration<=mini_plane_deviation(top_normal,upper_tip_box)+.006||
+           r.lower_penetration<=mini_plane_deviation(lower_normal,lower_tip_box)+.006||
+           upper_head<=top_dev+epsilon+.005||lower_head<=bottom_dev+epsilon+.005||
            lower.z()+bottom_dev+epsilon>=upper.z()-top_dev-epsilon)return {};
         if(!mini_tilted_footprint(model,upper,top_normal,shaft_box)||
            !mini_tilted_footprint(model,lower,lower_normal,shaft_box)||
            !mini_tilted_prism_clear(model,upper,top_normal,lower,lower_normal,shaft_box,r.lower_penetration,r.upper_penetration))return {};
     }
     MiniSupportPlan plan;plan.upper=upper;plan.lower=lower;plan.gap=gap;
-    const Vec3d a=lower-r.lower_penetration*up,b=lower+head*up,c=upper-head*up,d=upper+r.upper_penetration*up;
-    plan.segments={SupportMember{a,b,tip,shaft,SupportMemberKind::TaperedBridge},
+    const Vec3d a=lower-r.lower_penetration*up,b=lower+lower_head*up,c=upper-upper_head*up,d=upper+r.upper_penetration*up;
+    plan.segments={SupportMember{a,b,lower_tip,shaft,SupportMemberKind::TaperedBridge},
                    SupportMember{b-.005*up,c+.005*up,shaft,shaft,SupportMemberKind::Bridge},
-                   SupportMember{c,d,shaft,tip,SupportMemberKind::TaperedBridge}};
+                   SupportMember{c,d,shaft,upper_tip,SupportMemberKind::TaperedBridge}};
     return plan;
 }
 

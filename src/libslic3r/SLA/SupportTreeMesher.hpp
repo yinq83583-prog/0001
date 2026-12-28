@@ -69,8 +69,10 @@ inline indexed_triangle_set get_mesh(const Head &h, size_t steps)
     return mesh;
 }
 
+inline indexed_triangle_set get_mesh(const Pedestal &p, size_t steps);
 inline indexed_triangle_set get_mesh(const Pillar &p, size_t steps)
 {
+    if(p.square){Pedestal section(p.endpoint(),p.height,p.r,p.r);section.square=true;return get_mesh(section,steps);}
     if(p.height > EPSILON) { // Endpoint is below the starting point
         // We just create a bridge geometry with the pillar parameters and
         // move the data.

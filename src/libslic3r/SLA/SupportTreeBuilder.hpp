@@ -135,6 +135,7 @@ struct Junction: public SupportTreeNode {
 struct Pillar: public SupportTreeNode {
     double height, r;
     Vec3d endpt;
+    bool square=false;
     
     // If the pillar connects to a head, this is the id of that head
     bool starts_from_head = true; // Could start from a junction as well
@@ -248,6 +249,7 @@ class SupportTreeBuilder: public SupportTree {
     size_t m_manual_links_requested=0,m_manual_links_applied=0;
     size_t m_suppressions_requested=0,m_suppressions_applied=0;
     size_t m_pillar_width_requested=0,m_pillar_width_applied=0;
+    size_t m_pillar_shape_requested=0,m_pillar_shape_applied=0;
     PedestalSizeReport m_pedestal_sizes;
     size_t m_head_width_requested=0,m_head_width_applied=0;
     bool m_head_width_limited=false,m_head_width_blocked=false;
@@ -428,6 +430,7 @@ public:
     inline const std::vector<DiffBridge>& diffbridges() const { return m_diffbridges; }
     void suppress_redundant_crossbraces(const std::vector<CrossbraceAxisKey>& requests);
     void apply_pillar_width_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm);
+    void apply_pillar_shape_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm);
     void apply_pedestal_size_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,const std::vector<MiniSupportRequest>& miniatures,double safety_mm);
     PedestalSizeReport pedestal_size_report() const override {return m_member_metadata_ready?m_pedestal_sizes:PedestalSizeReport{};}
     const std::vector<Head>& actual_completed_heads() const {return m_completed_heads;}

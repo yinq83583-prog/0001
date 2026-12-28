@@ -3136,6 +3136,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 row(_L("Manual links generated"),members.manual_links_applied);
                 row(_L("Individual pillar diameter requests"),members.pillar_width_overrides_requested);
                 row(_L("Individual pillar diameter applied"),members.pillar_width_overrides_applied);
+                row(_L("Individual square pillar requests"),members.pillar_shape_overrides_requested);
+                row(_L("Individual square pillars applied"),members.pillar_shape_overrides_applied);
+                if(members.pillar_shape_overrides_requested!=members.pillar_shape_overrides_applied)message+=_L("Blocked square pillars retained their actual round shaft.")+"\n";
                 if(members.pillar_width_overrides_requested!=members.pillar_width_overrides_applied)
                     message+=_L("Unmatched or clearance-blocked pillar requests retained nominal diameter.")+"\n";
                 row(_L("Redundant crossbrace removal requests"),members.crossbrace_suppressions_requested);
@@ -3299,7 +3302,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     const auto& member=row.member;
                     value=" #"+wxString::Format("%llu",static_cast<unsigned long long>(row.index+1))+" "+kind_name(member.kind)+"\n"+
                         _L("Member axis length (mm)")+wxString::Format(": %.3f\n",(member.end-member.start).norm())+
-                        _L("Endpoint diameters (mm)")+wxString::Format(": %.3f / %.3f\n",2.*member.start_radius,2.*member.end_radius)+
+                        (member.square?_L("Square shaft side lengths (mm)"):_L("Endpoint diameters (mm)"))+wxString::Format(": %.3f / %.3f\n",2.*member.start_radius,2.*member.end_radius)+
                         _L("Print-frame start / end (mm)")+wxString::Format(": (%.3f, %.3f, %.3f) / (%.3f, %.3f, %.3f)\n",
                             member.start.x(),member.start.y(),member.start.z(),member.end.x(),member.end.y(),member.end.z())+
                         _L("Suspected body proximity pairs")+wxString::Format(": %llu; ",static_cast<unsigned long long>(row.body_pairs))+
@@ -3416,7 +3419,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const std::string original_overrides=printed->config().support_crossbrace_width_overrides.value;
             std::vector<sla::CrossbraceWidthOverride> overrides;
             const bool overrides_valid=sla::parse_crossbrace_width_overrides(original_overrides,overrides);
-            auto* one_apply=new wxCheckBox(&dialog,wxID_ANY,_L("Apply diameter override to the selected pillar or automatic crossbrace"));
+            auto* one_apply=new wxCheckBox(&dialog,wxID_ANY,_L("Apply selected member dimensions or pillar shape"));
             one_apply->SetName("entropy-sla-one-brace-apply");
             auto* one_row=new wxBoxSizer(wxHORIZONTAL);
             one_row->Add(one_apply,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(8));
@@ -3424,6 +3427,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             one_percent->SetName("entropy-sla-one-brace-percent");one_row->Add(one_percent,0,wxRIGHT,FromDIP(4));
             one_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("0 / pillar 50–150%, crossbrace 100–150%")),0,wxALIGN_CENTER_VERTICAL);
             layout->Add(one_row,0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
+            auto* shape_row=new wxBoxSizer(wxHORIZONTAL);
+            shape_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Native pillar cross-section")),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(8));
+            auto* one_shape=new wxChoice(&dialog,wxID_ANY);one_shape->SetName("entropy-sla-one-pillar-shape");
+            one_shape->Append(_L("Round shaft"));one_shape->Append(_L("Square shaft"));one_shape->SetSelection(0);one_shape->Disable();
+            shape_row->Add(one_shape,1,wxEXPAND);layout->Add(shape_row,0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
             auto* one_hint=new wxStaticText(&dialog,wxID_ANY,_L("Select a vertical pillar or automatic crossbrace above. Zero removes its override. Pillars allow 50–150%; reduction must preserve real existing component connections. Crossbraces allow 100–150%. Unmatched or blocked requests retain nominal width. Up to 64 per object; inspect actual regenerated geometry."));
             one_hint->Wrap(FromDIP(630));layout->Add(one_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto selected_axis=[&]()->std::optional<sla::CrossbraceAxisKey> {
@@ -3439,14 +3447,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     sla::crossbrace_axis_key(row.member.start,row.member.end)==key)++matches;
                 return matches==1?key:std::optional<sla::CrossbraceAxisKey>{};
             };
+            auto selected_pillar=[&](){
+                const int n=member_choice->GetSelection();
+                return n>0&&size_t(n-1)<members.inspections.size()&&members.inspections[size_t(n-1)].member.kind==sla::SupportMemberKind::Pillar;
+            };
             auto show_override=[&]() {
                 const auto key=selected_axis();
                 one_apply->SetValue(false);
                 one_apply->Enable(overrides_valid && can_overlay && view && key.has_value());
-                one_percent->Enable(false);
-                int value=0;
-                if(key)for(const auto& item:overrides)if(item.axis==*key){value=item.percent;break;}
-                one_percent->ChangeValue(wxString::Format("%d",value));
+                one_percent->Enable(false);one_shape->Disable();
+                int value=0,shape=0;
+                if(key)for(const auto& item:overrides)if(item.axis==*key){value=item.percent;shape=item.pillar_shape;break;}
+                one_percent->ChangeValue(wxString::Format("%d",value));one_shape->SetSelection(selected_pillar()?shape:0);
             };
             const std::string original_suppressions=printed->config().support_crossbrace_suppressions.value;
             std::vector<sla::CrossbraceAxisKey> suppressions;
@@ -3471,7 +3483,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     !sla::plan_crossbrace_suppressions(inspected_members,{*key}).empty());
             };
             member_choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){show_member();show_override();show_suppression();});
-            one_apply->Bind(wxEVT_CHECKBOX,[=](wxCommandEvent&){one_percent->Enable(one_apply->GetValue());});
+            one_apply->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){one_percent->Enable(one_apply->GetValue());one_shape->Enable(one_apply->GetValue()&&selected_pillar());});
             show_override();show_suppression();
             // A separate editor explicitly adds/removes a persistent request
             // joining actual generated pillar axes. No preview-only rods.
@@ -4151,7 +4163,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(apply_braces->GetValue() || !overrides_valid || !key ||
                     !one_percent->GetValue().ToLong(&percent) ||
                     (percent!=0 && (percent<50 || percent>150)) ||
-                    !sla::edit_crossbrace_width_override(overrides,*key,int(percent))) {
+                    !sla::edit_crossbrace_width_override(overrides,*key,int(percent))||
+                    (selected_pillar()&&!sla::edit_pillar_shape_override(overrides,*key,one_shape->GetSelection()))) {
                     wxMessageBox(_L("Choose one valid individual width override (pillar 50–150%, crossbrace 100–150%, or 0 to restore) without applying the whole-tree setting at the same time."),
                         _L("Support quality check"),wxOK|wxICON_WARNING,this);
                     return;
@@ -4159,7 +4172,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const auto encoded=sla::serialize_crossbrace_width_overrides(overrides);
                 if(encoded!=original_overrides) {
                     auto* target=objects[size_t(index)];
-                    m_plater->take_snapshot("SLA individual support-member diameter");
+                    m_plater->take_snapshot("SLA individual support-member dimensions and shape");
                     target->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(encoded));
                     view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();
                     m_plater->reslice_SLA_supports(*target);return;

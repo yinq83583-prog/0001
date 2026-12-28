@@ -95,6 +95,8 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_suppressions_applied{o.m_suppressions_applied}
     , m_pillar_width_requested{o.m_pillar_width_requested}
     , m_pillar_width_applied{o.m_pillar_width_applied}
+    , m_pillar_shape_requested{o.m_pillar_shape_requested}
+    , m_pillar_shape_applied{o.m_pillar_shape_applied}
     , m_pedestal_sizes{std::move(o.m_pedestal_sizes)}
     , m_head_width_requested{o.m_head_width_requested}
     , m_head_width_applied{o.m_head_width_applied}
@@ -166,6 +168,7 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_suppressions_applied=o.m_suppressions_applied;
     m_pillar_width_requested=o.m_pillar_width_requested;
     m_pillar_width_applied=o.m_pillar_width_applied;
+    m_pillar_shape_requested=o.m_pillar_shape_requested;m_pillar_shape_applied=o.m_pillar_shape_applied;
     m_pedestal_sizes=std::move(o.m_pedestal_sizes);
     m_head_width_requested=o.m_head_width_requested;m_head_width_applied=o.m_head_width_applied;
     m_head_width_limited=o.m_head_width_limited;m_head_width_blocked=o.m_head_width_blocked;
@@ -201,6 +204,7 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_suppressions_applied=o.m_suppressions_applied;
     m_pillar_width_requested=o.m_pillar_width_requested;
     m_pillar_width_applied=o.m_pillar_width_applied;
+    m_pillar_shape_requested=o.m_pillar_shape_requested;m_pillar_shape_applied=o.m_pillar_shape_applied;
     m_pedestal_sizes=o.m_pedestal_sizes;
     m_head_width_requested=o.m_head_width_requested;m_head_width_applied=o.m_head_width_applied;
     m_head_width_limited=o.m_head_width_limited;m_head_width_blocked=o.m_head_width_blocked;
@@ -354,6 +358,69 @@ void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
             actual[matched].start_radius=actual[matched].end_radius=radius;
             ++m_pillar_width_applied;m_meshcache_valid=false;
         }
+    }
+}
+
+void SupportTreeBuilder::apply_pillar_shape_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm)
+{
+    m_pillar_shape_requested=0;m_pillar_shape_applied=0;
+    for(const auto& request:requests)if(request.pillar_shape==1)++m_pillar_shape_requested;
+    if(!m_pillar_shape_requested||requests.size()>64||m_pillars.size()>50000||!std::isfinite(safety_mm)||safety_mm<0.)return;
+    size_t components=0,faces=0,near_pairs=0;
+    constexpr size_t steps=45;
+    for(const auto& request:requests){
+        if(request.pillar_shape!=1)continue;
+        if(ctl().cancelfn)ctl().cancelfn();
+        size_t selected=m_pillars.size(),matches=0;
+        for(size_t i=0;i<m_pillars.size();++i)
+            if(crossbrace_axis_key(m_pillars[i].startpoint(),m_pillars[i].endpoint())==std::optional<CrossbraceAxisKey>{request.axis}){selected=i;++matches;}
+        if(matches!=1)continue;
+        auto& pillar=m_pillars[selected];
+        if(pillar.square||pillar.height<=EPSILON||pillar.r<=0.||!std::isfinite(pillar.r)||
+           !pedestal_envelope_clear(model,pillar.endpoint(),pillar.r,pillar.height,safety_mm))continue;
+        // With the same actual side length, the new square contains the
+        // old native round cylinder. Existing joints cannot be removed.
+        // Every other physical component near the new padded square must
+        // either be clear or already touch/intersect the actual old shaft.
+        auto raw=get_mesh(pillar,steps);its_merge_vertices(raw);its_remove_degenerate_faces(raw);
+        if(raw.indices.empty())continue;
+        const TriangleMesh old_mesh(std::move(raw));const SupportPoints no_tips;
+        auto review=[&](const auto& component){
+            if(ctl().cancelfn)ctl().cancelfn();
+            if(++components>10000)return false;
+            auto mesh=get_mesh(component,steps);
+            if(mesh.indices.empty()||mesh.vertices.empty()||mesh.indices.size()>1000000-faces)return false;
+            faces+=mesh.indices.size();
+            if(std::any_of(mesh.vertices.begin(),mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite();})||
+               std::any_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();}))return false;
+            const auto bb=bounding_box(mesh);const Vec3d lo=pillar.endpoint()-Vec3d::Constant(pillar.r+safety_mm+.001),
+                hi=pillar.startpoint()+Vec3d::Constant(pillar.r+safety_mm+.001);
+            if((bb.max.cast<double>().array()<lo.array()).any()||(bb.min.cast<double>().array()>hi.array()).any())return true;
+            const IndexedMesh index(mesh);
+            if(pedestal_envelope_clear(index,pillar.endpoint(),pillar.r,pillar.height,safety_mm))return true;
+            if(++near_pairs>64)return false;
+            // Actual triangle surface contact is enough to establish an
+            // already present native joint; disjoint uncertain pairs fail.
+            const auto contact=assess_support_mesh_intersections(index,no_tips,old_mesh.its,0.,100000);
+            if(contact.evaluated&&!contact.limited&&!contact.invalid_faces&&contact.intersection_pairs>0)return true;
+            its_merge_vertices(mesh);its_remove_degenerate_faces(mesh);if(mesh.indices.empty())return false;
+            try{
+                const TriangleMesh other(std::move(mesh));
+                auto overlap=MeshBoolean::sla_validated_boolean(old_mesh,other,MeshBoolean::SLABooleanOperation::Intersection);
+                if(!overlap.valid)overlap=MeshBoolean::sla_exact_construction_intersection_volume(old_mesh,other);
+                return overlap.valid&&std::isfinite(overlap.result_volume)&&overlap.result_volume>1.e-7;
+            }catch(const std::exception&){return false;}
+        };
+        bool clear=true;
+        for(const auto& head:m_heads)if(head.is_valid()&&!review(head)){clear=false;break;}
+        if(clear)for(size_t i=0;i<m_pillars.size();++i)if(i!=selected&&!review(m_pillars[i])){clear=false;break;}
+        if(clear)for(const auto& base:m_pedestals)if(!review(base)){clear=false;break;}
+        if(clear)for(const auto& joint:m_junctions)if(!review(joint)){clear=false;break;}
+        if(clear)for(const auto& bridge:m_bridges)if(!review(bridge)){clear=false;break;}
+        if(clear)for(const auto& bridge:m_crossbridges)if(!review(bridge)){clear=false;break;}
+        if(clear)for(const auto& bridge:m_diffbridges)if(!review(bridge)){clear=false;break;}
+        if(clear)for(const auto& anchor:m_anchors)if(!review(anchor)){clear=false;break;}
+        if(clear){pillar.square=true;++m_pillar_shape_applied;m_meshcache_valid=false;}
     }
 }
 
@@ -599,7 +666,7 @@ const indexed_triangle_set &SupportTreeBuilder::merge_and_cleanup()
         m_completed_members.reserve(m_pillars.size()+m_bridges.size()+m_crossbridges.size()+m_diffbridges.size());
         for (const auto& member : m_pillars)
             m_completed_members.push_back({member.startpoint(),member.endpoint(),
-                member.height > EPSILON ? member.r : 0.,member.r,SupportMemberKind::Pillar});
+                member.height > EPSILON ? member.r : 0.,member.r,SupportMemberKind::Pillar,member.square});
         for (const auto& member : m_bridges)
             m_completed_members.push_back({member.startp,member.endp,member.r,member.r,SupportMemberKind::Bridge});
         for (const auto& member : m_crossbridges)
@@ -627,7 +694,7 @@ indexed_triangle_set native_member_mesh(const SupportMember& m,size_t steps)
 {
     switch(m.kind) {
     case SupportMemberKind::Pillar:
-        return get_mesh(Pillar(m.end,(m.start-m.end).norm(),m.start_radius),steps);
+        {Pillar p(m.end,(m.start-m.end).norm(),m.start_radius);p.square=m.square;return get_mesh(p,steps);}
     case SupportMemberKind::TaperedBridge:
         return get_mesh(DiffBridge(m.start,m.end,m.start_radius,m.end_radius),steps);
     default:
@@ -1089,6 +1156,7 @@ SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
     report.crossbrace_suppressions_applied=m_suppressions_applied;
     report.pillar_width_overrides_requested=m_pillar_width_requested;
     report.pillar_width_overrides_applied=m_pillar_width_applied;
+    report.pillar_shape_overrides_requested=m_pillar_shape_requested;report.pillar_shape_overrides_applied=m_pillar_shape_applied;
     return report;
 }
 

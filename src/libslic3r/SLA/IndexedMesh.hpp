@@ -199,6 +199,7 @@ struct SupportMember {
     Vec3d start, end;
     double start_radius = 0., end_radius = 0.;
     SupportMemberKind kind = SupportMemberKind::Pillar;
+    bool square=false; // native vertical square side = 2 * radius
 };
 // Snapshot of one real generated straight member. IDs are local to the
 // current support tree revision and are not persistent object IDs.
@@ -223,6 +224,7 @@ struct CrossbraceWidthOverride {
     int base_diameter_percent=0,base_height_percent=0;
     // v3: square base with the same physical nominal side dimension.
     int base_shape=0;
+    int pillar_shape=0; // v4 independent real vertical section
 };
 struct PedestalSizeInspection {
     CrossbraceAxisKey axis{};
@@ -249,6 +251,7 @@ std::optional<CrossbraceAxisKey> crossbrace_axis_key(const Vec3d& a,const Vec3d&
 bool parse_crossbrace_width_overrides(const std::string& value,std::vector<CrossbraceWidthOverride>& out);
 std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWidthOverride>& entries);
 bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& key,int percent);
+bool edit_pillar_shape_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int shape);
 bool edit_pedestal_size_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int diameter_percent,int height_percent,int shape=0);
 // Enlarges a single generated vertical pillar without moving its endpoint
 // anchors or changing the rest of the tree. Reject possible model contact
@@ -484,6 +487,7 @@ struct SupportMemberClearanceReport {
     size_t manual_links_requested=0, manual_links_applied=0;
     size_t crossbrace_suppressions_requested=0,crossbrace_suppressions_applied=0;
     size_t pillar_width_overrides_requested=0,pillar_width_overrides_applied=0;
+    size_t pillar_shape_overrides_requested=0,pillar_shape_overrides_applied=0;
     size_t candidate_pairs = 0, body_proximity_pairs = 0, end_region_pairs = 0;
     bool evaluated = false, limited = false;
     std::vector<SupportMemberInspection> inspections; // first 500 valid, actual source order

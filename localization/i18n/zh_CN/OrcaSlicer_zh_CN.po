@@ -44677,3 +44677,35 @@ msgstr "方形边长"
 
 msgid "Resize or change the cross-section of one actual ground-facing pedestal, 50–150%. A square uses the nominal diameter as its side length. Its physical position and top size stay unchanged. All square corners or enlarged geometry are checked against actual model/support geometry; blocked requests retain the round nominal base. Verify printing strength separately."
 msgstr "独立调整一个真实落地底座的尺寸或截面，50–150%。方形以名义直径为边长。实际位置和顶部尺寸保持不变。方形角部或扩大的几何均检查真实模型及支撑净空，受阻则保留名义圆形底座。打印强度需单独验证。"
+
+
+msgid "Apply selected member dimensions or pillar shape"
+msgstr "应用选中构件尺寸或柱体形状"
+
+
+msgid "Native pillar cross-section"
+msgstr "原生柱体截面"
+
+
+msgid "Round shaft"
+msgstr "圆形柱体"
+
+
+msgid "Square shaft"
+msgstr "方形柱体"
+
+
+msgid "Individual square pillar requests"
+msgstr "独立方柱请求数"
+
+
+msgid "Individual square pillars applied"
+msgstr "已应用独立方柱数"
+
+
+msgid "Blocked square pillars retained their actual round shaft."
+msgstr "受净空阻挡的方柱保留实际圆形柱体。"
+
+
+msgid "Square shaft side lengths (mm)"
+msgstr "方柱两端边长（mm）"

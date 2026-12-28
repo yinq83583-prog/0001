@@ -67,6 +67,11 @@
 #include <wx/bmpcbox.h>
 #include <wx/bmpbuttn.h>
 #include <wx/timer.h>
+#include <wx/statbmp.h>
+#include <wx/stattext.h>
+#include <wx/dcmemory.h>
+#include <array>
+#include <chrono>
 #include <wx/string.h>
 #include <wx/treebase.h>
 #include <wx/tglbtn.h>
@@ -9835,6 +9840,133 @@ void TabSLAMaterial::update()
         wxGetApp().mainframe->on_config_changed(m_config);
 }
 
+// Native process setting illustration, not a generated support mesh. It reads
+// the same edited resin preset as the actual fields on this page.
+class SlaSupportParameterDiagram final : public wxStaticBitmap
+{
+public:
+    using Values=std::array<double,7>;
+    SlaSupportParameterDiagram(wxWindow* parent,std::function<const DynamicPrintConfig*()> config)
+        : wxStaticBitmap(parent,wxID_ANY,wxBitmap(1,1)),config_(std::move(config)),timer_(this)
+    {
+        SetName("entropy-sla-support-parameter-diagram");
+        SetMinSize(FromDIP(wxSize(280,210)));
+        Bind(wxEVT_TIMER,[this](wxTimerEvent&){refresh_values();},timer_.GetId());
+        refresh_values(true);
+        timer_.Start(45);
+    }
+    ~SlaSupportParameterDiagram() override {timer_.Stop();}
+private:
+    std::function<const DynamicPrintConfig*()> config_;
+    wxTimer timer_;
+    Values from_{},shown_{},target_{};
+    bool known_=false,animating_=false;
+    std::chrono::steady_clock::time_point start_;
+    wxSize drawn_size_;
+    static const std::array<const char*,7>& keys()
+    {
+        static const std::array<const char*,7> value={"support_head_front_diameter","support_head_penetration",
+            "support_head_width","support_pillar_diameter","support_base_diameter","support_base_height","support_object_elevation"};
+        return value;
+    }
+    static std::array<wxString,7> labels()
+    {
+        return {_L("Tip diameter"),_L("Head penetration"),_L("Head connecting width"),_L("Pillar diameter"),
+            _L("Base diameter"),_L("Base height"),_L("Object elevation")};
+    }
+    void refresh_values(bool force=false)
+    {
+        if(!force&&!IsShownOnScreen())return;
+        const auto* cfg=config_();
+        Values next{};
+        bool valid=cfg!=nullptr;
+        if(valid)for(size_t i=0;i<next.size();++i){
+            const auto* v=cfg->option<ConfigOptionFloat>(keys()[i]);
+            if(!v||!std::isfinite(v->value)||v->value<0.){valid=false;break;}
+            next[i]=v->value;
+        }
+        const wxSize size=FromDIP(wxSize(280,210));
+        if(!valid){
+            if(known_||force||drawn_size_!=size){
+                known_=false;animating_=false;
+                SetToolTip(_L("Support parameter values unavailable"));
+                draw(size,false);
+            }
+            return;
+        }
+        const auto now=std::chrono::steady_clock::now();
+        if(!known_){
+            target_=shown_=from_=next;known_=true;animating_=false;force=true;
+        } else if(next!=target_){
+            from_=shown_;target_=next;start_=now;animating_=true;force=true;
+        }
+        if(force){
+            wxString tip=_L("Illustrative support profile; actual geometry comes from the native support engine.");
+            const auto names=labels();
+            for(size_t i=0;i<target_.size();++i)tip+="\n"+names[i]+wxString::Format(": %.2f mm",target_[i]);
+            SetToolTip(tip);
+        }
+        if(animating_){
+            const double t=std::clamp(std::chrono::duration<double>(now-start_).count()/0.22,0.,1.);
+            const double ease=1.-std::pow(1.-t,3.);
+            for(size_t i=0;i<shown_.size();++i)shown_[i]=from_[i]+(target_[i]-from_[i])*ease;
+            if(t>=1.)animating_=false;
+            force=true;
+        }
+        if(force||drawn_size_!=size)draw(size,true);
+    }
+    void draw(const wxSize& size,bool valid)
+    {
+        if(size.x<20||size.y<20)return;
+        wxBitmap bitmap(size.x,size.y,32);wxMemoryDC dc(bitmap);
+        const wxColour bg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);
+        const wxColour fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+        const wxColour outline(30,126,176),fill(71,170,205),measurement(216,144,35);
+        dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(GetFont());
+        const double dpi=double(size.x)/280.;
+        auto pixel=[&](double v){return int(std::lround(v*dpi));};
+        auto point=[&](double x,double y){return wxPoint(pixel(x),pixel(y));};
+        auto line=[&](double x1,double y1,double x2,double y2){dc.DrawLine(point(x1,y1),point(x2,y2));};
+        auto circle=[&](double x,double y,double r){if(r>0)dc.DrawCircle(point(x,y),std::max(1,pixel(r)));};
+        auto polygon=[&](std::initializer_list<wxPoint> list){std::vector<wxPoint> pts(list);dc.DrawPolygon(int(pts.size()),pts.data());};
+        auto label=[&](const wxString& value,double x,double y){dc.DrawText(value,point(x,y));};
+        if(valid){
+            // Pinhead has two rounded ends joined by the native head width.
+            // The middle pillar height is deliberately representative, not the
+            // height of any particular generated support.
+            const double fr=shown_[0]*.5,br=shown_[3]*.5,base=shown_[4]*.5;
+            const double height=shown_[0]+shown_[2]+shown_[3]+7.+shown_[5];
+            const double scale=std::min(152./std::max(1.,height),62./std::max({1.,2.*fr,2.*br,2.*base}));
+            const double x=53.,bottom=185.,base_top=bottom-shown_[5]*scale;
+            const double back=base_top-7.*scale-br*scale;
+            const double front=back-(fr+br+shown_[2])*scale,top=front-fr*scale;
+            const double sr=fr*scale,pr=br*scale,wr=base*scale;
+            dc.SetPen(wxPen(outline,std::max(1,pixel(1))));dc.SetBrush(wxBrush(fill));
+            polygon({point(x-pr,back),point(x-sr,front),point(x+sr,front),point(x+pr,back)});
+            circle(x,back,pr);circle(x,front,sr);
+            if(pr>0.)dc.DrawRectangle(pixel(x-pr),pixel(back),std::max(1,pixel(2.*pr)),std::max(1,pixel(base_top-back)));
+            polygon({point(x-wr,bottom),point(x-pr,base_top),point(x+pr,base_top),point(x+wr,bottom)});
+            dc.SetPen(wxPen(fg,std::max(1,pixel(1)),wxPENSTYLE_SHORT_DASH));
+            const double surface=std::min(base_top,top+shown_[1]*scale);
+            line(11,surface,95,surface);line(11,bottom,95,bottom);
+            dc.SetPen(wxPen(measurement,std::max(1,pixel(1))));
+            auto horizontal=[&](double y,double a,double b,const wxString& n){line(a,y,b,y);line(a,y-3,a,y+3);line(b,y-3,b,y+3);label(n,b+3,y-7);};
+            auto vertical=[&](double xx,double a,double b,const wxString& n){line(xx,a,xx,b);line(xx-3,a,xx+3,a);line(xx-3,b,xx+3,b);label(n,xx+4,(a+b)*.5-7);};
+            horizontal(top-5,x-sr,x+sr,"1");vertical(9,top,surface,"2");
+            vertical(88,front+sr,back-pr,"3");horizontal((back+base_top)*.5,x-pr,x+pr,"4");
+            horizontal(bottom+5,x-wr,x+wr,"5");vertical(92,base_top,bottom,"6");
+            const auto names=labels();
+            for(size_t i=0;i<names.size();++i){
+                label(wxString::Format("%d. ",int(i+1))+names[i],110,6.+28.*i);
+                label(wxString::Format("%.2f mm",target_[i]),122,18.+28.*i);
+            }
+        }else label(_L("Support parameter values unavailable"),8,10);
+        dc.SelectObject(wxNullBitmap);
+        SetBitmap(bitmap);drawn_size_=size;
+        Refresh(false);
+    }
+};
+
 void TabSLAPrint::build()
 {
     m_presets = &m_preset_bundle->sla_prints;
@@ -9853,6 +9985,17 @@ void TabSLAPrint::build()
         if (m_config->option("support_head_front_diameter")) optgroup->append_single_option_line("support_head_front_diameter");
         if (m_config->option("support_head_penetration")) optgroup->append_single_option_line("support_head_penetration");
         if (m_config->option("support_head_width")) optgroup->append_single_option_line("support_head_width");
+        auto profile=Line{L("Support parameter diagram"),""};
+        profile.full_width=1;
+        profile.widget=[this](wxWindow* parent)->wxSizer*{
+            auto* row=new wxBoxSizer(wxVERTICAL);
+            auto* diagram=new SlaSupportParameterDiagram(parent,[this]{return m_config;});
+            row->Add(diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,parent->FromDIP(3));
+            auto* note=new wxStaticText(parent,wxID_ANY,_L("Illustrative profile; representative pillar height. Actual support geometry is generated by the native engine."));
+            note->Wrap(parent->FromDIP(270)); row->Add(note,0,wxALIGN_CENTER_HORIZONTAL|wxLEFT|wxRIGHT,parent->FromDIP(3));
+            return row;
+        };
+        optgroup->append_line(profile);
     }
     {
         auto optgroup = page->new_optgroup(L("Support pillar"));

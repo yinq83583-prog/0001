@@ -211,6 +211,7 @@ try {
                 $log -notmatch 'Workspace smoke: real dedicated laser SLA workspace gated native geometry and routed ARC source evidence' -or
                 $log -notmatch 'Workspace smoke: real SLA circular mesh edge radius=[0-9].*, vertices=64' -or
                 $log -notmatch 'Workspace smoke: actual circular edge miss cleared result and preserved geometry' -or
+                $log -notmatch 'Workspace smoke: actual SLA process support parameter diagram updated rendered profile with native preset and restored original' -or
                 $log -notmatch 'Workspace smoke: native manual rod surface contact found in actual support mesh pairs' -or
                 $log -notmatch 'Workspace smoke: real SLA support quality markers presented, markers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: stale SLA support quality markers cleared after drilling' -or

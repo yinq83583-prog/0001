@@ -223,6 +223,7 @@
 #include "MainFrame.hpp"
 #include "Plater.hpp"
 #include "libslic3r/SLA/Rotfinder.hpp"
+#include "libslic3r/SLA/MeshRepair.hpp"
 #include "GLCanvas3D.hpp"
 #include "EncodedFilament.hpp"
 #include "GeneratedConfig.hpp"
@@ -4312,6 +4313,69 @@ void GUI_App::post_init()
                             if(!object||!view||!object->sla_drain_holes.empty())throw std::runtime_error("World-axis drill undo did not restore original model metadata");
                             view->set_sla_drain_world_direction(0,0.,0.);
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real configured world minus Z drain preserved independent X Y physical axis resliced and undo restored original";
+                            // Separate actual mesh repair fixture before replacing
+                            // the source with the existing closed-cavity model.
+                            if(object->volumes.size()!=1||object->instances.size()!=1)throw std::runtime_error("Unexpected SLA mesh repair fixture model");
+                            auto defective=make_cube(10,10,10).its;
+                            defective.indices.erase(std::remove_if(defective.indices.begin(),defective.indices.end(),[&](const auto& f){
+                                return defective.vertices[size_t(f[0])].z()>9.99f&&defective.vertices[size_t(f[1])].z()>9.99f&&defective.vertices[size_t(f[2])].z()>9.99f;
+                            }),defective.indices.end());defective.indices.push_back(defective.indices.front());
+                            auto* fixture=object->volumes.front();fixture->set_mesh(TriangleMesh(std::move(defective)));
+                            fixture->set_new_unique_id();fixture->calculate_convex_hull();fixture->invalidate_convex_hull_2d();object->invalidate_bounding_box();
+                            object->sla_support_points.clear();object->sla_points_status=sla::PointsStatus::NoPoints;
+                            object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+                            for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links"})object->config.set_key_value(key,new ConfigOptionString(""));
+                            *repair_stage=20380;plater_->changed_mesh(0);plater_->select_all();return;
+                        }
+                        if(*repair_stage==20380){
+                            auto* object=find_object();if(!object)return;
+                            const auto before=sla::inspect_native_mesh(object->volumes.front()->mesh().its);
+                            if(!before.evaluated||before.duplicate!=1||before.faces!=11)throw std::runtime_error("Actual defective source fixture did not retain duplicate/open mesh");
+                            plater_->select_all();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-mesh-repair",mainframe);
+                            if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                            timer->Stop();auto confirmed=std::make_shared<bool>(false);
+                            CallAfter([confirmed]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-mesh-repair-dialog"));if(!dialog)return;
+                                auto* mode=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-mesh-repair-mode",dialog));
+                                auto* preview=wxWindow::FindWindowByName("entropy-sla-mesh-repair-preview",dialog);
+                                auto* apply=wxWindow::FindWindowByName("entropy-sla-mesh-repair-apply",dialog);
+                                auto* details=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-mesh-repair-details",dialog));
+                                if(mode&&preview&&apply&&details&&details->GetValue().Contains(_L("Duplicate triangles")+": 1")){
+                                    mode->SetSelection(1);wxCommandEvent e(wxEVT_BUTTON,preview->GetId());e.SetEventObject(preview);preview->GetEventHandler()->ProcessEvent(e);
+                                    *confirmed=apply->IsEnabled()&&details->GetValue().Contains(_L("Filled isolated planar openings")+": 1")&&details->GetValue().Contains(_L("Open boundary edges")+": 0");
+                                }
+                                dialog->EndModal(*confirmed?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent e(wxEVT_BUTTON,button->GetId());e.SetEventObject(button);button->GetEventHandler()->ProcessEvent(e);
+                            object=find_object();if(!*confirmed||!object)throw std::runtime_error("Actual mesh repair dialog did not verify and apply its cap");
+                            const auto after=sla::inspect_native_mesh(object->volumes.front()->mesh().its);
+                            if(!after.evaluated||after.boundary||after.duplicate||after.faces!=12||std::abs(double(its_volume(object->volumes.front()->mesh().its))-1000.)>.01)
+                                throw std::runtime_error("Actual mesh repair did not create the expected closed solid");
+                            const auto* before_print=plater_->sla_print().get_print_object_by_model_object_id(object->id());
+                            *repair_stamp=before_print?before_print->step_state_with_timestamp(slaposObjectSlice).timestamp:0;
+                            *repair_stage=20381;plater_->reslice_SLA_until_step(slaposObjectSlice,*object);timer->Start(1800);return;
+                        }
+                        if(*repair_stage==20381){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposObjectSlice))return;
+                            bool area_verified=false;
+                            for(const auto& record:printed->get_slice_index())if(!record.get_slice(soModel).empty()){
+                                double area=0.;size_t holes=0;
+                                for(const auto& poly:record.get_slice(soModel)){area+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;holes+=poly.holes.size();}
+                                if(holes==0&&std::abs(area-100.)<.5)area_verified=true;
+                            }
+                            if(!area_verified||!plater_->can_undo())throw std::runtime_error("Repaired actual native model did not slice as a closed solid");
+                            *repair_stage=20382;plater_->undo();return;
+                        }
+                        if(*repair_stage==20382){
+                            auto* object=find_object();if(!object)throw std::runtime_error("Mesh repair undo lost original source");
+                            const auto restored=sla::inspect_native_mesh(object->volumes.front()->mesh().its);
+                            if(!restored.evaluated||restored.faces!=11||restored.duplicate!=1||!restored.boundary)
+                                throw std::runtime_error("One mesh repair undo did not restore the actual defective source");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA mesh inspection cleaned duplicate filled planar opening resliced closed solid and undo restored source";
                             // After all preceding real GUI operations, replace the
                             // test-only mesh by a closed 10 mm shell with a 6 mm void.
                             // Use real native slicing and the normal analysis dialog.

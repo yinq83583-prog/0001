@@ -43911,3 +43911,69 @@ msgstr "距模型底部高度"
 
 msgid "World Z"
 msgstr "世界 Z 高度"
+
+msgid "SLA mesh inspection and repair"
+msgstr "SLA 网格检查与修复"
+
+msgid "Select one actual model part and physical instance for mesh inspection."
+msgstr "请选择一个实际模型部件及物理实例进行网格检查。"
+
+msgid "Mesh inspection exceeded the bounded work limit."
+msgstr "网格检查超出安全工作量限制。"
+
+msgid "Mesh data is empty or invalid; no repair can be applied."
+msgstr "网格为空或无效，不可应用修复。"
+
+msgid "Unique referenced vertices"
+msgstr "唯一引用顶点"
+
+msgid "Open boundary edges"
+msgstr "开口边"
+
+msgid "Non-manifold edges"
+msgstr "非流形边"
+
+msgid "Conflicting edge orientation"
+msgstr "方向冲突边"
+
+msgid "Degenerate triangles"
+msgstr "退化三角面"
+
+msgid "Duplicate triangles"
+msgstr "重复三角面"
+
+msgid "Exact duplicate and zero-area triangle cleanup preserves the remaining vertices. Planar repair closes only isolated, simple, verified openings; design holes may be closed. Review the result before applying."
+msgstr "清理完全重复和零面积三角面，保留其他顶点；平面修复只封闭孤立、简单且通过验证的开口，可能封闭设计孔，请检查后再应用。"
+
+msgid "Clean duplicate and degenerate triangles"
+msgstr "清理重复面和退化面"
+
+msgid "Clean and fill verified planar openings"
+msgstr "清理并填补已验证的平面开口"
+
+msgid "Original mesh"
+msgstr "原始网格"
+
+msgid "Review proposed repair"
+msgstr "预览修复方案"
+
+msgid "Apply mesh repair"
+msgstr "应用网格修复"
+
+msgid "Models with multiple copies, manual support edits or saved drain holes are inspection-only. Make an independent unedited model first to protect existing data."
+msgstr "多个副本、手动支撑编辑或已保存排液孔的模型仅可检查。请先创建独立未编辑模型，以保护原有数据。"
+
+msgid "No verified repair result; original is retained."
+msgstr "没有通过验证的修复结果，保留原模型。"
+
+msgid "Proposed repair"
+msgstr "修复后预览"
+
+msgid "Filled isolated planar openings"
+msgstr "已填补孤立平面开口"
+
+msgid "Skipped or ambiguous openings"
+msgstr "跳过或不确定的开口"
+
+msgid "Planar fill was blocked by topology, intersection verification or work limit; only verified cleanup is proposed."
+msgstr "因拓扑、相交验证或工作量限制阻止补洞，仅提供已验证的清理结果。"

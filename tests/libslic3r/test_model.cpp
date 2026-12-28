@@ -26,6 +26,7 @@
 #include <map>
 #include "libslic3r/SLA/Rotfinder.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
+#include "libslic3r/SLA/MeshRepair.hpp"
 #include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/SLA/SupportBrush.hpp"
 #include "libslic3r/SLA/SupportTreeBuilder.hpp"
@@ -5065,6 +5066,53 @@ TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual sli
     CHECK(checked==16);
 }
 
+
+TEST_CASE("SLA mesh inspection removes exact duplicate and degenerate facets and closes isolated planar openings", "[Model][SLA]")
+{
+    auto open=make_cube(10,10,10).its;
+    open.indices.erase(std::remove_if(open.indices.begin(),open.indices.end(),[&](const auto& f){
+        return open.vertices[size_t(f[0])].z()>9.99f&&open.vertices[size_t(f[1])].z()>9.99f&&open.vertices[size_t(f[2])].z()>9.99f;
+    }),open.indices.end());
+    REQUIRE(open.indices.size()==10);
+    const auto original=open;
+    const auto face=open.indices.front();
+    open.vertices.push_back(open.vertices[size_t(face[0])]);
+    open.indices.emplace_back(int(open.vertices.size()-1),face[1],face[2]);
+    open.indices.emplace_back(face[0],face[0],face[1]);
+    const auto bad=sla::inspect_native_mesh(open);
+    REQUIRE(bad.evaluated);CHECK(bad.duplicate==1);CHECK(bad.degenerate==1);
+    const auto clean=sla::repair_native_mesh(open,Transform3d::Identity(),false);
+    REQUIRE(clean.evaluated);CHECK(clean.changed);CHECK(clean.removed_duplicate==1);CHECK(clean.removed_degenerate==1);
+    CHECK(clean.after.boundary==4);CHECK(clean.after.nonmanifold==0);CHECK(clean.after.winding==0);CHECK(clean.mesh.indices.size()==10);
+    const auto filled=sla::repair_native_mesh(open,Transform3d::Identity(),true);
+    REQUIRE(filled.evaluated);CHECK(filled.changed);CHECK(filled.filled_loops==1);CHECK(filled.after.boundary==0);
+    CHECK(filled.after.nonmanifold==0);CHECK(filled.after.winding==0);CHECK(filled.mesh.indices.size()==12);
+    CHECK(its_volume(filled.mesh)==Catch::Approx(1000.).margin(.001));CHECK(open.indices.size()==12);
+    auto bent=original;
+    auto top=std::find_if(bent.vertices.begin(),bent.vertices.end(),[](const auto& p){return p.z()>9.99f;});
+    REQUIRE(top!=bent.vertices.end());top->z()+=.1f;
+    const auto bent_result=sla::repair_native_mesh(bent,Transform3d::Identity(),true);
+    REQUIRE(bent_result.evaluated);CHECK(bent_result.filled_loops==0);CHECK(bent_result.after.boundary==4);CHECK_FALSE(bent_result.changed);
+    auto winding=original;std::swap(winding.indices.front()[0],winding.indices.front()[1]);
+    const auto conflicts=sla::repair_native_mesh(winding,Transform3d::Identity(),true);
+    REQUIRE(conflicts.evaluated);CHECK(conflicts.after.winding>0);CHECK(conflicts.fill_blocked);CHECK(conflicts.filled_loops==0);
+    auto nested=original;auto inner=make_cube(6,6,10).its;
+    inner.indices.erase(std::remove_if(inner.indices.begin(),inner.indices.end(),[&](const auto& f){return inner.vertices[size_t(f[0])].z()>9.99f&&inner.vertices[size_t(f[1])].z()>9.99f&&inner.vertices[size_t(f[2])].z()>9.99f;}),inner.indices.end());
+    for(auto& p:inner.vertices)p+=Vec3f(2,2,0);
+    its_merge(nested,inner);
+    const auto nested_result=sla::repair_native_mesh(nested,Transform3d::Identity(),true);
+    REQUIRE(nested_result.evaluated);CHECK(nested_result.filled_loops==0);CHECK(nested_result.skipped_loops==2);CHECK(nested_result.after.boundary==8);
+    indexed_triangle_set concave;
+    const std::array<Vec2f,6> polygon{Vec2f(0,0),Vec2f(4,0),Vec2f(4,1),Vec2f(1,1),Vec2f(1,4),Vec2f(0,4)};
+    for(float z:{0.f,3.f})for(const auto& p:polygon)concave.vertices.emplace_back(p.x(),p.y(),z);
+    for(int i=0;i<6;++i){const int j=(i+1)%6;concave.indices.emplace_back(i,j,j+6);concave.indices.emplace_back(i,j+6,i+6);}
+    for(const auto& f:std::array<Vec3i32,4>{Vec3i32(0,2,1),Vec3i32(0,3,2),Vec3i32(0,5,3),Vec3i32(3,5,4)})concave.indices.push_back(f);
+    const auto concave_result=sla::repair_native_mesh(concave,Transform3d::Identity(),true);
+    REQUIRE(concave_result.evaluated);CHECK(concave_result.filled_loops==1);CHECK(concave_result.after.boundary==0);
+    CHECK(its_volume(concave_result.mesh)==Catch::Approx(21.).margin(.001));
+    auto invalid=original;invalid.indices.front()[0]=999999;
+    CHECK_FALSE(sla::inspect_native_mesh(invalid).evaluated);CHECK_FALSE(sla::repair_native_mesh(invalid,Transform3d::Identity(),true).evaluated);
+}
 
 TEST_CASE("SLA original world Z and world X Y tilt preserve the actual physical inward drain axis", "[Model][SLA]")
 {

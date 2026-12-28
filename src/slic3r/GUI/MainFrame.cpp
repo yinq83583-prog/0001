@@ -1,3 +1,4 @@
+#include "libslic3r/SLA/MeshRepair.hpp"
 #include <cctype>
 #include "MainFrame.hpp"
 
@@ -1242,6 +1243,100 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             } catch(const std::exception& e) {
                 wxMessageBox(from_u8(e.what()),_L("SLA solid Boolean"),wxOK|wxICON_WARNING,this);
             }
+        });
+        auto* mesh_review=new wxButton(workspace,wxID_ANY,_L("SLA mesh inspection and repair"));
+        mesh_review->SetName("entropy-sla-mesh-repair");
+        workspace_sizer->Add(mesh_review,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        mesh_review->Bind(wxEVT_UPDATE_UI,[this,mesh_review,workspace,points_ready](wxUpdateUIEvent& e){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(mesh_review->IsShown()!=visible){mesh_review->Show(visible);workspace->Layout();}
+            e.Enable(points_ready()&&m_plater->get_selection().is_from_single_object());
+        });
+        mesh_review->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
+            if(!points_ready()||!m_plater->get_selection().is_from_single_object())return;
+            const int index=m_plater->get_selection().get_object_idx();
+            const int instance=m_plater->get_selection().get_instance_idx();
+            auto& objects=m_plater->model().objects;
+            if(index<0||size_t(index)>=objects.size()||instance<0)return;
+            auto* object=objects[size_t(index)];
+            if(object->volumes.size()!=1||!object->volumes.front()->is_model_part()||size_t(instance)>=object->instances.size()){
+                wxMessageBox(_L("Select one actual model part and physical instance for mesh inspection."),_L("SLA mesh inspection and repair"),wxOK|wxICON_INFORMATION,this);return;
+            }
+            auto* volume=object->volumes.front();
+            const auto object_id=object->id(),volume_id=volume->id(),instance_id=object->instances[size_t(instance)]->id();
+            const Transform3d physical=object->instances[size_t(instance)]->get_matrix()*volume->get_matrix();
+            if(volume->mesh().its.indices.size()>1000000||volume->mesh().its.vertices.size()>2000000){
+                wxMessageBox(_L("Mesh inspection exceeded the bounded work limit."),_L("SLA mesh inspection and repair"),wxOK|wxICON_INFORMATION,this);return;
+            }
+            const auto original=volume->mesh().its;
+            auto safe_replace=[](const ModelObject& o){
+                if(o.instances.size()!=1||o.sla_points_status==sla::PointsStatus::UserModified||!o.sla_drain_holes.empty())return false;
+                for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links"}){
+                    const auto* opt=o.config.get().option<ConfigOptionString>(key);if(opt&&!opt->value.empty())return false;
+                }
+                return true;
+            };
+            const bool mutable_source=safe_replace(*object);
+            sla::MeshInspection initial;
+            try{initial=sla::inspect_native_mesh(original);}catch(const std::exception& e){
+                wxMessageBox(from_u8(e.what()),_L("SLA mesh inspection and repair"),wxOK|wxICON_WARNING,this);return;
+            }
+            auto format=[](const sla::MeshInspection& q){
+                if(!q.evaluated)return q.limited?_L("Mesh inspection exceeded the bounded work limit."):_L("Mesh data is empty or invalid; no repair can be applied.");
+                auto count=[](const wxString& key,size_t value){return key+wxString::Format(": %llu\n",static_cast<unsigned long long>(value));};
+                return count(_L("Triangles"),q.faces)+count(_L("Unique referenced vertices"),q.vertices)+
+                    count(_L("Open boundary edges"),q.boundary)+count(_L("Non-manifold edges"),q.nonmanifold)+
+                    count(_L("Conflicting edge orientation"),q.winding)+count(_L("Degenerate triangles"),q.degenerate)+count(_L("Duplicate triangles"),q.duplicate);
+            };
+            wxDialog dialog(this,wxID_ANY,_L("SLA mesh inspection and repair"),wxDefaultPosition,FromDIP(wxSize(600,550)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-mesh-repair-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* hint=new wxStaticText(&dialog,wxID_ANY,_L("Exact duplicate and zero-area triangle cleanup preserves the remaining vertices. Planar repair closes only isolated, simple, verified openings; design holes may be closed. Review the result before applying."));
+            hint->Wrap(FromDIP(540));layout->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
+            wxArrayString actions;actions.Add(_L("Clean duplicate and degenerate triangles"));actions.Add(_L("Clean and fill verified planar openings"));
+            auto* operation=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,actions);
+            operation->SetName("entropy-sla-mesh-repair-mode");operation->SetSelection(0);layout->Add(operation,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* details=new wxTextCtrl(&dialog,wxID_ANY,_L("Original mesh")+":\n"+format(initial),wxDefaultPosition,wxDefaultSize,wxTE_MULTILINE|wxTE_READONLY);
+            details->SetName("entropy-sla-mesh-repair-details");layout->Add(details,1,wxEXPAND|wxALL,FromDIP(8));
+            auto* row=new wxBoxSizer(wxHORIZONTAL);
+            auto* preview=new wxButton(&dialog,wxID_ANY,_L("Review proposed repair"));preview->SetName("entropy-sla-mesh-repair-preview");preview->Enable(initial.evaluated);
+            row->Add(preview,0,wxALL,FromDIP(5));
+            row->AddStretchSpacer();
+            auto* apply=new wxButton(&dialog,wxID_OK,_L("Apply mesh repair"));apply->SetName("entropy-sla-mesh-repair-apply");apply->Enable(false);
+            row->Add(apply,0,wxALL,FromDIP(5));row->Add(new wxButton(&dialog,wxID_CANCEL,_L("Cancel")),0,wxALL,FromDIP(5));layout->Add(row,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* protection=new wxStaticText(&dialog,wxID_ANY,_L("Models with multiple copies, manual support edits or saved drain holes are inspection-only. Make an independent unedited model first to protect existing data."));
+            protection->Wrap(FromDIP(540));if(!mutable_source)layout->Add(protection,0,wxEXPAND|wxALL,FromDIP(8));else protection->Hide();
+            std::optional<sla::MeshRepairResult> plan;
+            operation->Bind(wxEVT_CHOICE,[&plan,apply,details,initial,format](wxCommandEvent&){plan.reset();apply->Enable(false);details->SetValue(_L("Original mesh")+":\n"+format(initial));});
+            preview->Bind(wxEVT_BUTTON,[&plan,&original,physical,operation,apply,details,initial,format,mutable_source](wxCommandEvent&){
+                wxBusyCursor busy;
+                try{plan=sla::repair_native_mesh(original,physical,operation->GetSelection()==1);}catch(...){
+                    plan.reset();apply->Enable(false);details->SetValue(_L("No verified repair result; original is retained."));return;
+                }
+                wxString text=_L("Original mesh")+":\n"+format(initial);
+                if(!plan->evaluated)text+="\n"+_L("No verified repair result; original is retained.");
+                else{
+                    text+="\n"+_L("Proposed repair")+":\n"+format(plan->after);
+                    text+=_L("Filled isolated planar openings")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan->filled_loops));
+                    text+=_L("Skipped or ambiguous openings")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan->skipped_loops));
+                    if(plan->fill_blocked)text+=_L("Planar fill was blocked by topology, intersection verification or work limit; only verified cleanup is proposed.")+"\n";
+                }
+                details->SetValue(text);apply->Enable(mutable_source&&plan->evaluated&&plan->changed);
+            });
+            dialog.SetSizer(layout);dialog.CentreOnParent();
+            if(dialog.ShowModal()!=wxID_OK||!plan||!plan->evaluated||!plan->changed||!points_ready())return;
+            if(index<0||size_t(index)>=objects.size())return;
+            object=objects[size_t(index)];
+            if(object->id()!=object_id||object->volumes.size()!=1||object->instances.size()!=1||!safe_replace(*object))return;
+            volume=object->volumes.front();
+            if(volume->id()!=volume_id||object->instances.front()->id()!=instance_id||
+               !(object->instances.front()->get_matrix()*volume->get_matrix()).matrix().isApprox(physical.matrix(),1e-9)||
+               volume->mesh().its.indices!=original.indices||volume->mesh().its.vertices!=original.vertices)return;
+            m_plater->take_snapshot("SLA mesh repair");
+            volume->set_mesh(TriangleMesh(std::move(plan->mesh)));volume->set_new_unique_id();
+            volume->calculate_convex_hull();volume->invalidate_convex_hull_2d();object->invalidate_bounding_box();
+            object->sla_support_points.clear();object->sla_points_status=sla::PointsStatus::NoPoints;
+            m_plater->changed_mesh(index);
         });
         auto* hollow_inspect=new wxButton(workspace,wxID_ANY,_L("Inspect hollow section"));
         hollow_inspect->SetName("entropy-sla-hollow-inspect");

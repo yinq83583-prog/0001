@@ -3,9 +3,11 @@
 #include <chrono>
 #include <iostream>
 #include <numeric>
+#include <iterator>
 #include <utility>
 #include <vector>
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleMeshSlicer.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -5474,6 +5476,53 @@ TEST_CASE("SLA cross-instance miniature candidate review verifies actual opposin
     for(const auto& c:angled.candidates)CHECK(c.plan.gap==Catch::Approx(2.5).margin(.005));
 }
 
+TEST_CASE("Exact cross-instance miniature replay generates one closed solid and actual native cross sections", "[Model][SLA]")
+{
+    auto lower=make_cube(10,10,2),upper=make_cube(10,10,2);upper.translate(0.f,0.f,4.5f);
+    const indexed_triangle_set empty;
+    std::vector<sla::CrossMiniInstanceView> instances={{17,&upper.its,&empty,&empty},{28,&lower.its,&empty,&empty}};
+    sla::MiniSupportRequest request;
+    const auto initial=sla::find_cross_instance_mini_candidates(instances,0,request);REQUIRE_FALSE(initial.candidates.empty());
+    const auto candidate=initial.candidates.front();request.upper=candidate.plan.upper;
+    sla::CrossMiniExactRequest exact{28,candidate.plan.lower};
+    const auto review=sla::find_cross_instance_mini_candidates(instances,0,request,2.,1,&exact);
+    REQUIRE(review.evaluated);REQUIRE(review.candidates.size()==1);CHECK(review.candidates.front().lower_instance==28);
+    CHECK((review.candidates.front().plan.upper-candidate.plan.upper).norm()<1.e-6);
+    auto mesh=sla::make_cross_mini_solid(review.candidates.front().plan);
+    REQUIRE_FALSE(mesh.empty());CHECK(mesh.its.vertices.size()==182);CHECK(mesh.its.indices.size()==360);
+    std::map<std::pair<int,int>,int> edges;
+    for(const auto& f:mesh.its.indices)for(int i=0;i<3;++i){const int x=f[i],y=f[(i+1)%3];++edges[{std::min(x,y),std::max(x,y)}];}
+    for(const auto& entry:edges)CHECK(entry.second==2);
+    const double factor=45.*std::sin(2.*PI/45.)*.5,shaft=request.shaft_diameter*.5,tip=request.tip_diameter*.5;
+    const auto& a=review.candidates.front().plan.segments[0];const auto& c=review.candidates.front().plan.segments[2];
+    const double expected=factor*((a.end.z()-a.start.z())*(tip*tip+tip*shaft+shaft*shaft)/3.+
+        (c.start.z()-a.end.z())*shaft*shaft+(c.end.z()-c.start.z())*(shaft*shaft+shaft*tip+tip*tip)/3.);
+    CHECK(mesh.volume()==Catch::Approx(expected).margin(.0002));
+    const auto path=boost::filesystem::temp_directory_path()/boost::filesystem::unique_path("cross-mini-solid-%%%%-%%%%.stl");
+    struct Cleanup {boost::filesystem::path path;~Cleanup(){boost::system::error_code ignored;boost::filesystem::remove(path,ignored);}} cleanup{path};
+    REQUIRE(mesh.write_binary(path.string().c_str()));
+    std::ifstream stl(path.string(),std::ios::binary);REQUIRE(stl.good());
+    std::vector<unsigned char> binary((std::istreambuf_iterator<char>(stl)),std::istreambuf_iterator<char>());
+    REQUIRE(binary.size()==84+50*mesh.its.indices.size());
+    const size_t count=size_t(binary[80])|(size_t(binary[81])<<8)|(size_t(binary[82])<<16)|(size_t(binary[83])<<24);
+    CHECK(count==mesh.its.indices.size());
+    const std::vector<float> layers={1.96f,2.25f,3.f,4.25f,4.54f};
+    MeshSlicingParamsEx params;params.closing_radius=0.f;
+    const auto slices=slice_mesh_ex(mesh.its,layers,params,[](){});
+    REQUIRE(slices.size()==layers.size());
+    std::vector<double> areas;
+    for(const auto& layer:slices){REQUIRE(layer.size()==1);CHECK(layer.front().holes.empty());areas.push_back(area(layer.front())*SCALING_FACTOR*SCALING_FACTOR);}
+    CHECK(areas[2]==Catch::Approx(factor*shaft*shaft).margin(.0001));
+    CHECK(areas[0]<areas[1]);CHECK(areas[1]<areas[2]);CHECK(areas[4]<areas[3]);CHECK(areas[3]<areas[2]);
+    // An unchanged physical shape with a different lower owner is not a
+    // replay of the saved request, nor is a displaced lower contact.
+    instances[1].id=77;CHECK(sla::find_cross_instance_mini_candidates(instances,0,request,2.,1,&exact).candidates.empty());instances[1].id=28;
+    auto moved=lower;moved.translate(0.f,0.f,.2f);instances[1].model=&moved.its;
+    CHECK(sla::find_cross_instance_mini_candidates(instances,0,request,2.,1,&exact).candidates.empty());instances[1].model=&lower.its;
+    auto invalid=review.candidates.front().plan;invalid.segments[1].start.x()+=.1;
+    CHECK(sla::make_cross_mini_solid(invalid).empty());
+}
+
 TEST_CASE("Actual SLA current plate cross-model candidate audit does not change source or exposure geometry", "[Model][SLA]")
 {
     Model model;auto* a=model.add_object();a->name="Upper true model";
@@ -5494,6 +5543,11 @@ TEST_CASE("Actual SLA current plate cross-model candidate audit does not change 
     REQUIRE(audit.review.evaluated);REQUIRE(audit.labels.size()==2);REQUIRE_FALSE(audit.review.candidates.empty());CHECK(audit.plate_to_selected.matrix().allFinite());
     for(const auto& plan:audit.review.candidates){
         CHECK(plan.upper_instance==ia->id().id);CHECK(plan.lower_instance==ib->id().id);CHECK(plan.plan.gap==Catch::Approx(2.5).margin(.005));
+        auto exact_dimensions=request;exact_dimensions.upper=plan.plan.upper;
+        const sla::CrossMiniExactRequest exact{plan.lower_instance,plan.plan.lower};
+        const auto replay=print.review_cross_mini_candidates(a->id(),ia->id().id,exact_dimensions,2.,1,&exact);
+        REQUIRE(replay.review.candidates.size()==1);
+        auto solid=sla::make_cross_mini_solid(replay.review.candidates.front().plan);CHECK_FALSE(solid.empty());CHECK(solid.volume()>0.);
         const auto original_contact=audit.plate_to_selected*plan.plan.upper;
         CHECK(sla::IndexedMesh(upper_mesh).squared_distance(original_contact)<1e-6);
     }

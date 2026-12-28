@@ -2033,8 +2033,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* list=new wxListBox(&dialog,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(610,140)));list->SetName("entropy-sla-cross-mini-list");layout->Add(list,1,wxEXPAND|wxALL,FromDIP(6));
             auto* details=new wxTextCtrl(&dialog,wxID_ANY,wxEmptyString,wxDefaultPosition,FromDIP(wxSize(610,115)),wxTE_MULTILINE|wxTE_READONLY);
             details->SetName("entropy-sla-cross-mini-details");layout->Add(details,0,wxEXPAND|wxALL,FromDIP(6));
+            auto* export_solid=new wxButton(&dialog,wxID_ANY,_L("Export reverified short-support solid (STL)"));
+            export_solid->SetName("entropy-sla-cross-mini-export");export_solid->Disable();layout->Add(export_solid,0,wxEXPAND|wxALL,FromDIP(6));
             layout->Add(dialog.CreateSeparatedButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(6));
-            std::optional<SLACrossMiniAudit> audit;
+            std::optional<SLACrossMiniAudit> audit;std::optional<sla::MiniSupportRequest> audited_dimensions;
             auto selected_source=[&](){
                 return points_ready()&&m_plater->get_selection().is_single_full_instance()&&m_plater->get_selection().get_object_idx()==oi&&
                     m_plater->get_selection().get_instance_idx()==ii&&size_t(oi)<objects.size()&&objects[size_t(oi)]->id()==id&&
@@ -2045,7 +2047,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return wxString::Format("#%llu",static_cast<unsigned long long>(target));
             };
             action->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
-                audit.reset();list->Clear();details->Clear();view->clear_sla_member_inspection();
+                audit.reset();audited_dimensions.reset();export_solid->Disable();list->Clear();details->Clear();view->clear_sla_member_inspection();
                 std::array<double,8> dims{};
                 for(size_t i=0;i<dims.size();++i)if(!fields[i]->GetValue().ToDouble(&dims[i])||!std::isfinite(dims[i])){
                     status->SetLabel(_L("Invalid miniature support settings or source changed."));return;
@@ -2054,7 +2056,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 request.lower_tip_diameter=dims[5];request.upper_head_length=dims[6];request.lower_head_length=dims[7];
                 if(!selected_source()||!sla::valid_mini_support_request(request)){status->SetLabel(_L("Invalid miniature support settings or source changed."));return;}
                 try{
-                    wxBusyCursor busy;audit=m_plater->sla_print().review_cross_mini_candidates(id,instance,request);
+                    wxBusyCursor busy;audit=m_plater->sla_print().review_cross_mini_candidates(id,instance,request);audited_dimensions=request;
                     const auto& result=audit->review;
                     status->SetLabel(_L("Verified cross-model candidates")+wxString::Format(": %llu | ",static_cast<unsigned long long>(result.candidates.size()))+
                         _L("Current plate instances")+wxString::Format(": %llu | ",static_cast<unsigned long long>(result.instances))+
@@ -2064,19 +2066,52 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     dialog.Layout();
                 }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
             });
+            // A saved row is not geometry authority. Replay its exact upper
+            // point and lower owner/point against the complete live plate.
+            auto replay_solid=[&](int index)->TriangleMesh{
+                if(!audit||!audited_dimensions||!selected_source()||index<0||size_t(index)>=audit->review.candidates.size())return {};
+                const auto& prior=audit->review.candidates[size_t(index)];
+                auto request=*audited_dimensions;request.upper=prior.plan.upper;
+                const sla::CrossMiniExactRequest exact{prior.lower_instance,prior.plan.lower};
+                const auto replay=m_plater->sla_print().review_cross_mini_candidates(id,instance,request,2.,1,&exact);
+                if(!replay.review.evaluated||replay.review.candidates.size()!=1)return {};
+                return sla::make_cross_mini_solid(replay.review.candidates.front().plan);
+            };
             list->Bind(wxEVT_LISTBOX,[&](wxCommandEvent&){
-                view->clear_sla_member_inspection();
+                view->clear_sla_member_inspection();export_solid->Disable();
                 const int index=list->GetSelection();
                 if(!audit||!selected_source()||index<0||size_t(index)>=audit->review.candidates.size())return;
                 const auto& c=audit->review.candidates[size_t(index)];const auto& p=c.plan;
                 details->SetValue(_L("Upper actual instance")+": "+label(c.upper_instance)+wxString::Format("\nX %.3f Y %.3f Z %.3f mm\n",p.upper.x(),p.upper.y(),p.upper.z())+
                     _L("Lower actual instance")+": "+label(c.lower_instance)+wxString::Format("\nX %.3f Y %.3f Z %.3f mm\n",p.lower.x(),p.lower.y(),p.lower.z())+
                     _L("Verified vertical gap")+wxString::Format(": %.3f mm\n",p.gap)+_L("Read-only preview; no support added."));
+                try{
+                    auto solid=replay_solid(index);
+                    if(!solid.empty()){
+                        details->AppendText("\n"+_L("Reverified closed solid volume")+wxString::Format(": %.4f mm³",solid.volume()));
+                        export_solid->Enable();
+                    }else details->AppendText("\n"+_L("Exact candidate no longer verified."));
+                }catch(const std::exception& e){details->AppendText("\n"+from_u8(e.what()));}
                 const auto* now=m_plater->sla_print().get_print_object_by_model_object_id(id);
                 if(now&&now->is_step_done(slaposSupportTree)&&now->step_state_with_timestamp(slaposSupportTree).timestamp==audit->selected_support_stamp){
                     Pointf3s lines;for(const auto& segment:p.segments){auto outline=sla::support_member_outline(segment);for(const auto& v:outline)lines.emplace_back(audit->plate_to_selected*v);}
                     if(lines.size()==222){view->set_sla_member_inspection(id.id,instance,audit->selected_support_stamp,std::move(lines));view->set_as_dirty();}
                 }
+            });
+            export_solid->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                const int index=list->GetSelection();if(index<0)return;
+                wxFileDialog file(&dialog,_L("Export reverified short-support solid (STL)"),"","cross-mini-support.stl",
+                    _L("STL file (*.stl)")+"|*.stl",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                if(file.ShowModal()!=wxID_OK)return;
+                const auto dest=into_path(file.GetPath());
+                const auto temp=dest.parent_path()/boost::filesystem::unique_path("cross-mini-%%%%-%%%%-%%%%.stl");
+                try{
+                    wxBusyCursor busy;auto solid=replay_solid(index);
+                    if(solid.empty())throw std::runtime_error(into_u8(_L("Exact candidate no longer verified.")));
+                    if(!solid.write_binary(temp.string().c_str()))throw std::runtime_error(into_u8(_L("Failed to write SLA component STL.")));
+                    const auto error=Slic3r::rename_file(temp.string(),dest.string());if(error)throw std::runtime_error(error.message());
+                    status->SetLabel(_L("Closed support solid exported in current plate coordinates; no support added."));dialog.Layout();
+                }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));}
             });
             dialog.SetSizerAndFit(layout);dialog.CentreOnParent();dialog.ShowModal();
             view->clear_sla_member_inspection();

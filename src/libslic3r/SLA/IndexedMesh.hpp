@@ -411,8 +411,18 @@ struct CrossMiniReport {
     size_t instances=0,unavailable=0;
     std::vector<CrossMiniCandidate> candidates;
 };
+struct CrossMiniExactRequest {
+    size_t lower_instance=0;
+    Vec3d expected_lower=Vec3d::Zero();
+};
+// With an exact request, evaluate only the supplied physical upper point;
+// never substitute another candidate or another lower instance.
 CrossMiniReport find_cross_instance_mini_candidates(const std::vector<CrossMiniInstanceView>& instances,size_t upper_index,
-    const MiniSupportRequest& dimensions,double spacing_mm=2.,size_t limit=64);
+    const MiniSupportRequest& dimensions,double spacing_mm=2.,size_t limit=64,const CrossMiniExactRequest* exact=nullptr);
+// Closed 45-sided single solid of a reverified coaxial three-member plan.
+// The short shaft overlaps of the native members are absorbed into the
+// common outer surface; there are no internal caps or disconnected shells.
+TriangleMesh make_cross_mini_solid(const MiniSupportPlan& verified);
 // A branch may touch only its two uniquely matched generated target axes.
 bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,
     const CrossbraceAxisKey& first,const CrossbraceAxisKey& second);

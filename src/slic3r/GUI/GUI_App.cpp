@@ -4124,14 +4124,23 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Cross-model actual native current-plate candidates unavailable");
                             for(const auto& c:audit.review.candidates)if(c.upper_instance!=uid||c.lower_instance!=lid||std::abs(c.plan.gap-2.5)>.01)
                                 throw std::runtime_error("Cross-model actual owner identity or vertical gap incorrect");
+                            auto exact_dimensions=request;exact_dimensions.upper=audit.review.candidates.front().plan.upper;
+                            const sla::CrossMiniExactRequest exact{lid,audit.review.candidates.front().plan.lower};
+                            const auto replay=plater_->sla_print().review_cross_mini_candidates(object->id(),uid,exact_dimensions,2.,1,&exact);
+                            if(replay.review.candidates.size()!=1)throw std::runtime_error("Actual cross-model exact candidate replay unavailable");
+                            auto real_solid=sla::make_cross_mini_solid(replay.review.candidates.front().plan);
+                            if(real_solid.empty()||real_solid.its.vertices.size()!=182||real_solid.its.indices.size()!=360||real_solid.volume()<=0.)
+                                throw std::runtime_error("Actual cross-model candidate did not produce one native closed solid");
+                            const auto solid_text=wxString::Format(": %.4f mm³",real_solid.volume());
                             const auto before_upper=object->volumes.front()->mesh().its,before_lower=lower->volumes.front()->mesh().its;
                             const auto count_before=models.size();auto checked=std::make_shared<bool>(false);
-                            timer->Stop();CallAfter([checked,view,expected=audit.review.candidates.size()]{
+                            timer->Stop();CallAfter([checked,view,expected=audit.review.candidates.size(),solid_text]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-cross-mini-dialog"));if(!dialog)return;
                                 auto* find=wxWindow::FindWindowByName("entropy-sla-cross-mini-find",dialog);
                                 auto* list=dynamic_cast<wxListBox*>(wxWindow::FindWindowByName("entropy-sla-cross-mini-list",dialog));
                                 auto* details=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-cross-mini-details",dialog));
-                                if(find&&list&&details){
+                                auto* export_solid=wxWindow::FindWindowByName("entropy-sla-cross-mini-export",dialog);
+                                if(find&&list&&details&&export_solid){
                                     wxCommandEvent click(wxEVT_BUTTON,find->GetId());click.SetEventObject(find);find->GetEventHandler()->ProcessEvent(click);
                                     if(list->GetCount()==expected&&expected>0){
                                         list->SetSelection(0);wxCommandEvent select(wxEVT_LISTBOX,list->GetId());select.SetEventObject(list);select.SetInt(0);list->GetEventHandler()->ProcessEvent(select);
@@ -4139,7 +4148,8 @@ void GUI_App::post_init()
                                         const auto text=details->GetValue();
                                         *checked=text.Contains("Actual upper cross-miniature fixture")&&text.Contains("Actual lower cross-miniature fixture")&&
                                             text.Contains("2.500 mm")&&text.Contains(_L("Read-only preview; no support added."))&&
-                                            view->has_sla_member_inspection()&&view->sla_member_inspection_rendered_lines()==111;
+                                            view->has_sla_member_inspection()&&view->sla_member_inspection_rendered_lines()==111&&
+                                            text.Contains(_L("Reverified closed solid volume")+solid_text)&&export_solid->IsEnabled();
                                     }
                                 }
                                 dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
@@ -4156,6 +4166,7 @@ void GUI_App::post_init()
                             }
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual cross-model miniature candidate review identified two real instances and drew three native members without writing supports";
                             timer->Start(1800);
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual exact cross-model candidate replay produced native closed solid volume and enabled STL export without modifying source";
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");
                             const auto* value=tab->get_config()->option("support_pillar_diameter");

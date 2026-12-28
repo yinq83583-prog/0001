@@ -1293,11 +1293,13 @@ MiniSupportCandidates find_mini_support_candidates(const IndexedMesh& model,cons
 }
 
 CrossMiniReport find_cross_instance_mini_candidates(const std::vector<CrossMiniInstanceView>& instances,size_t upper_index,
-    const MiniSupportRequest& dimensions,double spacing,size_t limit)
+    const MiniSupportRequest& dimensions,double spacing,size_t limit,const CrossMiniExactRequest* exact)
 {
     CrossMiniReport out;out.instances=instances.size();
     if(instances.size()<2||upper_index>=instances.size()||!valid_mini_support_request(dimensions)||
         !std::isfinite(spacing)||spacing<.5||spacing>20.||!limit||limit>64)return out;
+    if(exact&&(!exact->lower_instance||!exact->expected_lower.allFinite()||exact->expected_lower.cwiseAbs().maxCoeff()>100000.||
+       exact->lower_instance==instances[upper_index].id))return out;
     if(instances.size()>64){out.limited=true;return out;}
     indexed_triangle_set combined,obstacles;
     std::vector<std::pair<size_t,size_t>> ranges;
@@ -1366,6 +1368,16 @@ CrossMiniReport find_cross_instance_mini_candidates(const std::vector<CrossMiniI
         for(size_t i=0;i<owners.size();++i)if(i!=*upper&&i!=*lower&&!pedestal_envelope_clear(*owners[i],base,shaft_box,z1-z0,.003))return false;
         return true;
     };
+    if(exact){
+        out.evaluated=true;
+        const auto plan=plan_mini_support(model,dimensions,0.);
+        if(!plan||!isolated_contacts(*plan)||(support&&!mini_support_clear_of_support_mesh(*plan,*support,.03)))return out;
+        const auto lower=face_owner(plan->lower_face);
+        if(!lower||instances[*lower].id!=exact->lower_instance||
+           (plan->upper-dimensions.upper).norm()>.01||(plan->lower-exact->expected_lower).norm()>.01)return out;
+        out.candidates.push_back({instances[upper_index].id,instances[*lower].id,*plan});
+        return out;
+    }
     auto candidates=find_mini_support_candidates(model,dimensions,0.,support.get(),spacing,limit,
         ranges[upper_index].first,ranges[upper_index].second,isolated_contacts);
     out.limited=candidates.limited;out.evaluated=true;
@@ -1374,6 +1386,52 @@ CrossMiniReport find_cross_instance_mini_candidates(const std::vector<CrossMiniI
         if(lower&&*lower!=upper_index)out.candidates.push_back({instances[upper_index].id,instances[*lower].id,plan});
     }
     return out;
+}
+
+TriangleMesh make_cross_mini_solid(const MiniSupportPlan& plan)
+{
+    const auto& a=plan.segments[0];const auto& b=plan.segments[1];const auto& c=plan.segments[2];
+    const auto eps=1.e-6;
+    // Require the exact vertical, aligned three-member arrangement produced
+    // by plan_mini_support, including its deliberate 0.005 mm shaft overlap.
+    if(!plan.upper.allFinite()||!plan.lower.allFinite()||
+       !std::isfinite(plan.gap)||plan.gap<.15||std::abs(plan.gap-(plan.upper.z()-plan.lower.z()))>eps||
+       a.kind!=SupportMemberKind::TaperedBridge||b.kind!=SupportMemberKind::Bridge||c.kind!=SupportMemberKind::TaperedBridge)return {};
+    for(const auto* m:{&a,&b,&c}){
+        if(!m->start.allFinite()||!m->end.allFinite()||m->start.cwiseAbs().maxCoeff()>100000.||
+           m->end.cwiseAbs().maxCoeff()>100000.||m->end.z()<=m->start.z()||
+           !std::isfinite(m->start_radius)||!std::isfinite(m->end_radius)||
+           m->start_radius<.025||m->end_radius<.025||m->start_radius>1.5||m->end_radius>1.5||
+           (m->start.head<2>()-plan.upper.head<2>()).norm()>eps||
+           (m->end.head<2>()-plan.upper.head<2>()).norm()>eps)return {};
+    }
+    if((plan.lower.head<2>()-plan.upper.head<2>()).norm()>eps||
+       a.start.z()>=plan.lower.z()||a.end.z()<=plan.lower.z()||
+       c.start.z()>=plan.upper.z()||c.end.z()<=plan.upper.z()||
+       a.end.z()+.02>c.start.z()+eps||
+       std::abs(b.start.z()-(a.end.z()-.005))>eps||std::abs(b.end.z()-(c.start.z()+.005))>eps||
+       std::abs(a.end_radius-b.start_radius)>eps||std::abs(b.start_radius-b.end_radius)>eps||
+       std::abs(b.end_radius-c.start_radius)>eps||a.start_radius>a.end_radius+eps||c.end_radius>c.start_radius+eps)return {};
+    constexpr int n=45;
+    const std::array<Vec3d,4> centers={a.start,a.end,c.start,c.end};
+    const std::array<double,4> radii={a.start_radius,a.end_radius,c.start_radius,c.end_radius};
+    indexed_triangle_set mesh;mesh.vertices.reserve(4*n+2);mesh.indices.reserve(8*n);
+    for(int ring=0;ring<4;++ring)for(int i=0;i<n;++i){
+        const double angle=2.*PI*double(i)/n;
+        const Vec3d v=centers[ring]+Vec3d(radii[ring]*std::cos(angle),radii[ring]*std::sin(angle),0.);
+        mesh.vertices.emplace_back(v.cast<float>());
+    }
+    mesh.vertices.emplace_back(centers.front().cast<float>());mesh.vertices.emplace_back(centers.back().cast<float>());
+    for(int ring=0;ring<3;++ring)for(int i=0;i<n;++i){
+        const int j=(i+1)%n,lo=ring*n,hi=(ring+1)*n;
+        mesh.indices.emplace_back(lo+i,lo+j,hi+j);mesh.indices.emplace_back(lo+i,hi+j,hi+i);
+    }
+    for(int i=0;i<n;++i){
+        const int j=(i+1)%n;mesh.indices.emplace_back(4*n,j,i);mesh.indices.emplace_back(4*n+1,3*n+i,3*n+j);
+    }
+    TriangleMesh result(std::move(mesh));
+    if(result.empty()||!std::isfinite(result.volume())||result.volume()<=0.)return {};
+    return result;
 }
 
 static bool valid_manual_axis_key(const CrossbraceAxisKey& key)

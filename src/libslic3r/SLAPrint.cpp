@@ -2205,7 +2205,7 @@ SLAGeometryComponents sla_instance_geometry(const SLAPrintObject& object,const S
 }
 
 SLACrossMiniAudit SLAPrint::review_cross_mini_candidates(ObjectID selected_object,size_t selected_instance,
-    const sla::MiniSupportRequest& dimensions,double spacing,size_t limit) const
+    const sla::MiniSupportRequest& dimensions,double spacing,size_t limit,const sla::CrossMiniExactRequest* exact) const
 {
     SLACrossMiniAudit out;
     if(!selected_instance||!sla::valid_mini_support_request(dimensions))return out;
@@ -2246,7 +2246,7 @@ SLACrossMiniAudit SLAPrint::review_cross_mini_candidates(ObjectID selected_objec
     if(found!=1||geometry.size()!=out.labels.size())return out;
     std::vector<sla::CrossMiniInstanceView> views;views.reserve(geometry.size());
     for(size_t i=0;i<geometry.size();++i)views.push_back({out.labels[i].first,&geometry[i].model.its,&geometry[i].supports.its,&geometry[i].pad.its});
-    out.review=sla::find_cross_instance_mini_candidates(views,upper,dimensions,spacing,limit);
+    out.review=sla::find_cross_instance_mini_candidates(views,upper,dimensions,spacing,limit,exact);
     return out;
 }
 

@@ -44517,3 +44517,19 @@ msgstr "已验证竖直间隙"
 
 msgid "Read-only preview; no support added."
 msgstr "仅只读预览，未添加支撑。"
+
+
+msgid "Export reverified short-support solid (STL)"
+msgstr "导出重新验证的短支撑实体（STL）"
+
+
+msgid "Reverified closed solid volume"
+msgstr "重新验证的封闭实体体积"
+
+
+msgid "Exact candidate no longer verified."
+msgstr "原候选已无法通过精确验证。"
+
+
+msgid "Closed support solid exported in current plate coordinates; no support added."
+msgstr "已按当前打印盘坐标导出封闭支撑实体；未添加支撑。"

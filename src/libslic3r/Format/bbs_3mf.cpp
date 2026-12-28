@@ -2,6 +2,7 @@
 #include "../Exception.hpp"
 #include "../IMEXHelpers.hpp"
 #include "../Model.hpp"
+#include "libslic3r/SLA/IndexedMesh.hpp"
 #include "../Preset.hpp"
 #include "../Utils.hpp"
 #include "../LocalesUtils.hpp"
@@ -2439,6 +2440,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // If instances contain a single volume, the volume offset should be 0,0,0
         // This equals to say that instance world position and volume world position should match
         // Correct all instances/volumes for which this does not hold
+        // Cross-object links must be shifted in both object-local frames,
+        // not only in the source object currently being normalized.
+        std::vector<Vec3d> cross_mini_origin_shifts(model.objects.size(),Vec3d::Zero());
         for (int obj_id = 0; obj_id < int(model.objects.size()); ++obj_id) {
             ModelObject *o = model.objects[obj_id];
             if (o->volumes.size() == 1) {
@@ -2456,6 +2460,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     }
                     // The object origin moved with the volume. Keep annotations in
                     // object-local coordinates so their world positions remain unchanged.
+                    cross_mini_origin_shifts[size_t(obj_id)]=vol_trafo.get_offset();
                     const Vec3f origin_shift = vol_trafo.get_offset().cast<float>();
                     for (auto& point : o->sla_support_points)
                         point.pos -= origin_shift;
@@ -2463,6 +2468,42 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         hole.pos -= origin_shift;
                     v->set_offset(Vec3d::Zero());
                 }
+            }
+        }
+
+        // The native archive can move the actual volume origin to a new
+        // object-local frame while retaining the same world geometry. The
+        // two saved contact positions must follow their own origin shifts.
+        std::map<std::string,std::vector<size_t>> cross_mini_owners;
+        for(size_t i=0;i<model.objects.size();++i){
+            const auto* identity=model.objects[i]->config.get().option<ConfigOptionString>("support_cross_mini_identity");
+            if(identity&&sla::valid_cross_mini_identity(identity->value))cross_mini_owners[identity->value].push_back(i);
+        }
+        for(size_t i=0;i<model.objects.size();++i){
+            auto* object=model.objects[i];
+            const auto* value=object->config.get().option<ConfigOptionString>("support_cross_mini_links");
+            if(!value||value->value.empty())continue;
+            std::vector<sla::CrossMiniSavedLink> links;
+            if(!sla::parse_cross_mini_links(value->value,links)){
+                add_error("Invalid saved SLA cross-model support links");return false;
+            }
+            bool changed=false;
+            for(auto& link:links){
+                if(cross_mini_origin_shifts[i].squaredNorm()>0.){
+                    link.request.upper-=cross_mini_origin_shifts[i];changed=true;
+                }
+                const auto owner=cross_mini_owners.find(link.lower_identity);
+                // Missing or duplicate target remains explicitly invalid
+                // at slice time; never guess which local frame it uses.
+                if(owner!=cross_mini_owners.end()&&owner->second.size()==1){
+                    const auto& shift=cross_mini_origin_shifts[owner->second.front()];
+                    if(shift.squaredNorm()>0.){link.lower_local-=shift;changed=true;}
+                }
+            }
+            if(changed){
+                const auto serialized=sla::serialize_cross_mini_links(links);
+                if(serialized.empty()){add_error("Invalid remapped SLA cross-model support links");return false;}
+                object->config.set_key_value("support_cross_mini_links",new ConfigOptionString(serialized));
             }
         }
 

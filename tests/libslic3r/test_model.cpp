@@ -5598,11 +5598,29 @@ TEST_CASE("Saved cross-model support links are revalidated and merged into actua
     const auto linked_energy=energy(print);CHECK(linked_energy>base_energy);
     const auto components=print.geometry_components();REQUIRE_FALSE(components.supports.empty());CHECK(components.supports.its.indices.size()==360);
     CHECK(print.cross_mini_plate_solids().size()==1);
-    auto check_reopened=[&](Model& reopened){
+    const Vec3d upper_world=ui->get_matrix()*dims.upper,lower_world=li->get_matrix()*link.lower_local;
+    auto check_reopened=[&](Model& reopened,const char* format){
+        INFO("Saved cross-model roundtrip: "<<format);
         REQUIRE(reopened.objects.size()==2);
-        const auto* source=reopened.objects.front()->config.get().option<ConfigOptionString>("support_cross_mini_links");
-        const auto* target=reopened.objects.back()->config.get().option<ConfigOptionString>("support_cross_mini_identity");
-        REQUIRE(source);REQUIRE(target);CHECK(source->value==encoded);CHECK(target->value==target_id);
+        const auto* new_upper=reopened.objects.front();const auto* new_lower=reopened.objects.back();
+        REQUIRE(new_upper->instances.size()==1);REQUIRE(new_lower->instances.size()==1);
+        const auto* source=new_upper->config.get().option<ConfigOptionString>("support_cross_mini_links");
+        const auto* target=new_lower->config.get().option<ConfigOptionString>("support_cross_mini_identity");
+        REQUIRE(source);REQUIRE(target);CHECK(target->value==target_id);
+        std::vector<sla::CrossMiniSavedLink> restored;REQUIRE(sla::parse_cross_mini_links(source->value,restored));REQUIRE(restored.size()==1);
+        const auto& entry=restored.front();const auto& request=entry.request;
+        CHECK(entry.lower_identity==target_id);
+        CHECK(request.max_gap==dims.max_gap);CHECK(request.shaft_diameter==dims.shaft_diameter);CHECK(request.tip_diameter==dims.tip_diameter);
+        CHECK(request.upper_penetration==dims.upper_penetration);CHECK(request.lower_penetration==dims.lower_penetration);
+        CHECK(request.lower_tip_diameter==dims.lower_tip_diameter);CHECK(request.upper_head_length==dims.upper_head_length);CHECK(request.lower_head_length==dims.lower_head_length);
+        // Native 3MF may move each raw object origin to its volume center.
+        // Require exact physical contact preservation rather than an
+        // unchanged byte string in the wrong model-local coordinates.
+        const Vec3d reloaded_upper=new_upper->instances.front()->get_matrix()*request.upper,
+                    reloaded_lower=new_lower->instances.front()->get_matrix()*entry.lower_local;
+        INFO("upper delta "<<(reloaded_upper-upper_world).transpose()<<" lower delta "<<(reloaded_lower-lower_world).transpose());
+        REQUIRE((reloaded_upper-upper_world).norm()<.001);
+        REQUIRE((reloaded_lower-lower_world).norm()<.001);
         SL1Archive reopened_archive;SLAPrint reopened_print;reopened_print.set_printer(&reopened_archive);apply(reopened_print,reopened);
         REQUIRE(reopened_print.exposure_stack_ready());CHECK(reopened_print.cross_mini_plate_solids().size()==1);
         CHECK(energy(reopened_print)==linked_energy);
@@ -5613,10 +5631,10 @@ TEST_CASE("Saved cross-model support links are revalidated and merged into actua
     Model reopened;reopened.set_backup_path((temp.path()/"reopened-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
     PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
     bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
-    check_reopened(reopened);
+    check_reopened(reopened,"native BBS 3MF");
     const auto legacy_file=(temp.path()/"cross-legacy.3mf").string();REQUIRE(store_3mf(legacy_file.c_str(),&model,&full,false));
     Model legacy;DynamicPrintConfig legacy_config;ConfigSubstitutionContext legacy_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
-    REQUIRE(load_3mf(legacy_file.c_str(),legacy_config,legacy_ctxt,&legacy,false));check_reopened(legacy);
+    REQUIRE(load_3mf(legacy_file.c_str(),legacy_config,legacy_ctxt,&legacy,false));check_reopened(legacy,"legacy 3MF");
     // Real lower model displacement invalidates the exact stored contact;
     // an ordinary complete slice must not silently lose the saved support.
     li->set_offset(Vec3d(35.4,25,0));

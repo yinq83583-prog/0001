@@ -5115,7 +5115,8 @@ TEST_CASE("SLA custom polygon drain uses actual rotated facets, physical slices 
     options.display_width.value=100.;options.display_height.value=80.;
     options.display_pixels_x.value=200;options.display_pixels_y.value=160;
     options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
-    auto check_slices=[&](Model& source,const DynamicPrintConfig& config){
+    auto check_slices=[&](Model& source,const DynamicPrintConfig& config,const char* source_kind){
+        INFO(source_kind);
         SL1Archive archive;SLAPrint print;print.set_printer(&archive);print.apply(source,config);
         print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
         REQUIRE(print.exposure_stack_ready());REQUIRE(print.objects().size()==1);
@@ -5132,24 +5133,32 @@ TEST_CASE("SLA custom polygon drain uses actual rotated facets, physical slices 
         }
         CHECK(checked==16);
     };
-    check_slices(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    check_slices(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)),"original polygon slice");
     ScopedSlic3rTemporaryDir temp("entropy_polygon_drain");
     model.set_backup_path((temp.path()/"native-backup").string());
     DynamicPrintConfig save_config=DynamicPrintConfig::full_print_config();save_config.apply(static_cast<const SLAPrinterConfig&>(options),true);
     save_config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
-    auto check_saved=[&](Model& reopened,const DynamicPrintConfig& cfg){
+    // Persist the actual SLA process heights explicitly; full_print_config
+    // also contains generic FDM defaults and must not silently use 0.2mm.
+    save_config.set_key_value("layer_height",new ConfigOptionFloat(.5));
+    save_config.set_key_value("initial_layer_height",new ConfigOptionFloat(.5));
+    auto check_saved=[&](Model& reopened,const DynamicPrintConfig& cfg,const char* source_kind){
+        INFO(source_kind);
+        const auto* layer=cfg.option<ConfigOptionFloat>("layer_height");
+        const auto* initial=cfg.option<ConfigOptionFloat>("initial_layer_height");
+        REQUIRE(layer);REQUIRE(initial);CHECK(layer->value==Catch::Approx(.5));CHECK(initial->value==Catch::Approx(.5));
         REQUIRE(reopened.objects.size()==1);const auto& records=reopened.objects.front()->sla_drain_holes;REQUIRE(records.size()==1);
         CHECK(records.front().polygon_sides==6);CHECK(records.front().polygon_rotation_deg==Catch::Approx(hole->polygon_rotation_deg));
-        CHECK(records.front().end_radius==Catch::Approx(hole->end_radius));check_slices(reopened,cfg);
+        CHECK(records.front().end_radius==Catch::Approx(hole->end_radius));check_slices(reopened,cfg,source_kind);
     };
     const std::string native=(temp.path()/"polygon-native.3mf").string();
     StoreParams sp;sp.path=native.c_str();sp.model=&model;sp.config=&save_config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
     Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig cfg;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
     PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
-    bool is_bbl=false,is_orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&cfg,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));check_saved(reopened,cfg);
+    bool is_bbl=false,is_orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&cfg,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));check_saved(reopened,cfg,"native polygon project reopened");
     const std::string legacy=(temp.path()/"polygon-legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&model,&save_config,false));
     Model legacy_model;DynamicPrintConfig legacy_cfg;ConfigSubstitutionContext legacy_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
-    REQUIRE(load_3mf(legacy.c_str(),legacy_cfg,legacy_ctxt,&legacy_model,false));check_saved(legacy_model,legacy_cfg);
+    REQUIRE(load_3mf(legacy.c_str(),legacy_cfg,legacy_ctxt,&legacy_model,false));check_saved(legacy_model,legacy_cfg,"legacy polygon project reopened");
 }
 
 TEST_CASE("SLA tilted taper clears tangent cap and preserves actual oblique frustum sections", "[Model][SLA]")

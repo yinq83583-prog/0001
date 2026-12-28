@@ -3538,7 +3538,10 @@ void GUI_App::post_init()
                         if(*repair_stage==220001||*repair_stage==220003){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
-                            if(printed->support_mesh().empty()||object->sla_support_points!=*repair_points)throw std::runtime_error("Miniature fixture lost ordinary native support");
+                            if(printed->support_mesh().empty()||object->sla_support_points!=*repair_points)
+                                throw std::runtime_error("Miniature fixture lost ordinary native support; slope="+std::to_string(*mini_slope_phase)+
+                                    ", empty="+std::to_string(printed->support_mesh().empty())+", contacts="+std::to_string(object->sla_support_points.size())+
+                                    ", expected="+std::to_string(repair_points->size()));
                             const auto* old=object->config.get().option<ConfigOptionString>("support_manual_mini_links");
                             if(old&&!old->value.empty())throw std::runtime_error("Miniature fixture original metadata not clear");
                             const double volume=std::abs(its_volume(printed->support_mesh().its));
@@ -3651,9 +3654,15 @@ void GUI_App::post_init()
                                 for(auto& p:lower.its.vertices)p=(tilt*p.cast<double>()+Vec3d(0,0,lift)).cast<float>();
                                 for(auto& p:upper.its.vertices)p=(tilt*p.cast<double>()+Vec3d(0,0,lift+separation)).cast<float>();
                                 its_merge(lower.its,upper.its);
+                                // Independent ordinary support reference on a genuine
+                                // horizontal underside of a separated component of the
+                                // same single model. Do not require the native automatic
+                                // pinhead router to accept an arbitrary inclined root.
+                                auto foot=make_cube(4,4,2);foot.translate(-7.f,4.f,0.f);
+                                its_merge(lower.its,foot.its);
                                 auto* v=object->volumes.front();v->set_mesh(TriangleMesh(std::move(lower.its)));
                                 v->set_new_unique_id();v->calculate_convex_hull();v->invalidate_convex_hull_2d();object->invalidate_bounding_box();
-                                const Vec3f root=(tilt*Vec3d(1,1,0)+Vec3d(0,0,lift)).cast<float>();
+                                const Vec3f root(-5.f,6.f,0.f);
                                 *repair_points={sla::SupportPoint(root,.2f,false)};object->replace_sla_support_points(*repair_points);
                                 object->config.set_key_value("support_manual_mini_links",new ConfigOptionString(""));
                                 auto& models=plater_->model().objects;const auto index=std::find(models.begin(),models.end(),object);

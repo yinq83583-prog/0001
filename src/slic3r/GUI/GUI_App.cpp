@@ -4453,9 +4453,23 @@ void GUI_App::post_init()
                             *repair_stage=2045;plater_->undo();return;
                         }
                         if(*repair_stage==2045){
-                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
-                            if(!object||!printed||!printed->is_step_done(slaposObjectSlice))return;
-                            if(object->instances.size()!=1||printed->instances().size()!=1||!object->sla_drain_holes.empty())throw std::runtime_error("Shared fixture undo did not restore single unmodified model");
+                            auto* object=find_object();
+                            if(!object||object->instances.size()!=1||!object->sla_drain_holes.empty())
+                                throw std::runtime_error("Shared fixture undo did not restore the original one-copy project model");
+                            const auto* printed=plater_->sla_print().get_print_object_by_model_object_id(object->id());
+                            if(!printed||!printed->is_step_done(slaposObjectSlice)||printed->instances().size()!=1){
+                                static bool requested=false;
+                                if(!requested){
+                                    requested=true;
+                                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: actual one-copy fixture undo requires explicit native object reslice; print present="<<(printed!=nullptr)<<", instances="<<(printed?printed->instances().size():0);
+                                    plater_->reslice_SLA_until_step(slaposObjectSlice,*object);
+                                }
+                                return;
+                            }
+                            const auto original_cavity=printed->cavity_report();
+                            if(!original_cavity.evaluated||original_cavity.enclosed_components!=1)
+                                throw std::runtime_error("Shared fixture undo did not restore the independently resliced one-copy closed cavity");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: one-copy fixture restored and independently resliced";
                             *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
                             // Test a real watertight open cup before returning to
                             // the original solid fixture. Native layer regions

@@ -283,3 +283,8 @@ Require the authoritative project source model (not a filtered slice copy) when 
 ### Build 212 fixture repair — native PartPlate registry
 
 First real GUI run succeeded compilation and native tests but found two printable model instances with only one registered current-plate instance. Register the actual newly added copy through PartPlateList::notify_instance_update, independently verify both records refer to the same current plate and that the added copy is wholly contained before changing/reslicing the object. Preserve all joint review, actual two-instance reslice and undo requirements; do not weaken the gate.
+
+
+### Build 212 second fixture repair — reslice after fixture undo
+
+The repaired real joint two-copy action, cancel, reslice and one undo passed its positive GUI gate. The subsequent second undo removing the test fixture stalled before the fixture-cleanup stage reached the slice-ready branch. Independently assert that the actual project model returns to one copy and no holes, explicitly request the native object slice when not ready or holding stale instance data, then require native one-copy closed-cavity result before continuing the remaining original gates.

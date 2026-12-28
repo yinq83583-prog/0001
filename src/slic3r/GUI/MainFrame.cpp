@@ -4533,8 +4533,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             };
             auto candidate_plan=[this,object_id,instance_id,bore_check,bore_diameter,cavity_component,pocket_layer,current_bore_object,detail]()->SLABorePlacementPlan{
                 double diameter=0.;
-                if(!current_bore_object()||!bore_check->GetValue()||!bore_diameter->GetValue().ToDouble(&diameter))return {};
-                try{wxBusyCursor busy;return m_plater->sla_print().prepare_cavity_bore_placement(object_id,instance_id,size_t(cavity_component->GetValue()),size_t(pocket_layer->GetValue()),diameter);}
+                const auto* source_model=current_bore_object();if(!source_model||!bore_check->GetValue()||!bore_diameter->GetValue().ToDouble(&diameter))return {};
+                try{wxBusyCursor busy;return m_plater->sla_print().prepare_cavity_bore_placement(object_id,instance_id,size_t(cavity_component->GetValue()),size_t(pocket_layer->GetValue()),diameter,source_model);}
                 catch(const std::exception& e){detail->SetValue(from_u8(e.what()));return {};}
             };
             bore_place->Bind(wxEVT_BUTTON,[candidate_plan,pending_bore_plan,bore_place,confirm_bore,cancel_bore,detail](wxCommandEvent&){
@@ -4562,7 +4562,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(!bool(m_last_sla_bore_placement)||!m_plater||m_plater->printer_technology()!=ptSLA||m_plater->background_process().running()||m_plater->is_background_process_update_scheduled()||!m_plater->get_ui_job_worker().is_idle()){
                     detail->SetValue(_L("Wait for native SLA processing or place a verified candidate first."));return;}
                 SLABorePlacementReview report;
-                try{wxBusyCursor busy;report=m_plater->sla_print().review_cavity_bore_placement(object_id,instance_id,*m_last_sla_bore_placement);}
+                const ModelObject* source_model=nullptr;for(const auto* object:m_plater->model().objects)if(object&&object->id()==object_id){source_model=object;break;}
+                if(!source_model){detail->SetValue(_L("Last candidate baseline no longer matches this model, placement, holes or settings. No before/after comparison."));return;}
+                try{wxBusyCursor busy;report=m_plater->sla_print().review_cavity_bore_placement(object_id,instance_id,*m_last_sla_bore_placement,source_model);}
                 catch(const std::exception& e){detail->SetValue(from_u8(e.what()));return;}
                 if(report.stale){detail->SetValue(_L("Last candidate baseline no longer matches this model, placement, holes or settings. No before/after comparison."));return;}
                 if(report.waiting){

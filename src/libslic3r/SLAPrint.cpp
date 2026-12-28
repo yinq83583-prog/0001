@@ -2255,7 +2255,7 @@ SLABorePlateReview SLAPrint::review_bore_plate_obstacles(ObjectID selected_objec
     return out;
 }
 
-SLABorePlacementPlan SLAPrint::prepare_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm) const
+SLABorePlacementPlan SLAPrint::prepare_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm,const ModelObject* authoritative_source) const
 {
     SLABorePlacementPlan plan;
     if(!component||!selected_instance||!std::isfinite(diameter_mm)||diameter_mm<.5||diameter_mm>30.)return plan;
@@ -2299,15 +2299,17 @@ SLABorePlacementPlan SLAPrint::prepare_cavity_bore_placement(ObjectID selected_o
     plan.object_id=selected_object.id;plan.instance_id=selected_instance;plan.source_stamp=object->step_state_with_timestamp(slaposObjectSlice).timestamp;
     plan.before_components=report.enclosed_components;plan.before_enclosed_volume_mm3=report.enclosed_volume_mm3;
     plan.shift=object->instances().front().shift;plan.rotation=object->instances().front().rotation;plan.left_handed=object->is_left_handed();
-    plan.source_mesh=object->model_object()->raw_mesh().its;
-    plan.source_instance_matrix=object->model_object()->instances.front()->get_matrix();
+    const ModelObject* source_model=authoritative_source?authoritative_source:object->model_object();
+    if(source_model->id()!=selected_object||source_model->instances.size()!=1||source_model->instances.front()->id().id!=selected_instance||source_model->sla_drain_holes!=object->model_object()->sla_drain_holes)return {};
+    plan.source_mesh=source_model->raw_mesh().its;
+    plan.source_instance_matrix=source_model->instances.front()->get_matrix();
     if(plan.source_mesh.indices.size()>500000||plan.source_mesh.vertices.size()>1000000||!plan.source_instance_matrix.matrix().allFinite())return {};
     for(const auto& key:object->config().keys())plan.source_config.emplace_back(key,object->config().opt_serialize(key));
     plan.expected_holes=object->model_object()->sla_drain_holes;plan.expected_holes.push_back(hole);plan.hole_index=plan.expected_holes.size();
     plan.valid=true;return plan;
 }
 
-SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,const SLABorePlacementPlan& baseline) const
+SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,const SLABorePlacementPlan& baseline,const ModelObject* authoritative_source) const
 {
     SLABorePlacementReview out;
     const auto* object=get_print_object_by_model_object_id(selected_object);
@@ -2319,7 +2321,9 @@ SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_
     // unchanged GUI model update. Compare the actual original model in its
     // physical instance frame, preserving oriented triangle multiplicity,
     // independently of index/vertex ordering; do not align changed models.
-    const auto actual_mesh=object->model_object()->raw_mesh();
+    const ModelObject* source_model=authoritative_source?authoritative_source:object->model_object();
+    if(source_model->id()!=selected_object||source_model->instances.size()!=1||source_model->instances.front()->id().id!=selected_instance||source_model->sla_drain_holes!=baseline.expected_holes){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: authoritative model identity or holes mismatch";out.stale=true;return out;}
+    const auto actual_mesh=source_model->raw_mesh();
     const auto& actual=actual_mesh.its;const auto& expected=baseline.source_mesh;
     if(actual.indices.size()!=expected.indices.size()||actual.indices.size()>500000||actual.vertices.size()>1000000){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source face count changed or limit exceeded";out.stale=true;return out;}
     using Face=std::array<Vec3d,3>;using Key=std::array<int64_t,3>;
@@ -2338,7 +2342,7 @@ SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_
     auto key=[=](const Face& face){const Vec3d center=(face[0]+face[1]+face[2])/3.;
         return Key{int64_t(std::floor(center.x()/cell)),int64_t(std::floor(center.y()/cell)),int64_t(std::floor(center.z()/cell))};};
     std::vector<Face> old_faces,new_faces;
-    if(!physical_faces(expected,baseline.source_instance_matrix,old_faces)||!physical_faces(actual,object->model_object()->instances.front()->get_matrix(),new_faces)){
+    if(!physical_faces(expected,baseline.source_instance_matrix,old_faces)||!physical_faces(actual,source_model->instances.front()->get_matrix(),new_faces)){
         BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: physical source triangle extraction failed";out.stale=true;return out;
     }
     // Exact floating-point lexicographic sorting is unstable on coplanar
@@ -2360,7 +2364,13 @@ SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_
                 }
             }
         }
-        if(match==size_t(-1)){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: unmatched original physical oriented triangle in bounded centroid match";out.stale=true;return out;}
+        if(match==size_t(-1)){
+            const Vec3d old_center=(face[0]+face[1]+face[2])/3.;double nearest=std::numeric_limits<double>::infinity();Vec3d nearest_center=Vec3d::Zero();double nearest_error=std::numeric_limits<double>::infinity();
+            // A diagnostic of a fixed small prefix, not an alternative acceptance path.
+            for(size_t j=0;j<std::min(size_t(2000),new_faces.size());++j){const auto& f=new_faces[j];const Vec3d center=(f[0]+f[1]+f[2])/3.;const double dist=(center-old_center).norm();if(dist<nearest){nearest=dist;nearest_center=center;nearest_error=std::numeric_limits<double>::infinity();for(int rotation=0;rotation<3;++rotation){double t=0.;for(int k=0;k<3;++k)t=std::max(t,(face[k]-f[(k+rotation)%3]).norm());nearest_error=std::min(nearest_error,t);}}}
+            BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: unmatched authoritative physical triangle, source="<<bool(authoritative_source)<<", old centroid="<<old_center.transpose()<<", nearest="<<nearest_center.transpose()<<", center distance="<<nearest<<", oriented vertex error="<<nearest_error;
+            out.stale=true;return out;
+        }
         used[match]=true;maximum=std::max(maximum,best);
     }
     BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: original oriented triangle geometry verified, max="<<maximum<<", comparisons="<<comparisons;

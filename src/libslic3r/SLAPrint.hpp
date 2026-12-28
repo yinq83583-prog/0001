@@ -1009,8 +1009,8 @@ public:
     SLAGeometryComponents geometry_components() const;
     SLAPlateCollisionReport plate_collision_report() const;
     SLABorePlateReview review_bore_plate_obstacles(ObjectID selected_object,size_t selected_instance,const SLACavityWallRayReview& center,const SLACavityBoreReview& bore) const;
-    SLABorePlacementPlan prepare_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm) const;
-    SLABorePlacementReview review_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,const SLABorePlacementPlan& baseline) const;
+    SLABorePlacementPlan prepare_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm,const ModelObject* authoritative_source=nullptr) const;
+    SLABorePlacementReview review_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,const SLABorePlacementPlan& baseline,const ModelObject* authoritative_source=nullptr) const;
     std::vector<SLAExactComponentChoice> plate_exact_components() const;
     SLAExactOverlapResult plate_exact_overlap(size_t first,size_t second,bool try_shell_union=false) const;
     SLAExactPlateReport plate_exact_collision_report(bool try_shell_union=false,size_t pair_budget=32,size_t face_budget=1000000) const;

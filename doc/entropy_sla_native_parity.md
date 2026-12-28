@@ -311,3 +311,8 @@ The original actual app.js holeOptions (line 6578) uses inward normal or world Â
 
 
 Build 214 additionally warns in the scrollable polygon parameter dialog to Save As and retain the original predecessor project: v3 object metadata groups (native) and full entry (legacy) are not supported by old Build 212 readers and can lose ordinary holes bundled together. Actual older GUI open/block behavior has not been verified. New native regression saves an actual mixed hex taper and round hole on one closed model plus a second round-only model in both formats, reloads all three holes, verifies original polygon and normal record sizes, and reslices both separate models with actual per-layer area/count checks. This proves the new readers, not older-version compatibility.
+
+
+### Build 214 actual GUI fixture repair â€” fresh real surface after polygon undo
+
+Windows compilation and all 95 native cases / 37,057 assertions passed, including mixed v3 native/legacy geometry and actual world-axis calculations. The GUI's existing polygon fixture passed but the immediately following world-axis mouse gesture did not produce a hole after undo. Explicitly request the actual native slice before a second independent pick, select a genuinely visible native triangle surface with the actual raycaster and verified unchanged requested world axis, then use the real mouse event. Log actual click rejection reasons without weakening checks or changing the direction algorithm.

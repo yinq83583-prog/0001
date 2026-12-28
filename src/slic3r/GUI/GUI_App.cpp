@@ -4204,6 +4204,17 @@ void GUI_App::post_init()
                             if(!object||!view||!object->sla_drain_holes.empty())throw std::runtime_error("One undo did not restore original polygon drain metadata");
                             view->set_sla_drain_polygon(0,0.);
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual configured six-sided rotated drain placed resliced native closed polygon cutter and undo restored original";
+                            // Rebuild the real selected model after the previous
+                            // hole undo before starting another independent pick.
+                            *repair_stage=20360;
+                            plater_->reslice_SLA_until_step(slaposObjectSlice,*object);
+                            timer->Start(1800);return;
+                        }
+                        if(*repair_stage==20360){
+                            auto* object=find_object();auto* view=plater_->get_view3D_canvas3D();
+                            const auto* ready=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!view||!ready||!ready->is_step_done(slaposObjectSlice))return;
+                            if(!object->sla_drain_holes.empty())throw std::runtime_error("World-axis fixture not restored after polygon undo");
                             plater_->select_all();
                             auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
                             if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
@@ -4228,13 +4239,27 @@ void GUI_App::post_init()
                             for(const auto* v:view->get_volumes().volumes)if(v&&v->object_idx()==0&&v->instance_idx()==0&&v->volume_idx()>=0&&v->is_active&&!v->disabled&&!v->is_modifier){volume=v;break;}
                             if(!volume)throw std::runtime_error("Actual world direction model not visible");
                             Transform3d scene=volume->get_instance_transformation().get_matrix();scene.translation().z()+=volume->get_sla_shift_z();
-                            const TriangleMesh mesh=object->raw_mesh();double largest=0.;Vec3d sample=Vec3d::Zero();
+                            const TriangleMesh mesh=object->raw_mesh();
+                            std::vector<std::pair<double,Vec3d>> candidates;
                             for(const auto& face:mesh.its.indices){
                                 const Vec3d a=mesh.its.vertices[face[0]].cast<double>(),b=mesh.its.vertices[face[1]].cast<double>(),c=mesh.its.vertices[face[2]].cast<double>();
-                                const double n=(b-a).cross(c-a).z();if(n>largest){largest=n;sample=scene*((a+b+c)/3.);}
+                                const Vec3d n=(scene.linear().inverse().transpose()*(b-a).cross(c-a)).normalized();
+                                if(!n.allFinite()||n.z()<=.3)continue;
+                                candidates.emplace_back(n.z(),scene*((a+b+c)/3.));
                             }
-                            if(largest<=0.)throw std::runtime_error("Actual world drain top surface missing");
-                            const auto screen=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{sample});if(screen.size()!=1)throw std::runtime_error("Actual world drain projection failed");
+                            std::sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){return a.first>b.first;});
+                            std::vector<Point> screen;
+                            for(const auto& candidate:candidates){
+                                const auto projected=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{candidate.second});
+                                if(projected.size()!=1)continue;
+                                const Vec2d pixel(double(int(projected[0].x())),double(int(projected[0].y())));
+                                const auto hit=view->pick_sla_visible_face(pixel);
+                                if(!hit||!sla::drain_world_direction(hit->normal.cast<double>(),2,10.,-5.))continue;
+                                screen=projected;
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: actual verified world-axis fixture hit outward="<<hit->normal.transpose()<<", pixel="<<pixel.transpose();
+                                break;
+                            }
+                            if(screen.size()!=1)throw std::runtime_error("No actual visible inward-eligible world drain fixture surface");
                             const auto* before=plater_->sla_print().get_print_object_by_model_object_id(object->id());
                             *repair_stamp=before?before->step_state_with_timestamp(slaposObjectSlice).timestamp:0;
                             auto mouse=[&](wxEventType type,bool down){wxMouseEvent e(type);e.SetEventObject(view->get_wxglcanvas());e.SetX(int(screen[0].x()));e.SetY(int(screen[0].y()));e.SetControlDown(true);e.SetShiftDown(true);e.SetLeftDown(down);view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(e);};

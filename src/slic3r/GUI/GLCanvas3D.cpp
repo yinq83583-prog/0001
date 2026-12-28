@@ -6169,7 +6169,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         m_canvas_type == CanvasView3D && !m_design_canvas &&
         current_printer_technology() == ptSLA && !mouse_in_layer_editing &&
         !other_drag_active && m_gizmos.get_current() == nullptr) {
-        auto notify = [](const std::string& msg, bool warning) {
+        auto notify = [this](const std::string& msg, bool warning) {
+            if(m_sla_drain_direction_mode)BOOST_LOG_TRIVIAL(info)<<"Native SLA world drain: "<<msg;
             if (auto* manager = wxGetApp().notification_manager())
                 manager->push_notification(NotificationType::CustomNotification,
                     warning ? NotificationManager::NotificationLevel::WarningNotificationLevel :

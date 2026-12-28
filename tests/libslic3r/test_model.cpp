@@ -4267,13 +4267,22 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     const auto collision=print.review_bore_plate_obstacles(object->id(),chosen_id,duplicate_bore.selected_cavity_wall_ray,duplicate_bore.selected_cavity_bore);
     REQUIRE(collision.evaluated);CHECK_FALSE(collision.clear);CHECK(collision.other_instances==1);CHECK(collision.obstructed_components==1);CHECK(collision.unverified_components==0);
     REQUIRE(collision.findings.size()==1);CHECK(collision.findings.front().instance_id==neighbor->id().id);CHECK(collision.findings.front().kind==0);CHECK(collision.findings.front().review.overlap_mm3>0.);
+    const auto joint_collision=print.review_shared_cavity_bore(object->id(),chosen_id,1,middle,2.,object);
+    REQUIRE(joint_collision.evaluated);CHECK_FALSE(joint_collision.all_clear);CHECK(joint_collision.source_instances==3);CHECK(joint_collision.included_instances==2);CHECK(joint_collision.excluded_instances==1);CHECK(joint_collision.checked_instances==2);CHECK(joint_collision.clear_instances==0);
+
     neighbor->set_offset(Vec3d(55.,25.,0.));neighbor->set_rotation(Vec3d(0.,0.,PI/2.));
     reprocess();
     const auto moved_bore=print.objects().front()->cavity_report(500000,false,0,0.,1,middle,2.);
     REQUIRE(moved_bore.selected_cavity_bore.valid);
     const auto moved=print.review_bore_plate_obstacles(object->id(),chosen_id,moved_bore.selected_cavity_wall_ray,moved_bore.selected_cavity_bore);
     REQUIRE(moved.evaluated);CHECK(moved.clear);CHECK(moved.other_instances==1);CHECK(moved.separated_components==1);CHECK(moved.findings.empty());
-    (void)other_plate;
+    const auto joint_moved=print.review_shared_cavity_bore(object->id(),chosen_id,1,middle,2.,object);
+    REQUIRE(joint_moved.evaluated);CHECK_FALSE(joint_moved.all_clear);CHECK(joint_moved.clear_instances==2);CHECK(joint_moved.excluded_instances==1);
+    other_plate->set_offset(Vec3d(80.,25.,0.));
+    REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{object->instances.front()->id(),neighbor->id(),other_plate->id()}));
+    reprocess();const auto joint_complete=print.review_shared_cavity_bore(object->id(),chosen_id,1,middle,2.,object);
+    REQUIRE(joint_complete.evaluated);CHECK(joint_complete.all_clear);CHECK(joint_complete.source_instances==3);CHECK(joint_complete.included_instances==3);CHECK(joint_complete.clear_instances==3);
+    CHECK_FALSE(print.prepare_cavity_bore_placement(object->id(),chosen_id,1,middle,2.,object).valid);
 
     // Closed, consistently wound 10x10x10 cup: 6x6 void, open at top,
     // 2mm bottom, no future exterior path until final upper opening.

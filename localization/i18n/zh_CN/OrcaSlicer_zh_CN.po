@@ -43736,3 +43736,79 @@ msgstr "原模型底面Z变化"
 
 msgid "Source shape is compared relative to its measured bottom Z; absolute height changed. The observed cavity comparison is not a hole-only causation proof."
 msgstr "原模型形状以实际测量底面Z为基准比较，绝对高度发生变化。实际空腔前后对比不证明变化仅由排液孔导致。"
+
+
+msgid "Review all shared model instances"
+msgstr "检查同模型全部共享实例"
+
+
+msgid "Shared model instance joint bore review"
+msgstr "共享模型实例联合候选孔复核"
+
+
+msgid "Total source model instances"
+msgstr "原模型全部实例"
+
+
+msgid "Included current-plate instances"
+msgstr "当前打印盘已纳入实例"
+
+
+msgid "Excluded or other-plate instances"
+msgstr "未纳入或其他打印盘实例"
+
+
+msgid "Incompatible physical transformations"
+msgstr "不兼容的物理变换"
+
+
+msgid "Joint instances checked"
+msgstr "联合检查实例数"
+
+
+msgid "Joint instances cleared"
+msgstr "联合净空通过实例数"
+
+
+msgid "Actual native cutter outer extension"
+msgstr "实际原生刀具外延"
+
+
+msgid "Not on current plate"
+msgstr "不在当前打印盘"
+
+
+msgid "Incompatible scale or orientation"
+msgstr "缩放或方向不兼容"
+
+
+msgid "Not verified"
+msgstr "未验证"
+
+
+msgid "No obstacle detected"
+msgstr "未检测到障碍"
+
+
+msgid "Potential or unverified obstacle"
+msgstr "潜在或未验证障碍"
+
+
+msgid "Joint instance review result"
+msgstr "联合实例复核结果"
+
+
+msgid "All source instances checked and cleared"
+msgstr "全部原模型实例已检查且通过"
+
+
+msgid "Shared model instance review unavailable"
+msgstr "共享模型实例复核不可用"
+
+
+msgid "Joint instance review exceeded its limits."
+msgstr "联合实例检查超出限制。"
+
+
+msgid "A shared drain changes all copies. This read-only review does not authorize multi-instance placement or certify drainage."
+msgstr "共享排液孔将影响全部副本。本只读复核不会执行多实例放置，也不证明实际排液。"

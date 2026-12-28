@@ -4029,6 +4029,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* cancel_bore=new wxButton(&dialog,wxID_ANY,_L("Cancel candidate placement"));cancel_bore->SetName("entropy-sla-candidate-drain-cancel");cancel_bore->Enable(false);layout->Add(cancel_bore,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* bore_review=new wxButton(&dialog,wxID_ANY,_L("Compare last placed drain hole"));bore_review->SetName("entropy-sla-candidate-bore-review");bore_review->Enable(bool(m_last_sla_bore_placement));layout->Add(bore_review,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* bore_preview=new wxCheckBox(&dialog,wxID_ANY,_L("Show candidate drain bore in 3D (X-ray)"));bore_preview->SetName("entropy-sla-cavity-bore-preview");bore_preview->SetValue(one_instance&&view);bore_preview->Enable(one_instance&&view);layout->Add(bore_preview,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto* shared_bore_check=new wxCheckBox(&dialog,wxID_ANY,_L("Review all shared model instances"));shared_bore_check->SetName("entropy-sla-cavity-shared-bore-check");shared_bore_check->SetValue(false);layout->Add(shared_bore_check,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto* browse=new wxBoxSizer(wxHORIZONTAL);
             browse->Add(new wxStaticText(&dialog,wxID_ANY,_L("Model layer (0 = peak)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
             auto* pocket_layer=new wxSpinCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(90,-1)),wxSP_ARROW_KEYS,0,20000,0);
@@ -4234,7 +4235,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 else if (m_plater) if (auto* canvas=m_plater->get_view3D_canvas3D()) canvas->clear_sla_wall_risk_points();
             });
             auto scan_cavities=[this,object_id,instance_id,show_cavity,show_volume,show_pocket,show_vent,pocket_layer,
-                                pocket_prev,pocket_next,affected,peak_layer,detail,vent_threshold,vent_chart,vent_chart_label,cavity_component,cavity_chart,cavity_chart_label,bore_check,bore_diameter,bore_preview,bore_place,pending_bore_plan,confirm_bore,cancel_bore,clear_vent_chart,&dialog]() {
+                                pocket_prev,pocket_next,affected,peak_layer,detail,vent_threshold,vent_chart,vent_chart_label,cavity_component,cavity_chart,cavity_chart_label,bore_check,bore_diameter,bore_preview,bore_place,shared_bore_check,pending_bore_plan,confirm_bore,cancel_bore,clear_vent_chart,&dialog]() {
                 clear_vent_chart();pending_bore_plan->reset();confirm_bore->Enable(false);cancel_bore->Enable(false);bore_place->Enable(false);
                 affected->clear(); *peak_layer=0;
                 pocket_prev->Enable(false); pocket_next->Enable(false);
@@ -4256,11 +4257,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 const auto* po=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
                 if (!po) { detail->SetValue(_L("Slice the selected SLA model before cavity analysis.")); return; }
-                SLACavityReport report;SLABorePlateReview bore_plate;
+                SLACavityReport report;SLABorePlateReview bore_plate;SLASharedBoreReview shared_bore;
                 try {
                     wxBusyCursor busy;
                     report=po->cavity_report(500000,show_volume->GetValue(),requested_layer,min_vent,requested_component,requested_layer,requested_diameter);
                     if(report.selected_cavity_bore.valid) bore_plate=m_plater->sla_print().review_bore_plate_obstacles(object_id,instance_id,report.selected_cavity_wall_ray,report.selected_cavity_bore);
+                    if(shared_bore_check->GetValue()&&report.selected_cavity_bore.valid){const ModelObject* source=nullptr;for(const auto* o:m_plater->model().objects)if(o&&o->id()==object_id){source=o;break;}if(source)shared_bore=m_plater->sla_print().review_shared_cavity_bore(object_id,instance_id,requested_component,requested_layer,requested_diameter,source);}
                 } catch (const std::exception& e) {
                     detail->SetValue(from_u8(e.what())); return;
                 }
@@ -4361,6 +4363,19 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                                 message+=_L("Other-instance envelope result")+": "+(bore_plate.clear?_L("No other-instance obstruction in checked plate"):_L("Not cleared"))+"\n";
                                             }else message+=_L("Other-instance plate geometry or selected frame unavailable")+"\n";
                                             if(bore_plate.limited)message+=_L("Plate obstacle review exceeded its instance or mesh limit.")+"\n";
+                                        }
+                                        if(shared_bore_check->GetValue()){
+                                            message+=_L("Shared model instance joint bore review")+"\n";
+                                            if(shared_bore.evaluated){count(_L("Total source model instances"),shared_bore.source_instances);count(_L("Included current-plate instances"),shared_bore.included_instances);
+                                                count(_L("Excluded or other-plate instances"),shared_bore.excluded_instances);count(_L("Incompatible physical transformations"),shared_bore.incompatible_instances);
+                                                count(_L("Joint instances checked"),shared_bore.checked_instances);count(_L("Joint instances cleared"),shared_bore.clear_instances);
+                                                message+=_L("Actual native cutter outer extension")+wxString::Format(": %.3f mm\n",shared_bore.actual_outer_extension_mm);
+                                                for(const auto& f:shared_bore.findings)message+=wxString::Format("#%llu: ",static_cast<unsigned long long>(f.instance_id))+
+                                                    (!f.included?_L("Not on current plate") : !f.compatible?_L("Incompatible scale or orientation") : !f.checked?_L("Not verified") : f.clear?_L("No obstacle detected"):_L("Potential or unverified obstacle"))+"\n";
+                                                message+=_L("Joint instance review result")+": "+(shared_bore.all_clear?_L("All source instances checked and cleared"):_L("Not cleared"))+"\n";
+                                            }else message+=_L("Shared model instance review unavailable")+"\n";
+                                            if(shared_bore.limited)message+=_L("Joint instance review exceeded its limits.")+"\n";
+                                            message+=_L("A shared drain changes all copies. This read-only review does not authorize multi-instance placement or certify drainage.")+"\n";
                                         }
                                         message+=_L("A 32-sided conservative envelope with a 0.05 mm margin reviews current plate components. The shell review uses polygonal volume and end slabs; fluid drainage is not proven. No hole is created.")+"\n";
                                     }
@@ -4590,6 +4605,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             show_cavity->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             bore_check->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             bore_preview->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
+            shared_bore_check->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});
             auto clear_bore=[this,bore_place,pending_bore_plan,confirm_bore,cancel_bore](wxCommandEvent& e){pending_bore_plan->reset();confirm_bore->Enable(false);cancel_bore->Enable(false);bore_place->Enable(false);if(m_plater)if(auto* v=m_plater->get_view3D_canvas3D())v->clear_sla_bore_preview();e.Skip();};
             bore_diameter->Bind(wxEVT_TEXT,clear_bore);cavity_component->Bind(wxEVT_TEXT,clear_bore);pocket_layer->Bind(wxEVT_TEXT,clear_bore);
             show_volume->Bind(wxEVT_CHECKBOX,[scan_cavities](wxCommandEvent&){scan_cavities();});

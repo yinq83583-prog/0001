@@ -2255,6 +2255,64 @@ SLABorePlateReview SLAPrint::review_bore_plate_obstacles(ObjectID selected_objec
     return out;
 }
 
+SLASharedBoreReview SLAPrint::review_shared_cavity_bore(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm,const ModelObject* authoritative_source) const
+{
+    SLASharedBoreReview out;
+    if(!component||!selected_instance||!std::isfinite(diameter_mm)||diameter_mm<.5||diameter_mm>30.)return out;
+    const auto* object=get_print_object_by_model_object_id(selected_object);
+    if(!object||!object->model_object()||!object->is_step_done(slaposObjectSlice))return out;
+    const ModelObject* source=authoritative_source?authoritative_source:object->model_object();
+    if(source->id()!=selected_object||source->sla_drain_holes!=object->model_object()->sla_drain_holes)return out;
+    const auto selected=std::find_if(source->instances.begin(),source->instances.end(),[&](const auto* i){return i&&i->id().id==selected_instance;});
+    if(selected==source->instances.end())return out;
+    out.source_instances=source->instances.size();if(out.source_instances>64){out.limited=true;return out;}
+    const auto report=object->cavity_report(500000,false,0,0.,component,layer,diameter_mm);
+    const auto& center=report.selected_cavity_wall_ray;const auto& bore=report.selected_cavity_bore;const auto& solid=report.selected_cavity_bore_solid;
+    if(!report.evaluated||!center.valid||!center.axis_eligible||!bore.valid||!solid.valid||!solid.inner_cap_clear||!solid.outer_cap_clear)return out;
+    const auto& tr=object->trafo();if(!tr.matrix().allFinite()||std::abs(tr.linear().determinant())<1.e-12)return out;
+    const Vec3d local_position=tr.inverse()*center.entry;const Vec3d local_axis=(tr.linear().transpose()*center.inward_axis).normalized();
+    const Transform3f tf=tr.cast<float>();
+    if(!local_position.allFinite()||!local_axis.allFinite()||!tf.matrix().allFinite()||std::abs(tf.linear().determinant())<1.e-12f)return out;
+    const Vec3f pos=tf*local_position.cast<float>(),normal=(tf.linear().inverse().transpose()*local_axis.cast<float>()).normalized();
+    if(!pos.allFinite()||!normal.allFinite()||(pos.cast<double>()-center.entry).norm()>.002||normal.cast<double>().dot(center.inward_axis)<.99999)return out;
+    sla::DrainHole physical(pos,normal,float(diameter_mm*.5),float(bore.required_depth_mm));
+    const sla::IndexedMesh original(object->transformed_mesh());const double extension=float(sla::drain_hole_entry_extension(original,physical));
+    if(!std::isfinite(extension)||extension<.1||extension>50.||extension+.002<bore.outer_extension_mm)return out;
+    auto extended=bore;extended.outer_extension_mm=extension;
+    const auto extended_solid=review_sla_bore_solid(object->get_mesh_to_print(),center,extended);
+    if(!extended_solid.valid||!extended_solid.outer_cap_clear||!extended_solid.inner_cap_clear||
+       std::abs(extended_solid.circumscribed_material_mm3-solid.circumscribed_material_mm3)>.02)return out;
+    const auto common=review_sla_bore_clearance(center,extended,object->config().supports_enable.value,
+        object->is_step_done(slaposSupportTree)?&object->support_mesh():nullptr,object->config().pad_enable.value,
+        object->is_step_done(slaposPad)?&object->pad_mesh():nullptr);
+    const auto base=(*selected)->get_matrix();if(!base.matrix().allFinite()||std::abs(base.linear().determinant())<1.e-12)return out;
+    out.evaluated=true;out.actual_outer_extension_mm=extension;
+    for(const auto* instance:source->instances){
+        SLASharedBoreFinding finding;if(!instance){++out.excluded_instances;out.findings.push_back(finding);continue;}finding.instance_id=instance->id().id;
+        const auto included=std::find_if(object->instances().begin(),object->instances().end(),[&](const auto& i){return i.instance_id.id==finding.instance_id;});
+        if(included==object->instances().end()){++out.excluded_instances;out.findings.push_back(finding);continue;}
+        finding.included=true;++out.included_instances;
+        const auto tf_instance=instance->get_matrix();const Eigen::Matrix3d rel=tf_instance.linear()*base.linear().inverse();
+        // A single object-local hole can be shared only by instances with
+        // the same physical scale, mirror and non-Z orientation. Translation
+        // and rotation about the common print Z are permitted.
+        if(!tf_instance.matrix().allFinite()||!rel.allFinite()||std::abs(rel.determinant()-1.)>1.e-6||
+           !(rel.transpose()*rel).isApprox(Eigen::Matrix3d::Identity(),1.e-6)||(rel*Vec3d::UnitZ()-Vec3d::UnitZ()).norm()>1.e-6){
+            ++out.incompatible_instances;out.findings.push_back(finding);continue;
+        }
+        finding.compatible=true;
+        if(common.evaluated&&common.clear){
+            const auto peers=review_bore_plate_obstacles(selected_object,finding.instance_id,center,extended);
+            finding.checked=peers.evaluated;finding.clear=peers.evaluated&&peers.clear;
+            finding.obstacles=peers.obstructed_components;finding.unverified=peers.unverified_components+peers.unavailable_instances;
+            out.limited|=peers.limited;if(finding.checked)++out.checked_instances;if(finding.clear)++out.clear_instances;
+        }else finding.unverified=1;
+        out.findings.push_back(finding);
+    }
+    out.all_clear=!out.limited&&!out.excluded_instances&&!out.incompatible_instances&&out.checked_instances==out.source_instances&&out.clear_instances==out.source_instances;
+    return out;
+}
+
 SLABorePlacementPlan SLAPrint::prepare_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm,const ModelObject* authoritative_source) const
 {
     SLABorePlacementPlan plan;

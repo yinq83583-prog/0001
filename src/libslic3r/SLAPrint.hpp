@@ -318,6 +318,17 @@ struct SLABorePlateReview {
     std::vector<SLABorePlateFinding> findings;
 };
 Pointf3s sla_bore_candidate_wireframe(const SLACavityWallRayReview& center,const SLACavityBoreReview& bore);
+struct SLASharedBoreFinding {
+    size_t instance_id=0;
+    bool included=false,compatible=false,checked=false,clear=false;
+    size_t obstacles=0,unverified=0;
+};
+struct SLASharedBoreReview {
+    bool evaluated=false,all_clear=false,limited=false;
+    size_t source_instances=0,included_instances=0,excluded_instances=0,incompatible_instances=0,checked_instances=0,clear_instances=0;
+    double actual_outer_extension_mm=0.;
+    std::vector<SLASharedBoreFinding> findings;
+};
 struct SLABorePlacementPlan {
     bool valid=false;
     sla::DrainHole hole;
@@ -1009,6 +1020,7 @@ public:
     SLAGeometryComponents geometry_components() const;
     SLAPlateCollisionReport plate_collision_report() const;
     SLABorePlateReview review_bore_plate_obstacles(ObjectID selected_object,size_t selected_instance,const SLACavityWallRayReview& center,const SLACavityBoreReview& bore) const;
+    SLASharedBoreReview review_shared_cavity_bore(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm,const ModelObject* authoritative_source=nullptr) const;
     SLABorePlacementPlan prepare_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm,const ModelObject* authoritative_source=nullptr) const;
     SLABorePlacementReview review_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,const SLABorePlacementPlan& baseline,const ModelObject* authoritative_source=nullptr) const;
     std::vector<SLAExactComponentChoice> plate_exact_components() const;

@@ -263,3 +263,8 @@ Preserve an in-session immutable baseline on confirmed native candidate placemen
 ### Build 209 candidate — actual confirmed drain hole native and legacy 3MF persistence
 
 Save the actual prepared-and-placed candidate hole (not a manually synthesized replacement), native and legacy 3MF; reopen both, compare physical anchor and axis under real instance transforms, saved radius/depth/taper, reslice reopened model, verify actual closed cavity remains connected and sampled core residual. Windows actual confirmed candidate in native GUI project uses native export_3mf and native reader to reopen independently; exact physical drain metadata persists, then existing undo continues. In-session comparison baseline is deliberately not presented as durable project data. All earlier GUI checks retained.
+
+
+### Build 210 candidate — joint read-only review of all shared source model instances
+
+For one verified selected bore, independently recompute true native extended cutter geometry, then inspect every actual source-model instance and current plate model/support/pad envelope in the same native coordinate frame. Require the same physical scale, mirror, and non-Z orientation as the selected instance (only translation and common-Z rotation allowed), report excluded or other-plate instances and incompatible/unknown geometry rather than clearing them; all actual source copies must be present and verified before the joint status can be clear. Read-only; multi-instance placement remains disabled pending explicit unified edit/review. Native same-model true overlapping siblings and excluded third copy, moved rotated siblings, finally all three separated on current plate; actual Windows GUI single-instance joint report and existing 226 gates retained.

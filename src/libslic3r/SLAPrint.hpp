@@ -1020,6 +1020,7 @@ public:
     std::vector<double> exposure_layer_heights() const;
     sla::EncodedRaster exposure_layer(size_t index) const;
     bool exposure_stack_ready() const;
+    size_t cross_mini_geometry_stamp() const;
     // Exact printer raster images for analysis, not a standalone firmware job.
     void export_exposure_stack(Zipper &zipper) const;
     SLAIslandReport island_report(double min_area_mm2 = 0.01) const;

@@ -781,6 +781,11 @@ bool SLAPrint::exposure_stack_ready() const
     return finished() && m_printer && m_printer->has_complete_layers(m_printer_input.size());
 }
 
+size_t SLAPrint::cross_mini_geometry_stamp() const
+{
+    return exposure_stack_ready()?step_state_with_timestamp(slapsRasterize).timestamp:0;
+}
+
 std::vector<SLAIslandRegion> find_sla_layer_islands(const ExPolygons &section,
     const ExPolygons &below, double min_area_mm2, ExPolygons *geometry)
 {

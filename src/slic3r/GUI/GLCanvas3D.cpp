@@ -3779,6 +3779,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
     _render_sla_contact_class_markers();
     _render_sla_solid_display();
     _render_sla_member_inspection();
+    _render_cross_mini_supports();
     _render_sla_cavity_outlines();
 
     // Draw the actual saved drain-hole mouths (physical radius) and axes
@@ -13852,6 +13853,78 @@ void GLCanvas3D::_render_sla_solid_display()
         shader->stop_using();glsafe(::glDepthMask(write));
         if(!depth)glsafe(::glDisable(GL_DEPTH_TEST));if(cull)glsafe(::glEnable(GL_CULL_FACE));if(blend)glsafe(::glEnable(GL_BLEND));
     }else clear_sla_solid_display();
+}
+
+void GLCanvas3D::_render_cross_mini_supports()
+{
+    m_cross_mini_rendered_faces=0;
+    auto reset=[&](){m_cross_mini_display.clear();m_cross_mini_stamp=0;m_cross_mini_print=nullptr;};
+    if(m_canvas_type!=CanvasView3D||m_design_canvas||current_printer_technology()!=ptSLA||!m_render_sla_auxiliaries||!m_model){
+        reset();return;
+    }
+    auto* plater=wxGetApp().plater();
+    if(!m_process||m_process->running()||!plater||plater->is_background_process_update_scheduled()){
+        reset();return;
+    }
+    const auto* print=sla_print();const size_t stamp=print?print->cross_mini_geometry_stamp():0;
+    if(!stamp){reset();return;}
+    if(m_cross_mini_print!=print||m_cross_mini_stamp!=stamp){
+        reset();
+        try{
+            std::vector<std::pair<size_t,size_t>> owners;const auto solids=print->cross_mini_plate_solids(&owners);
+            if(solids.size()!=owners.size())return;
+            for(size_t i=0;i<solids.size();++i){
+                const auto& mesh=solids[i].its;
+                if(mesh.indices.empty()||mesh.indices.size()>1000000||mesh.vertices.empty()){reset();return;}
+                GLModel::Geometry data;data.format={GLModel::Geometry::EPrimitiveType::Triangles,GLModel::Geometry::EVertexLayout::P3};
+                data.color=ColorRGBA(.29f,.82f,.80f,1.f);
+                data.reserve_vertices(mesh.vertices.size());data.reserve_indices(mesh.indices.size()*3);
+                for(const auto& v:mesh.vertices)data.add_vertex(v);
+                for(const auto& f:mesh.indices)data.add_triangle(unsigned(f[0]),unsigned(f[1]),unsigned(f[2]));
+                auto model=std::make_unique<GLModel>();model->init_from(std::move(data));
+                m_cross_mini_display.push_back({owners[i].first,owners[i].second,mesh.indices.size(),std::move(model)});
+            }
+            m_cross_mini_print=print;m_cross_mini_stamp=stamp;
+        }catch(const std::exception& e){
+            BOOST_LOG_TRIVIAL(warning)<<"Cannot show actual cross-model support geometry: "<<e.what();
+            reset();m_cross_mini_print=print;m_cross_mini_stamp=stamp;return;
+        }
+    }
+    if(m_cross_mini_display.empty())return;
+    auto scene_mapping=[&](size_t owner)->std::optional<Transform3d>{
+        for(size_t oi=0;oi<m_model->objects.size();++oi){
+            const auto* object=m_model->objects[oi];
+            if(!object||object->id().id!=owner||object->instances.size()!=1)continue;
+            const auto uid=object->instances.front()->id().id;
+            const auto local_to_plate=print->cross_mini_local_to_plate(object->id(),uid);
+            if(!local_to_plate)return {};
+            for(const auto* vol:m_volumes.volumes)if(vol&&vol->is_active&&!vol->disabled&&!vol->is_modifier&&vol->volume_idx()>=0&&
+                vol->object_idx()==int(oi)&&vol->instance_idx()==0){
+                auto scene=vol->get_instance_transformation().get_matrix();scene.translation().z()+=vol->get_sla_shift_z();
+                Transform3d map=scene*local_to_plate->inverse();
+                if(map.matrix().allFinite()&&std::abs(map.linear().determinant())>1.e-12)return map;
+            }
+        }
+        return {};
+    };
+    if(auto* shader=wxGetApp().get_shader("flat")){
+        const Camera& camera=plater->get_camera();
+        const bool depth=::glIsEnabled(GL_DEPTH_TEST),cull=::glIsEnabled(GL_CULL_FACE),blend=::glIsEnabled(GL_BLEND);
+        GLboolean write=GL_TRUE;glsafe(::glGetBooleanv(GL_DEPTH_WRITEMASK,&write));
+        glsafe(::glEnable(GL_DEPTH_TEST));glsafe(::glDepthMask(GL_TRUE));glsafe(::glDisable(GL_CULL_FACE));glsafe(::glDisable(GL_BLEND));
+        shader->start_using();shader->set_uniform("projection_matrix",camera.get_projection_matrix());
+        for(const auto& entry:m_cross_mini_display){
+            const auto upper=scene_mapping(entry.upper_object),lower=scene_mapping(entry.lower_object);
+            // Both actual source volumes must agree on the same bed→scene
+            // mapping. Hidden, moved or stale instances must not show a
+            // misleading floating support.
+            if(!upper||!lower||(upper->matrix()-lower->matrix()).cwiseAbs().maxCoeff()>.002||!entry.model->is_initialized())continue;
+            shader->set_uniform("view_model_matrix",camera.get_view_matrix()*(*upper));
+            entry.model->render();m_cross_mini_rendered_faces+=entry.faces;
+        }
+        shader->stop_using();glsafe(::glDepthMask(write));
+        if(!depth)glsafe(::glDisable(GL_DEPTH_TEST));if(cull)glsafe(::glEnable(GL_CULL_FACE));if(blend)glsafe(::glEnable(GL_BLEND));
+    }
 }
 
 void GLCanvas3D::set_sla_member_inspection(size_t object_id,size_t instance_id,size_t stamp,Pointf3s lines)

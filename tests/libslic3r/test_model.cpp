@@ -5595,6 +5595,7 @@ TEST_CASE("Saved cross-model support links are revalidated and merged into actua
     lower->config.set_key_value("support_cross_mini_identity",new ConfigOptionString(target_id));
     upper->config.set_key_value("support_cross_mini_links",new ConfigOptionString(encoded));
     apply(print,model);REQUIRE(print.exposure_stack_ready());CHECK(print.print_statistics().support_used_material>.25);
+    CHECK(print.cross_mini_geometry_stamp()>0);
     const auto linked_energy=energy(print);CHECK(linked_energy>base_energy);
     const auto components=print.geometry_components();REQUIRE_FALSE(components.supports.empty());CHECK(components.supports.its.indices.size()==360);
     CHECK(print.cross_mini_plate_solids().size()==1);
@@ -5651,6 +5652,7 @@ TEST_CASE("Saved cross-model support links are revalidated and merged into actua
     // already complete exposure, not simply be ignored as inactive.
     duplicate->config.set_key_value("support_cross_mini_identity",new ConfigOptionString(target_id));
     CHECK_THROWS(apply(duplicate_print,model));CHECK_FALSE(duplicate_print.exposure_stack_ready());
+    CHECK(duplicate_print.cross_mini_geometry_stamp()==0);
     REQUIRE(model.delete_object(duplicate));
     // Clearing the link restores the real original exposure and support cost.
     upper->config.set_key_value("support_cross_mini_links",new ConfigOptionString(""));

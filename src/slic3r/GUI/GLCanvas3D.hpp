@@ -855,6 +855,13 @@ private:
     size_t m_sla_member_object_id{0},m_sla_member_instance_id{0},m_sla_member_stamp{0};
     size_t m_sla_member_rendered{0};
     bool m_sla_member_dirty{false};
+    struct CrossMiniDisplaySolid {
+        size_t upper_object=0,lower_object=0,faces=0;
+        std::unique_ptr<GLModel> model;
+    };
+    std::vector<CrossMiniDisplaySolid> m_cross_mini_display;
+    size_t m_cross_mini_stamp=0,m_cross_mini_rendered_faces=0;
+    const SLAPrint* m_cross_mini_print=nullptr;
     // Exact peak cross-section boundaries of enclosed cavity components.
     Pointf3s m_sla_cavity_lines;
     GLModel m_sla_cavity_model;
@@ -1277,6 +1284,7 @@ public:
     void clear_sla_member_inspection();
     bool has_sla_member_inspection() const { return !m_sla_member_lines.empty(); }
     size_t sla_member_inspection_rendered_lines() const { return m_sla_member_rendered; }
+    size_t cross_mini_rendered_faces() const { return m_cross_mini_rendered_faces; }
     void set_sla_cavity_outlines(size_t object_id,size_t instance_id,size_t stamp,size_t sections,Pointf3s lines,
         size_t volume_components=0,Pointf3s volume_triangles={},
         size_t pocket_sections=0,Pointf3s pocket_lines={},size_t vent_sections=0,Pointf3s vent_lines={},Pointf3s bore_lines={},bool bore_checks_clear=false);
@@ -1870,6 +1878,7 @@ private:
     void _render_sla_contact_class_markers();
     void _render_sla_solid_display();
     void _render_sla_member_inspection();
+    void _render_cross_mini_supports();
     void _render_sla_cavity_outlines();
     void _render_selection_sidebar_hints() { m_selection.render_sidebar_hints(m_sidebar_field, m_gizmos.get_uniform_scaling()); }
     //BBS: GUI refactor: adjust main toolbar position

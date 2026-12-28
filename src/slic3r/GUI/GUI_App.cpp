@@ -4173,7 +4173,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual exact cross-model candidate replay produced native closed solid volume and enabled STL export without modifying source";
                             *repair_stage=232001;timer->Start(1800);return;
                         }
-                        if(*repair_stage>=232001&&*repair_stage<=232004){
+                        if((*repair_stage>=232001&&*repair_stage<=232004)||*repair_stage==233001){
                             if(plater_->background_process().running()||plater_->is_background_process_update_scheduled())return;
                             auto* object=find_object();auto* view=plater_->get_view3D_canvas3D();if(!object||!view)return;
                             const auto& models=plater_->model().objects;
@@ -4227,6 +4227,15 @@ void GUI_App::post_init()
                                 const auto geometry=plater_->sla_print().geometry_components();
                                 if(solid.size()!=1||geometry.supports.its.indices.size()!=360||plater_->sla_print().print_statistics().support_used_material<=.05)
                                     throw std::runtime_error("Actual saved cross-model support not present in native exposure/cost");
+                                *diagram_wait=0;*repair_stage=233001;mainframe->select_tab(TAB_ID_PREPARE);return;
+                            }
+                            if(*repair_stage==233001){
+                                if(!plater_->sla_print().exposure_stack_ready())return;
+                                view->enable_render(true);view->set_as_dirty();view->render(false);
+                                if(view->cross_mini_rendered_faces()!=360){
+                                    if(++*diagram_wait>15)throw std::runtime_error("Actual completed cross-model support solid was not rendered in Prepare view");
+                                    return;
+                                }
                                 if(!plater_->can_undo())throw std::runtime_error("Actual cross-model support addition not undoable");
                                 plater_->undo();*repair_stage=232004;plater_->reslice();return;
                             }
@@ -4235,6 +4244,9 @@ void GUI_App::post_init()
                                !plater_->sla_print().geometry_components().supports.empty()||plater_->sla_print().print_statistics().support_used_material>.0001)
                                 throw std::runtime_error("Actual cross-model support undo did not restore source exposure");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual cross-model support add saved two identities and native exposure geometry, undo restored original plate";
+                            view->enable_render(true);view->set_as_dirty();view->render(false);
+                            if(view->cross_mini_rendered_faces()!=0)throw std::runtime_error("Undo left stale cross-model support solid in actual Prepare view");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual closed cross-model support rendered 360 filled faces in Prepare view and undo removed the display";
 
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");

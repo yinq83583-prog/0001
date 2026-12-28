@@ -332,6 +332,7 @@ try {
                 $log -notmatch 'Workspace smoke: real SLA precise translation moved two surface contacts' -or
                 $log -notmatch 'Workspace smoke: one undo restored precise SLA contact translation' -or
                 $log -notmatch 'Workspace smoke: actual SLA contact categories selected native flags and toggled real contact markers without edits' -or
+                $log -notmatch 'Workspace smoke: actual native support solid category visibility partitioned real faces and restored original display without edits' -or
                 $log -notmatch 'Workspace smoke: real SLA contact rotation and scale regenerated two surface contacts' -or
                 $log -notmatch 'Workspace smoke: one undo restored SLA contact rotation and scale' -or
                 $log -notmatch 'Workspace smoke: real weak contact repair added verified surface contacts, contacts=[1-9]' -or

@@ -253,6 +253,9 @@ class SupportTreeBuilder: public SupportTree {
     mutable Mutex m_mutex;
     mutable bool m_meshcache_valid = false;
     mutable size_t m_meshcache_steps = 45; // exact facet resolution used for the cached tree
+    struct SupportSolidSpan {SupportSolidClass type;size_t begin,count;};
+    mutable std::vector<SupportSolidSpan> m_solid_display_spans;
+    mutable bool m_solid_display_verified=false,m_solid_display_limited=false;
     mutable double m_model_height = 0; // the full height of the model
     
     template<class BridgeT, class...Args>
@@ -460,6 +463,7 @@ public:
     // Implement SupportTree interface:
     SupportMemberClearanceReport member_clearance_report() const override;
     SupportMemberExactOverlap exact_component_overlap(size_t first,size_t second) const override;
+    SupportSolidDisplay support_solid_display() const override;
 
     const indexed_triangle_set &add_pad(const ExPolygons &modelbase,
                                         const PadConfig & pcfg) override;

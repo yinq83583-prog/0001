@@ -3730,6 +3730,12 @@ sla::SupportMemberExactOverlap SLAPrintObject::exact_support_component_overlap(s
     return m_supportdata->support_tree_ptr->exact_component_overlap(first,second);
 }
 
+sla::SupportSolidDisplay SLAPrintObject::support_solid_display() const
+{
+    if(!m_supportdata||!is_step_done(slaposSupportTree)||!m_supportdata->support_tree_ptr)return {};
+    return m_supportdata->support_tree_ptr->support_solid_display();
+}
+
 const std::vector<ExPolygons> &SLAPrintObject::get_support_slices() const
 {
     // assert(is_step_done(slaposSliceSupports));

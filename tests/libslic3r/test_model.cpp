@@ -5067,6 +5067,36 @@ TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual sli
 }
 
 
+TEST_CASE("SLA support solid classes partition exact native cached triangles", "[Model][SLA]")
+{
+    auto cube=make_cube(10,10,10);
+    const sla::SupportPoints contacts{sla::SupportPoint(Vec3f(3,5,0),.35f,false),sla::SupportPoint(Vec3f(7,5,0),.35f,false)};
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=12.;cfg.ground_facing_only=true;
+    cfg.pillar_connection_mode=sla::PillarConnectionMode::cross;
+    const auto tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(tree);
+    const auto original=tree->retrieve_mesh(sla::MeshType::Support);REQUIRE_FALSE(original.indices.empty());
+    const auto display=tree->support_solid_display();
+    REQUIRE(display.evaluated);REQUIRE(display.complete_match);CHECK_FALSE(display.limited);
+    CHECK(display.source_faces==original.indices.size());CHECK(display.group_faces==original.indices.size());
+    CHECK(display.components[size_t(sla::SupportSolidClass::Head)]==2);
+    CHECK(display.components[size_t(sla::SupportSolidClass::Pillar)]>0);
+    using Triangle=std::array<float,9>;
+    auto triangles=[](const indexed_triangle_set& mesh,std::vector<Triangle>& out){
+        for(const auto& f:mesh.indices){Triangle triangle{};for(int k=0;k<3;++k)for(int j=0;j<3;++j)
+            triangle[size_t(k*3+j)]=mesh.vertices[size_t(f[k])][j];
+            out.push_back(triangle);
+        }
+    };
+    std::vector<Triangle> source_faces,group_faces;triangles(original,source_faces);
+    for(const auto& group:display.meshes)triangles(group,group_faces);
+    std::sort(source_faces.begin(),source_faces.end());std::sort(group_faces.begin(),group_faces.end());
+    CHECK(bool(group_faces==source_faces));
+    const auto& actual=tree->retrieve_mesh(sla::MeshType::Support);
+    CHECK(actual.vertices==original.vertices);CHECK(actual.indices==original.indices);
+    const auto empty=sla::SupportTree::create(sla::SupportableMesh(cube.its,{},cfg));REQUIRE(empty);
+    CHECK_FALSE(empty->support_solid_display().complete_match);
+}
+
 TEST_CASE("SLA miniature supports verify both model contacts and generate actual native support slices", "[Model][SLA]")
 {
     auto lower=make_cube(10,10,2),upper=make_cube(10,10,2);

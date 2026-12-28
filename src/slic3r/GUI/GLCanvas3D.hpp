@@ -843,6 +843,13 @@ private:
     size_t m_sla_contact_class_object_id=0,m_sla_contact_class_instance_id=0,m_sla_contact_class_stamp=0;
     unsigned m_sla_contact_class_mask=0;
     bool m_sla_contact_class_dirty=false;
+    std::array<indexed_triangle_set,9> m_sla_solid_display_meshes;
+    std::array<GLModel,9> m_sla_solid_display_models;
+    std::array<size_t,9> m_sla_solid_display_rendered_faces{};
+    size_t m_sla_solid_object_id=0,m_sla_solid_instance_id=0,m_sla_solid_stamp=0;
+    unsigned m_sla_solid_mask=0;
+    bool m_sla_solid_active=false,m_sla_solid_dirty=false;
+    bool set_sla_merged_support_visibility_for_display(bool visible);
     Pointf3s m_sla_member_lines;
     GLModel m_sla_member_model;
     size_t m_sla_member_object_id{0},m_sla_member_instance_id{0},m_sla_member_stamp{0};
@@ -1259,6 +1266,13 @@ public:
     void clear_sla_contact_class_markers();
     unsigned sla_contact_class_mask(size_t object_id,size_t instance_id) const { return object_id==m_sla_contact_class_object_id&&instance_id==m_sla_contact_class_instance_id?m_sla_contact_class_mask:0; }
     const std::array<size_t,2>& sla_contact_class_rendered_counts() const {return m_sla_contact_class_rendered;}
+    bool set_sla_solid_display(size_t object_id,size_t instance_id,size_t stamp,std::array<indexed_triangle_set,9> meshes,unsigned mask);
+    void clear_sla_solid_display();
+    std::optional<unsigned> sla_solid_display_mask(size_t object_id,size_t instance_id) const {
+        if(m_sla_solid_active&&m_sla_solid_object_id==object_id&&m_sla_solid_instance_id==instance_id)return m_sla_solid_mask;
+        return {};
+    }
+    const std::array<size_t,9>& sla_solid_display_rendered_faces() const {return m_sla_solid_display_rendered_faces;}
     void set_sla_member_inspection(size_t object_id,size_t instance_id,size_t stamp,Pointf3s lines);
     void clear_sla_member_inspection();
     bool has_sla_member_inspection() const { return !m_sla_member_lines.empty(); }
@@ -1854,6 +1868,7 @@ private:
     void _render_sla_wall_risk_points();
     void _render_sla_support_quality_markers();
     void _render_sla_contact_class_markers();
+    void _render_sla_solid_display();
     void _render_sla_member_inspection();
     void _render_sla_cavity_outlines();
     void _render_selection_sidebar_hints() { m_selection.render_sidebar_hints(m_sidebar_field, m_gizmos.get_uniform_scaling()); }

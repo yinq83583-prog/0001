@@ -3,6 +3,7 @@
 
 #include <math.h>
 #include <vector>
+#include <array>
 #include <memory>
 #include <Eigen/Geometry>
 
@@ -145,6 +146,16 @@ struct SupportableMesh
     {}
 };
 
+// Structural display classes of actual native component faces, not
+// inferred contact provenance or a replacement support mesh.
+enum class SupportSolidClass : size_t { Head=0,Pillar,Bridge,AutomaticCrossbrace,ManualCrossbrace,TaperedBridge,Junction,Base,Anchor,Count };
+constexpr size_t SupportSolidClassCount=size_t(SupportSolidClass::Count);
+struct SupportSolidDisplay {
+    std::array<indexed_triangle_set,SupportSolidClassCount> meshes;
+    std::array<size_t,SupportSolidClassCount> components{};
+    size_t source_faces=0,group_faces=0;
+    bool evaluated=false,limited=false,complete_match=false;
+};
 /// The class containing mesh data for the generated supports.
 class SupportTree
 {
@@ -159,6 +170,7 @@ public:
 
     virtual SupportMemberClearanceReport member_clearance_report() const { return {}; }
     virtual SupportMemberExactOverlap exact_component_overlap(size_t,size_t) const { return {}; }
+    virtual SupportSolidDisplay support_solid_display() const {return {};}
 
     virtual const indexed_triangle_set &retrieve_mesh(MeshType meshtype) const = 0;
 

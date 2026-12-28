@@ -97,6 +97,9 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_meshcache{std::move(o.m_meshcache)}
     , m_meshcache_valid{o.m_meshcache_valid}
     , m_meshcache_steps{o.m_meshcache_steps}
+    , m_solid_display_spans{o.m_solid_display_spans}
+    , m_solid_display_verified{o.m_solid_display_verified}
+    , m_solid_display_limited{o.m_solid_display_limited}
     , m_model_height{o.m_model_height}
     , ground_level{o.ground_level}
 {}
@@ -123,6 +126,9 @@ SupportTreeBuilder::SupportTreeBuilder(const SupportTreeBuilder &o)
     , m_meshcache{o.m_meshcache}
     , m_meshcache_valid{o.m_meshcache_valid}
     , m_meshcache_steps{o.m_meshcache_steps}
+    , m_solid_display_spans{o.m_solid_display_spans}
+    , m_solid_display_verified{o.m_solid_display_verified}
+    , m_solid_display_limited{o.m_solid_display_limited}
     , m_model_height{o.m_model_height}
     , ground_level{o.ground_level}
 {}
@@ -150,6 +156,9 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_meshcache = std::move(o.m_meshcache);
     m_meshcache_valid = o.m_meshcache_valid;
     m_meshcache_steps = o.m_meshcache_steps;
+    m_solid_display_spans=o.m_solid_display_spans;
+    m_solid_display_verified=o.m_solid_display_verified;
+    m_solid_display_limited=o.m_solid_display_limited;
     m_model_height = o.m_model_height;
     ground_level = o.ground_level;
     return *this;
@@ -178,6 +187,9 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_meshcache = o.m_meshcache;
     m_meshcache_valid = o.m_meshcache_valid;
     m_meshcache_steps = o.m_meshcache_steps;
+    m_solid_display_spans=o.m_solid_display_spans;
+    m_solid_display_verified=o.m_solid_display_verified;
+    m_solid_display_limited=o.m_solid_display_limited;
     m_model_height = o.m_model_height;
     ground_level = o.ground_level;
     return *this;
@@ -254,50 +266,60 @@ const indexed_triangle_set &SupportTreeBuilder::merged_mesh(size_t steps) const
     if (m_meshcache_valid) return m_meshcache;
     
     indexed_triangle_set merged;
+    std::vector<SupportSolidSpan> spans;bool limited=false;
+    // Actual native face ranges. its_merge_vertices remaps only identical
+    // vertices, preserving face sequence and physical coordinates.
+    auto merge_component=[&](SupportSolidClass type,const indexed_triangle_set& component){
+        const size_t begin=merged.indices.size();its_merge(merged,component);
+        if(component.indices.empty()||limited)return;
+        if(spans.size()>=10000||merged.indices.size()>500000||merged.indices.size()-begin!=component.indices.size()){limited=true;spans.clear();return;}
+        spans.push_back({type,begin,component.indices.size()});
+    };
     
     for (auto &head : m_heads) {
         if (ctl().stopcondition()) break;
-        if (head.is_valid()) its_merge(merged, get_mesh(head, steps));
+        if (head.is_valid()) merge_component(SupportSolidClass::Head,get_mesh(head, steps));
     }
     
     for (auto &pill : m_pillars) {
         if (ctl().stopcondition()) break;
-        its_merge(merged, get_mesh(pill, steps));
+        merge_component(SupportSolidClass::Pillar,get_mesh(pill, steps));
     }
 
     for (auto &pedest : m_pedestals) {
         if (ctl().stopcondition()) break;
-        its_merge(merged, get_mesh(pedest, steps));
+        merge_component(SupportSolidClass::Base,get_mesh(pedest, steps));
     }
     
     for (auto &j : m_junctions) {
         if (ctl().stopcondition()) break;
-        its_merge(merged, get_mesh(j, steps));
+        merge_component(SupportSolidClass::Junction,get_mesh(j, steps));
     }
 
     for (auto &bs : m_bridges) {
         if (ctl().stopcondition()) break;
-        its_merge(merged, get_mesh(bs, steps));
+        merge_component(SupportSolidClass::Bridge,get_mesh(bs, steps));
     }
     
     for (auto &bs : m_crossbridges) {
         if (ctl().stopcondition()) break;
-        its_merge(merged, get_mesh(bs, steps));
+        merge_component(bs.manual_crossbrace?SupportSolidClass::ManualCrossbrace:SupportSolidClass::AutomaticCrossbrace,get_mesh(bs, steps));
     }
 
     for (auto &bs : m_diffbridges) {
         if (ctl().stopcondition()) break;
-        its_merge(merged, get_mesh(bs, steps));
+        merge_component(SupportSolidClass::TaperedBridge,get_mesh(bs, steps));
     }
 
     for (auto &anch : m_anchors) {
         if (ctl().stopcondition()) break;
-        its_merge(merged, get_mesh(anch, steps));
+        merge_component(SupportSolidClass::Anchor,get_mesh(anch, steps));
     }
 
     if (ctl().stopcondition()) {
         // In case of failure we have to return an empty mesh
         m_meshcache = {};
+        m_solid_display_spans.clear();m_solid_display_verified=false;m_solid_display_limited=false;
         return m_meshcache;
     }
     
@@ -305,7 +327,11 @@ const indexed_triangle_set &SupportTreeBuilder::merged_mesh(size_t steps) const
     
     // The mesh will be passed by const-pointer to TriangleMeshSlicer,
     // which will need this.
+    const size_t before_weld_faces=m_meshcache.indices.size();
     its_merge_vertices(m_meshcache);
+    m_solid_display_verified=!limited&&m_meshcache.indices.size()==before_weld_faces;
+    m_solid_display_limited=limited;
+    m_solid_display_spans=m_solid_display_verified?std::move(spans):std::vector<SupportSolidSpan>{};
     
     BoundingBoxf3 bb = bounding_box(m_meshcache);
     m_model_height   = bb.max(Z) - bb.min(Z);
@@ -657,6 +683,31 @@ SupportMemberExactOverlap exact_support_member_overlap(const SupportMember& firs
     report.valid=exact.valid;report.empty=exact.empty;report.first_volume_mm3=exact.first_volume;
     report.second_volume_mm3=exact.second_volume;report.overlap_volume_mm3=exact.result_volume;
     return report;
+}
+
+SupportSolidDisplay SupportTreeBuilder::support_solid_display() const
+{
+    SupportSolidDisplay out;
+    if(!m_member_metadata_ready||!m_meshcache_valid)return out;
+    out.evaluated=true;out.source_faces=m_meshcache.indices.size();out.limited=m_solid_display_limited;
+    if(!m_solid_display_verified||out.source_faces==0||m_solid_display_spans.empty())return out;
+    const auto& source=m_meshcache;size_t cursor=0;
+    auto fail=[&](){SupportSolidDisplay result;result.evaluated=true;result.source_faces=out.source_faces;return result;};
+    for(const auto& span:m_solid_display_spans){
+        const size_t bin=size_t(span.type);
+        if(bin>=SupportSolidClassCount||span.begin!=cursor||span.count>source.indices.size()-cursor)return fail();
+        auto& group=out.meshes[bin];
+        for(size_t i=0;i<span.count;++i){
+            const auto& face=source.indices[cursor++];
+            if(face.minCoeff()<0||size_t(face.maxCoeff())>=source.vertices.size())return fail();
+            const int index=int(group.vertices.size());
+            for(int k=0;k<3;++k){const auto& p=source.vertices[size_t(face[k])];if(!p.allFinite())return fail();group.vertices.push_back(p);}
+            group.indices.emplace_back(index,index+1,index+2);
+        }
+        ++out.components[bin];
+    }
+    if(cursor!=source.indices.size())return fail();
+    out.group_faces=cursor;out.complete_match=true;return out;
 }
 
 SupportMemberExactOverlap SupportTreeBuilder::exact_component_overlap(size_t first,size_t second) const

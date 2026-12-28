@@ -2736,6 +2736,7 @@ void GLCanvas3D::toggle_world_axes_visibility(bool force_show)
 
 void GLCanvas3D::toggle_selected_volume_visibility(bool selected_visible)
 {
+    clear_sla_solid_display();
     m_render_sla_auxiliaries = !selected_visible;
     if (selected_visible) {
         const Selection::IndicesList &idxs = m_selection.get_volume_idxs();
@@ -2765,6 +2766,7 @@ void GLCanvas3D::toggle_selected_volume_visibility(bool selected_visible)
 
 void GLCanvas3D::toggle_sla_auxiliaries_visibility(bool visible, const ModelObject *mo, int instance_idx)
 {
+    clear_sla_solid_display();
     if (current_printer_technology() != ptSLA)
         return;
 
@@ -2789,6 +2791,7 @@ void GLCanvas3D::toggle_sla_auxiliaries_visibility(bool visible, const ModelObje
 
 void GLCanvas3D::toggle_model_objects_visibility(bool visible, const ModelObject* mo, int instance_idx, const ModelVolume* mv)
 {
+    clear_sla_solid_display();
     std::vector<std::shared_ptr<SceneRaycasterItem>>* raycasters = get_raycasters_for_picking(SceneRaycaster::EType::Volume);
     for (GLVolume* vol : m_volumes.volumes) {
         // BBS: add partplate logic
@@ -3772,6 +3775,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
     _render_sla_wall_risk_points();
     _render_sla_support_quality_markers();
     _render_sla_contact_class_markers();
+    _render_sla_solid_display();
     _render_sla_member_inspection();
     _render_sla_cavity_outlines();
 
@@ -6067,6 +6071,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     if (evt.ButtonDown() && wxWindow::FindFocus() != m_canvas)
         // Grab keyboard focus on any mouse click event.
         m_canvas->SetFocus();
+
+    if(m_sla_solid_active&&evt.LeftDown()&&(evt.ControlDown()||evt.AltDown()))clear_sla_solid_display();
 
     if(m_sla_mini_tool&&evt.LeftDown()&&evt.ControlDown()&&evt.AltDown()&&!evt.ShiftDown()&&
         m_canvas_type==CanvasView3D&&!m_design_canvas&&current_printer_technology()==ptSLA&&
@@ -13725,6 +13731,125 @@ void GLCanvas3D::_render_sla_contact_class_markers()
         }
         shader->stop_using();if(depth)glsafe(::glEnable(GL_DEPTH_TEST));if(cull)glsafe(::glEnable(GL_CULL_FACE));
     }
+}
+
+bool GLCanvas3D::set_sla_merged_support_visibility_for_display(bool visible)
+{
+    if(!m_model||current_printer_technology()!=ptSLA)return false;
+    int oi=-1,ii=-1;
+    for(size_t i=0;i<m_model->objects.size();++i){
+        const auto* obj=m_model->objects[i];if(!obj||obj->id().id!=m_sla_solid_object_id)continue;
+        oi=int(i);for(size_t j=0;j<obj->instances.size();++j)if(obj->instances[j]->id().id==m_sla_solid_instance_id){ii=int(j);break;}break;
+    }
+    if(oi<0||ii<0)return false;
+    GLVolume* target=nullptr;
+    for(auto* vol:m_volumes.volumes)if(vol&&vol->object_idx()==oi&&vol->instance_idx()==ii&&vol->is_sla_support()){
+        if(target)return false;target=vol;
+    }
+    if(!target||target->disabled||(!visible&&!target->is_active))return false;
+    target->is_active=visible;
+    if(auto* raycasters=get_raycasters_for_picking(SceneRaycaster::EType::Volume)){
+        const auto it=std::find_if(raycasters->begin(),raycasters->end(),[&](const auto& item){return item->get_raycaster()==target->mesh_raycaster.get();});
+        if(it!=raycasters->end())(*it)->set_active(visible);
+    }
+    return true;
+}
+
+bool GLCanvas3D::set_sla_solid_display(size_t object_id,size_t instance_id,size_t stamp,std::array<indexed_triangle_set,9> meshes,unsigned mask)
+{
+    static_assert(sla::SupportSolidClassCount==9);
+    clear_sla_solid_display();
+    if(!m_render_sla_auxiliaries||current_printer_technology()!=ptSLA||!m_selection.is_from_single_instance()||m_gizmos.get_current()!=nullptr)return false;
+    size_t faces=0;
+    for(const auto& mesh:meshes){
+        if(mesh.indices.size()>500000-faces)return false;
+        faces+=mesh.indices.size();
+        if(std::any_of(mesh.vertices.begin(),mesh.vertices.end(),[](const Vec3f& p){return !p.allFinite();})||
+           std::any_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();}))return false;
+    }
+    if(!faces)return false;
+    m_sla_solid_object_id=object_id;m_sla_solid_instance_id=instance_id;m_sla_solid_stamp=stamp;
+    if(!set_sla_merged_support_visibility_for_display(false)){
+        m_sla_solid_object_id=m_sla_solid_instance_id=m_sla_solid_stamp=0;return false;
+    }
+    m_sla_solid_display_meshes=std::move(meshes);m_sla_solid_mask=mask&511u;
+    m_sla_solid_active=true;m_sla_solid_dirty=true;m_sla_solid_display_rendered_faces={};
+    m_scene_cache.invalidate();set_as_dirty();return true;
+}
+
+void GLCanvas3D::clear_sla_solid_display()
+{
+    if(!m_sla_solid_active)return;
+    // Restore only the original hidden support of this instance, never the
+    // pad, source model or another instance's previous visibility.
+    if(m_render_sla_auxiliaries)set_sla_merged_support_visibility_for_display(true);
+    for(auto& mesh:m_sla_solid_display_meshes)mesh={};
+    m_sla_solid_active=false;m_sla_solid_dirty=true;m_sla_solid_mask=0;
+    m_sla_solid_object_id=m_sla_solid_instance_id=m_sla_solid_stamp=0;
+    m_sla_solid_display_rendered_faces={};m_scene_cache.invalidate();set_as_dirty();
+}
+
+void GLCanvas3D::_render_sla_solid_display()
+{
+    m_sla_solid_display_rendered_faces={};
+    if(m_sla_solid_dirty){
+        const std::array<ColorRGBA,9> colors={ColorRGBA(1.f,.65f,.18f,1.f),ColorRGBA(.15f,.70f,1.f,1.f),
+            ColorRGBA(.30f,.85f,.50f,1.f),ColorRGBA(.90f,.35f,.20f,1.f),ColorRGBA(.86f,.33f,.95f,1.f),
+            ColorRGBA(.25f,.85f,.90f,1.f),ColorRGBA(.90f,.80f,.15f,1.f),ColorRGBA(.55f,.65f,.85f,1.f),
+            ColorRGBA(.95f,.44f,.65f,1.f)};
+        for(size_t i=0;i<m_sla_solid_display_meshes.size();++i){
+            auto& model=m_sla_solid_display_models[i];model.reset();const auto& mesh=m_sla_solid_display_meshes[i];
+            if(mesh.indices.empty())continue;
+            GLModel::Geometry data;data.format={GLModel::Geometry::EPrimitiveType::Triangles,GLModel::Geometry::EVertexLayout::P3};data.color=colors[i];
+            data.reserve_vertices(mesh.vertices.size());data.reserve_indices(mesh.indices.size()*3);
+            for(const auto& p:mesh.vertices)data.add_vertex(p);
+            for(const auto& f:mesh.indices)data.add_triangle(unsigned(f[0]),unsigned(f[1]),unsigned(f[2]));
+            if(!data.is_empty())model.init_from(std::move(data));
+        }
+        m_sla_solid_dirty=false;
+    }
+    if(!m_sla_solid_active)return;
+    if(m_canvas_type!=CanvasView3D||m_design_canvas||current_printer_technology()!=ptSLA||!m_render_sla_auxiliaries||
+       !m_model||!m_selection.is_from_single_instance()||m_gizmos.get_current()!=nullptr){
+        clear_sla_solid_display();return;
+    }
+    const int oi=m_selection.get_object_idx(),ii=m_selection.get_instance_idx();
+    if(oi<0||ii<0||size_t(oi)>=m_model->objects.size()){clear_sla_solid_display();return;}
+    const auto* obj=m_model->objects[size_t(oi)];
+    if(!obj||obj->id().id!=m_sla_solid_object_id||size_t(ii)>=obj->instances.size()||obj->instances[size_t(ii)]->id().id!=m_sla_solid_instance_id){
+        clear_sla_solid_display();return;
+    }
+    auto* plater=wxGetApp().plater();
+    if(!m_process||m_process->running()||!plater||plater->is_background_process_update_scheduled()){
+        clear_sla_solid_display();return;
+    }
+    const auto* print=sla_print();const auto* po=print?print->get_print_object_by_model_object_id(obj->id()):nullptr;
+    if(!po||!po->is_step_done(slaposSupportTree)||po->step_state_with_timestamp(slaposSupportTree).timestamp!=m_sla_solid_stamp){
+        clear_sla_solid_display();return;
+    }
+    const GLVolume* source=nullptr;bool hidden_support=false;
+    for(const auto* vol:m_volumes.volumes)if(vol&&vol->object_idx()==oi&&vol->instance_idx()==ii){
+        if(vol->is_sla_support()&&!vol->is_active&&!vol->disabled)hidden_support=true;
+        else if(vol->is_active&&!vol->disabled&&!vol->is_modifier&&vol->volume_idx()>=0&&!source)source=vol;
+    }
+    if(!source||!hidden_support||std::abs(po->trafo().linear().determinant())<1e-12){clear_sla_solid_display();return;}
+    Transform3d scene=source->get_instance_transformation().get_matrix();scene.translation().z()+=source->get_sla_shift_z();
+    const Transform3d to_scene=scene*po->trafo().inverse();
+    if(!to_scene.matrix().allFinite()){clear_sla_solid_display();return;}
+    if(auto* shader=wxGetApp().get_shader("flat")){
+        const Camera& camera=plater->get_camera();
+        const bool depth=::glIsEnabled(GL_DEPTH_TEST),cull=::glIsEnabled(GL_CULL_FACE),blend=::glIsEnabled(GL_BLEND);
+        GLboolean write=GL_TRUE;glsafe(::glGetBooleanv(GL_DEPTH_WRITEMASK,&write));
+        glsafe(::glEnable(GL_DEPTH_TEST));glsafe(::glDepthMask(GL_TRUE));glsafe(::glDisable(GL_CULL_FACE));glsafe(::glDisable(GL_BLEND));
+        shader->start_using();shader->set_uniform("view_model_matrix",camera.get_view_matrix()*to_scene);
+        shader->set_uniform("projection_matrix",camera.get_projection_matrix());
+        for(size_t i=0;i<m_sla_solid_display_models.size();++i)
+            if((m_sla_solid_mask&(1u<<i))&&m_sla_solid_display_models[i].is_initialized()){
+                m_sla_solid_display_models[i].render();m_sla_solid_display_rendered_faces[i]=m_sla_solid_display_meshes[i].indices.size();
+            }
+        shader->stop_using();glsafe(::glDepthMask(write));
+        if(!depth)glsafe(::glDisable(GL_DEPTH_TEST));if(cull)glsafe(::glEnable(GL_CULL_FACE));if(blend)glsafe(::glEnable(GL_BLEND));
+    }else clear_sla_solid_display();
 }
 
 void GLCanvas3D::set_sla_member_inspection(size_t object_id,size_t instance_id,size_t stamp,Pointf3s lines)

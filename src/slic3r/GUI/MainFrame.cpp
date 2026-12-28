@@ -1975,6 +1975,62 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(requested)canvas->set_sla_contact_class_markers(id.id,instance_id,stamp,std::move(positions),requested);
             else canvas->clear_sla_contact_class_markers();
         });
+        auto* solid_classes=new wxButton(workspace,wxID_ANY,_L("Support solid categories"));
+        solid_classes->SetName("entropy-sla-solid-classes");workspace_sizer->Add(solid_classes,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        solid_classes->Bind(wxEVT_UPDATE_UI,[this,solid_classes,workspace,points_ready](wxUpdateUIEvent& e){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(solid_classes->IsShown()!=visible){solid_classes->Show(visible);workspace->Layout();}
+            e.Enable(points_ready()&&m_plater->get_selection().is_from_single_instance()&&m_plater->get_view3D_canvas3D()->get_gizmos_manager().get_current()==nullptr);
+        });
+        solid_classes->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
+            if(!points_ready()||!m_plater->get_selection().is_from_single_instance())return;
+            auto* canvas=m_plater->get_view3D_canvas3D();if(!canvas||canvas->get_gizmos_manager().get_current()!=nullptr)return;
+            const int oi=m_plater->get_selection().get_object_idx(),ii=m_plater->get_selection().get_instance_idx();
+            const auto& objects=m_plater->model().objects;
+            if(oi<0||ii<0||size_t(oi)>=objects.size()||size_t(ii)>=objects[size_t(oi)]->instances.size())return;
+            const auto id=objects[size_t(oi)]->id();const size_t instance_id=objects[size_t(oi)]->instances[size_t(ii)]->id().id;
+            const auto* printed=m_plater->sla_print().get_print_object_by_model_object_id(id);
+            if(!printed||!printed->is_step_done(slaposSupportTree)||printed->support_mesh().empty()){
+                wxMessageBox(_L("Generate supports before editing support points."),_L("Support solid categories"),wxOK|wxICON_INFORMATION,this);return;
+            }
+            const size_t stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+            sla::SupportSolidDisplay display;{wxBusyCursor busy;display=printed->support_solid_display();}
+            if(!display.complete_match){
+                wxMessageBox(display.limited?_L("Support solid category display exceeded the bounded mesh limit."):_L("Support solid triangle partition could not be verified; original support display is retained."),_L("Support solid categories"),wxOK|wxICON_WARNING,this);return;
+            }
+            const auto current_mask=canvas->sla_solid_display_mask(id.id,instance_id);
+            wxDialog dialog(this,wxID_ANY,_L("Support solid categories"));dialog.SetName("entropy-sla-solid-classes-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Displays the actual completed native support triangles by structural type on the selected instance only. Not inferred old contact provenance. Hiding parts changes only display, not support geometry, pad or slicing. Restore the original view to edit supports."));
+            note->Wrap(FromDIP(480));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
+            const std::array<wxString,9> names={_L("Contact heads"),_L("Vertical pillars"),_L("Straight bridges"),_L("Automatic crossbraces"),_L("Manual crossbraces"),_L("Tapered members"),_L("Junctions"),_L("Pillar bases"),_L("Model anchors")};
+            const std::array<wxColour,9> colors={wxColour(255,166,46),wxColour(38,179,255),wxColour(77,217,128),wxColour(230,89,51),wxColour(219,84,242),wxColour(64,217,230),wxColour(230,204,38),wxColour(140,166,217),wxColour(242,112,166)};
+            std::array<wxCheckBox*,9> choices{};
+            for(size_t bin=0;bin<choices.size();++bin){
+                auto* row=new wxBoxSizer(wxHORIZONTAL);auto* swatch=new wxPanel(&dialog,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(15,15)));
+                swatch->SetMinSize(FromDIP(wxSize(15,15)));swatch->SetBackgroundColour(colors[bin]);row->Add(swatch,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(7));
+                choices[bin]=new wxCheckBox(&dialog,wxID_ANY,names[bin]+wxString::Format(" (%llu)",static_cast<unsigned long long>(display.components[bin])));
+                choices[bin]->SetName(wxString::Format("entropy-sla-solid-class-%d",int(bin)));
+                choices[bin]->SetValue((current_mask.value_or(511u)&(1u<<bin))!=0);choices[bin]->Enable(display.components[bin]>0);
+                row->Add(choices[bin],1,wxALIGN_CENTER_VERTICAL);
+                row->Add(new wxStaticText(&dialog,wxID_ANY,wxString::Format("%llu ",static_cast<unsigned long long>(display.meshes[bin].indices.size()))+_L("Triangles")),0,wxALIGN_CENTER_VERTICAL);
+                layout->Add(row,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(5));
+            }
+            layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Actual support triangles")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(display.group_faces),static_cast<unsigned long long>(display.source_faces))),0,wxEXPAND|wxALL,FromDIP(8));
+            auto* row=new wxBoxSizer(wxHORIZONTAL);auto* restore=new wxButton(&dialog,wxID_RESET,_L("Restore original support display"));restore->SetName("entropy-sla-solid-restore");
+            restore->Enable(current_mask.has_value());restore->Bind(wxEVT_BUTTON,[&dialog](wxCommandEvent&){dialog.EndModal(wxID_RESET);});
+            row->Add(restore,0,wxALL,FromDIP(4));row->AddStretchSpacer();row->Add(new wxButton(&dialog,wxID_OK,_L("Apply display")),0,wxALL,FromDIP(4));row->Add(new wxButton(&dialog,wxID_CANCEL,_L("Cancel")),0,wxALL,FromDIP(4));
+            layout->Add(row,0,wxEXPAND|wxALL,FromDIP(4));dialog.SetSizerAndFit(layout);dialog.CentreOnParent();
+            const int result=dialog.ShowModal();if(result==wxID_RESET){canvas->clear_sla_solid_display();return;}
+            if(result!=wxID_OK||!points_ready()||!m_plater->get_selection().is_from_single_instance()||
+                m_plater->get_selection().get_object_idx()!=oi||m_plater->get_selection().get_instance_idx()!=ii||size_t(oi)>=objects.size()||
+                !(objects[size_t(oi)]->id()==id)||size_t(ii)>=objects[size_t(oi)]->instances.size()||objects[size_t(oi)]->instances[size_t(ii)]->id().id!=instance_id)return;
+            const auto* now=m_plater->sla_print().get_print_object_by_model_object_id(id);
+            if(!now||!now->is_step_done(slaposSupportTree)||now->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
+            unsigned mask=0;for(size_t bin=0;bin<choices.size();++bin)if(choices[bin]->GetValue())mask|=1u<<bin;
+            if(!canvas->set_sla_solid_display(id.id,instance_id,stamp,std::move(display.meshes),mask))
+                wxMessageBox(_L("Show the original support and leave editing tools before using solid category display."),_L("Support solid categories"),wxOK|wxICON_WARNING,this);
+        });
         auto* brush = new wxButton(workspace, wxID_ANY, _L("Support brush"));
         brush->SetName("entropy-sla-support-brush");
         brush->SetToolTip(_L("Configure the paint or erase brush, then hold Ctrl+Alt and drag on a selected resin model. Release to apply one undoable stroke; Esc cancels."));

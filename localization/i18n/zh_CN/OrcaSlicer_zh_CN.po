@@ -44175,3 +44175,51 @@ msgstr "Ctrl+Alt 点击可见朝下模型面添加一根已验证小柱，Esc �
 
 msgid "No verified miniature support path. Select a clear horizontal downward model face above a nearby upward surface."
 msgstr "没有通过验证的小柱路径，请选择上方水平朝下面及附近无遮挡朝上表面。"
+
+msgid "Support solid categories"
+msgstr "支撑实体分类"
+
+msgid "Support solid category display exceeded the bounded mesh limit."
+msgstr "支撑实体分类显示超出网格工作量限制。"
+
+msgid "Support solid triangle partition could not be verified; original support display is retained."
+msgstr "无法验证支撑实体三角面分类，保留原支撑显示。"
+
+msgid "Displays the actual completed native support triangles by structural type on the selected instance only. Not inferred old contact provenance. Hiding parts changes only display, not support geometry, pad or slicing. Restore the original view to edit supports."
+msgstr "仅对所选实例按实际原生支撑实体结构分类显示，不推断旧接触点来源。隐藏部件仅改变显示，不改变支撑几何、底筏或切片。编辑支撑前请恢复原视图。"
+
+msgid "Contact heads"
+msgstr "接触头"
+
+msgid "Vertical pillars"
+msgstr "垂直立柱"
+
+msgid "Straight bridges"
+msgstr "直连接杆"
+
+msgid "Automatic crossbraces"
+msgstr "自动加固斜撑"
+
+msgid "Manual crossbraces"
+msgstr "手动加固斜撑"
+
+msgid "Tapered members"
+msgstr "锥形构件"
+
+msgid "Junctions"
+msgstr "连接球"
+
+msgid "Pillar bases"
+msgstr "立柱底座"
+
+msgid "Actual support triangles"
+msgstr "实际支撑三角面"
+
+msgid "Restore original support display"
+msgstr "恢复原支撑显示"
+
+msgid "Apply display"
+msgstr "应用显示"
+
+msgid "Show the original support and leave editing tools before using solid category display."
+msgstr "使用实体分类显示前，请显示原支撑并退出编辑工具。"

@@ -7608,6 +7608,57 @@ void GUI_App::post_init()
                             show_categories(false,true,{0,1});show_categories(false,false,{0,0});
                             if(object->sla_support_points!=*repair_points||printed->step_state_with_timestamp(slaposSupportPoints).timestamp!=category_stamp)
                                 throw std::runtime_error("Contact class overlay changed the actual support geometry");
+                            const auto support_before=printed->support_mesh().its;
+                            const auto solid_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            const auto grouped=printed->support_solid_display();
+                            if(!grouped.complete_match||grouped.group_faces!=support_before.indices.size()||grouped.components[size_t(sla::SupportSolidClass::Head)]!=2||
+                                !grouped.components[size_t(sla::SupportSolidClass::Pillar)])
+                                throw std::runtime_error("Actual support solid native face partition missing");
+                            std::array<size_t,9> all_faces{};
+                            for(size_t k=0;k<all_faces.size();++k)all_faces[k]=grouped.meshes[k].indices.size();
+                            const int selected_oi=plater_->get_selection().get_object_idx(),selected_ii=plater_->get_selection().get_instance_idx();
+                            const GLVolume* merged_support=nullptr;const GLVolume* pad=nullptr;
+                            for(const auto* vol:category_view->get_volumes().volumes)if(vol&&vol->object_idx()==selected_oi&&vol->instance_idx()==selected_ii){
+                                if(vol->is_sla_support())merged_support=vol;
+                                if(vol->is_sla_pad())pad=vol;
+                            }
+                            if(!merged_support||!merged_support->is_active)throw std::runtime_error("Actual original support solid not visible");
+                            const bool pad_visible=pad&&pad->is_active;
+                            auto* solids=wxWindow::FindWindowByName("entropy-sla-solid-classes",mainframe);
+                            if(!solids)throw std::runtime_error("Actual native support solid class control unavailable");
+                            auto show_solids=[&](unsigned mask,bool restore){
+                                solids->UpdateWindowUI();if(!solids->IsEnabled())throw std::runtime_error("Actual native support solid class control disabled");
+                                auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled,mask,restore,grouped_counts=grouped.components]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-solid-classes-dialog"));if(!dialog)return;
+                                    bool all=true;
+                                    for(size_t k=0;k<grouped_counts.size();++k){
+                                        auto* box=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName(wxString::Format("entropy-sla-solid-class-%d",int(k)),dialog));
+                                        if(!box||!box->GetLabel().Contains(wxString::Format("(%llu)",static_cast<unsigned long long>(grouped_counts[k])))){all=false;break;}
+                                        box->SetValue((mask&(1u<<k))!=0);
+                                    }
+                                    if(all&&restore){
+                                        auto* button=wxWindow::FindWindowByName("entropy-sla-solid-restore",dialog);
+                                        if(!button||!button->IsEnabled())all=false;
+                                        else {*handled=true;wxCommandEvent e(wxEVT_BUTTON,button->GetId());e.SetEventObject(button);button->GetEventHandler()->ProcessEvent(e);return;}
+                                    }
+                                    *handled=all;dialog->EndModal(all?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent e(wxEVT_BUTTON,solids->GetId());e.SetEventObject(solids);solids->GetEventHandler()->ProcessEvent(e);
+                                category_view->set_as_dirty();category_view->render(false);
+                                std::array<size_t,9> expected{};
+                                if(!restore)for(size_t k=0;k<expected.size();++k)if(mask&(1u<<k))expected[k]=all_faces[k];
+                                if(!*handled||category_view->sla_solid_display_rendered_faces()!=expected||
+                                    merged_support->is_active!=restore||(pad&&pad->is_active!=pad_visible))
+                                    throw std::runtime_error("Actual native solid category rendering or restoration did not match real face counts and visibility");
+                            };
+                            show_solids(511u&~(1u<<size_t(sla::SupportSolidClass::Head)),false);
+                            show_solids(511u&~(1u<<size_t(sla::SupportSolidClass::Pillar)),false);
+                            show_solids(0u,false);show_solids(511u,true);
+                            if(printed->step_state_with_timestamp(slaposSupportTree).timestamp!=solid_stamp||
+                                printed->support_mesh().its.vertices!=support_before.vertices||printed->support_mesh().its.indices!=support_before.indices)
+                                throw std::runtime_error("Actual native solid category display changed source support or slice state");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native support solid category visibility partitioned real faces and restored original display without edits";
                             auto checked=std::make_shared<bool>(false);
                             CallAfter([checked,delta]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-editor"));

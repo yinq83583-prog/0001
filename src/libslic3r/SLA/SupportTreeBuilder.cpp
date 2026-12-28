@@ -393,7 +393,7 @@ void SupportTreeBuilder::apply_pillar_shape_overrides(const IndexedMesh& model,c
             faces+=mesh.indices.size();
             if(std::any_of(mesh.vertices.begin(),mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite();})||
                std::any_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();}))return false;
-            const auto bb=bounding_box(mesh);const Vec3d lo=pillar.endpoint()-Vec3d::Constant(pillar.r+safety_mm+.001),
+            const BoundingBoxf3 bb=bounding_box(mesh);const Vec3d lo=pillar.endpoint()-Vec3d::Constant(pillar.r+safety_mm+.001),
                 hi=pillar.startpoint()+Vec3d::Constant(pillar.r+safety_mm+.001);
             if((bb.max.cast<double>().array()<lo.array()).any()||(bb.min.cast<double>().array()>hi.array()).any())return true;
             const IndexedMesh index(mesh);

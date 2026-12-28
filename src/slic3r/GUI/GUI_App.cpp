@@ -4376,6 +4376,44 @@ void GUI_App::post_init()
                             if(!restored.evaluated||restored.faces!=11||restored.duplicate!=1||!restored.boundary)
                                 throw std::runtime_error("One mesh repair undo did not restore the actual defective source");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA mesh inspection cleaned duplicate filled planar opening resliced closed solid and undo restored source";
+                            // Read-only preflight of the real defective source before replacing it.
+                            auto* preflight=wxWindow::FindWindowByName("entropy-sla-plate-preflight",mainframe);
+                            if(preflight)preflight->UpdateWindowUI();
+                            if(!preflight||!preflight->IsEnabled())return;
+                            auto& actual_plates=plater_->get_partplate_list();
+                            auto* current_plate=actual_plates.get_curr_plate();
+                            if(!current_plate)throw std::runtime_error("Actual preflight fixture has no selected plate");
+                            size_t registered=0;
+                            for(size_t oi=0;oi<plater_->model().objects.size();++oi)
+                                for(size_t ii=0;ii<plater_->model().objects[oi]->instances.size();++ii)
+                                    if(current_plate->contain_instance(int(oi),int(ii)))++registered;
+                            if(registered!=1)throw std::runtime_error("Actual preflight fixture must contain one registered defective source");
+                            const int plate_number=actual_plates.get_curr_plate_index()+1;
+                            const size_t boundary_edges=restored.boundary;
+                            auto confirmed=std::make_shared<bool>(false);
+                            timer->Stop();
+                            CallAfter([confirmed,plate_number,boundary_edges]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-plate-preflight-dialog"));if(!dialog)return;
+                                auto* details=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-plate-preflight-details",dialog));
+                                if(details){
+                                    const auto value=details->GetValue();
+                                    *confirmed=value.Contains(_L("Current print plate")+wxString::Format(": %d",plate_number))&&
+                                        value.Contains(_L("Registered current-plate instances")+": 1")&&
+                                        value.Contains(_L("Checked source instances")+": 1")&&
+                                        value.Contains(_L("Unverified source instances")+": 0")&&
+                                        value.Contains(_L("Duplicate triangles")+": 1")&&
+                                        value.Contains(_L("Open boundary edges")+wxString::Format(": %llu",static_cast<unsigned long long>(boundary_edges)));
+                                }
+                                dialog->EndModal(*confirmed?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent preflight_event(wxEVT_BUTTON,preflight->GetId());
+                            preflight_event.SetEventObject(preflight);preflight->GetEventHandler()->ProcessEvent(preflight_event);
+                            object=find_object();if(!*confirmed||!object)throw std::runtime_error("Actual pre-slice plate preflight did not report registered source geometry");
+                            const auto unchanged=sla::inspect_native_mesh(object->volumes.front()->mesh().its);
+                            if(unchanged.faces!=restored.faces||unchanged.duplicate!=restored.duplicate||unchanged.boundary!=restored.boundary)
+                                throw std::runtime_error("Read-only plate preflight changed the actual defective source");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual pre-slice current plate report verified registered source topology without modifying geometry";
+                            timer->Start(1800);
                             // After all preceding real GUI operations, replace the
                             // test-only mesh by a closed 10 mm shell with a 6 mm void.
                             // Use real native slicing and the normal analysis dialog.

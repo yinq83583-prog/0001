@@ -43977,3 +43977,54 @@ msgstr "跳过或不确定的开口"
 
 msgid "Planar fill was blocked by topology, intersection verification or work limit; only verified cleanup is proposed."
 msgstr "因拓扑、相交验证或工作量限制阻止补洞，仅提供已验证的清理结果。"
+
+msgid "SLA plate preflight"
+msgstr "SLA 切片前整盘检查"
+
+msgid "Current print plate"
+msgstr "当前打印盘"
+
+msgid "Registered current-plate instances"
+msgstr "当前盘已登记实例"
+
+msgid "Checked source instances"
+msgstr "已检查源模型实例"
+
+msgid "Unverified source instances"
+msgstr "未验证源模型实例"
+
+msgid "Unassigned project instances"
+msgstr "项目中未分盘实例"
+
+msgid "Outside or not fully contained"
+msgstr "超出或未完全位于打印盘"
+
+msgid "Elevated source models"
+msgstr "悬空源模型"
+
+msgid "Models with mesh topology findings"
+msgstr "存在网格拓扑问题的模型"
+
+msgid "Possible bounding-box overlaps"
+msgstr "可能的包围盒重叠"
+
+msgid "Source geometry could not be verified."
+msgstr "源几何无法验证。"
+
+msgid "Risk: exceeds the build volume or is not fully contained on the actual plate."
+msgstr "风险：超出成型空间或未完全位于实际打印盘。"
+
+msgid "Risk: source model is elevated. Check supports."
+msgstr "风险：源模型悬空，请检查支撑。"
+
+msgid "Possible bounding-box overlap"
+msgstr "可能的包围盒重叠"
+
+msgid "Preflight work limit reached; unverified geometry is not reported as safe."
+msgstr "已达到检查工作量上限；未验证几何不会标为安全。"
+
+msgid "This is source geometry before slicing, not an exact collision, support or print validation. Use the existing native print report after slicing."
+msgstr "这是切片前源几何检查，不是精确碰撞、支撑或打印验证。切片后请使用原生打印报告。"
+
+msgid "Open sliced print report"
+msgstr "打开切片后打印报告"

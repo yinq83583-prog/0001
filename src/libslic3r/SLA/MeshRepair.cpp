@@ -209,4 +209,61 @@ MeshRepairResult repair_native_mesh(const indexed_triangle_set& src,const Transf
     out.mesh=std::move(proposed);out.after=verified;out.filled_loops=filled;out.changed=true;
     return out;
 }
+
+PlatePreflightReport analyze_native_plate_preflight(const std::vector<PlatePreflightSource>& sources,const Vec3d& plate_lo,const Vec3d& plate_hi)
+{
+    PlatePreflightReport out;
+    if(!plate_lo.allFinite()||!plate_hi.allFinite()||(plate_hi.array()<=plate_lo.array()).any())return out;
+    out.evaluated=true;
+    if(sources.size()>64){out.limited=true;out.unknown=sources.size();return out;}
+    std::map<const indexed_triangle_set*,MeshInspection> inspections;
+    std::map<const indexed_triangle_set*,std::vector<unsigned char>> references;
+    size_t remaining_faces=1000000,remaining_vertices=4000000;
+    for(const auto& s:sources){
+        PlatePreflightEntry e;e.object_id=s.object_id;e.instance_id=s.instance_id;e.name=s.name;e.plate_contains=s.plate_contains;
+        if(!s.mesh||s.mesh->vertices.empty()||s.mesh->indices.empty()||
+            !s.world.matrix().allFinite()||std::abs(s.world.linear().determinant())<1e-12){
+            ++out.unknown;out.entries.push_back(std::move(e));continue;
+        }
+        if(s.mesh->vertices.size()>remaining_vertices){out.limited=true;++out.unknown;out.entries.push_back(std::move(e));continue;}
+        remaining_vertices-=s.mesh->vertices.size();
+        auto it=inspections.find(s.mesh);
+        if(it==inspections.end()){
+            if(s.mesh->indices.size()>remaining_faces){out.limited=true;++out.unknown;out.entries.push_back(std::move(e));continue;}
+            remaining_faces-=s.mesh->indices.size();
+            it=inspections.emplace(s.mesh,inspect_native_mesh(*s.mesh)).first;
+        }
+        e.topology=it->second;
+        if(!e.topology.evaluated){out.limited|=e.topology.limited;++out.unknown;out.entries.push_back(std::move(e));continue;}
+        auto ref=references.find(s.mesh);
+        if(ref==references.end()){
+            std::vector<unsigned char> referenced(s.mesh->vertices.size(),0);
+            for(const auto& f:s.mesh->indices)for(int k=0;k<3;++k)referenced[size_t(f[k])]=1;
+            ref=references.emplace(s.mesh,std::move(referenced)).first;
+        }
+        const auto& referenced=ref->second;
+        bool first=true,valid=true;
+        for(size_t vi=0;vi<s.mesh->vertices.size();++vi){
+            if(!referenced[vi])continue;
+            const Vec3d p=s.world*s.mesh->vertices[vi].cast<double>();
+            if(!p.allFinite()){valid=false;break;}
+            if(first){e.lo=e.hi=p;first=false;}else{e.lo=e.lo.cwiseMin(p);e.hi=e.hi.cwiseMax(p);}
+        }
+        if(!valid||first){++out.unknown;out.entries.push_back(std::move(e));continue;}
+        e.checked=true;++out.checked;
+        e.outside=(e.lo.array()<plate_lo.array()-.001).any()||(e.hi.array()>plate_hi.array()+.001).any()||!s.plate_contains;
+        e.lifted=e.lo.z()>plate_lo.z()+.05;
+        out.outside+=e.outside;out.lifted+=e.lifted;
+        const auto& q=e.topology;
+        if(q.boundary||q.nonmanifold||q.winding||q.degenerate||q.duplicate)++out.topology_risks;
+        out.entries.push_back(std::move(e));
+    }
+    for(size_t i=0;i<out.entries.size();++i)if(out.entries[i].checked)
+        for(size_t j=i+1;j<out.entries.size();++j)if(out.entries[j].checked){
+            const auto& a=out.entries[i];const auto& b=out.entries[j];
+            const Vec3d overlap=a.hi.cwiseMin(b.hi)-a.lo.cwiseMax(b.lo);
+            if((overlap.array()>.001).all())out.possible_overlaps.push_back({i,j,overlap});
+        }
+    return out;
+}
 }

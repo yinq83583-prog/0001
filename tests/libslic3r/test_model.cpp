@@ -5067,6 +5067,39 @@ TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual sli
 }
 
 
+TEST_CASE("SLA current plate source preflight distinguishes outside floating topology and possible box overlap", "[Model][SLA]")
+{
+    auto cube=make_cube(10,10,10).its;
+    auto open=cube;
+    open.indices.erase(std::remove_if(open.indices.begin(),open.indices.end(),[&](const auto& f){
+        return open.vertices[size_t(f[0])].z()>9.99f&&open.vertices[size_t(f[1])].z()>9.99f&&open.vertices[size_t(f[2])].z()>9.99f;
+    }),open.indices.end());
+    auto world=[](const Vec3d& offset){auto t=Transform3d::Identity();t.translation()=offset;return t;};
+    std::vector<sla::PlatePreflightSource> sources{
+        {1,101,"first",&cube,world(Vec3d(5,5,0)),true},
+        {1,102,"second copy",&cube,world(Vec3d(10,5,1)),true},
+        {2,201,"open outside",&open,world(Vec3d(35,20,0)),false},
+        {3,301,"unknown",nullptr,Transform3d::Identity(),true}
+    };
+    const auto review=sla::analyze_native_plate_preflight(sources,Vec3d::Zero(),Vec3d(40,40,40));
+    REQUIRE(review.evaluated);CHECK_FALSE(review.limited);CHECK(review.checked==3);CHECK(review.unknown==1);
+    CHECK(review.outside==1);CHECK(review.lifted==1);CHECK(review.topology_risks==1);REQUIRE(review.entries.size()==4);
+    CHECK(review.entries[0].lo.isApprox(Vec3d(5,5,0),1e-8));CHECK(review.entries[0].hi.isApprox(Vec3d(15,15,10),1e-8));
+    CHECK(review.entries[1].lifted);CHECK(review.entries[2].outside);CHECK(review.entries[2].topology.boundary==4);
+    CHECK_FALSE(review.entries[3].checked);REQUIRE(review.possible_overlaps.size()==1);
+    CHECK(review.possible_overlaps.front().first==0);CHECK(review.possible_overlaps.front().second==1);
+    CHECK(review.possible_overlaps.front().positive_overlap.isApprox(Vec3d(5,10,9),1e-8));
+    sources[1].world=world(Vec3d(15,5,0)); // touching faces are not positive box overlap
+    const auto separated=sla::analyze_native_plate_preflight(sources,Vec3d::Zero(),Vec3d(40,40,40));
+    REQUIRE(separated.evaluated);CHECK(separated.possible_overlaps.empty());CHECK(separated.lifted==0);
+    cube.vertices.push_back(Vec3f(500,500,500)); // not referenced by actual geometry
+    const auto unreferenced=sla::analyze_native_plate_preflight({sources.front()},Vec3d::Zero(),Vec3d(40,40,40));
+    REQUIRE(unreferenced.evaluated);CHECK(unreferenced.outside==0);
+    std::vector<sla::PlatePreflightSource> too_many(65,sources.front());
+    const auto limited=sla::analyze_native_plate_preflight(too_many,Vec3d::Zero(),Vec3d(40,40,40));
+    CHECK(limited.limited);CHECK(limited.unknown==65);CHECK(limited.checked==0);
+}
+
 TEST_CASE("SLA mesh inspection removes exact duplicate and degenerate facets and closes isolated planar openings", "[Model][SLA]")
 {
     auto open=make_cube(10,10,10).its;

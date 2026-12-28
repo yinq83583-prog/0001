@@ -1244,6 +1244,90 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxMessageBox(from_u8(e.what()),_L("SLA solid Boolean"),wxOK|wxICON_WARNING,this);
             }
         });
+        auto* plate_preflight=new wxButton(workspace,wxID_ANY,_L("SLA plate preflight"));
+        plate_preflight->SetName("entropy-sla-plate-preflight");
+        workspace_sizer->Add(plate_preflight,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        plate_preflight->Bind(wxEVT_UPDATE_UI,[this,plate_preflight,workspace,points_ready](wxUpdateUIEvent& e){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(plate_preflight->IsShown()!=visible){plate_preflight->Show(visible);workspace->Layout();}
+            e.Enable(points_ready()&&!m_plater->model().objects.empty());
+        });
+        plate_preflight->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
+            if(!points_ready())return;
+            auto& plates=m_plater->get_partplate_list();auto* plate=plates.get_curr_plate();if(!plate)return;
+            const auto bed=plate->get_build_volume();
+            if(!bed.defined)return;
+            size_t unassigned=0,remaining_faces=1000000,remaining_vertices=2000000;
+            std::vector<std::unique_ptr<TriangleMesh>> meshes;
+            std::vector<sla::PlatePreflightSource> sources;
+            try{
+                wxBusyCursor busy;
+                const auto& objects=m_plater->model().objects;
+                for(size_t oi=0;oi<objects.size();++oi){
+                    const auto* object=objects[oi];if(!object)continue;
+                    const indexed_triangle_set* raw=nullptr;bool built=false;
+                    for(size_t ii=0;ii<object->instances.size();++ii){
+                        if(!plate->contain_instance(int(oi),int(ii))){
+                            if(plates.find_instance(int(oi),int(ii))<0)++unassigned;
+                            continue;
+                        }
+                        if(!built){
+                            built=true;size_t faces=0,vertices=0;
+                            for(const auto* vol:object->volumes)if(vol&&vol->is_model_part()){
+                                faces+=vol->mesh().its.indices.size();vertices+=vol->mesh().its.vertices.size();
+                            }
+                            if(sources.size()<64&&faces<=remaining_faces&&vertices<=remaining_vertices){
+                                remaining_faces-=faces;remaining_vertices-=vertices;
+                                meshes.push_back(std::make_unique<TriangleMesh>(object->raw_mesh()));
+                                raw=&meshes.back()->its;
+                            }
+                        }
+                        const auto* instance=object->instances[ii];
+                        if(!instance)continue;
+                        sources.push_back({object->id().id,instance->id().id,object->name+" #"+std::to_string(ii+1),raw,instance->get_matrix(),plate->contain_instance_totally(int(oi),int(ii))});
+                    }
+                }
+            }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("SLA plate preflight"),wxOK|wxICON_WARNING,this);return;}
+            const auto result=sla::analyze_native_plate_preflight(sources,bed.min.cast<double>(),bed.max.cast<double>());
+            if(!result.evaluated)return;
+            auto count=[](const wxString& key,size_t n){return key+wxString::Format(": %llu\n",static_cast<unsigned long long>(n));};
+            wxString content=_L("Current print plate")+wxString::Format(": %d\n",plates.get_curr_plate_index()+1)+
+                count(_L("Registered current-plate instances"),sources.size())+count(_L("Checked source instances"),result.checked)+
+                count(_L("Unverified source instances"),result.unknown)+count(_L("Unassigned project instances"),unassigned)+
+                count(_L("Outside or not fully contained"),result.outside)+count(_L("Elevated source models"),result.lifted)+
+                count(_L("Models with mesh topology findings"),result.topology_risks)+count(_L("Possible bounding-box overlaps"),result.possible_overlaps.size());
+            for(const auto& entry:result.entries){
+                content+="\n"+from_u8(entry.name)+"\n";
+                if(!entry.checked){content+=_L("Source geometry could not be verified.")+"\n";continue;}
+                const Vec3d size=entry.hi-entry.lo;
+                content+=wxString::Format("%.2f × %.2f × %.2f mm\n",size.x(),size.y(),size.z());
+                if(entry.outside)content+=_L("Risk: exceeds the build volume or is not fully contained on the actual plate.")+"\n";
+                if(entry.lifted)content+=_L("Risk: source model is elevated. Check supports.")+wxString::Format(" %.2f mm\n",entry.lo.z()-bed.min.z());
+                const auto& q=entry.topology;
+                content+=count(_L("Triangles"),q.faces)+count(_L("Open boundary edges"),q.boundary)+count(_L("Non-manifold edges"),q.nonmanifold)+
+                    count(_L("Conflicting edge orientation"),q.winding)+count(_L("Degenerate triangles"),q.degenerate)+count(_L("Duplicate triangles"),q.duplicate);
+            }
+            for(const auto& pair:result.possible_overlaps)
+                content+="\n"+_L("Possible bounding-box overlap")+": "+from_u8(result.entries[pair.first].name)+" / "+from_u8(result.entries[pair.second].name)+
+                    wxString::Format(" (%.2f × %.2f × %.2f mm)\n",pair.positive_overlap.x(),pair.positive_overlap.y(),pair.positive_overlap.z());
+            if(result.limited)content+="\n"+_L("Preflight work limit reached; unverified geometry is not reported as safe.");
+            content+="\n"+_L("This is source geometry before slicing, not an exact collision, support or print validation. Use the existing native print report after slicing.");
+            wxDialog dialog(this,wxID_ANY,_L("SLA plate preflight"),wxDefaultPosition,FromDIP(wxSize(620,560)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-plate-preflight-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* detail=new wxTextCtrl(&dialog,wxID_ANY,content,wxDefaultPosition,wxDefaultSize,wxTE_MULTILINE|wxTE_READONLY);
+            detail->SetName("entropy-sla-plate-preflight-details");layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
+            auto* row=new wxBoxSizer(wxHORIZONTAL);
+            auto* follow=new wxButton(&dialog,wxID_MORE,_L("Open sliced print report"));follow->SetName("entropy-sla-plate-preflight-sliced");
+            auto* report_button=wxWindow::FindWindowByName("entropy-sla-print-report",this);
+            if(report_button)report_button->UpdateWindowUI();follow->Enable(report_button&&report_button->IsEnabled());
+            follow->Bind(wxEVT_BUTTON,[&dialog](wxCommandEvent&){dialog.EndModal(wxID_MORE);});
+            row->Add(follow,0,wxALL,FromDIP(5));row->AddStretchSpacer();row->Add(new wxButton(&dialog,wxID_OK,_L("Close")),0,wxALL,FromDIP(5));
+            layout->Add(row,0,wxEXPAND|wxALL,FromDIP(4));dialog.SetSizer(layout);dialog.CentreOnParent();
+            if(dialog.ShowModal()!=wxID_MORE)return;
+            report_button=wxWindow::FindWindowByName("entropy-sla-print-report",this);
+            if(report_button){report_button->UpdateWindowUI();if(report_button->IsEnabled()){wxCommandEvent e(wxEVT_BUTTON,report_button->GetId());e.SetEventObject(report_button);report_button->GetEventHandler()->ProcessEvent(e);}}
+        });
         auto* mesh_review=new wxButton(workspace,wxID_ANY,_L("SLA mesh inspection and repair"));
         mesh_review->SetName("entropy-sla-mesh-repair");
         workspace_sizer->Add(mesh_review,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));

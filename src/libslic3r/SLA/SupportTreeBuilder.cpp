@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <limits>
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/SLA/SupportTree.hpp"
 
@@ -246,7 +247,7 @@ void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
     }
 }
 
-void SupportTreeBuilder::apply_pedestal_size_overrides(const std::vector<CrossbraceWidthOverride>& requests)
+void SupportTreeBuilder::apply_pedestal_size_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,const std::vector<MiniSupportRequest>& miniatures,double safety_mm)
 {
     m_pedestal_sizes={};
     for(const auto& r:requests)if(r.base_diameter_percent||r.base_height_percent)++m_pedestal_sizes.requested;
@@ -259,6 +260,60 @@ void SupportTreeBuilder::apply_pedestal_size_overrides(const std::vector<Crossbr
     std::map<Key,std::vector<size_t>> pillars,bases;
     for(size_t i=0;i<m_pillars.size();++i)if(const auto k=location_key(m_pillars[i].endpoint()))pillars[*k].push_back(i);
     for(size_t i=0;i<m_pedestals.size();++i)if(const auto k=location_key(m_pedestals[i].pos))bases[*k].push_back(i);
+    // For genuine enlargement only: review the actual native model and
+    // real generated components, excluding solely the selected base and
+    // its unique intended pillar. The whole proposed base is enclosed in
+    // a conservative padded vertical bounding prism; uncertainty blocks it.
+    size_t work_faces=0,work_components=0;
+    auto enlargement_clear=[&](const Pedestal& base,size_t pillar_index,double radius,double height){
+        if(!std::isfinite(safety_mm)||safety_mm<0.||miniatures.size()>64)return false;
+        const Vec3d from=base.pos;
+        if(!pedestal_envelope_clear(model,from,radius,height,safety_mm))return false;
+        const double fuzz=1.e-5+4.*std::numeric_limits<float>::epsilon()*std::max({1.,from.cwiseAbs().maxCoeff(),radius,height,safety_mm});
+        const double xy=radius+safety_mm+fuzz,z=safety_mm+fuzz;
+        const Vec3d lo=from-Vec3d(xy,xy,z),hi=from+Vec3d(xy,xy,height+z);
+        // The production merge_result invokes merged_mesh() at its
+        // default 45-facet resolution after native base modification.
+        // Review every actual component at that same resolution.
+        constexpr size_t steps=45;
+        auto component_clear=[&](const auto& component){
+            if(ctl().cancelfn)ctl().cancelfn();
+            if(++work_components>10000){m_pedestal_sizes.limited=true;return false;}
+            const auto mesh=get_mesh(component,steps);
+            if(mesh.indices.empty()||mesh.vertices.empty()||mesh.indices.size()>1000000-work_faces){
+                m_pedestal_sizes.limited=true;return false;
+            }
+            work_faces+=mesh.indices.size();
+            Vec3d mn=Vec3d::Constant(std::numeric_limits<double>::infinity()),mx=-mn;
+            for(const auto& v:mesh.vertices){
+                if(!v.allFinite())return false;
+                mn=mn.cwiseMin(v.cast<double>());mx=mx.cwiseMax(v.cast<double>());
+            }
+            if((mx.array()<lo.array()).any()||(mn.array()>hi.array()).any())return true;
+            for(const auto& f:mesh.indices)for(int k=0;k<3;++k)if(f[k]<0||size_t(f[k])>=mesh.vertices.size())return false;
+            const IndexedMesh other(mesh);
+            return pedestal_envelope_clear(other,from,radius,height,safety_mm);
+        };
+        for(const auto& head:m_heads)if(head.is_valid()&&!component_clear(head))return false;
+        for(size_t i=0;i<m_pillars.size();++i)if(i!=pillar_index&&!component_clear(m_pillars[i]))return false;
+        for(const auto& other:m_pedestals)if(&other!=&base&&!component_clear(other))return false;
+        for(const auto& joint:m_junctions)if(!component_clear(joint))return false;
+        for(const auto& bridge:m_bridges)if(!component_clear(bridge))return false;
+        for(const auto& bridge:m_crossbridges)if(!component_clear(bridge))return false;
+        for(const auto& bridge:m_diffbridges)if(!component_clear(bridge))return false;
+        for(const auto& anchor:m_anchors)if(!component_clear(anchor))return false;
+        // Saved miniature supports are appended later. Review their actual
+        // model-derived planned members using the same native meshers now.
+        for(const auto& request:miniatures){
+            const auto plan=plan_mini_support(model,request,ground_level);if(!plan)return false;
+            for(const auto& member:plan->segments){
+                if(member.kind==SupportMemberKind::Bridge){
+                    if(!component_clear(Bridge(member.start,member.end,member.start_radius)))return false;
+                }else if(!component_clear(DiffBridge(member.start,member.end,member.start_radius,member.end_radius)))return false;
+            }
+        }
+        return true;
+    };
     for(auto& base:m_pedestals){
         if(ctl().cancelfn)ctl().cancelfn();
         const auto k=location_key(base.pos);if(!k)continue;
@@ -275,15 +330,17 @@ void SupportTreeBuilder::apply_pedestal_size_overrides(const std::vector<Crossbr
         info.top_diameter=2.*base.r_top;info.pillar_diameter=2.*pillar.r;
         const CrossbraceWidthOverride* requested=nullptr;size_t matches=0;
         for(const auto& r:requests)if(r.axis==*axis&&(r.base_diameter_percent||r.base_height_percent)){requested=&r;++matches;}
-        if(matches==1&&requested->base_diameter_percent>=50&&requested->base_diameter_percent<=100&&
-            requested->base_height_percent>=50&&requested->base_height_percent<=100){
+        if(matches==1&&requested->base_diameter_percent>=50&&requested->base_diameter_percent<=150&&
+            requested->base_height_percent>=50&&requested->base_height_percent<=150){
             const double radius=base.r_bottom*requested->base_diameter_percent/100.;
             const double height=base.height*requested->base_height_percent/100.;
-            // The new native halfcone is a geometric subset of the old
-            // halfcone: same position, same top radius, no enlargement of
-            // either bottom radius or height. Never narrow past the pillar.
-            // This avoids introducing new geometric collisions, not a strength guarantee.
-            if(radius>=std::max(base.r_top,pillar.r)&&height>=.1&&radius<=base.r_bottom&&height<=base.height){
+            // Reductions remain a strict subset. Enlargement must pass
+            // the actual model and every other generated/planned member
+            // clearance review; never widen past an unverified neighbor or
+            // extend beyond the selected physical pillar. No strength claim.
+            const bool reducing=radius<=base.r_bottom&&height<=base.height;
+            if(radius>=std::max(base.r_top,pillar.r)&&height>=.1&&height<=pillar.height&&
+                (reducing||enlargement_clear(base,pi->second.front(),radius,height))){
                 base.r_bottom=radius;base.height=height;++m_pedestal_sizes.applied;m_meshcache_valid=false;
             }
         }

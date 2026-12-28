@@ -2027,9 +2027,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             wxDialog dialog(this,wxID_ANY,_L("Individual support base sizes"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-base-sizes-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
-            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Reduce one actual ground-facing pedestal relative to its generated nominal size. Its physical position and top radius stay unchanged; 50–100% only, never narrower than its pillar. Verify printing strength separately."));
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Resize one actual ground-facing pedestal relative to its generated nominal size, 50–150%. Its physical position and top radius stay unchanged. Enlargement is conservatively verified against the actual model and all other generated supports; blocked requests retain nominal dimensions. Never narrower or taller than its pillar. Verify printing strength separately."));
             note->Wrap(FromDIP(570));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
-            auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Verified generated bases")+wxString::Format(": %llu | %llu/%llu",static_cast<unsigned long long>(report.bases.size()),static_cast<unsigned long long>(report.applied),static_cast<unsigned long long>(report.requested))+(report.limited?wxString(" | ")+_L("Review limited"):wxString{}));
+            auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Verified generated bases")+wxString::Format(": %llu | %llu/%llu",static_cast<unsigned long long>(report.bases.size()),static_cast<unsigned long long>(report.applied),static_cast<unsigned long long>(report.requested))+(report.limited?wxString(" | ")+_L("Review limited"):wxString{})+
+                (report.applied!=report.requested?wxString(" | ")+_L("Blocked requests keep nominal base geometry."):wxString{}));
             status->SetName("entropy-sla-base-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(8));
             auto* select=new wxChoice(&dialog,wxID_ANY);select->SetName("entropy-sla-base-choice");
             for(size_t i=0;i<report.bases.size();++i){
@@ -2041,9 +2042,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             layout->Add(dimensions,0,wxEXPAND|wxALL,FromDIP(8));
             auto* grid=new wxFlexGridSizer(2,2,FromDIP(6),FromDIP(8));grid->AddGrowableCol(1);
             grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Base bottom diameter (%)")),0,wxALIGN_CENTER_VERTICAL);
-            auto* diameter=new wxSpinCtrl(&dialog,wxID_ANY,"100",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,50,100,100);diameter->SetName("entropy-sla-base-diameter-percent");grid->Add(diameter,1,wxEXPAND);
+            auto* diameter=new wxSpinCtrl(&dialog,wxID_ANY,"100",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,50,150,100);diameter->SetName("entropy-sla-base-diameter-percent");grid->Add(diameter,1,wxEXPAND);
             grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Base height (%)")),0,wxALIGN_CENTER_VERTICAL);
-            auto* height=new wxSpinCtrl(&dialog,wxID_ANY,"100",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,50,100,100);height->SetName("entropy-sla-base-height-percent");grid->Add(height,1,wxEXPAND);
+            auto* height=new wxSpinCtrl(&dialog,wxID_ANY,"100",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,50,150,100);height->SetName("entropy-sla-base-height-percent");grid->Add(height,1,wxEXPAND);
             layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
             auto* preview=new wxStaticText(&dialog,wxID_ANY,wxEmptyString);preview->SetName("entropy-sla-base-preview");layout->Add(preview,0,wxEXPAND|wxALL,FromDIP(8));
             auto* row=new wxBoxSizer(wxHORIZONTAL);
@@ -2086,7 +2087,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             apply->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                 const auto* b=selected();if(!b)return;
                 const int d=diameter->GetValue(),h=height->GetValue();
-                if(d<50||d>100||h<50||h>100||b->nominal_diameter*d/100.<std::max(b->top_diameter,b->pillar_diameter)||b->nominal_height*h/100.<.1){update();return;}
+                if(d<50||d>150||h<50||h>150||b->nominal_diameter*d/100.<std::max(b->top_diameter,b->pillar_diameter)||b->nominal_height*h/100.<.1){update();return;}
                 auto proposed=entries;
                 if(sla::edit_pedestal_size_override(proposed,b->axis,d==100&&h==100?0:d,d==100&&h==100?0:h))finish(std::move(proposed));
             });

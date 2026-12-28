@@ -44393,3 +44393,11 @@ msgstr "原生名义尺寸"
 
 msgid "Actual generated"
 msgstr "实际生成尺寸"
+
+
+msgid "Resize one actual ground-facing pedestal relative to its generated nominal size, 50–150%. Its physical position and top radius stay unchanged. Enlargement is conservatively verified against the actual model and all other generated supports; blocked requests retain nominal dimensions. Never narrower or taller than its pillar. Verify printing strength separately."
+msgstr "将所选实际落地底座调整为原生名义尺寸的 50–150%。物理位置和顶部半径不变。扩大须通过实际模型和其他真实支撑构件的保守净空验证，受阻时保留原尺寸。底座不得窄于或高于其支撑柱。打印强度须另行验证。"
+
+
+msgid "Blocked requests keep nominal base geometry."
+msgstr "受阻请求保留原生名义底座几何。"

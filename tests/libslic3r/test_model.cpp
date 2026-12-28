@@ -3075,6 +3075,48 @@ TEST_CASE("SLA individual pedestal size reductions preserve real neighboring bas
     const auto* old_value=old.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(old_value);CHECK(old_value->value==encoded);
 }
  
+TEST_CASE("SLA pedestal enlargement verifies actual model and other support meshes before applying", "[Model][SLA]")
+{
+    auto source=make_cube(30,30,2);const sla::IndexedMesh model(source.its);
+    const Vec3d from(5,5,-10),neighbor(15,5,-10);
+    const auto key=sla::crossbrace_axis_key(from,from+Vec3d(0,0,10));REQUIRE(key);
+    std::vector<sla::CrossbraceWidthOverride> request;
+    REQUIRE(sla::edit_pedestal_size_override(request,*key,125,120));
+    CHECK_FALSE(sla::edit_pedestal_size_override(request,*key,151,120));
+    const auto encoded=sla::serialize_crossbrace_width_overrides(request);REQUIRE(encoded.rfind("v2 ",0)==0);
+    std::vector<sla::CrossbraceWidthOverride> parsed;REQUIRE(sla::parse_crossbrace_width_overrides(encoded,parsed));REQUIRE(parsed.size()==1);
+    CHECK(parsed[0].base_diameter_percent==125);CHECK(parsed[0].base_height_percent==120);
+    CHECK(sla::pedestal_envelope_clear(model,from,2.5,1.8,.2));
+    CHECK_FALSE(sla::pedestal_envelope_clear(model,Vec3d(5,5,-.5),2.5,1.8,.2));
+    auto embedded=make_cube(20,20,20);embedded.translate(-5.f,-5.f,-15.f);
+    CHECK_FALSE(sla::pedestal_envelope_clear(sla::IndexedMesh(embedded.its),from,2.5,1.8,.2));
+
+    auto prepare=[&](sla::SupportTreeBuilder& b,const Vec3d& location){
+        const auto a=b.add_pillar(from,10.,.5),other=b.add_pillar(location,10.,.5);
+        b.add_pillar_base(a,1.5,2.);b.add_pillar_base(other,1.5,2.);b.ground_level=-10.;
+    };
+    sla::SupportTreeBuilder baseline,expanded;prepare(baseline,neighbor);prepare(expanded,neighbor);
+    baseline.apply_pedestal_size_overrides(model,{}, {},.2);
+    expanded.apply_pedestal_size_overrides(model,request,{},.2);
+    REQUIRE_FALSE(baseline.merge_and_cleanup().indices.empty());REQUIRE_FALSE(expanded.merge_and_cleanup().indices.empty());
+    const auto base_report=baseline.pedestal_size_report(),larger=expanded.pedestal_size_report();
+    REQUIRE(base_report.bases.size()==2);REQUIRE(larger.bases.size()==2);REQUIRE(larger.applied==1);CHECK(larger.requested==1);
+    for(const auto& b:larger.bases){
+        CHECK(b.actual_diameter==Catch::Approx(b.axis==*key?5.:4.));
+        CHECK(b.actual_height==Catch::Approx(b.axis==*key?1.8:1.5));
+        CHECK(b.top_diameter==Catch::Approx(1.));
+    }
+    CHECK(std::abs(its_volume(expanded.retrieve_mesh(sla::MeshType::Support)))>std::abs(its_volume(baseline.retrieve_mesh(sla::MeshType::Support)))+.1);
+    sla::SupportTreeBuilder obstructed;prepare(obstructed,Vec3d(9,5,-10));
+    obstructed.apply_pedestal_size_overrides(model,request,{},.2);REQUIRE_FALSE(obstructed.merge_and_cleanup().indices.empty());
+    const auto blocked=obstructed.pedestal_size_report();CHECK(blocked.requested==1);CHECK(blocked.applied==0);
+    for(const auto& b:blocked.bases)CHECK(b.actual_diameter==Catch::Approx(4.));
+    sla::SupportTreeBuilder miniature_blocked;prepare(miniature_blocked,neighbor);
+    sla::MiniSupportRequest invalid;invalid.upper=Vec3d(5,5,-3.);
+    miniature_blocked.apply_pedestal_size_overrides(model,request,{invalid},.2);REQUIRE_FALSE(miniature_blocked.merge_and_cleanup().indices.empty());
+    CHECK(miniature_blocked.pedestal_size_report().applied==0);
+}
+
 TEST_CASE("SLA individual crossbrace override metadata is bounded and axis keyed", "[Model][SLA]")
 {
     const auto first=sla::crossbrace_axis_key(Vec3d(1,2,-3),Vec3d(4,5,-6));

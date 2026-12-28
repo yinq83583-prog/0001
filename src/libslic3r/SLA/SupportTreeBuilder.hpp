@@ -425,7 +425,7 @@ public:
     inline const std::vector<DiffBridge>& diffbridges() const { return m_diffbridges; }
     void suppress_redundant_crossbraces(const std::vector<CrossbraceAxisKey>& requests);
     void apply_pillar_width_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm);
-    void apply_pedestal_size_overrides(const std::vector<CrossbraceWidthOverride>& requests);
+    void apply_pedestal_size_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,const std::vector<MiniSupportRequest>& miniatures,double safety_mm);
     PedestalSizeReport pedestal_size_report() const override {return m_member_metadata_ready?m_pedestal_sizes:PedestalSizeReport{};}
     void set_manual_link_counts(size_t requested,size_t applied) {
         m_manual_links_requested=requested;m_manual_links_applied=applied;

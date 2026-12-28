@@ -218,7 +218,7 @@ using CrossbraceAxisKey=std::array<int,6>;
 struct CrossbraceWidthOverride {
     CrossbraceAxisKey axis{};
     int percent=100;
-    // v2 optional independent pedestal reductions on a unique real pillar.
+    // v2 optional independent pedestal size requests on a unique real pillar.
     // A zero width percent means no member-width request when a base request exists.
     int base_diameter_percent=0,base_height_percent=0;
 };
@@ -301,6 +301,8 @@ std::optional<SupportMember> make_manual_crossbrace(const ManualCrossbraceLink& 
     const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z);
 std::optional<std::array<SupportMember,2>> make_split_manual_crossbrace(const ManualCrossbraceLink& spec,
     const SupportMember& first,const SupportMember& second,double slope_rad,double max_length,double minimum_z);
+// Complete padded vertical pedestal bounding prism against actual faces and containment.
+bool pedestal_envelope_clear(const IndexedMesh& mesh,const Vec3d& base,double radius,double height,double safety_mm);
 bool crossbrace_envelope_clear(const IndexedMesh& model,const Vec3d& start,const Vec3d& end,
     double radius,double safety_mm);
 // Read-only actual candidate geometry. The envelope check does not replace

@@ -645,10 +645,10 @@ static bool valid_width_axis(const CrossbraceAxisKey& key)
     const std::array<int,3> a{key[0],key[1],key[2]},b{key[3],key[4],key[5]};
     return a<b&&std::none_of(key.begin(),key.end(),[](int v){return v < -1000000000 || v > 1000000000;});
 }
-static bool valid_base_reduction(const CrossbraceAxisKey& key,int diameter,int height)
+static bool valid_base_size(const CrossbraceAxisKey& key,int diameter,int height)
 {
     return valid_width_axis(key)&&key[0]==key[3]&&key[1]==key[4]&&key[2]<key[5]&&
-        diameter>=50&&diameter<=100&&height>=50&&height<=100;
+        diameter>=50&&diameter<=150&&height>=50&&height<=150;
 }
 
 bool parse_crossbrace_width_overrides(const std::string& value,std::vector<CrossbraceWidthOverride>& out)
@@ -666,7 +666,7 @@ bool parse_crossbrace_width_overrides(const std::string& value,std::vector<Cross
         if(!(in>>row.percent))return false;
         if(version=="v2"&&!(in>>row.base_diameter_percent>>row.base_height_percent))return false;
         const bool has_base=row.base_diameter_percent!=0||row.base_height_percent!=0;
-        if(!valid_width_axis(row.axis)|| (has_base&&!valid_base_reduction(row.axis,row.base_diameter_percent,row.base_height_percent)) ||
+        if(!valid_width_axis(row.axis)|| (has_base&&!valid_base_size(row.axis,row.base_diameter_percent,row.base_height_percent)) ||
            (row.percent==0?!has_base:(row.percent<100||row.percent>150))||
            std::any_of(parsed.begin(),parsed.end(),[&](const auto& item){return item.axis==row.axis;}))return false;
         parsed.push_back(row);
@@ -714,7 +714,7 @@ bool edit_pedestal_size_override(std::vector<CrossbraceWidthOverride>& entries,c
 {
     if(!valid_width_axis(axis)||axis[0]!=axis[3]||axis[1]!=axis[4]||axis[2]>=axis[5])return false;
     const bool reset=diameter==0&&height==0;
-    if(!reset&&!valid_base_reduction(axis,diameter,height))return false;
+    if(!reset&&!valid_base_size(axis,diameter,height))return false;
     auto row=std::find_if(entries.begin(),entries.end(),[&](const auto& item){return item.axis==axis;});
     if(reset){
         if(row!=entries.end()){
@@ -1077,6 +1077,32 @@ static bool mini_triangle_hits_box(const indexed_triangle_set& mesh,size_t fi,co
         polygon=std::move(clipped);
     }
     return !polygon.empty();
+}
+
+bool pedestal_envelope_clear(const IndexedMesh& model,const Vec3d& base,double radius,double height,double safety)
+{
+    const auto* mesh=model.get_triangle_mesh();
+    if(!mesh||mesh->indices.empty()||mesh->vertices.empty()||!base.allFinite()||base.cwiseAbs().maxCoeff()>1.e6||
+        !std::isfinite(radius)||radius<=0.||radius>100.||!std::isfinite(height)||height<=0.||height>100.||
+        !std::isfinite(safety)||safety<0.||safety>100.)return false;
+    const double fuzz=1.e-5+4.*std::numeric_limits<float>::epsilon()*std::max({1.,base.cwiseAbs().maxCoeff(),radius,height,safety});
+    const double xy=radius+safety+fuzz,z=safety+fuzz;
+    const Vec3d lo=base-Vec3d(xy,xy,z),hi=base+Vec3d(xy,xy,height+z);
+    size_t visited=0;bool clear=true;
+    model.visit_intersecting_faces(lo.cast<float>(),hi.cast<float>(),[&](size_t fi){
+        if(++visited>8192||mini_triangle_hits_box(*mesh,fi,lo,hi)){clear=false;return false;}
+        return true;
+    });
+    if(!clear)return false;
+    // Fully containing closed bodies can have no triangle inside the box.
+    const Vec3d center=base+Vec3d(0,0,height*.5);
+    const Vec3d dirs[]={Vec3d(1.,.173,.291).normalized(),Vec3d(-.211,1.,.419).normalized()};
+    for(const auto& dir:dirs){
+        const auto hit=model.query_ray_hit(center,dir);
+        if(hit.is_hit()&&(hit.is_inside()||!hit.is_valid()||!std::isfinite(hit.distance())||
+            !hit.normal().allFinite()||std::abs(hit.normal().dot(dir))<1.e-5))return false;
+    }
+    return true;
 }
 
 // The entire prospective vertical column prism may meet only its two

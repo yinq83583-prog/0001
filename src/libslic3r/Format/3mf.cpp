@@ -12,6 +12,7 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/SLA/SupportPoint.hpp"
+#include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r_version.h"
@@ -2129,8 +2130,18 @@ ModelVolumeType type_from_string(const std::string &s)
             "modifier"
         };
 
+        // Miniature supports are geometry-bound object metadata, not a
+        // generic legacy process preset or volume override. Preserve only
+        // this explicitly supported, strictly parsed object record.
+        const bool miniature_object_record=type==OBJECT_TYPE&&key=="support_manual_mini_links";
+        if(miniature_object_record){
+            std::vector<sla::MiniSupportRequest> requests;
+            if(!sla::parse_mini_support_requests(value,requests)){
+                add_error("Invalid saved SLA miniature support metadata");return false;
+            }
+        }
         auto itor = std::find(valid_keys.begin(), valid_keys.end(), key);
-        if (itor == valid_keys.end() && !(type == VOLUME_TYPE && boost::starts_with(key, PRECISE_SEAM_CONFIG_PREFIX))) {
+        if (itor == valid_keys.end() && !miniature_object_record && !(type == VOLUME_TYPE && boost::starts_with(key, PRECISE_SEAM_CONFIG_PREFIX))) {
             // do nothing if not valid keys
             return true;
         }

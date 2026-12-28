@@ -5108,6 +5108,7 @@ TEST_CASE("SLA miniature supports verify both model contacts and generate actual
 
     Model project;auto* object=project.add_object();object->add_volume(lower,false);object->add_instance()->set_offset(Vec3d(25.,25.,0.));
     object->config.set_key_value("support_manual_mini_links",new ConfigOptionString(encoded));
+    object->config.set_key_value("support_pillar_diameter",new ConfigOptionFloat(1.3));
     ScopedSlic3rTemporaryDir temp("entropy_mini_3mf");project.set_backup_path((temp.path()/"native-backup").string());
     DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
     const std::string path=(temp.path()/"mini-native.3mf").string();
@@ -5120,6 +5121,12 @@ TEST_CASE("SLA miniature supports verify both model contacts and generate actual
     Model legacy;DynamicPrintConfig legacy_cfg;ConfigSubstitutionContext legacy_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
     REQUIRE(load_3mf(old.c_str(),legacy_cfg,legacy_ctxt,&legacy,false));REQUIRE(legacy.objects.size()==1);
     const auto* legacy_value=legacy.objects.front()->config.get().option<ConfigOptionString>("support_manual_mini_links");REQUIRE(legacy_value);CHECK(legacy_value->value==encoded);
+    CHECK_FALSE(legacy.objects.front()->config.get().has("support_pillar_diameter"));
+    object->config.set_key_value("support_manual_mini_links",new ConfigOptionString("v1 1 5"));
+    const std::string malformed=(temp.path()/"mini-malformed.3mf").string();REQUIRE(store_3mf(malformed.c_str(),&project,&config,false));
+    Model rejected;DynamicPrintConfig bad_cfg;ConfigSubstitutionContext bad_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    CHECK_FALSE(load_3mf(malformed.c_str(),bad_cfg,bad_ctxt,&rejected,false));
+
 }
 
 TEST_CASE("SLA contact classes preserve native island flags without guessing other provenance", "[Model][SLA]")

@@ -3117,6 +3117,62 @@ TEST_CASE("SLA pedestal enlargement verifies actual model and other support mesh
     CHECK(miniature_blocked.pedestal_size_report().applied==0);
 }
 
+TEST_CASE("SLA independent manually saved native head widths reroute atomically and keep the original tree when unverified", "[Model][SLA]")
+{
+    const auto cube=make_cube(20,20,10);
+    const sla::SupportPoints pts{sla::SupportPoint(Vec3f(6,10,0),.3f,false),sla::SupportPoint(Vec3f(12,10,0),.3f,false)};
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=18.;cfg.ground_facing_only=true;
+    cfg.head_front_radius_mm=.3;cfg.head_penetration_mm=.25;cfg.head_width_mm=1.;cfg.head_back_radius_mm=.5;
+    const auto original=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(original);
+    const auto before=original->head_width_report();REQUIRE(before.heads.size()==2);
+    const auto chosen=before.heads.front();const double requested=chosen.width+.3;
+    REQUIRE(sla::edit_head_width_request(cfg.manual_head_widths,chosen.contact,requested));
+    const auto encoded=sla::serialize_head_width_requests(cfg.manual_head_widths);REQUIRE_FALSE(encoded.empty());
+    std::vector<sla::HeadWidthRequest> decoded;REQUIRE(sla::parse_head_width_requests(encoded,decoded));REQUIRE(decoded.size()==1);
+    CHECK(decoded[0].contact.isApprox(chosen.contact));CHECK(decoded[0].width==Catch::Approx(requested));
+    CHECK_FALSE(sla::parse_head_width_requests(encoded+" trailing",decoded));CHECK(decoded.size()==1);
+    CHECK_FALSE(sla::edit_head_width_request(decoded,chosen.contact,5.1));
+    const auto modified=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(modified);
+    const auto after=modified->head_width_report();CHECK(after.requested==1);REQUIRE(after.applied==1);CHECK_FALSE(after.blocked);
+    REQUIRE(after.heads.size()==before.heads.size());
+    for(const auto& old:before.heads){
+        const auto found=std::find_if(after.heads.begin(),after.heads.end(),[&](const auto& h){return h.id==old.id;});REQUIRE(found!=after.heads.end());
+        CHECK(found->contact.isApprox(old.contact,1e-7));CHECK(found->front_diameter==Catch::Approx(old.front_diameter));CHECK(found->back_diameter==Catch::Approx(old.back_diameter));CHECK(found->penetration==Catch::Approx(old.penetration));
+        CHECK(found->width==Catch::Approx(old.id==chosen.id?requested:old.width));
+        CHECK(found->exposed_length==Catch::Approx(old.id==chosen.id?old.exposed_length+.3:old.exposed_length));
+    }
+    // A distinct unmatched requested point cannot change even an otherwise
+    // valid request. The complete prior native support geometry is retained.
+    auto blocked_cfg=cfg;blocked_cfg.manual_head_widths.push_back({Vec3d(700,700,700),2.});
+    const auto blocked=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,blocked_cfg));REQUIRE(blocked);
+    const auto blocked_report=blocked->head_width_report();CHECK(blocked_report.blocked);CHECK(blocked_report.requested==2);CHECK(blocked_report.applied==0);
+    CHECK(std::abs(its_volume(blocked->retrieve_mesh(sla::MeshType::Support)))==Catch::Approx(std::abs(its_volume(original->retrieve_mesh(sla::MeshType::Support)))).margin(.01));
+    auto automatic_cfg=cfg;automatic_cfg.head_widths_manual_contacts=false;
+    const auto automatic=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,automatic_cfg));REQUIRE(automatic);CHECK(automatic->head_width_report().blocked);CHECK(automatic->head_width_report().applied==0);
+    auto low=cfg;low.object_elevation_mm=3.;low.manual_head_widths.clear();
+    const auto low_original=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,low));REQUIRE(low_original);
+    const auto low_heads=low_original->head_width_report();REQUIRE_FALSE(low_heads.heads.empty());
+    REQUIRE(sla::edit_head_width_request(low.manual_head_widths,low_heads.heads.front().contact,5.));
+    const auto low_attempt=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,low));REQUIRE(low_attempt);
+    CHECK(low_attempt->head_width_report().blocked);CHECK(low_attempt->head_width_report().applied==0);
+    CHECK(std::abs(its_volume(low_attempt->retrieve_mesh(sla::MeshType::Support)))==Catch::Approx(std::abs(its_volume(low_original->retrieve_mesh(sla::MeshType::Support)))).margin(.01));
+    REQUIRE(sla::edit_head_width_request(decoded,chosen.contact,std::nullopt));CHECK(decoded.empty());
+
+    Model project;auto* object=project.add_object();object->add_volume(cube,false);object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    object->replace_sla_support_points(pts);object->config.set_key_value("support_manual_head_widths",new ConfigOptionString(encoded));
+    ScopedSlic3rTemporaryDir temp("entropy_head_width_3mf");project.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const std::string native=(temp.path()/"native.3mf").string();StoreParams sp;sp.path=native.c_str();sp.model=&project;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool is_bbl=false,is_orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==1);const auto* value=reopened.objects.front()->config.get().option<ConfigOptionString>("support_manual_head_widths");REQUIRE(value);CHECK(value->value==encoded);
+    const std::string legacy=(temp.path()/"legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&project,&config,false));
+    Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));REQUIRE(old.objects.size()==1);
+    const auto* old_value=old.objects.front()->config.get().option<ConfigOptionString>("support_manual_head_widths");REQUIRE(old_value);CHECK(old_value->value==encoded);
+}
+
 TEST_CASE("SLA individual crossbrace override metadata is bounded and axis keyed", "[Model][SLA]")
 {
     const auto first=sla::crossbrace_axis_key(Vec3d(1,2,-3),Vec3d(4,5,-6));

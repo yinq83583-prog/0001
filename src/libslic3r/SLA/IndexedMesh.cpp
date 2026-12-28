@@ -651,6 +651,44 @@ static bool valid_base_size(const CrossbraceAxisKey& key,int diameter,int height
         diameter>=50&&diameter<=150&&height>=50&&height<=150;
 }
 
+static bool valid_head_width_request(const HeadWidthRequest& r)
+{
+    return r.contact.allFinite()&&r.contact.cwiseAbs().maxCoeff()<=100000.&&std::isfinite(r.width)&&r.width>=0.&&r.width<=5.;
+}
+
+bool parse_head_width_requests(const std::string& data,std::vector<HeadWidthRequest>& out)
+{
+    if(data.empty()){out.clear();return true;}if(data.size()>8192)return false;
+    std::istringstream input(data);input.imbue(std::locale::classic());std::string version;size_t count=0;
+    if(!(input>>version>>count)||version!="v1"||count>32)return false;
+    std::vector<HeadWidthRequest> parsed;parsed.reserve(count);
+    for(size_t i=0;i<count;++i){
+        HeadWidthRequest r;if(!(input>>r.contact.x()>>r.contact.y()>>r.contact.z()>>r.width)||!valid_head_width_request(r)||
+            std::any_of(parsed.begin(),parsed.end(),[&](const auto& p){return (p.contact-r.contact).norm()<.005;}))return false;
+        parsed.push_back(r);
+    }
+    std::string extra;if(input>>extra)return false;out=std::move(parsed);return true;
+}
+std::string serialize_head_width_requests(const std::vector<HeadWidthRequest>& requests)
+{
+    if(requests.empty()||requests.size()>32)return {};
+    std::ostringstream out;out.imbue(std::locale::classic());out.precision(std::numeric_limits<double>::max_digits10);
+    out<<"v1 "<<requests.size();
+    for(const auto& r:requests){if(!valid_head_width_request(r))return {};out<<" "<<r.contact.x()<<" "<<r.contact.y()<<" "<<r.contact.z()<<" "<<r.width;}
+    std::vector<HeadWidthRequest> verified;return parse_head_width_requests(out.str(),verified)?out.str():std::string{};
+}
+
+bool edit_head_width_request(std::vector<HeadWidthRequest>& requests,const Vec3d& contact,std::optional<double> width)
+{
+    if(!contact.allFinite()||contact.cwiseAbs().maxCoeff()>100000.||(width&&(!std::isfinite(*width)||*width<0.||*width>5.)))return false;
+    auto found=requests.end();size_t count=0;
+    for(auto i=requests.begin();i!=requests.end();++i)if((i->contact-contact).norm()<.005){found=i;++count;}
+    if(count>1)return false;
+    if(!width){if(found!=requests.end())requests.erase(found);return true;}
+    if(found!=requests.end()){found->contact=contact;found->width=*width;return true;}
+    if(requests.size()>=32)return false;requests.push_back({contact,*width});return true;
+}
+
 bool parse_crossbrace_width_overrides(const std::string& value,std::vector<CrossbraceWidthOverride>& out)
 {
     if(value.empty()) {out.clear();return true;}

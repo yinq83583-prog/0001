@@ -21,6 +21,9 @@
 #include <boost/log/trivial.hpp>
 #include <vector>
 #include <utility>
+#include <map>
+#include <cmath>
+#include "libslic3r/Exception.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/SLA/IndexedMesh.hpp"
@@ -87,19 +90,68 @@ std::vector<ExPolygons> SupportTree::slice(const std::vector<float> &grid,
 SupportTree::UPtr SupportTree::create(const SupportableMesh &sm,
                                       const JobController &  ctl)
 {
-    auto builder = make_unique<SupportTreeBuilder>();
-    builder->m_ctl = ctl;
-    
-    if (sm.cfg.enabled) {
-        // Execute takes care about the ground_level
-        SupportTreeBuildsteps::execute(*builder, sm);
-        builder->merge_and_cleanup();   // clean metadata, leave only the meshes.
-    } else {
-        // If a pad gets added later, it will be in the right Z level
-        builder->ground_level = sm.emesh.ground_level();
+    auto build=[&](const SupportableMesh& input){
+        auto builder=make_unique<SupportTreeBuilder>();builder->m_ctl=ctl;
+        if(input.cfg.enabled){
+            SupportTreeBuildsteps::execute(*builder,input);
+            builder->merge_and_cleanup();
+        }else builder->ground_level=input.emesh.ground_level();
+        return builder;
+    };
+    const size_t requested=sm.cfg.manual_head_widths.size();
+    if(!requested||!sm.cfg.enabled)return build(sm);
+    auto cfg=sm.cfg;cfg.manual_head_widths.clear();
+    const SupportableMesh baseline_input(sm.emesh,sm.pts,cfg);
+    auto baseline=build(baseline_input);
+    if(ctl.cancelfn)ctl.cancelfn();
+    const auto* source=sm.emesh.get_triangle_mesh();
+    const bool limited=requested>32||sm.pts.size()>2000||!source||source->indices.size()>250000;
+    // Axis-keyed manual rods/bases and miniatures may depend on the
+    // existing head route. Preserve them rather than silently invalidating
+    // their identities. This native edit is for independent manual contacts.
+    const bool conflict=!sm.cfg.crossbrace_width_overrides.empty()||!sm.cfg.crossbrace_suppressions.empty()||
+        !sm.cfg.manual_crossbrace_links.empty()||!sm.cfg.manual_mini_supports.empty();
+    auto reject=[&](){baseline->set_head_width_result(requested,0,limited,true);return std::move(baseline);};
+    if(limited||conflict||!sm.cfg.head_width_metadata_valid||!sm.cfg.head_widths_manual_contacts)return reject();
+    const auto& oldheads=baseline->actual_completed_heads();
+    std::map<long,double> desired;
+    for(const auto& r:sm.cfg.manual_head_widths){
+        if(!r.contact.allFinite()||!std::isfinite(r.width)||r.width<0.||r.width>5.)return reject();
+        const Head* match=nullptr;size_t count=0;
+        for(const auto& h:oldheads)if((h.pos-r.contact).norm()<.005){match=&h;++count;}
+        if(count!=1||!desired.emplace(match->id,r.width).second)return reject();
     }
-    
-    return std::move(builder);
+
+    // Validate a complete reroute. The current normal routing remains the
+    // exact baseline; a blocked or partially applied request discards the
+    // entire modified support tree and retains that original result.
+    std::unique_ptr<SupportTreeBuilder> changed;
+    try{changed=build(sm);}catch(const SlicingError&){return reject();}
+    if(ctl.cancelfn)ctl.cancelfn();
+    const auto& newheads=changed->actual_completed_heads();
+    if(oldheads.size()!=newheads.size()||changed->retrieve_mesh(MeshType::Support).indices.empty())return reject();
+    std::map<long,const Head*> actual;
+    for(const auto& h:newheads)if(!actual.emplace(h.id,&h).second)return reject();
+    for(const auto& old:oldheads){
+        const auto found=actual.find(old.id);
+        if(found==actual.end())return reject();
+        const auto& next=*found->second;const auto wanted=desired.find(old.id);
+        if(!old.pos.isApprox(next.pos,1e-7)||std::abs(old.r_pin_mm-next.r_pin_mm)>1e-7||
+            std::abs(old.r_back_mm-next.r_back_mm)>1e-7||std::abs(old.penetration_mm-next.penetration_mm)>1e-7||
+            (wanted==desired.end()?std::abs(old.width_mm-next.width_mm)>1e-6||!old.dir.isApprox(next.dir,1e-6)
+                                  :std::abs(wanted->second-next.width_mm)>1e-6))return reject();
+    }
+    // Compare actual whole-tree model intersection findings as well as
+    // the native routed head identities. Reject incomplete review or any
+    // increased outside-tip/invalid triangle count; this is screening,
+    // not an engineering strength or exact solid clearance proof.
+    if(ctl.cancelfn)ctl.cancelfn();
+    const auto before_review=assess_support_mesh_intersections(sm.emesh,sm.pts,baseline->retrieve_mesh(MeshType::Support),sm.cfg.head_penetration_mm);
+    const auto after_review=assess_support_mesh_intersections(sm.emesh,sm.pts,changed->retrieve_mesh(MeshType::Support),sm.cfg.head_penetration_mm);
+    if(!before_review.evaluated||!after_review.evaluated||before_review.limited||after_review.limited||
+        after_review.invalid_faces>before_review.invalid_faces||after_review.outside_tip_pairs>before_review.outside_tip_pairs)return reject();
+    changed->set_head_width_result(requested,requested,false,false);
+    return changed;
 }
 
 }} // namespace Slic3r::sla

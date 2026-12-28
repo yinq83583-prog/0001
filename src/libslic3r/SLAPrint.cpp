@@ -94,6 +94,7 @@ sla::SupportTreeConfig make_support_cfg(const SLAPrintObjectConfig& c)
     sla::parse_crossbrace_width_overrides(c.support_crossbrace_width_overrides.value,scfg.crossbrace_width_overrides);
     sla::parse_manual_crossbrace_links(c.support_manual_crossbrace_links.value,scfg.manual_crossbrace_links);
     scfg.mini_support_metadata_valid=sla::parse_mini_support_requests(c.support_manual_mini_links.value,scfg.manual_mini_supports);
+    scfg.head_width_metadata_valid=sla::parse_head_width_requests(c.support_manual_head_widths.value,scfg.manual_head_widths);
     sla::parse_crossbrace_suppressions(c.support_crossbrace_suppressions.value,scfg.crossbrace_suppressions);
     switch(c.support_pillar_connection_mode.getInt()) {
     case slapcmZigZag:
@@ -692,6 +693,8 @@ StringObjectException SLAPrint::validate(std::vector<StringObjectException> *war
         sla::SupportTreeConfig cfg = make_support_cfg(po->config());
         if(supports_en&&!cfg.mini_support_metadata_valid)
             return {L("Invalid saved miniature supports. Clear or repair their settings."),po};
+        if(supports_en&&!cfg.head_width_metadata_valid)
+            return {L("Invalid saved native head width metadata. Clear or repair the individual settings."),po};
 
         if(supports_en &&
            mo->sla_points_status == sla::PointsStatus::UserModified &&
@@ -3374,6 +3377,7 @@ bool SLAPrintObject::invalidate_state_by_config_options(const std::vector<t_conf
             || opt_key == "support_crossbrace_width_overrides"
             || opt_key == "support_manual_crossbrace_links"
             || opt_key == "support_manual_mini_links"
+            || opt_key == "support_manual_head_widths"
             || opt_key == "support_crossbrace_suppressions"
             || opt_key == "support_buildplate_only"
             || opt_key == "support_base_diameter"
@@ -3728,6 +3732,12 @@ sla::SupportMemberExactOverlap SLAPrintObject::exact_support_component_overlap(s
 {
     if(!m_supportdata||!is_step_done(slaposSupportTree)||!m_supportdata->support_tree_ptr)return {};
     return m_supportdata->support_tree_ptr->exact_component_overlap(first,second);
+}
+
+sla::HeadWidthReport SLAPrintObject::head_width_report() const
+{
+    if(!m_supportdata||!is_step_done(slaposSupportTree)||!m_supportdata->support_tree_ptr)return {};
+    return m_supportdata->support_tree_ptr->head_width_report();
 }
 
 sla::PedestalSizeReport SLAPrintObject::pedestal_size_report() const

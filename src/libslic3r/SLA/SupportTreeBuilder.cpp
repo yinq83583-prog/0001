@@ -96,6 +96,10 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_pillar_width_requested{o.m_pillar_width_requested}
     , m_pillar_width_applied{o.m_pillar_width_applied}
     , m_pedestal_sizes{std::move(o.m_pedestal_sizes)}
+    , m_head_width_requested{o.m_head_width_requested}
+    , m_head_width_applied{o.m_head_width_applied}
+    , m_head_width_limited{o.m_head_width_limited}
+    , m_head_width_blocked{o.m_head_width_blocked}
     , m_meshcache{std::move(o.m_meshcache)}
     , m_miniature_base_mesh{std::move(o.m_miniature_base_mesh)}
     , m_meshcache_valid{o.m_meshcache_valid}
@@ -127,6 +131,10 @@ SupportTreeBuilder::SupportTreeBuilder(const SupportTreeBuilder &o)
     , m_pillar_width_requested{o.m_pillar_width_requested}
     , m_pillar_width_applied{o.m_pillar_width_applied}
     , m_pedestal_sizes{o.m_pedestal_sizes}
+    , m_head_width_requested{o.m_head_width_requested}
+    , m_head_width_applied{o.m_head_width_applied}
+    , m_head_width_limited{o.m_head_width_limited}
+    , m_head_width_blocked{o.m_head_width_blocked}
     , m_meshcache{o.m_meshcache}
     , m_miniature_base_mesh{o.m_miniature_base_mesh}
     , m_meshcache_valid{o.m_meshcache_valid}
@@ -159,6 +167,8 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_pillar_width_requested=o.m_pillar_width_requested;
     m_pillar_width_applied=o.m_pillar_width_applied;
     m_pedestal_sizes=std::move(o.m_pedestal_sizes);
+    m_head_width_requested=o.m_head_width_requested;m_head_width_applied=o.m_head_width_applied;
+    m_head_width_limited=o.m_head_width_limited;m_head_width_blocked=o.m_head_width_blocked;
     m_meshcache = std::move(o.m_meshcache);
     m_miniature_base_mesh=std::move(o.m_miniature_base_mesh);
     m_meshcache_valid = o.m_meshcache_valid;
@@ -192,6 +202,8 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_pillar_width_requested=o.m_pillar_width_requested;
     m_pillar_width_applied=o.m_pillar_width_applied;
     m_pedestal_sizes=o.m_pedestal_sizes;
+    m_head_width_requested=o.m_head_width_requested;m_head_width_applied=o.m_head_width_applied;
+    m_head_width_limited=o.m_head_width_limited;m_head_width_blocked=o.m_head_width_blocked;
     m_meshcache = o.m_meshcache;
     m_miniature_base_mesh=o.m_miniature_base_mesh;
     m_meshcache_valid = o.m_meshcache_valid;
@@ -945,6 +957,21 @@ CrossbraceModelRepairReport propose_crossbrace_model_repairs(const TriangleMesh&
         planned.swap(next);report.recommended.push_back({c.key,c.index,c.volume});
     }
     return report;
+}
+
+HeadWidthReport SupportTreeBuilder::head_width_report() const
+{
+    HeadWidthReport out;
+    if(!m_member_metadata_ready)return out;
+    out.requested=m_head_width_requested;out.applied=m_head_width_applied;
+    out.limited=m_head_width_limited;out.blocked=m_head_width_blocked;
+    for(const auto& h:m_completed_heads){
+        if(!h.is_valid()||!h.pos.allFinite()||!h.dir.allFinite()||!std::isfinite(h.width_mm)||
+            !std::isfinite(h.r_pin_mm)||!std::isfinite(h.r_back_mm)||!std::isfinite(h.penetration_mm))continue;
+        if(out.heads.size()>=500){out.limited=true;break;}
+        out.heads.push_back({size_t(h.id),h.pos,h.dir,h.width_mm,2.*h.r_pin_mm,2.*h.r_back_mm,h.penetration_mm,h.fullwidth()});
+    }
+    return out;
 }
 
 SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const

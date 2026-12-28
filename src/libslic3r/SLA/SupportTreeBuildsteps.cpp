@@ -6,6 +6,7 @@
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/I18N.hpp"
 #include <memory>
+#include <limits>
 #include <array>
 #include <functional>
 #include <cstddef>
@@ -707,8 +708,17 @@ void SupportTreeBuildsteps::filter()
             );
     }
 
+    // Only unique real physical support contacts can carry a requested
+    // connecting length. The completed tree verifies the entire result.
+    std::vector<double> requested_width;
+    if(!m_cfg.manual_head_widths.empty())requested_width.assign(m_support_pts.size(),std::numeric_limits<double>::quiet_NaN());
+    for(const auto& request:m_cfg.manual_head_widths){
+        size_t match=0,count=0;
+        for(size_t i=0;i<m_support_pts.size();++i)if((m_support_pts[i].pos.cast<double>()-request.contact).norm()<.005){match=i;++count;}
+        if(count==1)requested_width[match]=request.width;
+    }
     std::function<void(unsigned, size_t, double)> filterfn;
-    filterfn = [this, &nmls, &heads, &filterfn](unsigned fidx, size_t i, double back_r) {
+    filterfn = [this, &nmls, &heads, &filterfn, &requested_width](unsigned fidx, size_t i, double back_r) {
         m_thr();
 
         auto n = nmls.row(Eigen::Index(i));
@@ -731,7 +741,7 @@ void SupportTreeBuildsteps::filter()
         // save the head (pinpoint) position
         Vec3d hp = m_points.row(fidx);
 
-        double lmin = m_cfg.head_width_mm, lmax = lmin;
+        double lmin = !requested_width.empty()&&std::isfinite(requested_width[fidx])?requested_width[fidx]:m_cfg.head_width_mm, lmax = lmin;
 
         if (back_r < m_cfg.head_back_radius_mm) {
             lmin = 0., lmax = m_cfg.head_penetration_mm;

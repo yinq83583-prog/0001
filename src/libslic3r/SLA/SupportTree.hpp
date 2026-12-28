@@ -59,6 +59,8 @@ struct SupportTreeConfig
     std::vector<CrossbraceWidthOverride> crossbrace_width_overrides;
     std::vector<ManualCrossbraceLink> manual_crossbrace_links;
     std::vector<MiniSupportRequest> manual_mini_supports;
+    std::vector<HeadWidthRequest> manual_head_widths;
+    bool head_width_metadata_valid=true,head_widths_manual_contacts=true;
     bool mini_support_metadata_valid=true;
     std::vector<CrossbraceAxisKey> crossbrace_suppressions;
 
@@ -173,6 +175,7 @@ public:
     virtual SupportMemberExactOverlap exact_component_overlap(size_t,size_t) const { return {}; }
     virtual SupportSolidDisplay support_solid_display() const {return {};}
     virtual PedestalSizeReport pedestal_size_report() const {return {};}
+    virtual HeadWidthReport head_width_report() const {return {};}
 
     virtual const indexed_triangle_set &retrieve_mesh(MeshType meshtype) const = 0;
     // Exact native ordinary support mesh before any miniature members were appended.

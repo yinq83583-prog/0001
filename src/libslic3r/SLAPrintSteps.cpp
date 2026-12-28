@@ -612,6 +612,9 @@ void SLAPrint::Steps::support_tree(SLAPrintObject &po)
 
     po.m_supportdata->cfg = make_support_cfg(po.m_config);
     for(auto& mini:po.m_supportdata->cfg.manual_mini_supports)mini.upper=po.trafo()*mini.upper;
+    po.m_supportdata->cfg.head_widths_manual_contacts=po.model_object()->sla_points_status==sla::PointsStatus::UserModified;
+    const auto point_transform=po.trafo().cast<float>();
+    for(auto& head:po.m_supportdata->cfg.manual_head_widths)head.contact=(point_transform*head.contact.cast<float>()).cast<double>();
 //    po.m_supportdata->emesh.load_holes(po.transformed_drainhole_points());
 
     // scaling for the sub operations

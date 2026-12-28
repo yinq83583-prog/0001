@@ -1294,6 +1294,8 @@ void GUI_App::post_init()
         auto mini_manage_volume=std::make_shared<double>(0.),mini_manage_edited_volume=std::make_shared<double>(0.);
         auto individual_base_before=std::make_shared<sla::PedestalSizeInspection>();
         auto individual_base_edited=std::make_shared<double>(0.);
+        auto individual_head_before=std::make_shared<sla::HeadWidthInspection>();
+        auto individual_head_edited=std::make_shared<double>(0.),individual_head_requested=std::make_shared<double>(0.);
         auto diagram_original=std::make_shared<std::string>();
         auto diagram_replacement=std::make_shared<std::string>();
         auto diagram_hash=std::make_shared<uint64_t>(0);
@@ -1327,7 +1329,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, mini_manage_before, mini_manage_edited, mini_manage_volume, mini_manage_edited_volume, individual_base_before, individual_base_edited, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, mini_manage_before, mini_manage_edited, mini_manage_volume, mini_manage_edited_volume, individual_base_before, individual_base_edited, individual_head_before, individual_head_edited, individual_head_requested, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -3937,6 +3939,77 @@ void GUI_App::post_init()
                             }
                             verify(false);
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual verified enlarged native pedestal applied through real size fields and undo restored ordinary support";
+                            *repair_stamp=0;*repair_stage=228001;return;
+                        }
+                        if(*repair_stage>=228001&&*repair_stage<=228005){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            if(object->sla_support_points!=*repair_points)throw std::runtime_error("Individual head reroute changed the original manual contact");
+                            const auto report=printed->head_width_report();const double volume=std::abs(double(its_volume(printed->support_mesh().its)));
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_head_widths");const std::string encoded=saved?saved->value:std::string{};
+                            const size_t stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            auto verify=[&](bool edited){
+                                const auto found=std::find_if(report.heads.begin(),report.heads.end(),[&](const auto& h){return h.id==individual_head_before->id;});
+                                if(found==report.heads.end()||!found->contact.isApprox(individual_head_before->contact,1e-7)||
+                                    std::abs(found->front_diameter-individual_head_before->front_diameter)>1e-6||
+                                    std::abs(found->back_diameter-individual_head_before->back_diameter)>1e-6||
+                                    std::abs(found->penetration-individual_head_before->penetration)>1e-6||
+                                    std::abs(found->width-(edited?*individual_head_requested:individual_head_before->width))>1e-6)
+                                    throw std::runtime_error("Actual native head width or original head anchor did not match the selected request");
+                                if(edited){
+                                    std::vector<sla::HeadWidthRequest> requests;
+                                    if(!sla::parse_head_width_requests(encoded,requests)||requests.size()!=1||std::abs(requests[0].width-*individual_head_requested)>1e-6||
+                                        !requests[0].contact.isApprox(repair_points->front().pos.cast<double>(),1e-5)||
+                                        report.requested!=1||report.applied!=1||report.blocked||std::abs(volume-*lattice_volume_before)<.005)
+                                        throw std::runtime_error("Actual head width request, complete native verification or changed mesh volume missing");
+                                }else if(!encoded.empty()||report.requested||report.applied||std::abs(volume-*lattice_volume_before)>.01)
+                                    throw std::runtime_error("Actual head width restoration did not preserve original tree");
+                            };
+                            auto perform=[&](bool restore){
+                                plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-head-widths",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return false;
+                                timer->Stop();auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled,restore,w=*individual_head_requested]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-head-widths-dialog"));if(!dialog)return;
+                                    auto* select=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-head-choice",dialog));
+                                    auto* field=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-head-width",dialog));
+                                    auto* preview=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-head-width-preview",dialog));
+                                    auto* button=wxWindow::FindWindowByName(restore?"entropy-sla-head-width-restore":"entropy-sla-head-width-apply",dialog);
+                                    if(!select||select->GetCount()!=1||!field||!preview||!button){dialog->EndModal(wxID_CANCEL);return;}
+                                    select->SetSelection(0);wxCommandEvent event(wxEVT_CHOICE,select->GetId());event.SetEventObject(select);event.SetInt(0);select->GetEventHandler()->ProcessEvent(event);
+                                    if(!restore){
+                                        field->SetValue(wxString::Format("%.17g",w));
+                                        if(!preview->GetLabel().Contains(_L("Requested exposed length (preview only)"))){dialog->EndModal(wxID_CANCEL);return;}
+                                    }
+                                    if(!button->IsEnabled()){dialog->EndModal(wxID_CANCEL);return;}
+                                    wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                    *handled=dialog->GetReturnCode()==wxID_OK;if(!*handled&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);
+                                const auto* changed=object->config.get().option<ConfigOptionString>("support_manual_head_widths");
+                                if(!*handled||(changed?changed->value:std::string{})==encoded)throw std::runtime_error("Actual individual head width dialog did not commit its selected action");
+                                return true;
+                            };
+                            if(*repair_stage==228001){
+                                if(report.heads.size()!=1||!encoded.empty()||std::abs(volume-*lattice_volume_before)>.01)throw std::runtime_error("Actual individual head baseline missing or ambiguous");
+                                *individual_head_before=report.heads.front();*individual_head_requested=individual_head_before->width+.25;
+                                if(*individual_head_requested>5.)*individual_head_requested=individual_head_before->width-.25;
+                                if(!perform(false))return;*repair_stamp=stamp;*repair_stage=228002;return;
+                            }
+                            if(*repair_stage==228002){
+                                verify(true);*individual_head_edited=volume;
+                                if(!perform(true))return;*repair_stamp=stamp;*repair_stage=228003;return;
+                            }
+                            if(*repair_stage==228003||*repair_stage==228004){
+                                const bool edited=*repair_stage==228004;verify(edited);
+                                if(edited&&std::abs(volume-*individual_head_edited)>.01)throw std::runtime_error("Actual selected head restore undo geometry differs");
+                                *repair_stamp=stamp;*repair_stage=edited?228005:228004;
+                                if(!plater_->can_undo())throw std::runtime_error("Actual individual head width operation not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
+                            verify(false);
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual independent manually saved native head width rerouted and restored via real dialog and two undos preserved original contact";
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");
                             const auto* value=tab->get_config()->option("support_pillar_diameter");

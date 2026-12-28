@@ -44401,3 +44401,59 @@ msgstr "将所选实际落地底座调整为原生名义尺寸的 50–150%。�
 
 msgid "Blocked requests keep nominal base geometry."
 msgstr "受阻请求保留原生名义底座几何。"
+
+
+msgid "Individual native contact head widths"
+msgstr "独立原生接触头连接宽度"
+
+
+msgid "Select one independent physical model for individual contact head widths."
+msgstr "请选择一个独立实际模型编辑单个接触头连接宽度。"
+
+
+msgid "Edit the connecting width of one actual manually saved native contact head, 0–5 mm. The entire original tree and proposed tree are both generated and compared; if any original head is lost or its actual parameters cannot be preserved, the whole original tree is retained. Width is not the same as total exposed length. Verify printing strength separately."
+msgstr "编辑所选真实手动接触头的连接宽度（0–5 mm）。原树与修改树均经过原生生成和比较；若任何原接触头丢失或尺寸不能保持，则保留完整原支撑树。连接宽度不等于总外露长度。实际打印强度须另行验证。"
+
+
+msgid "Verified generated heads"
+msgstr "已验证的原生接触头"
+
+
+msgid "Unverified requests retain the complete original tree."
+msgstr "未验证的请求保留完整原生支撑树。"
+
+
+msgid "Invalid saved native head width metadata. Clear or repair the individual settings."
+msgstr "保存的原生接触头宽度数据无效，请清除或修复独立设置。"
+
+
+msgid "Other stored structural edits share this tree. Individual head rerouting is disabled to protect their geometry."
+msgstr "当前支撑树含有其他独立结构修改，为保护其几何，单个接触头重新布线暂不可用。"
+
+
+msgid "Only uniquely matched manually saved support contacts can be edited here."
+msgstr "仅允许编辑已唯一匹配的手动保存接触点。"
+
+
+msgid "Apply selected head width"
+msgstr "应用所选头部连接宽度"
+
+
+msgid "Restore selected head width"
+msgstr "恢复所选头部连接宽度"
+
+
+msgid "Restore all head widths"
+msgstr "恢复全部头部连接宽度"
+
+
+msgid "Requested exposed length (preview only)"
+msgstr "请求的外露长度（仅预览）"
+
+
+msgid "No valid head width preview."
+msgstr "没有有效头部尺寸预览。"
+
+
+msgid "Actual exposed head length"
+msgstr "实际外露头部长度"

@@ -9624,6 +9624,11 @@ void PrintConfigDef::init_sla_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionString(""));
 
+    def = this->add("support_manual_head_widths", coString);
+    def->label = L("Individual native contact head widths");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString(""));
+
     def = this->add("support_manual_mini_links", coString);
     def->label = L("Manual miniature supports");
     def->mode = comAdvanced;

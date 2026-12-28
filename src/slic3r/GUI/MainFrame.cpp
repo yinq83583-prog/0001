@@ -1367,7 +1367,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto original=volume->mesh().its;
             auto safe_replace=[](const ModelObject& o){
                 if(o.instances.size()!=1||o.sla_points_status==sla::PointsStatus::UserModified||!o.sla_drain_holes.empty())return false;
-                for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links","support_manual_mini_links"}){
+                for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links","support_manual_mini_links","support_manual_head_widths"}){
                     const auto* opt=o.config.get().option<ConfigOptionString>(key);if(opt&&!opt->value.empty())return false;
                 }
                 return true;
@@ -2111,6 +2111,126 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             m_plater->take_snapshot("Edit SLA individual support base sizes");
             object=objects[size_t(oi)];object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(*pending));
             m_plater->reslice_SLA_supports(*object);
+        });
+        auto* head_widths=new wxButton(workspace,wxID_ANY,_L("Individual native contact head widths"));
+        head_widths->SetName("entropy-sla-head-widths");
+        workspace_sizer->Add(head_widths,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        head_widths->Bind(wxEVT_UPDATE_UI,[this,head_widths,workspace,points_ready](wxUpdateUIEvent& e){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(head_widths->IsShown()!=visible){head_widths->Show(visible);workspace->Layout();}
+            e.Enable(points_ready()&&m_plater->get_selection().is_single_full_instance());
+        });
+        head_widths->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
+            if(!points_ready()||!m_plater->get_selection().is_single_full_instance())return;
+            const int oi=m_plater->get_selection().get_object_idx(),ii=m_plater->get_selection().get_instance_idx();
+            auto& objects=m_plater->model().objects;
+            if(oi<0||ii!=0||size_t(oi)>=objects.size()||objects[size_t(oi)]->instances.size()!=1){
+                wxMessageBox(_L("Select one independent physical model for individual contact head widths."),_L("Individual native contact head widths"),wxOK|wxICON_INFORMATION,this);return;
+            }
+            auto* object=objects[size_t(oi)];const auto id=object->id();const size_t instance=object->instances.front()->id().id;
+            const auto* printed=m_plater->sla_print().get_print_object_by_model_object_id(id);
+            const bool ready=printed&&printed->config().supports_enable.getBool()&&printed->is_step_done(slaposSupportTree);
+            const size_t stamp=ready?printed->step_state_with_timestamp(slaposSupportTree).timestamp:0;
+            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_head_widths");
+            const std::string original=saved?saved->value:std::string{};
+            std::vector<sla::HeadWidthRequest> requests;const bool metadata_valid=sla::parse_head_width_requests(original,requests);
+            const auto report=ready?printed->head_width_report():sla::HeadWidthReport{};
+            struct Choice {sla::HeadWidthInspection head;Vec3d local;};std::vector<Choice> contacts;
+            const bool manual=object->sla_points_status==sla::PointsStatus::UserModified;
+            if(ready&&manual&&object->sla_support_points.size()<=2000){
+                const auto transform=printed->trafo().cast<float>();
+                for(const auto& h:report.heads){
+                    const sla::SupportPoint* match=nullptr;size_t matches=0;
+                    for(const auto& p:object->sla_support_points)if(((transform*p.pos).cast<double>()-h.contact).norm()<.005){match=&p;++matches;}
+                    if(matches==1)contacts.push_back({h,match->pos.cast<double>()});
+                }
+            }
+            const bool conflict=ready&&(!printed->config().support_crossbrace_width_overrides.value.empty()||
+                !printed->config().support_crossbrace_suppressions.value.empty()||!printed->config().support_manual_crossbrace_links.value.empty()||
+                !printed->config().support_manual_mini_links.value.empty());
+            wxDialog dialog(this,wxID_ANY,_L("Individual native contact head widths"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-head-widths-dialog");auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Edit the connecting width of one actual manually saved native contact head, 0–5 mm. The entire original tree and proposed tree are both generated and compared; if any original head is lost or its actual parameters cannot be preserved, the whole original tree is retained. Width is not the same as total exposed length. Verify printing strength separately."));
+            note->Wrap(FromDIP(610));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Verified generated heads")+wxString::Format(": %llu | %llu/%llu",static_cast<unsigned long long>(contacts.size()),static_cast<unsigned long long>(report.applied),static_cast<unsigned long long>(report.requested))+
+                (report.limited?wxString(" | ")+_L("Review limited"):wxString{})+(report.blocked?wxString(" | ")+_L("Unverified requests retain the complete original tree."):wxString{}));
+            status->SetName("entropy-sla-head-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(8));
+            if(conflict||!manual||!metadata_valid){
+                auto* warning=new wxStaticText(&dialog,wxID_ANY,!metadata_valid?_L("Invalid saved native head width metadata. Clear or repair the individual settings."):
+                    conflict?_L("Other stored structural edits share this tree. Individual head rerouting is disabled to protect their geometry."):
+                    _L("Only uniquely matched manually saved support contacts can be edited here."));
+                warning->Wrap(FromDIP(610));layout->Add(warning,0,wxEXPAND|wxALL,FromDIP(8));
+            }
+            auto* choice=new wxChoice(&dialog,wxID_ANY);choice->SetName("entropy-sla-head-choice");
+            for(size_t i=0;i<contacts.size();++i){
+                const auto& h=contacts[i].head;choice->Append(wxString::Format("#%llu | X %.3f  Y %.3f  Z %.3f | %.3f mm",
+                    static_cast<unsigned long long>(h.id+1),h.contact.x(),h.contact.y(),h.contact.z(),h.width));
+            }
+            layout->Add(choice,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* actual=new wxStaticText(&dialog,wxID_ANY,wxEmptyString);actual->SetName("entropy-sla-head-actual");
+            layout->Add(actual,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* fields=new wxBoxSizer(wxHORIZONTAL);
+            fields->Add(new wxStaticText(&dialog,wxID_ANY,_L("Head connecting width")+" (mm)"),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(8));
+            auto* width=new wxTextCtrl(&dialog,wxID_ANY,wxEmptyString,wxDefaultPosition,FromDIP(wxSize(100,-1)));width->SetName("entropy-sla-head-width");fields->Add(width,0);
+            layout->Add(fields,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* preview=new wxStaticText(&dialog,wxID_ANY,wxEmptyString);preview->SetName("entropy-sla-head-width-preview");layout->Add(preview,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* row=new wxBoxSizer(wxHORIZONTAL);
+            auto* apply=new wxButton(&dialog,wxID_ANY,_L("Apply selected head width"));apply->SetName("entropy-sla-head-width-apply");
+            auto* restore=new wxButton(&dialog,wxID_ANY,_L("Restore selected head width"));restore->SetName("entropy-sla-head-width-restore");
+            auto* restore_all=new wxButton(&dialog,wxID_ANY,_L("Restore all head widths"));restore_all->SetName("entropy-sla-head-width-restore-all");
+            row->Add(apply,0,wxALL,FromDIP(3));row->Add(restore,0,wxALL,FromDIP(3));row->Add(restore_all,0,wxALL,FromDIP(3));
+            row->AddStretchSpacer();row->Add(new wxButton(&dialog,wxID_CANCEL,_L("Cancel")),0,wxALL,FromDIP(3));layout->Add(row,0,wxEXPAND|wxALL,FromDIP(5));
+            const auto selected=[&]()->const Choice*{const int i=choice->GetSelection();return i>=0&&size_t(i)<contacts.size()?&contacts[size_t(i)]:nullptr;};
+            const auto stored_width=[&](const Vec3d& local)->const sla::HeadWidthRequest*{
+                for(const auto& r:requests)if((r.contact-local).norm()<.005)return &r;return nullptr;
+            };
+            auto update=[&](){
+                const auto* c=selected();const bool editable=c&&ready&&manual&&metadata_valid&&!conflict;
+                width->Enable(editable);restore_all->Enable(!original.empty());
+                restore->Enable(c&&metadata_valid&&stored_width(c->local));
+                double w=0.;const bool valid=width->GetValue().ToDouble(&w)&&std::isfinite(w)&&w>=0.&&w<=5.;
+                const auto* saved=c?stored_width(c->local):nullptr;
+                apply->Enable(editable&&valid&&std::abs(w-(saved?saved->width:c->head.width))>1e-6);
+                if(c&&valid)preview->SetLabel(_L("Requested exposed length (preview only)")+wxString::Format(": %.3f mm",c->head.front_diameter+c->head.back_diameter+w-c->head.penetration));
+                else preview->SetLabel(_L("No valid head width preview."));
+            };
+            auto load=[&](){
+                const auto* c=selected();if(!c){actual->SetLabel(wxEmptyString);width->ChangeValue(wxEmptyString);update();return;}
+                const auto& h=c->head;
+                actual->SetLabel(_L("Actual generated")+wxString::Format(": Ø %.3f / %.3f mm | ",h.front_diameter,h.back_diameter)+
+                    _L("Head connecting width")+wxString::Format(": %.3f mm | ",h.width)+_L("Head penetration")+wxString::Format(": %.3f mm\n",h.penetration)+
+                    _L("Actual exposed head length")+wxString::Format(": %.3f mm",h.exposed_length));
+                const auto* saved=stored_width(c->local);width->ChangeValue(wxString::Format("%.17g",saved?saved->width:h.width));update();
+            };
+            choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){load();});width->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update();});
+            std::optional<std::string> pending;
+            auto finish=[&](std::vector<sla::HeadWidthRequest> next){
+                const auto encoded=sla::serialize_head_width_requests(next);
+                if((!next.empty()&&encoded.empty())||encoded==original)return;
+                pending=encoded;dialog.EndModal(wxID_OK);
+            };
+            apply->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                const auto* c=selected();double w=0.;
+                if(!c||!ready||!manual||!metadata_valid||conflict||!width->GetValue().ToDouble(&w)||!std::isfinite(w)||w<0.||w>5.)return;
+                auto next=requests;if(sla::edit_head_width_request(next,c->local,w))finish(std::move(next));
+            });
+            restore->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){const auto* c=selected();if(!c||!metadata_valid)return;auto next=requests;
+                if(sla::edit_head_width_request(next,c->local,std::nullopt))finish(std::move(next));
+            });
+            restore_all->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!original.empty())finish({});});
+            if(choice->GetCount())choice->SetSelection(0);load();
+            dialog.SetSizerAndFit(layout);dialog.CentreOnParent();
+            if(dialog.ShowModal()!=wxID_OK||!pending||!points_ready()||!m_plater->get_selection().is_single_full_instance()||
+                m_plater->get_selection().get_object_idx()!=oi||m_plater->get_selection().get_instance_idx()!=ii||size_t(oi)>=objects.size()||
+                !(objects[size_t(oi)]->id()==id)||objects[size_t(oi)]->instances.size()!=1||objects[size_t(oi)]->instances.front()->id().id!=instance)return;
+            object=objects[size_t(oi)];const auto* current=object->config.get().option<ConfigOptionString>("support_manual_head_widths");
+            if((current?current->value:std::string{})!=original)return;
+            if(ready){
+                const auto* now=m_plater->sla_print().get_print_object_by_model_object_id(id);
+                if(!now||!now->is_step_done(slaposSupportTree)||now->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
+            }else if(!pending->empty())return;
+            m_plater->take_snapshot("Edit SLA individual native head widths");
+            object->config.set_key_value("support_manual_head_widths",new ConfigOptionString(*pending));m_plater->reslice_SLA_supports(*object);
         });
         auto* contact_classes=new wxButton(workspace,wxID_ANY,_L("Support contact categories"));
         contact_classes->SetName("entropy-sla-contact-classes");

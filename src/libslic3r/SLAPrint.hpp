@@ -554,6 +554,7 @@ public:
     sla::SupportSolidDisplay support_solid_display() const;
     const indexed_triangle_set* miniature_base_support_mesh() const;
     sla::PedestalSizeReport pedestal_size_report() const;
+    sla::HeadWidthReport head_width_report() const;
     sla::WallThicknessReport wall_thickness_report(double threshold_mm, size_t sample_limit = 40000) const;
     SLACavityReport cavity_report(size_t pair_limit = 500000,bool include_volume = false,size_t pocket_layer = 0,double vent_area_threshold_mm2=0.,size_t cavity_component=0,size_t cavity_layer=0,double bore_diameter_mm=0.) const;
     SLADrainCoreReport drain_core_report(size_t selected_hole=0,size_t selected_record=0,bool check_connectivity=false) const;

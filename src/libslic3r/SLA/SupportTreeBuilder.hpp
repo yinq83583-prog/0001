@@ -248,6 +248,8 @@ class SupportTreeBuilder: public SupportTree {
     size_t m_suppressions_requested=0,m_suppressions_applied=0;
     size_t m_pillar_width_requested=0,m_pillar_width_applied=0;
     PedestalSizeReport m_pedestal_sizes;
+    size_t m_head_width_requested=0,m_head_width_applied=0;
+    bool m_head_width_limited=false,m_head_width_blocked=false;
     
     using Mutex = ccr::SpinningMutex;
     
@@ -427,6 +429,9 @@ public:
     void apply_pillar_width_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm);
     void apply_pedestal_size_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,const std::vector<MiniSupportRequest>& miniatures,double safety_mm);
     PedestalSizeReport pedestal_size_report() const override {return m_member_metadata_ready?m_pedestal_sizes:PedestalSizeReport{};}
+    const std::vector<Head>& actual_completed_heads() const {return m_completed_heads;}
+    void set_head_width_result(size_t requested,size_t applied,bool limited,bool blocked){m_head_width_requested=requested;m_head_width_applied=applied;m_head_width_limited=limited;m_head_width_blocked=blocked;}
+    HeadWidthReport head_width_report() const override;
     void set_manual_link_counts(size_t requested,size_t applied) {
         m_manual_links_requested=requested;m_manual_links_applied=applied;
     }

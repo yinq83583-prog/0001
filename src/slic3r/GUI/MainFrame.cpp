@@ -4575,6 +4575,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxString value=_L("Actual placed candidate review")+wxString::Format(": #%llu\n",static_cast<unsigned long long>(report.hole_index));
                 value+=_L("Enclosed components before / after")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(report.before_components),static_cast<unsigned long long>(report.after_components));
                 value+=_L("Enclosed void volume before / after")+wxString::Format(": %.3f / %.3f mm³\n",report.before_enclosed_volume_mm3,report.after_enclosed_volume_mm3);
+                value+=_L("Source model bottom Z change")+wxString::Format(": %.3f mm\n",report.source_bottom_z_delta_mm);
+                if(std::abs(report.source_bottom_z_delta_mm)>.002)value+=_L("Source shape is compared relative to its measured bottom Z; absolute height changed. The observed cavity comparison is not a hole-only causation proof.")+"\n";
                 value+=_L("Source triangle winding changes")+wxString::Format(": %llu\n",static_cast<unsigned long long>(report.source_winding_changes));
                 if(report.source_winding_changes)value+=_L("Source surface positions and signed-volume magnitude match despite winding normalization. The before/after slice counts are observed, not proof of hole-only causation.")+"\n";
                 value+=_L("Original sampled bore core volume")+wxString::Format(": %.3f mm³\n",report.original_core_mm3);

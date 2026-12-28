@@ -2345,6 +2345,18 @@ SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_
     if(!physical_faces(expected,baseline.source_instance_matrix,old_faces)||!physical_faces(actual,source_model->instances.front()->get_matrix(),new_faces)){
         BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: physical source triangle extraction failed";out.stale=true;return out;
     }
+    // SLA model geometry is normalized relative to its own physical bottom.
+    // A confirmed edit can trigger automatic bed placement in the GUI (the
+    // source model's absolute Z moves while XY/shape remain unchanged).
+    // Normalize only that one measured Z offset and disclose it; never
+    // align XY, angle, scale or any individual face.
+    auto bottom=[](const std::vector<Face>& faces){double z=std::numeric_limits<double>::infinity();for(const auto& f:faces)for(const auto& v:f)z=std::min(z,v.z());return z;};
+    const double old_bottom=bottom(old_faces),new_bottom=bottom(new_faces);
+    if(!std::isfinite(old_bottom)||!std::isfinite(new_bottom)){out.stale=true;return out;}
+    out.source_bottom_z_delta_mm=new_bottom-old_bottom;
+    for(auto& f:old_faces)for(auto& v:f)v.z()-=old_bottom;
+    for(auto& f:new_faces)for(auto& v:f)v.z()-=new_bottom;
+    BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: measured source model bottom Z before="<<old_bottom<<", after="<<new_bottom<<", delta="<<out.source_bottom_z_delta_mm;
     // Exact floating-point lexicographic sorting is unstable on coplanar
     // triangles with almost equal coordinates. Use bounded centroid buckets
     // only as broad phase, then match all three physical vertices cyclically.

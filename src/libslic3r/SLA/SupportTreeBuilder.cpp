@@ -448,13 +448,16 @@ void SupportTreeBuilder::apply_pedestal_size_overrides(const IndexedMesh& model,
             // the actual model and every other generated/planned member
             // clearance review; never widen past an unverified neighbor or
             // extend beyond the selected physical pillar. No strength claim.
-            const bool reducing=radius<=base.r_bottom&&height<=base.height;
+            // Square corners always receive the actual conservative
+            // prism check even at unchanged nominal side or smaller size.
+            const bool square=requested->base_shape==1;
+            const bool reducing=!square&&radius<=base.r_bottom&&height<=base.height;
             if(radius>=std::max(base.r_top,pillar.r)&&height>=.1&&height<=pillar.height&&
                 (reducing||enlargement_clear(base,pi->second.front(),radius,height))){
-                base.r_bottom=radius;base.height=height;++m_pedestal_sizes.applied;m_meshcache_valid=false;
+                base.r_bottom=radius;base.height=height;base.square=square;++m_pedestal_sizes.applied;m_meshcache_valid=false;
             }
         }
-        info.actual_diameter=2.*base.r_bottom;info.actual_height=base.height;
+        info.actual_diameter=2.*base.r_bottom;info.actual_height=base.height;info.actual_square=base.square;
         if(m_pedestal_sizes.bases.size()<500)m_pedestal_sizes.bases.push_back(info);
         else m_pedestal_sizes.limited=true;
     }

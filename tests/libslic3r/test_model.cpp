@@ -32,6 +32,7 @@
 #include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/SLA/SupportBrush.hpp"
 #include "libslic3r/SLA/SupportTreeBuilder.hpp"
+#include "libslic3r/SLA/SupportTreeMesher.hpp"
 #include <Eigen/Geometry>
 #include <limits>
 #include <cstdio>
@@ -3117,6 +3118,68 @@ TEST_CASE("SLA pedestal enlargement verifies actual model and other support mesh
     sla::MiniSupportRequest invalid;invalid.upper=Vec3d(5,5,-3.);
     miniature_blocked.apply_pedestal_size_overrides(model,request,{invalid},.2);REQUIRE_FALSE(miniature_blocked.merge_and_cleanup().indices.empty());
     CHECK(miniature_blocked.pedestal_size_report().applied==0);
+}
+
+TEST_CASE("SLA native independent square pedestal preserves its physical side and rejects actual corner obstacles", "[Model][SLA]")
+{
+    auto source=make_cube(30,30,2);const sla::IndexedMesh model(source.its);
+    const Vec3d from(5,5,-10),neighbor(15,5,-10);
+    const auto key=sla::crossbrace_axis_key(from,from+Vec3d(0,0,10));REQUIRE(key);
+    std::vector<sla::CrossbraceWidthOverride> request;
+    REQUIRE(sla::edit_pedestal_size_override(request,*key,100,100,1));
+    const auto encoded=sla::serialize_crossbrace_width_overrides(request);REQUIRE(encoded.rfind("v3 ",0)==0);
+    std::vector<sla::CrossbraceWidthOverride> decoded;REQUIRE(sla::parse_crossbrace_width_overrides(encoded,decoded));
+    REQUIRE(decoded.size()==1);CHECK(decoded.front().base_shape==1);
+    CHECK_FALSE(sla::edit_pedestal_size_override(decoded,*key,100,100,2));
+    REQUIRE(sla::edit_crossbrace_width_override(decoded,*key,75));
+    REQUIRE(sla::edit_pedestal_size_override(decoded,*key,0,0));REQUIRE(decoded.size()==1);
+    CHECK(decoded.front().percent==75);CHECK(decoded.front().base_shape==0);
+    CHECK(sla::serialize_crossbrace_width_overrides(decoded).rfind("v2 ",0)==0);
+    sla::Pedestal square(from,1.5,2.,.5);square.square=true;
+    auto raw=sla::get_mesh(square,45);
+    REQUIRE(raw.vertices.size()==8);REQUIRE(raw.indices.size()==12);
+    TriangleMesh actual(std::move(raw));
+    CHECK(actual.volume()==Catch::Approx(10.5).margin(.001));
+    const auto bounds=actual.bounding_box();CHECK(bounds.min.x()==Catch::Approx(3.));CHECK(bounds.max.x()==Catch::Approx(7.));
+    CHECK(bounds.min.y()==Catch::Approx(3.));CHECK(bounds.max.y()==Catch::Approx(7.));
+    MeshSlicingParamsEx params;params.closing_radius=0.f;
+    const auto sections=slice_mesh_ex(actual.its,std::vector<float>{-9.25f},params,[](){});
+    REQUIRE(sections.size()==1);REQUIRE(sections.front().size()==1);
+    CHECK(sections.front().front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(6.25).margin(.001));
+    auto prepare=[&](sla::SupportTreeBuilder& builder){
+        const auto a=builder.add_pillar(from,10.,.5),b=builder.add_pillar(neighbor,10.,.5);
+        builder.add_pillar_base(a,1.5,2.);builder.add_pillar_base(b,1.5,2.);builder.ground_level=-10.;
+    };
+    sla::SupportTreeBuilder baseline,shaped;prepare(baseline);prepare(shaped);
+    baseline.apply_pedestal_size_overrides(model,{}, {},.2);shaped.apply_pedestal_size_overrides(model,request,{},.2);
+    REQUIRE_FALSE(baseline.merge_and_cleanup().indices.empty());REQUIRE_FALSE(shaped.merge_and_cleanup().indices.empty());
+    const auto report=shaped.pedestal_size_report();REQUIRE(report.applied==1);
+    for(const auto& base:report.bases){
+        CHECK(base.actual_square==(base.axis==*key));CHECK(base.actual_diameter==Catch::Approx(4.));
+        CHECK(base.actual_height==Catch::Approx(1.5));CHECK(base.top_diameter==Catch::Approx(1.));
+    }
+    CHECK(std::abs(its_volume(shaped.retrieve_mesh(sla::MeshType::Support)))>std::abs(its_volume(baseline.retrieve_mesh(sla::MeshType::Support)))+.5);
+    // A true model corner outside the old round base lies inside the
+    // proposed square prism and must block it, not change the nominal base.
+    auto obstacle=make_cube(.15,.15,.15);obstacle.translate(6.7f,6.7f,-9.95f);
+    auto obstructed_mesh=source;obstructed_mesh.merge(obstacle);
+    sla::SupportTreeBuilder blocked;prepare(blocked);
+    blocked.apply_pedestal_size_overrides(sla::IndexedMesh(obstructed_mesh.its),request,{},.02);
+    REQUIRE_FALSE(blocked.merge_and_cleanup().indices.empty());CHECK(blocked.pedestal_size_report().applied==0);
+    for(const auto& base:blocked.pedestal_size_report().bases)CHECK_FALSE(base.actual_square);
+    // Legacy and native project metadata use the same strict v3 parser.
+    Model project;auto* object=project.add_object();object->add_volume(source,false);object->add_instance()->set_offset(Vec3d(35,35,0));
+    object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(encoded));
+    ScopedSlic3rTemporaryDir temp("entropy_square_base_3mf");project.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const auto native=(temp.path()/"square-native.3mf").string();StoreParams sp;sp.path=native.c_str();sp.model=&project;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==1);const auto* saved=reopened.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(saved);CHECK(saved->value==encoded);
+    const auto legacy=(temp.path()/"square-legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&project,&config,false));
+    Model old_model;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old_model,false));
+    REQUIRE(old_model.objects.size()==1);const auto* old_saved=old_model.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(old_saved);CHECK(old_saved->value==encoded);
 }
 
 TEST_CASE("SLA independent manually saved native head widths reroute atomically and keep the original tree when unverified", "[Model][SLA]")

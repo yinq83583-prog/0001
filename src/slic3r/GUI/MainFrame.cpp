@@ -2220,24 +2220,28 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             wxDialog dialog(this,wxID_ANY,_L("Individual support base sizes"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-base-sizes-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
-            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Resize one actual ground-facing pedestal relative to its generated nominal size, 50–150%. Its physical position and top radius stay unchanged. Enlargement is conservatively verified against the actual model and all other generated supports; blocked requests retain nominal dimensions. Never narrower or taller than its pillar. Verify printing strength separately."));
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Resize or change the cross-section of one actual ground-facing pedestal, 50–150%. A square uses the nominal diameter as its side length. Its physical position and top size stay unchanged. All square corners or enlarged geometry are checked against actual model/support geometry; blocked requests retain the round nominal base. Verify printing strength separately."));
             note->Wrap(FromDIP(570));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
             auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Verified generated bases")+wxString::Format(": %llu | %llu/%llu",static_cast<unsigned long long>(report.bases.size()),static_cast<unsigned long long>(report.applied),static_cast<unsigned long long>(report.requested))+(report.limited?wxString(" | ")+_L("Review limited"):wxString{})+
                 (report.applied!=report.requested?wxString(" | ")+_L("Blocked requests keep nominal base geometry."):wxString{}));
             status->SetName("entropy-sla-base-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(8));
             auto* select=new wxChoice(&dialog,wxID_ANY);select->SetName("entropy-sla-base-choice");
             for(size_t i=0;i<report.bases.size();++i){
-                const auto& b=report.bases[i];select->Append(wxString::Format("#%llu  X %.2f  Y %.2f  Z %.2f | Ø %.2f × %.2f mm",
-                    static_cast<unsigned long long>(i+1),b.base.x(),b.base.y(),b.base.z(),b.actual_diameter,b.actual_height));
+                const auto& b=report.bases[i];select->Append(wxString::Format("#%llu  X %.2f  Y %.2f  Z %.2f | ",
+                    static_cast<unsigned long long>(i+1),b.base.x(),b.base.y(),b.base.z())+
+                    (b.actual_square?_L("Square side")+wxString::Format(" %.2f × %.2f mm",b.actual_diameter,b.actual_height):wxString::Format("Ø %.2f × %.2f mm",b.actual_diameter,b.actual_height)));
             }
             layout->Add(select,0,wxEXPAND|wxALL,FromDIP(8));
             auto* dimensions=new wxStaticText(&dialog,wxID_ANY,wxEmptyString);dimensions->SetName("entropy-sla-base-dimensions");
             layout->Add(dimensions,0,wxEXPAND|wxALL,FromDIP(8));
-            auto* grid=new wxFlexGridSizer(2,2,FromDIP(6),FromDIP(8));grid->AddGrowableCol(1);
+            auto* grid=new wxFlexGridSizer(3,2,FromDIP(6),FromDIP(8));grid->AddGrowableCol(1);
             grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Base bottom diameter (%)")),0,wxALIGN_CENTER_VERTICAL);
             auto* diameter=new wxSpinCtrl(&dialog,wxID_ANY,"100",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,50,150,100);diameter->SetName("entropy-sla-base-diameter-percent");grid->Add(diameter,1,wxEXPAND);
             grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Base height (%)")),0,wxALIGN_CENTER_VERTICAL);
             auto* height=new wxSpinCtrl(&dialog,wxID_ANY,"100",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,50,150,100);height->SetName("entropy-sla-base-height-percent");grid->Add(height,1,wxEXPAND);
+            grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Base cross-section shape")),0,wxALIGN_CENTER_VERTICAL);
+            auto* shape=new wxChoice(&dialog,wxID_ANY);shape->SetName("entropy-sla-base-shape");
+            shape->Append(_L("Round base"));shape->Append(_L("Square base"));shape->SetSelection(0);grid->Add(shape,1,wxEXPAND);
             layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
             auto* preview=new wxStaticText(&dialog,wxID_ANY,wxEmptyString);preview->SetName("entropy-sla-base-preview");layout->Add(preview,0,wxEXPAND|wxALL,FromDIP(8));
             auto* row=new wxBoxSizer(wxHORIZONTAL);
@@ -2253,24 +2257,24 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 for(const auto& r:entries)if(r.axis==axis&&r.base_diameter_percent&&r.base_height_percent)return &r;return nullptr;
             };
             auto update=[&](){
-                const auto* b=selected();diameter->Enable(b!=nullptr);height->Enable(b!=nullptr);
+                const auto* b=selected();diameter->Enable(b!=nullptr);height->Enable(b!=nullptr);shape->Enable(b!=nullptr);
                 const bool any=std::any_of(entries.begin(),entries.end(),[](const auto& r){return r.base_diameter_percent||r.base_height_percent;});
                 restore_all->Enable(any);restore->Enable(b&&current_request(b->axis));
                 if(!b){apply->Disable();preview->SetLabel(_L("No verified independent pedestal selected."));return;}
                 const double d=b->nominal_diameter*diameter->GetValue()/100.,h=b->nominal_height*height->GetValue()/100.;
-                const auto* saved=current_request(b->axis);const int prev_d=saved?saved->base_diameter_percent:100,prev_h=saved?saved->base_height_percent:100;
+                const auto* saved=current_request(b->axis);const int prev_d=saved?saved->base_diameter_percent:100,prev_h=saved?saved->base_height_percent:100;const int old_shape=saved?saved->base_shape:0;
                 const bool valid=d>=std::max(b->top_diameter,b->pillar_diameter)&&h>=.1;
-                apply->Enable(valid&&(diameter->GetValue()!=prev_d||height->GetValue()!=prev_h));
-                preview->SetLabel(valid?_L("Requested base size (preview only)")+wxString::Format(": Ø %.3f × %.3f mm",d,h):_L("Requested base is narrower than the actual pillar or too short."));
+                apply->Enable(valid&&(diameter->GetValue()!=prev_d||height->GetValue()!=prev_h||shape->GetSelection()!=old_shape));
+                preview->SetLabel(valid?_L("Requested base size (preview only)")+(shape->GetSelection()==1?wxString(" | ")+_L("Square side")+wxString::Format(": %.3f × %.3f mm",d,h):wxString::Format(": Ø %.3f × %.3f mm",d,h)):_L("Requested base is narrower than the actual pillar or too short."));
             };
             auto load=[&](){
                 const auto* b=selected();if(!b){dimensions->SetLabel(wxEmptyString);update();return;}
                 dimensions->SetLabel(_L("Generated nominal")+wxString::Format(": Ø %.3f × %.3f mm",b->nominal_diameter,b->nominal_height)+
-                    " | "+_L("Actual generated")+wxString::Format(": Ø %.3f × %.3f mm",b->actual_diameter,b->actual_height)+
+                    " | "+_L("Actual generated")+(b->actual_square?wxString(" | ")+_L("Square side")+wxString::Format(": %.3f × %.3f mm",b->actual_diameter,b->actual_height):wxString::Format(": Ø %.3f × %.3f mm",b->actual_diameter,b->actual_height))+
                     "\n"+_L("Pillar diameter")+wxString::Format(": %.3f mm",b->pillar_diameter));
-                const auto* r=current_request(b->axis);diameter->SetValue(r?r->base_diameter_percent:100);height->SetValue(r?r->base_height_percent:100);update();
+                const auto* r=current_request(b->axis);diameter->SetValue(r?r->base_diameter_percent:100);height->SetValue(r?r->base_height_percent:100);shape->SetSelection(r?r->base_shape:0);update();
             };
-            select->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){load();});diameter->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){update();});height->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){update();});
+            select->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){load();});shape->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){update();});diameter->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){update();});height->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){update();});
             diameter->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update();});height->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update();});
             std::optional<std::string> pending;
             auto finish=[&](std::vector<sla::CrossbraceWidthOverride> proposed){
@@ -2279,10 +2283,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             };
             apply->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                 const auto* b=selected();if(!b)return;
-                const int d=diameter->GetValue(),h=height->GetValue();
+                const int d=diameter->GetValue(),h=height->GetValue(),selected_shape=shape->GetSelection();
                 if(d<50||d>150||h<50||h>150||b->nominal_diameter*d/100.<std::max(b->top_diameter,b->pillar_diameter)||b->nominal_height*h/100.<.1){update();return;}
                 auto proposed=entries;
-                if(sla::edit_pedestal_size_override(proposed,b->axis,d==100&&h==100?0:d,d==100&&h==100?0:h))finish(std::move(proposed));
+                const bool reset=d==100&&h==100&&selected_shape==0;
+                if(sla::edit_pedestal_size_override(proposed,b->axis,reset?0:d,reset?0:h,selected_shape))finish(std::move(proposed));
             });
             restore->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                 const auto* b=selected();if(!b)return;auto proposed=entries;

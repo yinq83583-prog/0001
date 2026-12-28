@@ -7,6 +7,9 @@
 #include "libslic3r/SLA/SupportTreeBuilder.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include <tuple>
+#include <array>
+#include <utility>
+#include <cmath>
 #include <cstddef>
 #include <Eigen/Geometry>
 //#include "libslic3r/SLA/Contour3D.hpp"
@@ -79,7 +82,23 @@ inline indexed_triangle_set get_mesh(const Pillar &p, size_t steps)
 
 inline indexed_triangle_set get_mesh(const Pedestal &p, size_t steps)
 {
-    return halfcone(p.height, p.r_bottom, p.r_top, p.pos, steps);
+    if(!p.square)return halfcone(p.height,p.r_bottom,p.r_top,p.pos,steps);
+    // Exact original square cross-section convention: the nominal
+    // diameter becomes the side length, not the circumscribed diameter.
+    // Native base stays on its unique original pillar axis.
+    if(!p.pos.allFinite()||!std::isfinite(p.height)||!std::isfinite(p.r_bottom)||!std::isfinite(p.r_top)||
+       p.height<=EPSILON||p.r_bottom<=0.||p.r_top<=0.)return {};
+    indexed_triangle_set mesh;mesh.vertices.reserve(8);mesh.indices.reserve(12);
+    constexpr std::array<std::pair<int,int>,4> corners={{{-1,-1},{1,-1},{1,1},{-1,1}}};
+    for(int ring=0;ring<2;++ring){
+        const double radius=ring?p.r_top:p.r_bottom,z=ring?p.height:0.;
+        for(const auto& corner:corners)mesh.vertices.emplace_back((p.pos+Vec3d(radius*corner.first,radius*corner.second,z)).cast<float>());
+    }
+    for(int i=0;i<4;++i){const int j=(i+1)%4;
+        mesh.indices.emplace_back(i,j,4+j);mesh.indices.emplace_back(i,4+j,4+i);}
+    mesh.indices.emplace_back(0,2,1);mesh.indices.emplace_back(0,3,2);
+    mesh.indices.emplace_back(4,5,6);mesh.indices.emplace_back(4,6,7);
+    return mesh;
 }
 
 inline indexed_triangle_set get_mesh(const Junction &j, size_t steps)

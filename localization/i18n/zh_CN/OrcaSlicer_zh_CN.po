@@ -44657,3 +44657,23 @@ msgstr "修正后的跨模型支撑与第三个实际模型重叠。"
 
 msgid "Corrected cross-model support adds an unintended model contact."
 msgstr "修正后的跨模型支撑产生了非预期模型接触。"
+
+
+msgid "Base cross-section shape"
+msgstr "底座截面形状"
+
+
+msgid "Round base"
+msgstr "圆形底座"
+
+
+msgid "Square base"
+msgstr "方形底座"
+
+
+msgid "Square side"
+msgstr "方形边长"
+
+
+msgid "Resize or change the cross-section of one actual ground-facing pedestal, 50–150%. A square uses the nominal diameter as its side length. Its physical position and top size stay unchanged. All square corners or enlarged geometry are checked against actual model/support geometry; blocked requests retain the round nominal base. Verify printing strength separately."
+msgstr "独立调整一个真实落地底座的尺寸或截面，50–150%。方形以名义直径为边长。实际位置和顶部尺寸保持不变。方形角部或扩大的几何均检查真实模型及支撑净空，受阻则保留名义圆形底座。打印强度需单独验证。"

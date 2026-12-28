@@ -161,6 +161,7 @@ struct Pillar: public SupportTreeNode {
 struct Pedestal: public SupportTreeNode {
     Vec3d pos;
     double height, r_bottom, r_top;
+    bool square=false;
 
     Pedestal(const Vec3d &p, double h, double rbottom, double rtop)
         : pos{p}, height{h}, r_bottom{rbottom}, r_top{rtop}

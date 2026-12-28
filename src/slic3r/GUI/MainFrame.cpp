@@ -1855,6 +1855,20 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* status=new wxStaticText(&dialog,wxID_ANY,metadata_valid?_L("Saved miniature supports")+wxString::Format(": %llu",static_cast<unsigned long long>(existing.size())):_L("Invalid saved miniature supports. Clear or repair their settings."));
             status->SetName("entropy-sla-mini-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(7));
             if(!ready)layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Generate and verify native supports before adding miniature supports. Saved requests can still be cleared.")),0,wxEXPAND|wxALL,FromDIP(7));
+            constexpr int replace_mini_result=wxID_HIGHEST+225,remove_mini_result=wxID_HIGHEST+226;
+            auto* saved_choice=new wxChoice(&dialog,wxID_ANY);saved_choice->SetName("entropy-sla-mini-saved-choice");
+            for(size_t i=0;i<existing.size();++i){
+                const auto& r=existing[i];
+                saved_choice->Append(wxString::Format("#%llu  X %.3f  Y %.3f  Z %.3f",static_cast<unsigned long long>(i+1),r.upper.x(),r.upper.y(),r.upper.z()));
+            }
+            auto* saved_row=new wxBoxSizer(wxHORIZONTAL);
+            auto* load_saved=new wxButton(&dialog,wxID_ANY,_L("Load selected miniature"));load_saved->SetName("entropy-sla-mini-load-saved");
+            auto* replace_saved=new wxButton(&dialog,wxID_ANY,_L("Apply selected dimensions"));replace_saved->SetName("entropy-sla-mini-replace-saved");
+            auto* remove_saved=new wxButton(&dialog,wxID_ANY,_L("Remove selected miniature"));remove_saved->SetName("entropy-sla-mini-remove-saved");
+            saved_row->Add(saved_choice,1,wxEXPAND|wxALL,FromDIP(3));saved_row->Add(load_saved,0,wxALL,FromDIP(3));
+            saved_row->Add(replace_saved,0,wxALL,FromDIP(3));saved_row->Add(remove_saved,0,wxALL,FromDIP(3));
+            saved_choice->Enable(metadata_valid&&!existing.empty());load_saved->Disable();replace_saved->Disable();remove_saved->Disable();
+            layout->Add(saved_row,0,wxEXPAND|wxALL,FromDIP(4));
             auto* list=new wxCheckListBox(&dialog,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(520,150)));list->SetName("entropy-sla-mini-candidates");
             layout->Add(list,1,wxEXPAND|wxALL,FromDIP(7));
             auto* row=new wxBoxSizer(wxHORIZONTAL);
@@ -1879,6 +1893,57 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const auto* now=m_plater->sla_print().get_print_object_by_model_object_id(id);
                 return now&&now->is_step_done(slaposSupportTree)&&now->step_state_with_timestamp(slaposSupportTree).timestamp==stamp?now:nullptr;
             };
+            int loaded_saved=wxNOT_FOUND;
+            auto can_choose=[&](){return metadata_valid&&saved_choice->GetSelection()!=wxNOT_FOUND&&size_t(saved_choice->GetSelection())<existing.size();};
+            saved_choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){
+                loaded_saved=wxNOT_FOUND;replace_saved->Disable();load_saved->Enable(can_choose());remove_saved->Enable(can_choose());
+            });
+            load_saved->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(!can_choose())return;loaded_saved=saved_choice->GetSelection();const auto& r=existing[size_t(loaded_saved)];
+                const std::array<double,8> values={r.max_gap,r.shaft_diameter,r.tip_diameter,r.upper_penetration,r.lower_penetration,r.lower_tip_diameter,r.upper_head_length,r.lower_head_length};
+                for(size_t i=0;i<values.size();++i)fields[i]->ChangeValue(wxString::Format("%.17g",values[i]));
+                list->Clear();candidates.clear();apply->Disable();
+                const auto* now=current();replace_saved->Enable(now&&now->miniature_base_support_mesh());
+                status->SetLabel(_L("Selected miniature dimensions loaded; changing fields does not change the project."));
+            });
+            auto verified_replacement=[&](const SLAPrintObject* now,const std::vector<sla::MiniSupportRequest>& requests){
+                if(!now||requests.empty()||requests.size()>64)return false;
+                const auto* base=now->miniature_base_support_mesh();
+                if(!base||base->indices.size()>1000000)return false;
+                wxBusyCursor busy;const sla::IndexedMesh model(now->get_mesh_to_print().its);
+                std::unique_ptr<sla::IndexedMesh> ordinary;
+                if(!base->indices.empty())ordinary=std::make_unique<sla::IndexedMesh>(*base);
+                const auto& cfg=now->config();const bool around=cfg.pad_enable.getBool()&&cfg.pad_around_object.getBool();
+                const double ground=model.ground_level()+(around?cfg.pad_wall_thickness.getFloat():-cfg.support_object_elevation.getFloat());
+                std::vector<sla::MiniSupportPlan> plans;plans.reserve(requests.size());
+                for(auto r:requests){
+                    r.upper=now->trafo()*r.upper;
+                    const auto plan=sla::plan_mini_support(model,r,ground);
+                    if(!plan||(ordinary&&!sla::mini_support_clear_of_support_mesh(*plan,*ordinary,.03)))return false;
+                    for(const auto& prior:plans)if(!sla::mini_support_pair_clear(prior,*plan,.03))return false;
+                    plans.push_back(*plan);
+                }
+                return true;
+            };
+            replace_saved->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(!can_choose()||loaded_saved!=saved_choice->GetSelection())return;
+                std::array<double,8> dims{};auto r=read(dims);const auto* now=current();
+                if(!r||!now){status->SetLabel(_L("Invalid miniature support settings or source changed."));return;}
+                proposed=existing;r->upper=existing[size_t(loaded_saved)].upper;proposed[size_t(loaded_saved)]=*r;
+                const auto encoded=sla::serialize_mini_support_requests(proposed);
+                if(encoded.empty()||encoded==original||!verified_replacement(now,proposed)){
+                    status->SetLabel(_L("Selected edit was not applied: no change or the complete miniature set has no verified clearance."));return;
+                }
+                dialog.EndModal(replace_mini_result);
+            });
+            remove_saved->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(!can_choose())return;
+                // Explicit selected removal is immediately reversible as one
+                // native project snapshot; the separate Clear All action still asks.
+                proposed=existing;proposed.erase(proposed.begin()+saved_choice->GetSelection());
+                if(!proposed.empty()&&sla::serialize_mini_support_requests(proposed).empty())return;
+                dialog.EndModal(remove_mini_result);
+            });
             preview->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                 list->Clear();candidates.clear();apply->Disable();
                 const auto dimensions=read(selected_dimensions);const auto* now=current();
@@ -1911,7 +1976,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(wxMessageBox(_L("Clear all saved miniature support requests? Other supports are unchanged."),_L("Miniature model-to-model supports"),wxYES_NO|wxNO_DEFAULT|wxICON_QUESTION,&dialog)==wxYES)dialog.EndModal(wxID_DELETE);
             });
             dialog.SetSizerAndFit(layout);dialog.CentreOnParent();
-            const int result=dialog.ShowModal();if(result!=wxID_OK&&result!=wxID_APPLY&&result!=wxID_DELETE)return;
+            const int result=dialog.ShowModal();if(result!=wxID_OK&&result!=wxID_APPLY&&result!=wxID_DELETE&&result!=replace_mini_result&&result!=remove_mini_result)return;
             if(!points_ready()||!m_plater->get_selection().is_single_full_instance()||m_plater->get_selection().get_object_idx()!=oi||
                 m_plater->get_selection().get_instance_idx()!=ii||size_t(oi)>=objects.size()||!(objects[size_t(oi)]->id()==id)||
                 objects[size_t(oi)]->instances.size()!=1||objects[size_t(oi)]->instances.front()->id().id!=inst)return;
@@ -1924,10 +1989,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     _u8L("Ctrl+Alt+click a visible downward model face to add one verified miniature support; Esc cancels."));
                 return;
             }
-            if(result==wxID_OK&&!current())return;
-            m_plater->take_snapshot(result==wxID_DELETE?"Clear SLA miniature supports":"Add SLA miniature supports");
+            if((result==wxID_OK||result==replace_mini_result)&&!current())return;
+            if(result==replace_mini_result&&!verified_replacement(current(),proposed))return;
             const auto encoded=result==wxID_DELETE?std::string{}:sla::serialize_mini_support_requests(proposed);
-            if(result==wxID_OK&&encoded.empty())return;
+            if((result==wxID_OK||result==replace_mini_result||(result==remove_mini_result&&!proposed.empty()))&&encoded.empty())return;
+            if(encoded==original)return;
+            m_plater->take_snapshot(result==wxID_DELETE?"Clear SLA miniature supports":result==replace_mini_result?"Edit SLA miniature support dimensions":result==remove_mini_result?"Remove SLA miniature support":"Add SLA miniature supports");
             object->config.set_key_value("support_manual_mini_links",new ConfigOptionString(encoded));m_plater->reslice_SLA_supports(*object);
         });
         auto* contact_classes=new wxButton(workspace,wxID_ANY,_L("Support contact categories"));

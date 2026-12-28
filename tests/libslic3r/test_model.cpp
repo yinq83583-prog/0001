@@ -5209,6 +5209,39 @@ TEST_CASE("SLA miniature supports preserve independent lower contact diameter an
     CHECK(layers[2].front().area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(PI*upper_radius*upper_radius).margin(.015));
 }
 
+TEST_CASE("SLA saved miniature edits review the actual ordinary support base without subtracting the existing column", "[Model][SLA]")
+{
+    auto lower=make_cube(10,10,2),upper=make_cube(10,10,2);upper.translate(0.f,0.f,4.5f);its_merge(lower.its,upper.its);
+    // A genuine original bed contact on the horizontal lower slab.
+    const sla::SupportPoints contacts={sla::SupportPoint(Vec3f(1,1,0),.2f,false)};
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=5.;cfg.ground_facing_only=true;
+    const auto original=sla::SupportTree::create(sla::SupportableMesh(lower.its,contacts,cfg));REQUIRE(original);
+    const auto& ordinary=original->retrieve_mesh(sla::MeshType::Support);REQUIRE_FALSE(ordinary.indices.empty());
+    CHECK(original->miniature_base_mesh()==nullptr);
+    sla::MiniSupportRequest first;first.upper=Vec3d(4,4,4.5);first.lower_tip_diameter=.25;first.upper_head_length=.55;first.lower_head_length=.3;
+    auto second=first;second.upper=Vec3d(8,8,4.5);
+    cfg.manual_mini_supports={first,second};
+    const auto both=sla::SupportTree::create(sla::SupportableMesh(lower.its,contacts,cfg));REQUIRE(both);
+    const auto* base=both->miniature_base_mesh();REQUIRE(base);REQUIRE_FALSE(base->indices.empty());
+    CHECK(base->indices.size()==ordinary.indices.size());CHECK(std::abs(its_volume(*base))==Catch::Approx(std::abs(its_volume(ordinary))).margin(.001));
+    const auto& final=both->retrieve_mesh(sla::MeshType::Support);
+    REQUIRE(final.indices.size()>base->indices.size());
+    auto edited=first;edited.lower_tip_diameter=.3;edited.upper_head_length=.65;edited.lower_head_length=.35;
+    const sla::IndexedMesh source(lower.its),actual_base(*base),old_full(final);
+    const auto plan=sla::plan_mini_support(source,edited,-5.);REQUIRE(plan);
+    CHECK(sla::mini_support_clear_of_support_mesh(*plan,actual_base,.03));
+    CHECK_FALSE(sla::mini_support_clear_of_support_mesh(*plan,old_full,.03));
+    const auto other=sla::plan_mini_support(source,second,-5.);REQUIRE(other);CHECK(sla::mini_support_pair_clear(*plan,*other,.03));
+    cfg.manual_mini_supports={edited,second};
+    const auto changed=sla::SupportTree::create(sla::SupportableMesh(lower.its,contacts,cfg));REQUIRE(changed);REQUIRE(changed->miniature_base_mesh());
+    CHECK(std::abs(its_volume(*changed->miniature_base_mesh()))==Catch::Approx(std::abs(its_volume(*base))).margin(.001));
+    CHECK(std::abs(its_volume(changed->retrieve_mesh(sla::MeshType::Support)))>std::abs(its_volume(*base)));
+    cfg.manual_mini_supports={second};
+    const auto removed=sla::SupportTree::create(sla::SupportableMesh(lower.its,contacts,cfg));REQUIRE(removed);REQUIRE(removed->miniature_base_mesh());
+    CHECK(std::abs(its_volume(removed->retrieve_mesh(sla::MeshType::Support)))<std::abs(its_volume(changed->retrieve_mesh(sla::MeshType::Support))));
+    CHECK(std::abs(its_volume(*removed->miniature_base_mesh()))==Catch::Approx(std::abs(its_volume(*base))).margin(.001));
+}
+
 TEST_CASE("SLA miniature supports verify tilted planar contact footprints and sufficient penetration", "[Model][SLA]")
 {
     auto make_tilted=[](double angle){

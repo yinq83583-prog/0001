@@ -44313,3 +44313,23 @@ msgstr "上端外露锥段长度（0 = 自动）"
 
 msgid "Lower exposed head length (0 = auto)"
 msgstr "下端外露锥段长度（0 = 自动）"
+
+
+msgid "Load selected miniature"
+msgstr "读取所选短支撑参数"
+
+
+msgid "Apply selected dimensions"
+msgstr "应用所选支撑尺寸"
+
+
+msgid "Remove selected miniature"
+msgstr "删除所选短支撑"
+
+
+msgid "Selected miniature dimensions loaded; changing fields does not change the project."
+msgstr "已读取所选短支撑的尺寸，编辑数值不会立即改变工程。"
+
+
+msgid "Selected edit was not applied: no change or the complete miniature set has no verified clearance."
+msgstr "未应用所选尺寸：参数没有变化，或完整短支撑集合未通过实际净空验证。"

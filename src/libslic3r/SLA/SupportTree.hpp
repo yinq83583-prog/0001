@@ -174,6 +174,9 @@ public:
     virtual SupportSolidDisplay support_solid_display() const {return {};}
 
     virtual const indexed_triangle_set &retrieve_mesh(MeshType meshtype) const = 0;
+    // Exact native ordinary support mesh before any miniature members were appended.
+    // nullptr means no verified snapshot; an empty nonnull mesh is a verified empty baseline.
+    virtual const indexed_triangle_set* miniature_base_mesh() const {return nullptr;}
 
     /// Adding the "pad" under the supports.
     /// modelbase will be used according to the embed_object flag in PoolConfig.

@@ -95,6 +95,7 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_pillar_width_requested{o.m_pillar_width_requested}
     , m_pillar_width_applied{o.m_pillar_width_applied}
     , m_meshcache{std::move(o.m_meshcache)}
+    , m_miniature_base_mesh{std::move(o.m_miniature_base_mesh)}
     , m_meshcache_valid{o.m_meshcache_valid}
     , m_meshcache_steps{o.m_meshcache_steps}
     , m_solid_display_spans{o.m_solid_display_spans}
@@ -124,6 +125,7 @@ SupportTreeBuilder::SupportTreeBuilder(const SupportTreeBuilder &o)
     , m_pillar_width_requested{o.m_pillar_width_requested}
     , m_pillar_width_applied{o.m_pillar_width_applied}
     , m_meshcache{o.m_meshcache}
+    , m_miniature_base_mesh{o.m_miniature_base_mesh}
     , m_meshcache_valid{o.m_meshcache_valid}
     , m_meshcache_steps{o.m_meshcache_steps}
     , m_solid_display_spans{o.m_solid_display_spans}
@@ -154,6 +156,7 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_pillar_width_requested=o.m_pillar_width_requested;
     m_pillar_width_applied=o.m_pillar_width_applied;
     m_meshcache = std::move(o.m_meshcache);
+    m_miniature_base_mesh=std::move(o.m_miniature_base_mesh);
     m_meshcache_valid = o.m_meshcache_valid;
     m_meshcache_steps = o.m_meshcache_steps;
     m_solid_display_spans=o.m_solid_display_spans;
@@ -185,6 +188,7 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_pillar_width_requested=o.m_pillar_width_requested;
     m_pillar_width_applied=o.m_pillar_width_applied;
     m_meshcache = o.m_meshcache;
+    m_miniature_base_mesh=o.m_miniature_base_mesh;
     m_meshcache_valid = o.m_meshcache_valid;
     m_meshcache_steps = o.m_meshcache_steps;
     m_solid_display_spans=o.m_solid_display_spans;

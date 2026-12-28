@@ -1355,6 +1355,9 @@ void SupportTreeBuildsteps::append_manual_mini_supports()
     }
     // Atomic: no support is appended until every requested column has a
     // verified physical path and is separated from all other supports.
+    // Retain the true pre-miniature mesh, never a guessed mesh subtraction.
+    // It is bounded by the same one-million-face review limit above.
+    m_builder.remember_miniature_base(existing);
     index.reset();
     for(const auto& plan:plans)for(const auto& member:plan.segments){
         if(member.kind==SupportMemberKind::Bridge)m_builder.add_bridge(member.start,member.end,member.start_radius);

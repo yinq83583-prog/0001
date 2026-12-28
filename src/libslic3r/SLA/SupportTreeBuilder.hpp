@@ -13,6 +13,7 @@
 #include <libslic3r/MTUtils.hpp>
 #include <vector>
 #include <mutex>
+#include <memory>
 
 namespace Slic3r {
 namespace sla {
@@ -250,6 +251,7 @@ class SupportTreeBuilder: public SupportTree {
     using Mutex = ccr::SpinningMutex;
     
     mutable indexed_triangle_set m_meshcache;
+    std::shared_ptr<const indexed_triangle_set> m_miniature_base_mesh;
     mutable Mutex m_mutex;
     mutable bool m_meshcache_valid = false;
     mutable size_t m_meshcache_steps = 45; // exact facet resolution used for the cached tree
@@ -276,6 +278,8 @@ public:
     SupportTreeBuilder(const SupportTreeBuilder &o);
     SupportTreeBuilder& operator=(SupportTreeBuilder &&o);
     SupportTreeBuilder& operator=(const SupportTreeBuilder &o);
+    void remember_miniature_base(const indexed_triangle_set& mesh) {m_miniature_base_mesh=std::make_shared<const indexed_triangle_set>(mesh);}
+    const indexed_triangle_set* miniature_base_mesh() const override {return m_miniature_base_mesh.get();}
 
     template<class...Args> Head& add_head(unsigned id, Args&&... args)
     {

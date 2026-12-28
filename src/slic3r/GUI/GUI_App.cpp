@@ -1290,6 +1290,8 @@ void GUI_App::post_init()
         auto repair_stage = std::make_shared<int>(0);
         auto mini_slope_phase=std::make_shared<bool>(false);
         auto mini_asymmetric_phase=std::make_shared<bool>(false);
+        auto mini_manage_before=std::make_shared<std::string>(),mini_manage_edited=std::make_shared<std::string>();
+        auto mini_manage_volume=std::make_shared<double>(0.),mini_manage_edited_volume=std::make_shared<double>(0.);
         auto diagram_original=std::make_shared<std::string>();
         auto diagram_replacement=std::make_shared<std::string>();
         auto diagram_hash=std::make_shared<uint64_t>(0);
@@ -1323,7 +1325,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, mini_manage_before, mini_manage_edited, mini_manage_volume, mini_manage_edited_volume, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -3699,6 +3701,133 @@ void GUI_App::post_init()
                                 *mini_asymmetric_phase=true;*repair_stamp=0;*repair_stage=220001;return;
                             }
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual asymmetric miniature contact dimensions generated native v2 members via automatic and clicked placement and both undos preserved ordinary support";
+                            *repair_stamp=0;*repair_stage=225001;return;
+                        }
+                        if(*repair_stage>=225001&&*repair_stage<=225007){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            if(object->sla_support_points!=*repair_points)throw std::runtime_error("Saved miniature management changed ordinary contacts");
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_mini_links");
+                            const std::string encoded=saved?saved->value:std::string{};
+                            std::vector<sla::MiniSupportRequest> entries;
+                            if(!sla::parse_mini_support_requests(encoded,entries))throw std::runtime_error("Invalid saved miniature management metadata");
+                            const double volume=std::abs(double(its_volume(printed->support_mesh().its)));
+                            auto verify_actual=[&](){
+                                const auto* base=printed->miniature_base_support_mesh();
+                                if(!base||base->indices.empty()||std::abs(std::abs(double(its_volume(*base)))-*lattice_volume_before)>.01)
+                                    throw std::runtime_error("Actual pre-miniature support base did not preserve ordinary geometry");
+                                if(volume<=*lattice_volume_before+.1)throw std::runtime_error("Saved miniature native mesh missing");
+                                const sla::IndexedMesh model(printed->get_mesh_to_print().its);
+                                const auto report=printed->support_quality().member_clearance;
+                                for(auto r:entries){
+                                    r.upper=printed->trafo()*r.upper;const auto plan=sla::plan_mini_support(model,r,model.ground_level()-5.);
+                                    if(!plan)throw std::runtime_error("Saved management request lacks actual verified model contact");
+                                    for(const auto& segment:plan->segments){
+                                        const auto hit=std::find_if(report.inspections.begin(),report.inspections.end(),[&](const auto& item){
+                                            const auto& m=item.member;return m.start.isApprox(segment.start,1e-5)&&m.end.isApprox(segment.end,1e-5)&&
+                                                std::abs(m.start_radius-segment.start_radius)<1e-6&&std::abs(m.end_radius-segment.end_radius)<1e-6;
+                                        });
+                                        if(hit==report.inspections.end())throw std::runtime_error("Saved management native member does not match actual encoded geometry");
+                                    }
+                                }
+                            };
+                            auto dialog_action=[&](int action){
+                                plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-mini-supports",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return false;
+                                timer->Stop();auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled,action]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-mini-dialog"));if(!dialog)return;
+                                    auto click=[](wxWindow* b){wxCommandEvent e(wxEVT_BUTTON,b->GetId());e.SetEventObject(b);b->GetEventHandler()->ProcessEvent(e);};
+                                    auto field=[&](const char* name){return dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName(name,dialog));};
+                                    if(action==1){
+                                        const std::array<const char*,5> names={"entropy-sla-mini-upper-depth","entropy-sla-mini-lower-depth","entropy-sla-mini-lower-tip","entropy-sla-mini-upper-head","entropy-sla-mini-lower-head"};
+                                        const std::array<const char*,5> values={"0.18","0.18","0.25","0.55","0.3"};
+                                        for(size_t i=0;i<names.size();++i){auto* f=field(names[i]);if(!f){dialog->EndModal(wxID_CANCEL);return;}f->SetValue(values[i]);}
+                                        auto* preview=wxWindow::FindWindowByName("entropy-sla-mini-preview",dialog);
+                                        auto* apply=wxWindow::FindWindowByName("entropy-sla-mini-apply",dialog);
+                                        auto* list=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-mini-candidates",dialog));
+                                        if(preview&&apply&&list){click(preview);if(apply->IsEnabled()&&list->GetCount()>=2){
+                                            for(unsigned i=0;i<list->GetCount();++i)list->Check(i,i<2);
+                                            *handled=true;click(apply);return;
+                                        }}
+                                    }else{
+                                        auto* choice=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-mini-saved-choice",dialog));
+                                        if(choice&&choice->GetCount()==2){
+                                            choice->SetSelection(0);wxCommandEvent select(wxEVT_CHOICE,choice->GetId());select.SetEventObject(choice);select.SetInt(0);
+                                            choice->GetEventHandler()->ProcessEvent(select);
+                                            if(action==3){
+                                                auto* remove=wxWindow::FindWindowByName("entropy-sla-mini-remove-saved",dialog);
+                                                if(remove&&remove->IsEnabled()){*handled=true;click(remove);return;}
+                                            }else{
+                                                auto* load=wxWindow::FindWindowByName("entropy-sla-mini-load-saved",dialog);
+                                                auto* replace=wxWindow::FindWindowByName("entropy-sla-mini-replace-saved",dialog);
+                                                auto* tip=field("entropy-sla-mini-lower-tip"),*upper=field("entropy-sla-mini-upper-head"),*lower=field("entropy-sla-mini-lower-head");
+                                                auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-mini-status",dialog));
+                                                if(load&&replace&&tip&&upper&&lower&&status&&load->IsEnabled()){
+                                                    click(load);double loaded=0.;
+                                                    if(replace->IsEnabled()&&tip->GetValue().ToDouble(&loaded)&&std::abs(loaded-.25)<1e-6){
+                                                        // First request an impossible shaft; the real
+                                                        // dialog must reject it before touching metadata.
+                                                        upper->SetValue("2.3");click(replace);
+                                                        if(dialog->IsModal()&&status->GetLabel().Contains(_L("Selected edit was not applied: no change or the complete miniature set has no verified clearance."))){
+                                                            tip->SetValue("0.3");upper->SetValue("0.65");lower->SetValue("0.35");
+                                                            click(replace);*handled=!dialog->IsModal();if(!*handled)dialog->EndModal(wxID_CANCEL);return;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent event(wxEVT_BUTTON,button->GetId());event.SetEventObject(button);button->GetEventHandler()->ProcessEvent(event);
+                                timer->Start(1800);if(!*handled)throw std::runtime_error("Actual saved miniature management dialog action failed");
+                                return true;
+                            };
+                            auto undo=[&](int stage){
+                                *repair_stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;*repair_stage=stage;
+                                if(!plater_->can_undo())throw std::runtime_error("Saved miniature management operation not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);
+                            };
+                            if(*repair_stage==225001){
+                                if(!entries.empty()||std::abs(volume-*lattice_volume_before)>.01)throw std::runtime_error("Saved management baseline changed");
+                                const size_t stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                                if(!dialog_action(1))return;*repair_stamp=stamp;*repair_stage=225002;return;
+                            }
+                            if(*repair_stage==225002){
+                                if(entries.size()!=2)throw std::runtime_error("Actual saved miniature pair not created");
+                                verify_actual();*mini_manage_before=encoded;*mini_manage_volume=volume;
+                                const size_t stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                                if(!dialog_action(2))return;*repair_stamp=stamp;*repair_stage=225003;return;
+                            }
+                            if(*repair_stage==225003){
+                                std::vector<sla::MiniSupportRequest> before;
+                                if(!sla::parse_mini_support_requests(*mini_manage_before,before)||before.size()!=2||entries.size()!=2||
+                                    !entries[0].upper.isApprox(before[0].upper,1e-8)||
+                                    std::abs(entries[0].lower_tip_diameter-.3)>1e-6||std::abs(entries[0].upper_head_length-.65)>1e-6||std::abs(entries[0].lower_head_length-.35)>1e-6||
+                                    sla::serialize_mini_support_requests({entries[1]})!=sla::serialize_mini_support_requests({before[1]}))
+                                    throw std::runtime_error("Actual selected miniature edit did not independently preserve the other request");
+                                verify_actual();*mini_manage_edited=encoded;*mini_manage_edited_volume=volume;
+                                const size_t stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                                if(!dialog_action(3))return;*repair_stamp=stamp;*repair_stage=225004;return;
+                            }
+                            if(*repair_stage==225004){
+                                std::vector<sla::MiniSupportRequest> edited;
+                                if(!sla::parse_mini_support_requests(*mini_manage_edited,edited)||edited.size()!=2||entries.size()!=1||
+                                    sla::serialize_mini_support_requests(entries)!=sla::serialize_mini_support_requests({edited[1]})||volume>=*mini_manage_edited_volume-.05)
+                                    throw std::runtime_error("Actual selected miniature removal changed the other request or did not remove mesh volume");
+                                verify_actual();undo(225005);return;
+                            }
+                            if(*repair_stage==225005){
+                                if(encoded!=*mini_manage_edited||std::abs(volume-*mini_manage_edited_volume)>.01)throw std::runtime_error("Actual selected removal undo did not restore edited native geometry");
+                                verify_actual();undo(225006);return;
+                            }
+                            if(*repair_stage==225006){
+                                if(encoded!=*mini_manage_before||std::abs(volume-*mini_manage_volume)>.01)throw std::runtime_error("Actual selected edit undo did not restore original native pair");
+                                verify_actual();undo(225007);return;
+                            }
+                            if(!entries.empty()||std::abs(volume-*lattice_volume_before)>.01)throw std::runtime_error("Actual miniature pair undo did not restore ordinary native support");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual saved miniature selection rejected invalid edit preserved other request removed only selected and three undos restored ordinary native support";
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");
                             const auto* value=tab->get_config()->option("support_pillar_diameter");

@@ -854,9 +854,15 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
     const auto cross_solids=m_print->cross_mini_plate_solids(&cross_owners);
     std::vector<ExPolygons> cross_slices;
     if(!cross_solids.empty()){
-        if(std::abs(printer_config.absolute_correction.getFloat())>1.e-9||
-           std::abs(printer_config.elefant_foot_compensation.getFloat())>1.e-9)
-            throw Slic3r::SlicingError(L("Cross-model supports currently require zero XY and elephant-foot correction."));
+        const double xy_correction=printer_config.absolute_correction.getFloat(),
+            foot_correction=printer_config.elefant_foot_compensation.getFloat(),
+            foot_min_width=printer_config.elefant_foot_min_width.getFloat()*.5;
+        if(!std::isfinite(xy_correction)||std::abs(xy_correction)>1.||
+           !std::isfinite(foot_correction)||foot_correction<0.||foot_correction>1.||
+           !std::isfinite(foot_min_width)||foot_min_width<0.||foot_min_width>20.)
+            throw Slic3r::SlicingError(L("Cross-model support exposure corrections exceed verified limits."));
+        const coord_t xy_offset=scaled<coord_t>(xy_correction);
+        const bool corrected=xy_offset!=0||foot_correction>0.;
         if(printer_input.empty()||printer_input.size()>12000)
             throw Slic3r::SlicingError(L("Cross-model support layer count exceeds verified limits."));
         std::vector<float> levels;levels.reserve(printer_input.size());
@@ -893,6 +899,18 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
         for(size_t solid_index=0;solid_index<cross_solids.size();++solid_index){
             const auto& solid=cross_solids[solid_index];const auto& owner=cross_owners[solid_index];
             throw_if_canceled();
+            const SLAPrintObject *upper_object=nullptr,*lower_object=nullptr;
+            for(const auto* object:m_print->m_objects)if(object&&object->model_object()){
+                if(object->model_object()->id().id==owner.first)upper_object=object;
+                if(object->model_object()->id().id==owner.second)lower_object=object;
+            }
+            if(!upper_object||!lower_object)throw Slic3r::SlicingError(L("Missing cross-model support layer provenance."));
+            auto foot_amount=[&](const SLAPrintObject& object,size_t index){
+                const size_t fade=std::min(object.get_slice_index().size(),size_t(std::max(0,object.config().faded_layers.getInt())));
+                if(!fade||index>=fade)return 0.;
+                const size_t last=std::max(size_t(1),fade-1);
+                return double(last-index)*foot_correction/double(last);
+            };
             const auto box=solid.bounding_box();
             const auto first=std::lower_bound(levels.begin(),levels.end(),box.min.z());
             const auto last=std::upper_bound(first,levels.end(),box.max.z());
@@ -901,6 +919,22 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
             auto slices=slice_mesh_ex(solid.its,heights,params,[this](){throw_if_canceled();});
             if(slices.size()!=heights.size()||std::none_of(slices.begin(),slices.end(),[](const auto& layer){return !layer.empty();}))
                 throw Slic3r::SlicingError(L("Cross-model support has no physical exposure section."));
+            // Use the same native corrections as ordinary supports, at the
+            // authoritative plate layer index. Distinct owner fades must
+            // agree where this connected support exists.
+            const auto uncorrected=corrected?slices:std::vector<ExPolygons>{};
+            if(corrected){
+                for(size_t i=0;i<slices.size();++i){
+                    throw_if_canceled();if(slices[i].empty())continue;
+                    const size_t layer_index=size_t(first-levels.begin())+i;
+                    const double a=foot_amount(*upper_object,layer_index),b=foot_amount(*lower_object,layer_index);
+                    if(std::abs(a-b)>1.e-7)throw Slic3r::SlicingError(L("Cross-model support owners use different effective elephant-foot corrections."));
+                    if(xy_offset!=0)slices[i]=offset_ex(slices[i],float(xy_offset));
+                    if(a>0.&&!slices[i].empty())slices[i]=elephant_foot_compensation(slices[i],foot_min_width,a);
+                }
+                if(std::none_of(slices.begin(),slices.end(),[](const auto& layer){return !layer.empty();}))
+                    throw Slic3r::SlicingError(L("Exposure correction removed the cross-model support."));
+            }
             size_t lo=0,hi=slices.size()-1;while(lo<slices.size()&&slices[lo].empty())++lo;while(hi>lo&&slices[hi].empty())--hi;
             const size_t first_index=size_t(first-levels.begin())+lo,last_index=size_t(first-levels.begin())+hi;
             // Continuous positive-area intersections on the actual native
@@ -913,6 +947,28 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
                 throw Slic3r::SlicingError(L("Cross-model support does not connect both actual model exposure layers."));
             for(size_t i=lo+1;i<=hi;++i)if(!overlaps(slices[i-1],slices[i]))
                 throw Slic3r::SlicingError(L("Cross-model support has a disconnected actual exposure layer."));
+            // Geometric clearance before correction is not sufficient.
+            // Check actual corrected exposure polygons against all other
+            // real model instances, ordinary supports/pad and earlier
+            // cross links. A new contact on a linked owner is allowed only
+            // in the immediate intended endpoint region.
+            if(corrected)for(size_t i=lo;i<=hi;++i){
+                throw_if_canceled();const size_t layer_index=size_t(first-levels.begin())+i;
+                if(overlaps(slices[i],cross_slices[layer_index]))
+                    throw Slic3r::SlicingError(L("Corrected cross-model support overlaps another saved support."));
+                for(const auto& ref:printer_input[layer_index].slices()){
+                    const auto& rec=ref.get();const auto model_id=rec.print_obj()->model_object()->id().id;
+                    if(overlaps(slices[i],get_all_polygons(rec,soSupport)))
+                        throw Slic3r::SlicingError(L("Corrected cross-model support overlaps actual ordinary support or pad."));
+                    const auto actual_model=get_all_polygons(rec,soModel);
+                    if(!overlaps(slices[i],actual_model))continue;
+                    if(model_id!=owner.first&&model_id!=owner.second)
+                        throw Slic3r::SlicingError(L("Corrected cross-model support overlaps a third actual model."));
+                    const bool endpoint=model_id==owner.second?(i<=lo+1):(i+1>=hi);
+                    if(!endpoint&&!overlaps(uncorrected[i],actual_model))
+                        throw Slic3r::SlicingError(L("Corrected cross-model support adds an unintended model contact."));
+                }
+            }
             for(size_t i=0;i<slices.size();++i){
                 auto& layer=cross_slices[size_t(first-levels.begin())+i];
                 for(auto& p:slices[i])layer.emplace_back(std::move(p));

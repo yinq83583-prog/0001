@@ -5636,6 +5636,45 @@ TEST_CASE("Saved cross-model support links are revalidated and merged into actua
     const auto legacy_file=(temp.path()/"cross-legacy.3mf").string();REQUIRE(store_3mf(legacy_file.c_str(),&model,&full,false));
     Model legacy;DynamicPrintConfig legacy_config;ConfigSubstitutionContext legacy_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
     REQUIRE(load_3mf(legacy_file.c_str(),legacy_config,legacy_ctxt,&legacy,false));check_reopened(legacy,"legacy 3MF");
+    // Actual corrected exposures, including the lower embedded support
+    // reaching the common early-layer compensation region.
+    const auto original_config=config;
+    auto corrected_link=link;corrected_link.request.lower_penetration=.4;
+    const auto corrected_encoded=sla::serialize_cross_mini_links({corrected_link});REQUIRE_FALSE(corrected_encoded.empty());
+    for(auto* object:{upper,lower})object->config.set_key_value("faded_layers",new ConfigOptionInt(8));
+    upper->config.set_key_value("support_cross_mini_links",new ConfigOptionString(""));
+    config.set_key_value("absolute_correction",new ConfigOptionFloat(.025));
+    config.set_key_value("elefant_foot_compensation",new ConfigOptionFloat(.03));
+    SL1Archive corrected_archive;SLAPrint corrected;corrected.set_printer(&corrected_archive);
+    apply(corrected,model);REQUIRE(corrected.exposure_stack_ready());const auto corrected_base=energy(corrected);
+    upper->config.set_key_value("support_cross_mini_links",new ConfigOptionString(corrected_encoded));
+    apply(corrected,model);REQUIRE(corrected.exposure_stack_ready());CHECK(corrected.print_statistics().support_used_material>.25);
+    CHECK(energy(corrected)>corrected_base);const auto positive_material=corrected.print_statistics().support_used_material;
+    config.set_key_value("absolute_correction",new ConfigOptionFloat(-.025));
+    apply(corrected,model);REQUIRE(corrected.exposure_stack_ready());CHECK(corrected.print_statistics().support_used_material>0.);
+    CHECK(corrected.print_statistics().support_used_material<positive_material);
+    upper->config.set_key_value("faded_layers",new ConfigOptionInt(10));
+    SL1Archive mismatch_archive;SLAPrint mismatch;mismatch.set_printer(&mismatch_archive);
+    CHECK_THROWS(apply(mismatch,model));CHECK_FALSE(mismatch.exposure_stack_ready());
+    upper->config.set_key_value("faded_layers",new ConfigOptionInt(8));
+    // Third real current-plate model with a wall 0.04 mm outside the
+    // nominal 0.45 mm shaft. The original geometry has clearance, but
+    // positive actual XY correction enlarges both exposed sections.
+    const auto center=candidate.plan.upper;
+    auto wall=make_cube(.2,.2,1.4);const auto wb=wall.bounding_box();
+    wall.translate(float(center.x()+.49-wb.min.x()),float(center.y()-.1-wb.min.y()),float(2.4-wb.min.z()));
+    auto foot=make_cube(.5,.5,2.4);const auto fb=foot.bounding_box();
+    foot.translate(float(center.x()+2.-fb.min.x()),float(center.y()-.25-fb.min.y()),float(-fb.min.z()));wall.merge(foot);
+    auto* third=model.add_object();third->name="Actual correction-only obstacle";third->add_volume(wall,false);third->add_instance();
+    config.set_key_value("absolute_correction",new ConfigOptionFloat(0.));config.set_key_value("elefant_foot_compensation",new ConfigOptionFloat(0.));
+    SL1Archive collision_archive;SLAPrint collision;collision.set_printer(&collision_archive);
+    apply(collision,model);REQUIRE(collision.exposure_stack_ready());
+    config.set_key_value("absolute_correction",new ConfigOptionFloat(.025));
+    CHECK_THROWS(apply(collision,model));CHECK_FALSE(collision.exposure_stack_ready());
+    REQUIRE(model.delete_object(third));
+    config=original_config;
+    for(auto* object:{upper,lower})object->config.set_key_value("faded_layers",new ConfigOptionInt(options.faded_layers.value));
+    upper->config.set_key_value("support_cross_mini_links",new ConfigOptionString(encoded));
     // Real lower model displacement invalidates the exact stored contact;
     // an ordinary complete slice must not silently lose the saved support.
     li->set_offset(Vec3d(35.4,25,0));

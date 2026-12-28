@@ -44629,3 +44629,31 @@ msgstr "跨模型支撑未连接两个模型的实际曝光层。"
 
 msgid "Cross-model support has a disconnected actual exposure layer."
 msgstr "跨模型支撑存在断开的实际曝光层。"
+
+
+msgid "Cross-model support exposure corrections exceed verified limits."
+msgstr "跨模型支撑曝光补偿超过已验证范围。"
+
+
+msgid "Cross-model support owners use different effective elephant-foot corrections."
+msgstr "跨模型支撑的两个模型使用不同实际象脚补偿。"
+
+
+msgid "Exposure correction removed the cross-model support."
+msgstr "曝光补偿消除了跨模型支撑。"
+
+
+msgid "Corrected cross-model support overlaps another saved support."
+msgstr "修正后的跨模型支撑与另一已保存支撑重叠。"
+
+
+msgid "Corrected cross-model support overlaps actual ordinary support or pad."
+msgstr "修正后的跨模型支撑与实际普通支撑或底筏重叠。"
+
+
+msgid "Corrected cross-model support overlaps a third actual model."
+msgstr "修正后的跨模型支撑与第三个实际模型重叠。"
+
+
+msgid "Corrected cross-model support adds an unintended model contact."
+msgstr "修正后的跨模型支撑产生了非预期模型接触。"

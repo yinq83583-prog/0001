@@ -4099,7 +4099,7 @@ void GUI_App::post_init()
                             if(!plate->contain_instance(int(upper_index),0)||!plate->contain_instance(int(lower_index),0))
                                 throw std::runtime_error("Cross-model actual two instances not registered on current plate");
                             DynamicPrintConfig verified_process=wxGetApp().preset_bundle->full_config();
-                            verified_process.set_key_value("absolute_correction",new ConfigOptionFloat(0.));
+                            verified_process.set_key_value("absolute_correction",new ConfigOptionFloat(.02));
                             verified_process.set_key_value("elefant_foot_compensation",new ConfigOptionFloat(0.));
                             mainframe->load_config(verified_process);
                             plater_->changed_objects({upper_index,lower_index});
@@ -4227,6 +4227,8 @@ void GUI_App::post_init()
                                 const auto geometry=plater_->sla_print().geometry_components();
                                 if(solid.size()!=1||geometry.supports.its.indices.size()!=360||plater_->sla_print().print_statistics().support_used_material<=.05)
                                     throw std::runtime_error("Actual saved cross-model support not present in native exposure/cost");
+                                if(std::abs(plater_->sla_print().printer_config().absolute_correction.getFloat()-.02)>.000001)
+                                    throw std::runtime_error("Actual cross-model support did not use configured XY exposure correction");
                                 *diagram_wait=0;*repair_stage=233001;mainframe->select_tab(TAB_ID_PREPARE);return;
                             }
                             if(*repair_stage==233001){
@@ -4247,6 +4249,7 @@ void GUI_App::post_init()
                             view->enable_render(true);view->set_as_dirty();view->render(false);
                             if(view->cross_mini_rendered_faces()!=0)throw std::runtime_error("Undo left stale cross-model support solid in actual Prepare view");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual closed cross-model support rendered 360 filled faces in Prepare view and undo removed the display";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real cross-model support used configured nonzero XY correction and preserved connected exposure";
 
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");

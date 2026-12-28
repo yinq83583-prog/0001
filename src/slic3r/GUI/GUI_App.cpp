@@ -3624,7 +3624,8 @@ void GUI_App::post_init()
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             const auto* old=object->config.get().option<ConfigOptionString>("support_manual_mini_links");
-                            if((old&&!old->value.empty())||object->sla_support_points!=*repair_points||std::abs(std::abs(its_volume(printed->support_mesh().its)))-*lattice_volume_before)>.01)
+                            const double final_mini_volume=std::abs(double(its_volume(printed->support_mesh().its)));
+                            if((old&&!old->value.empty())||object->sla_support_points!=*repair_points||std::abs(final_mini_volume-*lattice_volume_before)>.01)
                                 throw std::runtime_error("Actual miniature manual undo failed to restore original native support");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual automatic and clicked miniature model-to-model supports generated native members and both undos restored ordinary support";
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);

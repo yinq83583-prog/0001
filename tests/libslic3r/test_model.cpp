@@ -4278,11 +4278,18 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     REQUIRE(moved.evaluated);CHECK(moved.clear);CHECK(moved.other_instances==1);CHECK(moved.separated_components==1);CHECK(moved.findings.empty());
     const auto joint_moved=print.review_shared_cavity_bore(object->id(),chosen_id,1,middle,2.,object);
     REQUIRE(joint_moved.evaluated);CHECK_FALSE(joint_moved.all_clear);CHECK(joint_moved.clear_instances==2);CHECK(joint_moved.excluded_instances==1);
+    CHECK_FALSE(print.prepare_cavity_bore_placement(object->id(),chosen_id,1,middle,2.,object).valid);
     other_plate->set_offset(Vec3d(80.,25.,0.));
     REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{object->instances.front()->id(),neighbor->id(),other_plate->id()}));
     reprocess();const auto joint_complete=print.review_shared_cavity_bore(object->id(),chosen_id,1,middle,2.,object);
     REQUIRE(joint_complete.evaluated);CHECK(joint_complete.all_clear);CHECK(joint_complete.source_instances==3);CHECK(joint_complete.included_instances==3);CHECK(joint_complete.clear_instances==3);
-    CHECK_FALSE(print.prepare_cavity_bore_placement(object->id(),chosen_id,1,middle,2.,object).valid);
+    const auto shared_placement=print.prepare_cavity_bore_placement(object->id(),chosen_id,1,middle,2.,object);
+    REQUIRE(shared_placement.valid);CHECK(shared_placement.source_instances.size()==3);
+    object->sla_drain_holes.push_back(shared_placement.hole);reprocess();
+    REQUIRE(print.objects().size()==1);CHECK(print.objects().front()->instances().size()==3);CHECK(object->sla_drain_holes.size()==1);
+    const auto shared_after=print.objects().front()->cavity_report();REQUIRE(shared_after.evaluated);CHECK(shared_after.enclosed_components==0);
+    const auto shared_audit=print.review_cavity_bore_placement(object->id(),chosen_id,shared_placement,object);REQUIRE(shared_audit.evaluated);CHECK(shared_audit.affected_instances==3);CHECK(shared_audit.after_components==0);
+    object->sla_drain_holes.clear();reprocess();CHECK(print.objects().front()->cavity_report().enclosed_components==1);CHECK(print.review_cavity_bore_placement(object->id(),chosen_id,shared_placement,object).stale);
 
     // Closed, consistently wound 10x10x10 cup: 6x6 void, open at top,
     // 2mm bottom, no future exterior path until final upper opening.

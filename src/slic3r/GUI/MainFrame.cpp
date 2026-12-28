@@ -4375,7 +4375,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                                 message+=_L("Joint instance review result")+": "+(shared_bore.all_clear?_L("All source instances checked and cleared"):_L("Not cleared"))+"\n";
                                             }else message+=_L("Shared model instance review unavailable")+"\n";
                                             if(shared_bore.limited)message+=_L("Joint instance review exceeded its limits.")+"\n";
-                                            message+=_L("A shared drain changes all copies. This read-only review does not authorize multi-instance placement or certify drainage.")+"\n";
+                                            message+=_L("A shared drain changes all copies. Joint review does not create holes; explicit confirmation of all affected copies is required, and drainage is not certified.")+"\n";
                                         }
                                         message+=_L("A 32-sided conservative envelope with a 0.05 mm margin reviews current plate components. The shell review uses polygonal volume and end slabs; fluid drainage is not proven. No hole is created.")+"\n";
                                     }
@@ -4470,7 +4470,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     Pointf3s bore_lines;
                     const bool bore_checks_clear=report.selected_cavity_bore_solid.valid&&report.selected_cavity_bore_solid.inner_cap_clear&&report.selected_cavity_bore_solid.outer_cap_clear&&report.selected_cavity_bore_clearance.evaluated&&report.selected_cavity_bore_clearance.clear&&bore_plate.evaluated&&bore_plate.clear;
-                    bore_place->Enable(instance_id&&bore_checks_clear&&requested_diameter>0.&&requested_component>0&&po->model_object()&&po->model_object()->instances.size()==1);
+                    bore_place->Enable(instance_id&&bore_checks_clear&&requested_diameter>0.&&requested_component>0&&po->model_object()&&(po->model_object()->instances.size()==1||(shared_bore_check->GetValue()&&shared_bore.evaluated&&shared_bore.all_clear)));
                     if(bore_preview->GetValue()&&requested_diameter>0.&&report.selected_cavity_bore.valid){
                         bore_lines=sla_bore_candidate_wireframe(report.selected_cavity_wall_ray,report.selected_cavity_bore);
                         if(!bore_lines.empty())message+=_L("Candidate wireframe")+": "+(bore_checks_clear?_L("Green: sampled and solid obstacle checks cleared"):_L("Amber: incomplete or obstructed geometry checks"))+"\n";
@@ -4543,7 +4543,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(!m_plater||m_plater->printer_technology()!=ptSLA||m_plater->background_process().running()||m_plater->is_export_gcode_scheduled()||m_plater->is_background_process_update_scheduled()||!m_plater->get_ui_job_worker().is_idle())return nullptr;
                 const auto& selection=m_plater->get_selection();const auto& objects=m_plater->model().objects;
                 const int oi=selection.get_object_idx(),ii=selection.get_instance_idx();
-                if(!selection.is_from_single_instance()||oi<0||ii!=0||size_t(oi)>=objects.size()||objects[size_t(oi)]->id()!=object_id||objects[size_t(oi)]->instances.size()!=1||objects[size_t(oi)]->instances.front()->id().id!=instance_id)return nullptr;
+                if(!selection.is_from_single_instance()||oi<0||ii<0||size_t(oi)>=objects.size()||objects[size_t(oi)]->id()!=object_id||size_t(ii)>=objects[size_t(oi)]->instances.size()||objects[size_t(oi)]->instances[size_t(ii)]->id().id!=instance_id)return nullptr;
                 return objects[size_t(oi)];
             };
             auto candidate_plan=[this,object_id,instance_id,bore_check,bore_diameter,cavity_component,pocket_layer,current_bore_object,detail]()->SLABorePlacementPlan{
@@ -4555,7 +4555,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             bore_place->Bind(wxEVT_BUTTON,[candidate_plan,pending_bore_plan,bore_place,confirm_bore,cancel_bore,detail](wxCommandEvent&){
                 auto plan=candidate_plan();
                 if(!plan.valid){pending_bore_plan->reset();bore_place->Enable(false);confirm_bore->Enable(false);cancel_bore->Enable(false);detail->SetValue(_L("Actual native cutter extension or obstacle clearance could not be verified. No drain hole was added."));return;}
-                detail->SetValue(_L("Place one cylindrical drain hole using the verified physical geometry?")+wxString::Format("\n%.3f mm | %.3f mm | %.3f mm\n",plan.diameter_mm,plan.inner_depth_mm,plan.actual_outer_extension_mm)+_L("Diameter | inward depth | actual native outer extension (mm)")+"\n"+_L("Existing holes and hollowing settings are preserved. The model will be resliced; verify drainage afterwards. No printer job is started."));
+                detail->SetValue(_L("Place one cylindrical drain hole using the verified physical geometry?")+wxString::Format("\n%.3f mm | %.3f mm | %.3f mm\n",plan.diameter_mm,plan.inner_depth_mm,plan.actual_outer_extension_mm)+_L("Diameter | inward depth | actual native outer extension (mm)")+"\n"+_L("Affected shared model copies")+wxString::Format(": %llu\n",static_cast<unsigned long long>(plan.source_instances.size()))+(plan.source_instances.size()>1?_L("This single object-level hole will be placed on every listed model copy.")+"\n":wxString{})+_L("Existing holes and hollowing settings are preserved. The model will be resliced; verify drainage afterwards. No printer job is started."));
                 *pending_bore_plan=std::move(plan);bore_place->Enable(false);confirm_bore->Enable(true);cancel_bore->Enable(true);
             });
             cancel_bore->Bind(wxEVT_BUTTON,[pending_bore_plan,confirm_bore,cancel_bore,scan_cavities](wxCommandEvent&){
@@ -4564,7 +4564,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             confirm_bore->Bind(wxEVT_BUTTON,[this,candidate_plan,current_bore_object,pending_bore_plan,bore_place,confirm_bore,cancel_bore,detail,committed_bore,&dialog](wxCommandEvent&){
                 if(!pending_bore_plan->has_value())return;
                 auto fresh=candidate_plan();auto* object=current_bore_object();const auto& plan=pending_bore_plan->value();
-                if(!object||!fresh.valid||fresh.hole!=plan.hole||std::abs(fresh.actual_outer_extension_mm-plan.actual_outer_extension_mm)>.001){pending_bore_plan->reset();bore_place->Enable(false);confirm_bore->Enable(false);cancel_bore->Enable(false);detail->SetValue(_L("The verified candidate changed before confirmation. No drain hole was added."));return;}
+                const bool same_copies=fresh.source_instances.size()==plan.source_instances.size()&&std::equal(fresh.source_instances.begin(),fresh.source_instances.end(),plan.source_instances.begin(),[](const auto& a,const auto& b){return a.instance_id==b.instance_id&&a.shift==b.shift&&a.rotation==b.rotation&&a.source_matrix.matrix().isApprox(b.source_matrix.matrix(),1.e-9);});
+                if(!object||!fresh.valid||!same_copies||fresh.hole!=plan.hole||std::abs(fresh.actual_outer_extension_mm-plan.actual_outer_extension_mm)>.001){pending_bore_plan->reset();bore_place->Enable(false);confirm_bore->Enable(false);cancel_bore->Enable(false);detail->SetValue(_L("The verified candidate changed before confirmation. No drain hole was added."));return;}
                 m_plater->take_snapshot("Place verified SLA candidate drain hole");
                 object->sla_drain_holes.push_back(fresh.hole);
                 m_last_sla_bore_placement=std::make_shared<SLABorePlacementPlan>(std::move(fresh));
@@ -4590,6 +4591,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxString value=_L("Actual placed candidate review")+wxString::Format(": #%llu\n",static_cast<unsigned long long>(report.hole_index));
                 value+=_L("Enclosed components before / after")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(report.before_components),static_cast<unsigned long long>(report.after_components));
                 value+=_L("Enclosed void volume before / after")+wxString::Format(": %.3f / %.3f mm³\n",report.before_enclosed_volume_mm3,report.after_enclosed_volume_mm3);
+                value+=_L("Affected shared model copies")+wxString::Format(": %llu\n",static_cast<unsigned long long>(report.affected_instances));
                 value+=_L("Source model bottom Z change")+wxString::Format(": %.3f mm\n",report.source_bottom_z_delta_mm);
                 if(std::abs(report.source_bottom_z_delta_mm)>.002)value+=_L("Source shape is compared relative to its measured bottom Z; absolute height changed. The observed cavity comparison is not a hole-only causation proof.")+"\n";
                 value+=_L("Source triangle winding changes")+wxString::Format(": %llu\n",static_cast<unsigned long long>(report.source_winding_changes));

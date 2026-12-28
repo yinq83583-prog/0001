@@ -4257,7 +4257,7 @@ void GUI_App::post_init()
                                             auto click=[&](wxWindow* button){wxCommandEvent e(wxEVT_BUTTON,button->GetId());e.SetEventObject(button);button->GetEventHandler()->ProcessEvent(e);};
                                             if(place&&confirm&&cancel&&place->IsEnabled()){
                                                 click(place);
-                                                const bool staged=confirm->IsEnabled()&&cancel->IsEnabled()&&detail->GetValue().Contains(wxString::Format("%.3f",expected_extension));
+                                                const bool staged=confirm->IsEnabled()&&cancel->IsEnabled()&&detail->GetValue().Contains(wxString::Format("%.3f",expected_extension))&&detail->GetValue().Contains(_L("Affected shared model copies")+": 1");
                                                 if(staged){click(cancel);const auto& objects=plater_->model().objects;
                                                     const bool canceled=objects.size()==1&&objects.front()->sla_drain_holes.empty()&&!confirm->IsEnabled()&&place->IsEnabled();
                                                     if(canceled){click(place);const bool ready=confirm->IsEnabled()&&detail->GetValue().Contains(wxString::Format("%.3f",expected_extension));
@@ -4335,6 +4335,7 @@ void GUI_App::post_init()
                             const auto restored=printed->cavity_report();
                             if(!restored.evaluated||restored.enclosed_components!=1||!object->sla_drain_holes.empty())throw std::runtime_error("One undo did not restore actual closed cavity and hole metadata");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual candidate drain canceled then confirmed native extended cutter resliced and undo restored closed cavity";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual candidate explicit shared-copy count confirmed in native dialog";
                             *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
                             // Test a real watertight open cup before returning to
                             // the original solid fixture. Native layer regions

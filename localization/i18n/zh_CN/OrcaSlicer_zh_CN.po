@@ -43812,3 +43812,15 @@ msgstr "联合实例检查超出限制。"
 
 msgid "A shared drain changes all copies. This read-only review does not authorize multi-instance placement or certify drainage."
 msgstr "共享排液孔将影响全部副本。本只读复核不会执行多实例放置，也不证明实际排液。"
+
+
+msgid "A shared drain changes all copies. Joint review does not create holes; explicit confirmation of all affected copies is required, and drainage is not certified."
+msgstr "共享排液孔影响全部副本。联合检查本身不创建孔；必须明确确认所有受影响副本，且不保证实际排液。"
+
+
+msgid "Affected shared model copies"
+msgstr "受影响的共享模型副本"
+
+
+msgid "This single object-level hole will be placed on every listed model copy."
+msgstr "这一个对象级排液孔将同步放置到全部列出的模型副本。"

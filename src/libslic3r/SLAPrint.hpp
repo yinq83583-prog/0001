@@ -329,6 +329,12 @@ struct SLASharedBoreReview {
     double actual_outer_extension_mm=0.;
     std::vector<SLASharedBoreFinding> findings;
 };
+struct SLABorePlacementInstance {
+    size_t instance_id=0;
+    Point shift=Point(0,0);
+    float rotation=0.f;
+    Transform3d source_matrix=Transform3d::Identity();
+};
 struct SLABorePlacementPlan {
     bool valid=false;
     sla::DrainHole hole;
@@ -340,6 +346,7 @@ struct SLABorePlacementPlan {
     bool left_handed=false;
     indexed_triangle_set source_mesh;
     Transform3d source_instance_matrix=Transform3d::Identity();
+    std::vector<SLABorePlacementInstance> source_instances;
     std::vector<std::pair<std::string,std::string>> source_config;
     sla::DrainHoles expected_holes;
 };
@@ -439,7 +446,7 @@ struct SLADrainCoreReport {
 };
 struct SLABorePlacementReview {
     bool evaluated=false,stale=false,waiting=false,limited=false;
-    size_t before_components=0,after_components=0,hole_index=0,source_winding_changes=0;
+    size_t before_components=0,after_components=0,hole_index=0,source_winding_changes=0,affected_instances=0;
     double before_enclosed_volume_mm3=0.,after_enclosed_volume_mm3=0.,original_core_mm3=0.,model_residual_mm3=0.,support_residual_mm3=0.,source_bottom_z_delta_mm=0.;
     SLADrainConnectivity connectivity;
 };

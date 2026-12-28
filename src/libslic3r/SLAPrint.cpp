@@ -2318,8 +2318,20 @@ SLABorePlacementPlan SLAPrint::prepare_cavity_bore_placement(ObjectID selected_o
     SLABorePlacementPlan plan;
     if(!component||!selected_instance||!std::isfinite(diameter_mm)||diameter_mm<.5||diameter_mm>30.)return plan;
     const auto* object=get_print_object_by_model_object_id(selected_object);
-    if(!object||!object->model_object()||object->model_object()->instances.size()!=1||object->instances().size()!=1||
-       object->instances().front().instance_id.id!=selected_instance||!object->is_step_done(slaposObjectSlice))return plan;
+    if(!object||!object->model_object()||!object->is_step_done(slaposObjectSlice))return plan;
+    const ModelObject* source_model=authoritative_source?authoritative_source:object->model_object();
+    if(source_model->id()!=selected_object||source_model->instances.empty()||source_model->instances.size()!=object->instances().size()||
+       source_model->instances.size()>64||source_model->sla_drain_holes!=object->model_object()->sla_drain_holes)return plan;
+    const auto chosen=std::find_if(object->instances().begin(),object->instances().end(),[&](const auto& i){return i.instance_id.id==selected_instance;});
+    const auto source_chosen=std::find_if(source_model->instances.begin(),source_model->instances.end(),[&](const auto* i){return i&&i->id().id==selected_instance;});
+    if(chosen==object->instances().end()||source_chosen==source_model->instances.end())return plan;
+    // A saved object-level hole affects every copy. Exclude an edit entirely
+    // unless every source instance is present and the actual extended joint
+    // obstacle review clears the whole group.
+    if(source_model->instances.size()>1){
+        const auto shared=review_shared_cavity_bore(selected_object,selected_instance,component,layer,diameter_mm,source_model);
+        if(!shared.evaluated||!shared.all_clear)return plan;
+    }
     // Recompute against the current slice, not an earlier GUI preview.
     const auto report=object->cavity_report(500000,false,0,0.,component,layer,diameter_mm);
     const auto& center=report.selected_cavity_wall_ray;const auto& bore=report.selected_cavity_bore;
@@ -2356,11 +2368,16 @@ SLABorePlacementPlan SLAPrint::prepare_cavity_bore_placement(ObjectID selected_o
     plan.hole=hole;plan.actual_outer_extension_mm=extension;plan.inner_depth_mm=hole.height;plan.diameter_mm=2.*hole.radius;
     plan.object_id=selected_object.id;plan.instance_id=selected_instance;plan.source_stamp=object->step_state_with_timestamp(slaposObjectSlice).timestamp;
     plan.before_components=report.enclosed_components;plan.before_enclosed_volume_mm3=report.enclosed_volume_mm3;
-    plan.shift=object->instances().front().shift;plan.rotation=object->instances().front().rotation;plan.left_handed=object->is_left_handed();
-    const ModelObject* source_model=authoritative_source?authoritative_source:object->model_object();
-    if(source_model->id()!=selected_object||source_model->instances.size()!=1||source_model->instances.front()->id().id!=selected_instance||source_model->sla_drain_holes!=object->model_object()->sla_drain_holes)return {};
+    plan.shift=chosen->shift;plan.rotation=chosen->rotation;plan.left_handed=object->is_left_handed();
     plan.source_mesh=source_model->raw_mesh().its;
-    plan.source_instance_matrix=source_model->instances.front()->get_matrix();
+    plan.source_instance_matrix=(*source_chosen)->get_matrix();
+    for(const auto* instance:source_model->instances){
+        if(!instance)return {};
+        const auto id=instance->id().id;const auto native=std::find_if(object->instances().begin(),object->instances().end(),[&](const auto& x){return x.instance_id.id==id;});
+        const auto matrix=instance->get_matrix();
+        if(native==object->instances().end()||!matrix.matrix().allFinite())return {};
+        plan.source_instances.push_back({id,native->shift,native->rotation,matrix});
+    }
     if(plan.source_mesh.indices.size()>500000||plan.source_mesh.vertices.size()>1000000||!plan.source_instance_matrix.matrix().allFinite())return {};
     for(const auto& key:object->config().keys())plan.source_config.emplace_back(key,object->config().opt_serialize(key));
     plan.expected_holes=object->model_object()->sla_drain_holes;plan.expected_holes.push_back(hole);plan.hole_index=plan.expected_holes.size();
@@ -2371,16 +2388,25 @@ SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_
 {
     SLABorePlacementReview out;
     const auto* object=get_print_object_by_model_object_id(selected_object);
-    if(!baseline.valid||baseline.object_id!=selected_object.id||baseline.instance_id!=selected_instance||!object||!object->model_object()||object->instances().size()!=1||
-       object->instances().front().instance_id.id!=selected_instance||object->model_object()->sla_drain_holes!=baseline.expected_holes||
-       object->instances().front().shift!=baseline.shift||object->instances().front().rotation!=baseline.rotation||object->is_left_handed()!=baseline.left_handed){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: object, instance, saved holes or placement mismatch";out.stale=true;return out;}
-    if(!object->is_step_done(slaposObjectSlice)||!object->is_step_done(slaposSliceSupports)||object->step_state_with_timestamp(slaposObjectSlice).timestamp==baseline.source_stamp){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: native slice records not ready or stamp unchanged";out.waiting=true;return out;}
-    // The native transformed mesh can be reordered/recentered during an
-    // unchanged GUI model update. Compare the actual original model in its
-    // physical instance frame, preserving oriented triangle multiplicity,
-    // independently of index/vertex ordering; do not align changed models.
+    if(!baseline.valid||baseline.object_id!=selected_object.id||baseline.instance_id!=selected_instance||!object||!object->model_object()||
+       baseline.source_instances.empty()||object->instances().size()!=baseline.source_instances.size()||
+       object->model_object()->sla_drain_holes!=baseline.expected_holes||object->is_left_handed()!=baseline.left_handed){out.stale=true;return out;}
+    const auto chosen=std::find_if(object->instances().begin(),object->instances().end(),[&](const auto& i){return i.instance_id.id==selected_instance;});
+    if(chosen==object->instances().end()||chosen->shift!=baseline.shift||chosen->rotation!=baseline.rotation){out.stale=true;return out;}
+    if(!object->is_step_done(slaposObjectSlice)||!object->is_step_done(slaposSliceSupports)||object->step_state_with_timestamp(slaposObjectSlice).timestamp==baseline.source_stamp){out.waiting=true;return out;}
     const ModelObject* source_model=authoritative_source?authoritative_source:object->model_object();
-    if(source_model->id()!=selected_object||source_model->instances.size()!=1||source_model->instances.front()->id().id!=selected_instance||source_model->sla_drain_holes!=baseline.expected_holes){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: authoritative model identity or holes mismatch";out.stale=true;return out;}
+    if(source_model->id()!=selected_object||source_model->instances.size()!=baseline.source_instances.size()||source_model->sla_drain_holes!=baseline.expected_holes){out.stale=true;return out;}
+    const auto source_chosen=std::find_if(source_model->instances.begin(),source_model->instances.end(),[&](const auto* i){return i&&i->id().id==selected_instance;});
+    if(source_chosen==source_model->instances.end()){out.stale=true;return out;}
+    for(const auto& saved:baseline.source_instances){
+        const auto native=std::find_if(object->instances().begin(),object->instances().end(),[&](const auto& x){return x.instance_id.id==saved.instance_id;});
+        const auto current=std::find_if(source_model->instances.begin(),source_model->instances.end(),[&](const auto* x){return x&&x->id().id==saved.instance_id;});
+        if(native==object->instances().end()||current==source_model->instances.end()||native->shift!=saved.shift||native->rotation!=saved.rotation){out.stale=true;return out;}
+        if(saved.instance_id!=selected_instance){const auto matrix=(*current)->get_matrix();
+            if(!matrix.matrix().allFinite()||!matrix.linear().isApprox(saved.source_matrix.linear(),1.e-6)||
+                (matrix.translation().head<2>()-saved.source_matrix.translation().head<2>()).norm()>.002){out.stale=true;return out;}}
+    }
+    out.affected_instances=baseline.source_instances.size();
     const auto actual_mesh=source_model->raw_mesh();
     const auto& actual=actual_mesh.its;const auto& expected=baseline.source_mesh;
     if(actual.indices.size()!=expected.indices.size()||actual.indices.size()>500000||actual.vertices.size()>1000000){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source face count changed or limit exceeded";out.stale=true;return out;}
@@ -2400,7 +2426,7 @@ SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_
     auto key=[=](const Face& face){const Vec3d center=(face[0]+face[1]+face[2])/3.;
         return Key{int64_t(std::floor(center.x()/cell)),int64_t(std::floor(center.y()/cell)),int64_t(std::floor(center.z()/cell))};};
     std::vector<Face> old_faces,new_faces;
-    if(!physical_faces(expected,baseline.source_instance_matrix,old_faces)||!physical_faces(actual,source_model->instances.front()->get_matrix(),new_faces)){
+    if(!physical_faces(expected,baseline.source_instance_matrix,old_faces)||!physical_faces(actual,(*source_chosen)->get_matrix(),new_faces)){
         BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: physical source triangle extraction failed";out.stale=true;return out;
     }
     // SLA model geometry is normalized relative to its own physical bottom.

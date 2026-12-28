@@ -2,6 +2,8 @@
 #include "MainFrame.hpp"
 
 #include <wx/scrolwin.h>
+#include <wx/slider.h>
+#include <wx/timer.h>
 #include <wx/event.h>
 #include <wx/button.h>
 #include <wx/dialog.h>
@@ -1240,6 +1242,66 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             } catch(const std::exception& e) {
                 wxMessageBox(from_u8(e.what()),_L("SLA solid Boolean"),wxOK|wxICON_WARNING,this);
             }
+        });
+        auto* hollow_inspect=new wxButton(workspace,wxID_ANY,_L("Inspect hollow section"));
+        hollow_inspect->SetName("entropy-sla-hollow-inspect");
+        workspace_sizer->Add(hollow_inspect,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        hollow_inspect->Bind(wxEVT_UPDATE_UI,[this,hollow_inspect,workspace,points_ready](wxUpdateUIEvent& e){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(hollow_inspect->IsShown()!=visible){hollow_inspect->Show(visible);workspace->Layout();}
+            e.Enable(points_ready()&&m_plater->get_selection().is_from_single_object());
+        });
+        hollow_inspect->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
+            if(!points_ready())return;
+            if(auto* existing=wxWindow::FindWindowByName("entropy-sla-hollow-inspect-dialog")){existing->Raise();return;}
+            auto* view=m_plater->get_view3D_canvas3D();
+            const auto bounds=view?view->begin_sla_hollow_section():std::optional<SLAHollowSectionBounds>{};
+            if(!bounds){
+                wxMessageBox(_L("Select a single prepared hollow model with its actual native shell ready (up to 1,000,000 displayed faces). Exit other editing tools first."),_L("Inspect hollow section"),wxOK|wxICON_INFORMATION,this);return;
+            }
+            // Modeless: the user may orbit the actual clipped scene while
+            // adjusting physical height. This is only a view operation.
+            auto* dialog=new wxDialog(this,wxID_ANY,_L("Inspect hollow section"),wxDefaultPosition,FromDIP(wxSize(440,245)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER|wxSTAY_ON_TOP);
+            dialog->SetName("entropy-sla-hollow-inspect-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* help=new wxStaticText(dialog,wxID_ANY,_L("Display-only horizontal cut of the visible scene. Height is measured from the selected actual hollow model bottom; supports, slices and project geometry are not modified."));
+            help->Wrap(FromDIP(410));layout->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* status=new wxStaticText(dialog,wxID_ANY,wxEmptyString);status->SetName("entropy-sla-hollow-inspect-value");layout->Add(status,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto* slider=new wxSlider(dialog,wxID_ANY,500,0,1000,wxDefaultPosition,wxDefaultSize,wxSL_HORIZONTAL);
+            slider->SetName("entropy-sla-hollow-inspect-height");layout->Add(slider,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* row=new wxBoxSizer(wxHORIZONTAL);
+            auto* play=new wxButton(dialog,wxID_ANY,_L("Play section sweep"));play->SetName("entropy-sla-hollow-inspect-play");
+            play->Enable(bounds->faces<=200000);row->Add(play,0,wxALL,FromDIP(4));
+            auto* close=new wxButton(dialog,wxID_CLOSE,_L("Restore full view"));close->SetName("entropy-sla-hollow-inspect-close");row->AddStretchSpacer();row->Add(close,0,wxALL,FromDIP(4));
+            layout->Add(row,0,wxEXPAND|wxALL,FromDIP(4));
+            if(bounds->faces>200000){auto* large_note=new wxStaticText(dialog,wxID_ANY,_L("Sweep animation is limited to 200,000 displayed faces; manual height remains available."));large_note->Wrap(FromDIP(410));layout->Add(large_note,0,wxEXPAND|wxALL,FromDIP(5));}
+            auto timer=std::make_shared<wxTimer>(dialog);
+            auto apply=[this,view,bounds,slider,status,timer,play](){
+                if(!m_plater||m_plater->printer_technology()!=ptSLA||m_plater->get_view3D_canvas3D()!=view||
+                    !view->set_sla_hollow_section_fraction(double(slider->GetValue())/1000.)){
+                    timer->Stop();play->Enable(false);slider->Enable(false);
+                    status->SetLabel(_L("The selected hollow geometry changed. Close and reopen inspection."));return false;
+                }
+                const double h=(bounds->top_z-bounds->bottom_z)*slider->GetValue()/1000.;
+                status->SetLabel(_L("Height above model bottom")+wxString::Format(": %.2f mm | ",h)+_L("World Z")+wxString::Format(": %.2f mm",bounds->bottom_z+h));return true;
+            };
+            slider->Bind(wxEVT_SLIDER,[timer,play,apply](wxCommandEvent&){timer->Stop();play->SetLabel(_L("Play section sweep"));apply();});
+            play->Bind(wxEVT_BUTTON,[slider,timer,play,apply](wxCommandEvent&){
+                if(timer->IsRunning()){timer->Stop();play->SetLabel(_L("Play section sweep"));return;}
+                slider->SetValue(1000);if(apply()){play->SetLabel(_L("Pause section sweep"));timer->Start(100);}
+            });
+            dialog->Bind(wxEVT_TIMER,[slider,timer,play,apply](wxTimerEvent&){
+                slider->SetValue(std::max(50,slider->GetValue()-40));
+                if(!apply()||slider->GetValue()<=50){timer->Stop();play->SetLabel(_L("Play section sweep"));}
+            },timer->GetId());
+            close->Bind(wxEVT_BUTTON,[dialog](wxCommandEvent&){dialog->Close();});
+            dialog->Bind(wxEVT_CLOSE_WINDOW,[this,dialog,view,timer](wxCloseEvent&){
+                timer->Stop();
+                if(m_plater&&m_plater->get_view3D_canvas3D()==view)view->clear_sla_hollow_section();
+                dialog->Destroy();
+            });
+            dialog->SetSizer(layout);dialog->SetMinSize(FromDIP(wxSize(420,250)));dialog->Layout();
+            apply();dialog->CentreOnParent();dialog->Show();
         });
         auto* main_cavity=new wxButton(workspace,wxID_ANY,_L("Hollow cavity options"));
         main_cavity->SetName("entropy-sla-main-cavity");

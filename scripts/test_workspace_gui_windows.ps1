@@ -332,6 +332,7 @@ try {
                 $log -notmatch 'Workspace smoke: real weak contact repair added verified surface contacts, contacts=[1-9]' -or
                 $log -notmatch 'Workspace smoke: one undo restored SLA weak contact repair' -or
                 $log -notmatch 'Workspace smoke: actual SLA main cavity dialog retained one of two closed cavities' -or
+                $log -notmatch 'Workspace smoke: actual hollow section modeless height sweep and full view restore preserved native geometry' -or
                 $log -notmatch 'Workspace smoke: one undo restored two native SLA hollow cavities and layer sections' -or
                 $log -notmatch 'Workspace smoke: real SLA open lattice GUI added native internal material and layer sections' -or
                 $log -notmatch 'Workspace smoke: one undo restored actual SLA cavity mesh and material layers after lattice' -or

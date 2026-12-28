@@ -117,8 +117,27 @@ void MeshClipper::set_transformation(const Geometry::Transformation& trafo)
     }
 }
 
+double MeshClipper::actual_cut_area_mm2() const
+{
+    if(!m_result)return 0.;
+    const auto matrix=m_result->trafo.linear();
+    const double scale=matrix.col(0).cross(matrix.col(1)).norm()*SCALING_FACTOR*SCALING_FACTOR;
+    double total=0.;
+    for(const auto& island:m_result->cut_islands)if(!island.disabled)total+=island.expoly.area()*scale;
+    return total;
+}
+
+size_t MeshClipper::actual_cut_holes() const
+{
+    if(!m_result)return 0;
+    size_t count=0;
+    for(const auto& island:m_result->cut_islands)if(!island.disabled)count+=island.expoly.holes.size();
+    return count;
+}
+
 void MeshClipper::render_cut(const ColorRGBA& color, const std::vector<size_t>* ignore_idxs)
 {
+    m_last_cut_rendered=false;
     if (! m_result)
         recalculate_triangles();
     GLShaderProgram* curr_shader = wxGetApp().get_current_shader();
@@ -136,7 +155,9 @@ void MeshClipper::render_cut(const ColorRGBA& color, const std::vector<size_t>* 
                 continue;
             CutIsland& isl = m_result->cut_islands[i];
             isl.model.set_color(isl.disabled ? ColorRGBA(0.5f, 0.5f, 0.5f, 1.f) : color);
+            const bool initialized=isl.model.is_initialized();
             isl.model.render();
+            m_last_cut_rendered|=initialized;
         }
         shader->stop_using();
     }

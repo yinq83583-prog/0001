@@ -43881,3 +43881,33 @@ msgstr "世界 X/Y 排液孔倾角无效。"
 
 msgid "Projects containing a custom polygon hole use newer drain metadata. Save as a new project and keep the original. Do not reopen and resave that project with a build older than Build 213; ordinary holes in the same metadata group may also be lost."
 msgstr "含自定义多边形孔的工程使用新版排液孔数据。请另存为并保留原工程；不要在低于 Build 213 的旧版打开后重新保存该工程，同一数据组中的普通孔也可能丢失。"
+
+msgid "Inspect hollow section"
+msgstr "镂空内壁剖切"
+
+msgid "Select a single prepared hollow model with its actual native shell ready (up to 1,000,000 displayed faces). Exit other editing tools first."
+msgstr "请选择一个已生成真实原生内壁的镂空模型实例（显示网格最多 100 万面），并先退出其他编辑工具。"
+
+msgid "Display-only horizontal cut of the visible scene. Height is measured from the selected actual hollow model bottom; supports, slices and project geometry are not modified."
+msgstr "仅对当前可见场景进行水平剖切显示，高度以所选真实镂空模型底部为基准；不修改支撑、切片及工程几何。"
+
+msgid "Play section sweep"
+msgstr "播放剖切展开"
+
+msgid "Pause section sweep"
+msgstr "暂停剖切展开"
+
+msgid "Restore full view"
+msgstr "恢复完整视图"
+
+msgid "Sweep animation is limited to 200,000 displayed faces; manual height remains available."
+msgstr "超过 20 万显示三角面时不播放动画，仍可手动调节高度。"
+
+msgid "The selected hollow geometry changed. Close and reopen inspection."
+msgstr "所选镂空几何已变化，请关闭并重新打开剖切检查。"
+
+msgid "Height above model bottom"
+msgstr "距模型底部高度"
+
+msgid "World Z"
+msgstr "世界 Z 高度"

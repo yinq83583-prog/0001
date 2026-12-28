@@ -2564,8 +2564,78 @@ ModelInstanceEPrintVolumeState GLCanvas3D::check_volumes_outside_state(ObjectFil
     return state;
 }
 
+// Only the actual prepared SLA hollow geometry can start this inspection.
+// The displayed GL raycaster mesh and its native drill timestamp must match;
+// do not inspect an unprocessed original source as though it were a shell.
+const GLVolume* GLCanvas3D::selected_sla_hollow_volume() const
+{
+    if(m_canvas_type!=CanvasView3D||current_printer_technology()!=ptSLA||!m_model||!m_process||m_process->running()||
+        !m_selection.is_from_single_object()||m_gizmos.get_current_type()!=GLGizmosManager::Undefined)return nullptr;
+    auto* plater=wxGetApp().plater();
+    if(!plater||plater->is_background_process_update_scheduled())return nullptr;
+    const int idx=m_selection.get_object_idx(),instance=m_selection.get_instance_idx();
+    if(idx<0||instance<0||size_t(idx)>=m_model->objects.size())return nullptr;
+    const auto* object=m_model->objects[size_t(idx)];
+    if(!object||size_t(instance)>=object->instances.size())return nullptr;
+    const auto* print=sla_print();const auto* po=print?print->get_print_object_by_model_object_id(object->id()):nullptr;
+    if(!po||!po->is_step_done(slaposDrillHoles)||!po->has_mesh(slaposDrillHoles)||po->hollowed_interior_mesh().indices.empty())return nullptr;
+    const size_t stamp=po->step_state_with_timestamp(slaposDrillHoles).timestamp;
+    for(const auto* volume:m_volumes.volumes){
+        if(volume&&volume->is_active&&!volume->disabled&&!volume->is_modifier&&volume->object_idx()==idx&&volume->instance_idx()==instance&&
+           volume->volume_idx()==0&&volume->mesh_raycaster&&!volume->offsets.empty()&&volume->offsets.front()==stamp)
+            return volume;
+    }
+    return nullptr;
+}
+
+const GLVolume* GLCanvas3D::valid_sla_hollow_section_volume() const
+{
+    if(!m_sla_hollow_section)return nullptr;
+    const auto* volume=selected_sla_hollow_volume();if(!volume)return nullptr;
+    const auto& state=*m_sla_hollow_section;
+    const auto* object=m_model->objects[size_t(volume->object_idx())];
+    if(object->id().id!=state.bounds.object_id||object->instances[size_t(volume->instance_idx())]->id().id!=state.bounds.instance_id||
+        volume->offsets.front()!=state.bounds.stamp||volume->mesh_raycaster->shared_mesh().get()!=state.mesh.get()||
+        !volume->world_matrix().matrix().isApprox(state.scene.matrix(),1e-7))return nullptr;
+    return volume;
+}
+
+std::optional<SLAHollowSectionBounds> GLCanvas3D::begin_sla_hollow_section()
+{
+    const auto* volume=selected_sla_hollow_volume();if(!volume)return std::nullopt;
+    auto mesh=volume->mesh_raycaster->shared_mesh();if(!mesh||mesh->empty()||mesh->its.indices.size()>1000000)return std::nullopt;
+    const Transform3d scene=volume->world_matrix();
+    if(!scene.matrix().allFinite()||std::abs(scene.linear().determinant())<1e-12)return std::nullopt;
+    const auto box=mesh->transformed_bounding_box(scene,0.);
+    if(!box.defined||!box.min.allFinite()||!box.max.allFinite()||box.max.z()-box.min.z()<.001)return std::nullopt;
+    const auto* object=m_model->objects[size_t(volume->object_idx())];
+    SLAHollowSection state;
+    state.bounds={object->id().id,object->instances[size_t(volume->instance_idx())]->id().id,volume->offsets.front(),mesh->its.indices.size(),box.min.z(),box.max.z()};
+    state.scene=scene;state.mesh=std::move(mesh);state.fraction=.5;
+    m_sla_hollow_section=std::move(state);
+    m_sla_hollow_cap_area=0.;m_sla_hollow_cap_holes=0;m_sla_hollow_cap_rendered=false;
+    _on_section_view_changed();
+    return m_sla_hollow_section->bounds;
+}
+
+bool GLCanvas3D::set_sla_hollow_section_fraction(double fraction)
+{
+    if(!std::isfinite(fraction)||!valid_sla_hollow_section_volume()){clear_sla_hollow_section();return false;}
+    m_sla_hollow_section->fraction=std::clamp(fraction,0.,1.);
+    m_sla_hollow_cap_area=0.;m_sla_hollow_cap_holes=0;m_sla_hollow_cap_rendered=false;
+    _on_section_view_changed();return true;
+}
+
+void GLCanvas3D::clear_sla_hollow_section()
+{
+    if(!m_sla_hollow_section)return;
+    m_sla_hollow_section.reset();m_sla_hollow_cap_area=0.;m_sla_hollow_cap_holes=0;m_sla_hollow_cap_rendered=false;
+    _on_section_view_changed();
+}
+
 void GLCanvas3D::set_section_view_ratio(double ratio)
 {
+    clear_sla_hollow_section();
     ratio = std::clamp(ratio, 0., 1.);
     if (ratio == m_section_view->ratio)
         return;
@@ -2582,12 +2652,14 @@ void GLCanvas3D::set_section_view_ratio(double ratio)
 
 void GLCanvas3D::toggle_section_view()
 {
+    if(m_sla_hollow_section){clear_sla_hollow_section();return;}
     const double last_ratio = m_section_view->last_ratio;
     set_section_view_ratio(is_section_view_active() ? 0. : last_ratio > 0. ? last_ratio : 0.5);
 }
 
 void GLCanvas3D::align_section_view_to_camera()
 {
+    clear_sla_hollow_section();
     m_section_view->normal = -wxGetApp().plater()->get_camera().get_dir_forward();
     _on_section_view_changed();
 }
@@ -11243,6 +11315,8 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
 
 void GLCanvas3D::_render_section_view_caps()
 {
+    m_sla_hollow_cap_area=0.;m_sla_hollow_cap_holes=0;m_sla_hollow_cap_rendered=false;
+    const GLVolume* inspected=valid_sla_hollow_section_volume();
     // A gizmo with its own clipper draws its own cut faces.
     const ClippingPlane plane = m_gizmos.get_clipping_plane().has_value() ? ClippingPlane::ClipsNothing() : _get_section_view_plane();
     if (!plane.is_active() || m_model == nullptr) {
@@ -11266,13 +11340,25 @@ void GLCanvas3D::_render_section_view_caps()
 
         auto node = m_section_view_caps.extract(volume);
         MeshClipper& clipper = node ? caps.insert(std::move(node)).position->second : caps[volume];
-        clipper.set_mesh(object->volumes[volume->volume_idx()]->mesh().its);
+        // In SLA the first displayed volume can be replaced by the
+        // actual native hollowed/drilled preview mesh. Its cap must cut
+        // that same mesh, not refill the cavity with the source solid.
+        if(current_printer_technology()==ptSLA&&volume->mesh_raycaster){
+            const auto mesh=volume->mesh_raycaster->shared_mesh();
+            if(!mesh||mesh->empty())continue;
+            clipper.set_mesh(AnyPtr<const indexed_triangle_set>(std::shared_ptr<const indexed_triangle_set>(mesh,&mesh->its)));
+        } else clipper.set_mesh(object->volumes[volume->volume_idx()]->mesh().its);
         clipper.set_plane(plane);
         clipper.set_transformation(Geometry::Transformation(volume->world_matrix()));
         // No cut face below the plate.
         if (m_canvas_type != CanvasAssembleView)
             clipper.set_limiting_plane(ClippingPlane(Vec3d::UnitZ(), -SINKING_Z_THRESHOLD));
         clipper.render_cut({ 0.25f, 0.25f, 0.25f, 1.0f });
+        if(volume==inspected&&clipper.has_valid_contour()&&clipper.actual_cut_rendered()){
+            m_sla_hollow_cap_area=clipper.actual_cut_area_mm2();
+            m_sla_hollow_cap_holes=clipper.actual_cut_holes();
+            m_sla_hollow_cap_rendered=true;
+        }
     }
     m_section_view_caps = std::move(caps);
 }
@@ -14091,6 +14177,8 @@ Vec3d GLCanvas3D::_mouse_to_bed_3d(const Point& mouse_pos)
 
 ClippingPlane GLCanvas3D::_get_section_view_plane() const
 {
+    if(valid_sla_hollow_section_volume())
+        return ClippingPlane(Vec3d::UnitZ(),sla_hollow_section_z());
     const SectionView& section_view = *m_section_view;
     if (section_view.ratio == 0.)
         return ClippingPlane::ClipsNothing();

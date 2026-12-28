@@ -134,6 +134,7 @@
 #include <wx/msgdlg.h>
 #include <wx/setup.h>
 #include <wx/timer.h>
+#include <wx/slider.h>
 #include <wx/snglinst.h>
 #include <wx/image.h>
 #include <wx/settings.h>
@@ -7576,7 +7577,27 @@ void GUI_App::post_init()
                             plater_->changed_mesh(0);plater_->select_all();
                             *repair_stage=170;plater_->reslice_SLA_hollowing(*object);return;
                         }
-                        if(*repair_stage==170 || *repair_stage==171 || *repair_stage==173) {
+                        if(*repair_stage==1700){
+                            auto* object=find_object();auto* view=plater_->get_view3D_canvas3D();
+                            const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!view||!printed)return;
+                            auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-hollow-inspect-dialog"));
+                            auto* slider=dialog?dynamic_cast<wxSlider*>(wxWindow::FindWindowByName("entropy-sla-hollow-inspect-height",dialog)):nullptr;
+                            auto* play=dialog?wxWindow::FindWindowByName("entropy-sla-hollow-inspect-play",dialog):nullptr;
+                            auto* close=dialog?wxWindow::FindWindowByName("entropy-sla-hollow-inspect-close",dialog):nullptr;
+                            if(!dialog||!slider||!play||!close)throw std::runtime_error("Actual modeless SLA inspection dialog lost during sweep");
+                            if(slider->GetValue()>=1000)return;
+                            if(slider->GetValue()<50||!view->is_sla_hollow_section_active())throw std::runtime_error("Actual native section animation lost physical height");
+                            wxCommandEvent close_event(wxEVT_BUTTON,close->GetId());close_event.SetEventObject(close);close->GetEventHandler()->ProcessEvent(close_event);
+                            view->render(false);
+                            if(view->is_sla_hollow_section_active()||view->sla_hollow_cap_rendered()||
+                               printed->step_state_with_timestamp(slaposObjectSlice).timestamp!=*repair_before||
+                               its_split(printed->hollowed_interior_mesh()).size()!=2)
+                                throw std::runtime_error("Restore full view altered native hollow model or left stale clipping");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual hollow section modeless height sweep and full view restore preserved native geometry";
+                            *repair_stage=1701;return;
+                        }
+                        if(*repair_stage==170 || *repair_stage==1701 || *repair_stage==171 || *repair_stage==173) {
                             auto* object=find_object();
                             const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object || !printed || !printed->is_step_done(slaposObjectSlice) ||
@@ -7595,6 +7616,37 @@ void GUI_App::post_init()
                                printed->config().hollowing_keep_largest_cavity.value!=kept)
                                 throw std::runtime_error("Actual hollow mesh or model layer holes do not match cavity option");
                             if(*repair_stage==170) {
+                                plater_->select_all();auto* view=plater_->get_view3D_canvas3D();
+                                if(!view)throw std::runtime_error("Actual hollow section view unavailable");
+                                if(view->get_gizmos_manager().get_current_type()!=GLGizmosManager::Undefined)view->get_gizmos_manager().reset_all_states();
+                                view->enable_render(true);view->render(false);
+                                auto* button=wxWindow::FindWindowByName("entropy-sla-hollow-inspect",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())throw std::runtime_error("Actual hollow inspection button unavailable");
+                                wxCommandEvent event(wxEVT_BUTTON,button->GetId());event.SetEventObject(button);button->GetEventHandler()->ProcessEvent(event);
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-hollow-inspect-dialog"));
+                                auto* slider=dialog?dynamic_cast<wxSlider*>(wxWindow::FindWindowByName("entropy-sla-hollow-inspect-height",dialog)):nullptr;
+                                auto* play=dialog?wxWindow::FindWindowByName("entropy-sla-hollow-inspect-play",dialog):nullptr;
+                                if(!dialog||dialog->IsModal()||!slider||!play||!play->IsEnabled())throw std::runtime_error("Actual hollow inspection modeless controls unavailable");
+                                slider->SetValue(300);wxCommandEvent slide(wxEVT_SLIDER,slider->GetId());slide.SetEventObject(slider);slide.SetInt(300);slider->GetEventHandler()->ProcessEvent(slide);
+                                view->render(false);
+                                const double cap_area=view->sla_hollow_cap_area_mm2();
+                                const auto box=printed->transformed_mesh().bounding_box();
+                                const double native_z=box.min.z()+.3*(box.max.z()-box.min.z());
+                                double area=0.,nearest=std::numeric_limits<double>::infinity();size_t native_holes=0;
+                                for(const auto& record:printed->get_slice_index()){
+                                    const double distance=std::abs(record.slice_level()-native_z);if(distance>=nearest)continue;
+                                    nearest=distance;area=0.;native_holes=0;
+                                    for(const auto& polygon:record.get_slice(soModel)){area+=polygon.area()*SCALING_FACTOR*SCALING_FACTOR;native_holes+=polygon.holes.size();}
+                                }
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: actual hollow cap area="<<cap_area<<", native nearby material="<<area<<", holes="<<view->sla_hollow_cap_holes()<<", native holes="<<native_holes;
+                                if(!view->is_sla_hollow_section_active()||!view->sla_hollow_cap_rendered()||view->sla_hollow_cap_holes()!=2||native_holes!=2||
+                                   cap_area<=0.||cap_area>=450.||area<=0.||std::abs(cap_area-area)>std::max(2.,area*.15))
+                                    throw std::runtime_error("Actual rendered hollow cap refilled a cavity or disagreed with native material section");
+                                *repair_before=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
+                                wxCommandEvent play_event(wxEVT_BUTTON,play->GetId());play_event.SetEventObject(play);play->GetEventHandler()->ProcessEvent(play_event);
+                                *repair_stage=1700;return;
+                            }
+                            if(*repair_stage==1701) {
                                 const double greatest=std::max(std::abs(double(its_volume(parts[0]))),std::abs(double(its_volume(parts[1]))));
                                 if(!std::isfinite(greatest) || greatest<=0.)throw std::runtime_error("Invalid actual cavity volume");
                                 *repair_before=size_t(std::llround(greatest*1000.));

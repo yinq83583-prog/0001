@@ -235,6 +235,11 @@ wxDECLARE_EVENT(EVT_GLCANVAS_ADAPTIVE_LAYER_HEIGHT_PROFILE, Event<float>);
 wxDECLARE_EVENT(EVT_GLCANVAS_SMOOTH_LAYER_HEIGHT_PROFILE, HeightProfileSmoothEvent);
 wxDECLARE_EVENT(EVT_GLCANVAS_PRINTABLE, SimpleEvent);
 
+struct SLAHollowSectionBounds {
+    size_t object_id=0,instance_id=0,stamp=0,faces=0;
+    double bottom_z=0.,top_z=0.;
+};
+
 class GLCanvas3D
 {
     static const double DefaultCameraZoomToBoxMarginFactor;
@@ -798,6 +803,18 @@ private:
     };
     std::shared_ptr<SectionView> m_section_view{ std::make_shared<SectionView>(this) };
     std::map<const GLVolume*, MeshClipper> m_section_view_caps;
+    struct SLAHollowSection {
+        SLAHollowSectionBounds bounds;
+        Transform3d scene=Transform3d::Identity();
+        std::shared_ptr<const TriangleMesh> mesh;
+        double fraction=.5;
+    };
+    std::optional<SLAHollowSection> m_sla_hollow_section;
+    double m_sla_hollow_cap_area=0.;
+    size_t m_sla_hollow_cap_holes=0;
+    bool m_sla_hollow_cap_rendered=false;
+    const GLVolume* selected_sla_hollow_volume() const;
+    const GLVolume* valid_sla_hollow_section_volume() const;
     // Its release would open the hidden window menu on Windows.
     bool m_alt_wheel_used{ false };
     std::array<SlaCap, 2> m_sla_caps;
@@ -1266,7 +1283,15 @@ public:
     void set_color_clip_plane(const Vec3d& cp_normal, double offset) { m_volumes.set_color_clip_plane(cp_normal, offset); }
     void set_color_clip_plane_colors(const std::array<ColorRGBA, 2>& colors) { m_volumes.set_color_clip_plane_colors(colors); }
 
-    bool is_section_view_active() const { return m_section_view->ratio > 0.; }
+    bool is_section_view_active() const { return m_section_view->ratio > 0. || valid_sla_hollow_section_volume()!=nullptr; }
+    bool is_sla_hollow_section_active() const {return valid_sla_hollow_section_volume()!=nullptr;}
+    std::optional<SLAHollowSectionBounds> begin_sla_hollow_section();
+    bool set_sla_hollow_section_fraction(double fraction);
+    void clear_sla_hollow_section();
+    double sla_hollow_section_z() const {return m_sla_hollow_section?m_sla_hollow_section->bounds.bottom_z+m_sla_hollow_section->fraction*(m_sla_hollow_section->bounds.top_z-m_sla_hollow_section->bounds.bottom_z):0.;}
+    double sla_hollow_cap_area_mm2() const {return m_sla_hollow_cap_area;}
+    size_t sla_hollow_cap_holes() const {return m_sla_hollow_cap_holes;}
+    bool sla_hollow_cap_rendered() const {return m_sla_hollow_cap_rendered;}
     double get_section_view_ratio() const { return m_section_view->ratio; }
     const Vec3d& get_section_view_normal() const { return m_section_view->normal; }
     void set_section_view_ratio(double ratio);

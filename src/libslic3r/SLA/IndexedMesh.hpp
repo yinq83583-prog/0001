@@ -218,11 +218,26 @@ using CrossbraceAxisKey=std::array<int,6>;
 struct CrossbraceWidthOverride {
     CrossbraceAxisKey axis{};
     int percent=100;
+    // v2 optional independent pedestal reductions on a unique real pillar.
+    // A zero width percent means no member-width request when a base request exists.
+    int base_diameter_percent=0,base_height_percent=0;
+};
+struct PedestalSizeInspection {
+    CrossbraceAxisKey axis{};
+    Vec3d base=Vec3d::Zero();
+    double nominal_diameter=0.,nominal_height=0.,actual_diameter=0.,actual_height=0.,
+        top_diameter=0.,pillar_diameter=0.;
+};
+struct PedestalSizeReport {
+    size_t requested=0,applied=0;
+    bool limited=false;
+    std::vector<PedestalSizeInspection> bases;
 };
 std::optional<CrossbraceAxisKey> crossbrace_axis_key(const Vec3d& a,const Vec3d& b);
 bool parse_crossbrace_width_overrides(const std::string& value,std::vector<CrossbraceWidthOverride>& out);
 std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWidthOverride>& entries);
 bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& key,int percent);
+bool edit_pedestal_size_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int diameter_percent,int height_percent);
 // Enlarges a single generated vertical pillar without moving its endpoint
 // anchors or changing the rest of the tree. Reject possible model contact
 // and newly introduced straight-member proximity, preserving nominal size.

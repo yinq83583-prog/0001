@@ -1292,6 +1292,8 @@ void GUI_App::post_init()
         auto mini_asymmetric_phase=std::make_shared<bool>(false);
         auto mini_manage_before=std::make_shared<std::string>(),mini_manage_edited=std::make_shared<std::string>();
         auto mini_manage_volume=std::make_shared<double>(0.),mini_manage_edited_volume=std::make_shared<double>(0.);
+        auto individual_base_before=std::make_shared<sla::PedestalSizeInspection>();
+        auto individual_base_edited=std::make_shared<double>(0.);
         auto diagram_original=std::make_shared<std::string>();
         auto diagram_replacement=std::make_shared<std::string>();
         auto diagram_hash=std::make_shared<uint64_t>(0);
@@ -1325,7 +1327,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, mini_manage_before, mini_manage_edited, mini_manage_volume, mini_manage_edited_volume, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, mini_manage_before, mini_manage_edited, mini_manage_volume, mini_manage_edited_volume, individual_base_before, individual_base_edited, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -3843,6 +3845,81 @@ void GUI_App::post_init()
                             }
                             if(!entries.empty()||std::abs(volume-*lattice_volume_before)>.01)throw std::runtime_error("Actual miniature pair undo did not restore ordinary native support");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual saved miniature selection rejected invalid edit preserved other request removed only selected and three undos restored ordinary native support";
+                            *repair_stamp=0;*repair_stage=226001;return;
+                        }
+                        if(*repair_stage>=226001&&*repair_stage<=226005){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            if(object->sla_support_points!=*repair_points)throw std::runtime_error("Individual base editing changed ordinary support contacts");
+                            const auto report=printed->pedestal_size_report();
+                            const auto* stored=object->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");
+                            const std::string encoded=stored?stored->value:std::string{};
+                            const double volume=std::abs(double(its_volume(printed->support_mesh().its)));
+                            auto verify=[&](bool edited){
+                                const auto found=std::find_if(report.bases.begin(),report.bases.end(),[&](const auto& r){return r.axis==individual_base_before->axis;});
+                                if(found==report.bases.end()||!found->base.isApprox(individual_base_before->base,1e-6)||
+                                    std::abs(found->top_diameter-individual_base_before->top_diameter)>1e-5||
+                                    std::abs(found->pillar_diameter-individual_base_before->pillar_diameter)>1e-5||
+                                    std::abs(found->actual_diameter-individual_base_before->nominal_diameter*(edited?.8:1.))>1e-5||
+                                    std::abs(found->actual_height-individual_base_before->nominal_height*(edited?.7:1.))>1e-5)
+                                    throw std::runtime_error("Individual native pedestal geometry did not match the selected base dimensions");
+                                if(edited){
+                                    std::vector<sla::CrossbraceWidthOverride> entries;
+                                    if(!sla::parse_crossbrace_width_overrides(encoded,entries)||encoded.rfind("v2 ",0)!=0||entries.size()!=1||
+                                        entries[0].axis!=individual_base_before->axis||entries[0].base_diameter_percent!=80||entries[0].base_height_percent!=70||
+                                        entries[0].percent!=0||report.requested!=1||report.applied!=1||volume>=*lattice_volume_before-.05)
+                                        throw std::runtime_error("Actual individual base metadata or native mesh volume did not change correctly");
+                                }else if(!encoded.empty()||report.requested||report.applied||std::abs(volume-*lattice_volume_before)>.01)
+                                    throw std::runtime_error("Actual individual base restoration failed");
+                            };
+                            auto perform=[&](bool restore,size_t index){
+                                plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-base-sizes",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return false;
+                                timer->Stop();auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled,restore,index]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-base-sizes-dialog"));if(!dialog)return;
+                                    auto* choice=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-base-choice",dialog));
+                                    auto* apply=wxWindow::FindWindowByName(restore?"entropy-sla-base-restore":"entropy-sla-base-apply",dialog);
+                                    auto* diameter=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-base-diameter-percent",dialog));
+                                    auto* height=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-base-height-percent",dialog));
+                                    auto* preview=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-base-preview",dialog));
+                                    if(!choice||index>=choice->GetCount()||!apply||!diameter||!height||!preview){dialog->EndModal(wxID_CANCEL);return;}
+                                    choice->SetSelection(int(index));wxCommandEvent select(wxEVT_CHOICE,choice->GetId());select.SetEventObject(choice);select.SetInt(int(index));choice->GetEventHandler()->ProcessEvent(select);
+                                    if(!restore){
+                                        diameter->SetValue(80);height->SetValue(70);
+                                        wxCommandEvent change(wxEVT_TEXT,height->GetId());change.SetEventObject(height);height->GetEventHandler()->ProcessEvent(change);
+                                        if(!preview->GetLabel().Contains(_L("Requested base size (preview only)"))){dialog->EndModal(wxID_CANCEL);return;}
+                                    }
+                                    if(!apply->IsEnabled()){dialog->EndModal(wxID_CANCEL);return;}
+                                    wxCommandEvent event(wxEVT_BUTTON,apply->GetId());event.SetEventObject(apply);apply->GetEventHandler()->ProcessEvent(event);
+                                    *handled=dialog->GetReturnCode()==wxID_OK;if(!*handled&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent event(wxEVT_BUTTON,button->GetId());event.SetEventObject(button);button->GetEventHandler()->ProcessEvent(event);
+                                timer->Start(1800);if(!*handled)throw std::runtime_error("Actual individual base size dialog action failed");
+                                return true;
+                            };
+                            const auto stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            if(*repair_stage==226001){
+                                if(!encoded.empty()||std::abs(volume-*lattice_volume_before)>.01)throw std::runtime_error("Individual base baseline changed");
+                                const auto found=std::find_if(report.bases.begin(),report.bases.end(),[](const auto& b){return .8*b.nominal_diameter>=std::max(b.top_diameter,b.pillar_diameter)&&.7*b.nominal_height>=.1;});
+                                if(found==report.bases.end())throw std::runtime_error("Actual fixture has no independently reducible native pedestal");
+                                *individual_base_before=*found;
+                                if(!perform(false,size_t(found-report.bases.begin())))return;*repair_stamp=stamp;*repair_stage=226002;return;
+                            }
+                            if(*repair_stage==226002){
+                                verify(true);*individual_base_edited=volume;
+                                const auto found=std::find_if(report.bases.begin(),report.bases.end(),[&](const auto& b){return b.axis==individual_base_before->axis;});
+                                if(!perform(true,size_t(found-report.bases.begin())))return;*repair_stamp=stamp;*repair_stage=226003;return;
+                            }
+                            if(*repair_stage==226003||*repair_stage==226004){
+                                const bool edited=*repair_stage==226004;verify(edited);
+                                if(edited&&std::abs(volume-*individual_base_edited)>.01)throw std::runtime_error("Individual base restore undo geometry differs");
+                                *repair_stamp=stamp;*repair_stage=edited?226005:226004;
+                                if(!plater_->can_undo())throw std::runtime_error("Individual base operation not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
+                            verify(false);
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual independent native pedestal size applied and restored via real dialog and two undos preserved original ordinary supports";
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");
                             const auto* value=tab->get_config()->option("support_pillar_diameter");

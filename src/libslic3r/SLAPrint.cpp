@@ -3730,6 +3730,12 @@ sla::SupportMemberExactOverlap SLAPrintObject::exact_support_component_overlap(s
     return m_supportdata->support_tree_ptr->exact_component_overlap(first,second);
 }
 
+sla::PedestalSizeReport SLAPrintObject::pedestal_size_report() const
+{
+    if(!m_supportdata||!is_step_done(slaposSupportTree)||!m_supportdata->support_tree_ptr)return {};
+    return m_supportdata->support_tree_ptr->pedestal_size_report();
+}
+
 const indexed_triangle_set* SLAPrintObject::miniature_base_support_mesh() const
 {
     if(!m_supportdata||!is_step_done(slaposSupportTree)||!m_supportdata->support_tree_ptr)return nullptr;

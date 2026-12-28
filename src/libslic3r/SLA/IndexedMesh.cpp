@@ -640,23 +640,36 @@ std::optional<CrossbraceAxisKey> crossbrace_axis_key(const Vec3d& a,const Vec3d&
     return CrossbraceAxisKey{x[0],x[1],x[2],y[0],y[1],y[2]};
 }
 
+static bool valid_width_axis(const CrossbraceAxisKey& key)
+{
+    const std::array<int,3> a{key[0],key[1],key[2]},b{key[3],key[4],key[5]};
+    return a<b&&std::none_of(key.begin(),key.end(),[](int v){return v < -1000000000 || v > 1000000000;});
+}
+static bool valid_base_reduction(const CrossbraceAxisKey& key,int diameter,int height)
+{
+    return valid_width_axis(key)&&key[0]==key[3]&&key[1]==key[4]&&key[2]<key[5]&&
+        diameter>=50&&diameter<=100&&height>=50&&height<=100;
+}
+
 bool parse_crossbrace_width_overrides(const std::string& value,std::vector<CrossbraceWidthOverride>& out)
 {
     if(value.empty()) {out.clear();return true;}
     if(value.size()>8192)return false;
     std::istringstream in(value);in.imbue(std::locale::classic());
     std::string version;int count=0;
-    if(!(in>>version>>count) || version!="v1" || count<0 || count>64)return false;
+    if(!(in>>version>>count) || (version!="v1"&&version!="v2") || count<0 || count>64)return false;
     std::vector<CrossbraceWidthOverride> parsed;
     parsed.reserve(size_t(count));
     for(int i=0;i<count;++i) {
-        CrossbraceAxisKey key{};
-        for(int& v:key)if(!(in>>v) || v < -1000000000 || v > 1000000000)return false;
-        int percent=0;
-        if(!(in>>percent) || percent<100 || percent>150)return false;
-        const std::array<int,3> a{key[0],key[1],key[2]},b{key[3],key[4],key[5]};
-        if(!(a<b) || std::any_of(parsed.begin(),parsed.end(),[&](const auto& row){return row.axis==key;}))return false;
-        parsed.push_back({key,percent});
+        CrossbraceWidthOverride row;
+        for(int& v:row.axis)if(!(in>>v) || v < -1000000000 || v > 1000000000)return false;
+        if(!(in>>row.percent))return false;
+        if(version=="v2"&&!(in>>row.base_diameter_percent>>row.base_height_percent))return false;
+        const bool has_base=row.base_diameter_percent!=0||row.base_height_percent!=0;
+        if(!valid_width_axis(row.axis)|| (has_base&&!valid_base_reduction(row.axis,row.base_diameter_percent,row.base_height_percent)) ||
+           (row.percent==0?!has_base:(row.percent<100||row.percent>150))||
+           std::any_of(parsed.begin(),parsed.end(),[&](const auto& item){return item.axis==row.axis;}))return false;
+        parsed.push_back(row);
     }
     std::string extra;
     if(in>>extra)return false;
@@ -666,28 +679,52 @@ bool parse_crossbrace_width_overrides(const std::string& value,std::vector<Cross
 
 std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWidthOverride>& entries)
 {
-    if(entries.empty())return {};
+    if(entries.empty()||entries.size()>64)return {};
+    const bool v2=std::any_of(entries.begin(),entries.end(),[](const auto& row){return row.base_diameter_percent||row.base_height_percent;});
     std::ostringstream out;out.imbue(std::locale::classic());
-    out<<"v1 "<<entries.size();
+    out<<(v2?"v2 ":"v1 ")<<entries.size();
     for(const auto& row:entries) {
         for(int v:row.axis)out<<' '<<v;
         out<<' '<<row.percent;
+        if(v2)out<<' '<<row.base_diameter_percent<<' '<<row.base_height_percent;
     }
-    return out.str();
+    std::vector<CrossbraceWidthOverride> verified;
+    return parse_crossbrace_width_overrides(out.str(),verified)?out.str():std::string{};
 }
 
 bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& key,int percent)
 {
     if(percent!=0 && (percent<100 || percent>150))return false;
-    const std::array<int,3> a{key[0],key[1],key[2]},b{key[3],key[4],key[5]};
-    if(!(a<b) || std::any_of(key.begin(),key.end(),[](int v){return v < -1000000000 || v > 1000000000;}))return false;
+    if(!valid_width_axis(key))return false;
     auto row=std::find_if(entries.begin(),entries.end(),[&](const auto& item){return item.axis==key;});
     if(percent==0) {
-        if(row!=entries.end())entries.erase(row);
+        if(row!=entries.end()){
+            if(row->base_diameter_percent&&row->base_height_percent)row->percent=0;
+            else entries.erase(row);
+        }
     } else if(row!=entries.end())row->percent=percent;
     else {
         if(entries.size()>=64)return false;
         entries.push_back({key,percent});
+    }
+    return true;
+}
+
+bool edit_pedestal_size_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int diameter,int height)
+{
+    if(!valid_width_axis(axis)||axis[0]!=axis[3]||axis[1]!=axis[4]||axis[2]>=axis[5])return false;
+    const bool reset=diameter==0&&height==0;
+    if(!reset&&!valid_base_reduction(axis,diameter,height))return false;
+    auto row=std::find_if(entries.begin(),entries.end(),[&](const auto& item){return item.axis==axis;});
+    if(reset){
+        if(row!=entries.end()){
+            if(row->percent){row->base_diameter_percent=0;row->base_height_percent=0;}
+            else entries.erase(row);
+        }
+    }else if(row!=entries.end()){row->base_diameter_percent=diameter;row->base_height_percent=height;}
+    else{
+        if(entries.size()>=64)return false;
+        entries.push_back({axis,0,diameter,height});
     }
     return true;
 }

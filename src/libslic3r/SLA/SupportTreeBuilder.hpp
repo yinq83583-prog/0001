@@ -247,6 +247,7 @@ class SupportTreeBuilder: public SupportTree {
     size_t m_manual_links_requested=0,m_manual_links_applied=0;
     size_t m_suppressions_requested=0,m_suppressions_applied=0;
     size_t m_pillar_width_requested=0,m_pillar_width_applied=0;
+    PedestalSizeReport m_pedestal_sizes;
     
     using Mutex = ccr::SpinningMutex;
     
@@ -424,6 +425,8 @@ public:
     inline const std::vector<DiffBridge>& diffbridges() const { return m_diffbridges; }
     void suppress_redundant_crossbraces(const std::vector<CrossbraceAxisKey>& requests);
     void apply_pillar_width_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm);
+    void apply_pedestal_size_overrides(const std::vector<CrossbraceWidthOverride>& requests);
+    PedestalSizeReport pedestal_size_report() const override {return m_member_metadata_ready?m_pedestal_sizes:PedestalSizeReport{};}
     void set_manual_link_counts(size_t requested,size_t applied) {
         m_manual_links_requested=requested;m_manual_links_applied=applied;
     }

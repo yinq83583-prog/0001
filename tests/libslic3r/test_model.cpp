@@ -3014,6 +3014,67 @@ TEST_CASE("SLA generated crossbrace expansion preserves accepted routes and chec
     CHECK(its_volume(restored->retrieve_mesh(sla::MeshType::Support))==Catch::Approx(its_volume(original_mesh)).margin(.01));
 }
 
+TEST_CASE("SLA individual pedestal size reductions preserve real neighboring bases and members", "[Model][SLA]")
+{
+    const auto cube=make_cube(20,20,10);
+    const sla::SupportPoints contacts{sla::SupportPoint(Vec3f(6,10,0),.35f,false),sla::SupportPoint(Vec3f(12,10,0),.35f,false)};
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=18.;cfg.ground_facing_only=true;
+    cfg.head_front_radius_mm=.35;cfg.head_back_radius_mm=.5;cfg.head_width_mm=1.;cfg.head_penetration_mm=.25;
+    cfg.base_radius_mm=2.;cfg.base_height_mm=1.5;
+    const auto original=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(original);
+    const auto before=original->pedestal_size_report();REQUIRE(before.bases.size()>=2);
+    const auto first=before.bases.front();REQUIRE(first.nominal_diameter>=2.);REQUIRE(first.nominal_height>=1.);
+    REQUIRE(sla::edit_pedestal_size_override(cfg.crossbrace_width_overrides,first.axis,80,70));
+    const auto encoded=sla::serialize_crossbrace_width_overrides(cfg.crossbrace_width_overrides);REQUIRE(encoded.rfind("v2 ",0)==0);
+    std::vector<sla::CrossbraceWidthOverride> decoded;REQUIRE(sla::parse_crossbrace_width_overrides(encoded,decoded));REQUIRE(decoded.size()==1);
+    CHECK(decoded[0].percent==0);CHECK(decoded[0].base_diameter_percent==80);CHECK(decoded[0].base_height_percent==70);
+    CHECK_FALSE(sla::parse_crossbrace_width_overrides(encoded+" trailing",decoded));
+    REQUIRE(sla::edit_crossbrace_width_override(decoded,first.axis,125));
+    REQUIRE(sla::edit_crossbrace_width_override(decoded,first.axis,0));REQUIRE(decoded.size()==1);CHECK(decoded[0].base_height_percent==70);
+    REQUIRE(sla::edit_crossbrace_width_override(decoded,first.axis,125));
+    REQUIRE(sla::edit_pedestal_size_override(decoded,first.axis,0,0));REQUIRE(decoded.size()==1);CHECK(decoded[0].percent==125);
+    CHECK(sla::serialize_crossbrace_width_overrides(decoded).rfind("v1 ",0)==0);
+    CHECK_FALSE(sla::edit_pedestal_size_override(decoded,first.axis,49,70));
+    const auto diagonal=sla::crossbrace_axis_key(Vec3d(0,0,0),Vec3d(1,1,1));REQUIRE(diagonal);
+    CHECK_FALSE(sla::edit_pedestal_size_override(decoded,*diagonal,80,70));
+
+    const auto reduced=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(reduced);
+    const auto after=reduced->pedestal_size_report();CHECK(after.requested==1);REQUIRE(after.applied==1);CHECK(after.bases.size()==before.bases.size());
+    for(const auto& b:before.bases){
+        const auto found=std::find_if(after.bases.begin(),after.bases.end(),[&](const auto& r){return r.axis==b.axis;});REQUIRE(found!=after.bases.end());
+        CHECK(found->base.isApprox(b.base,1e-8));CHECK(found->top_diameter==Catch::Approx(b.top_diameter));
+        CHECK(found->pillar_diameter==Catch::Approx(b.pillar_diameter));
+        CHECK(found->actual_diameter==Catch::Approx(b.nominal_diameter*(b.axis==first.axis?.8:1.)));
+        CHECK(found->actual_height==Catch::Approx(b.nominal_height*(b.axis==first.axis?.7:1.)));
+    }
+    const auto old_members=original->member_clearance_report(),new_members=reduced->member_clearance_report();
+    CHECK(old_members.pillars==new_members.pillars);CHECK(old_members.bridges==new_members.bridges);CHECK(old_members.crossbridges==new_members.crossbridges);
+    CHECK(std::abs(its_volume(reduced->retrieve_mesh(sla::MeshType::Support)))<std::abs(its_volume(original->retrieve_mesh(sla::MeshType::Support)))-.1);
+    const auto levels=std::vector<float>{float(first.base.z()+.2)};
+    const auto a=original->slice(levels,0.f),b=reduced->slice(levels,0.f);REQUIRE(a.size()==1);REQUIRE(b.size()==1);
+    auto area=[](const auto& p){double v=0.;for(const auto& poly:p)v+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;return v;};
+    CHECK(area(b.front())<area(a.front())-.1);
+    REQUIRE(sla::edit_pedestal_size_override(cfg.crossbrace_width_overrides,first.axis,0,0));
+    const auto restored=sla::SupportTree::create(sla::SupportableMesh(cube.its,contacts,cfg));REQUIRE(restored);
+    CHECK(std::abs(its_volume(restored->retrieve_mesh(sla::MeshType::Support)))==Catch::Approx(std::abs(its_volume(original->retrieve_mesh(sla::MeshType::Support)))).margin(.01));
+
+    // Actual strict object-level project persistence, including legacy
+    // geometry metadata, not generic process override import.
+    Model project;auto* object=project.add_object();object->add_volume(cube,false);object->add_instance()->set_offset(Vec3d(30.,30.,0.));
+    object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(encoded));
+    ScopedSlic3rTemporaryDir temp("entropy_pedestal_size_3mf");project.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const std::string native=(temp.path()/"native.3mf").string();StoreParams sp;sp.path=native.c_str();sp.model=&project;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool is_bbl=false,is_orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==1);const auto* native_value=reopened.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(native_value);CHECK(native_value->value==encoded);
+    const std::string legacy=(temp.path()/"legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&project,&config,false));
+    Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));REQUIRE(old.objects.size()==1);
+    const auto* old_value=old.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(old_value);CHECK(old_value->value==encoded);
+}
+ 
 TEST_CASE("SLA individual crossbrace override metadata is bounded and axis keyed", "[Model][SLA]")
 {
     const auto first=sla::crossbrace_axis_key(Vec3d(1,2,-3),Vec3d(4,5,-6));

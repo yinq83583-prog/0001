@@ -44333,3 +44333,63 @@ msgstr "已读取所选短支撑的尺寸，编辑数值不会立即改变工程
 
 msgid "Selected edit was not applied: no change or the complete miniature set has no verified clearance."
 msgstr "未应用所选尺寸：参数没有变化，或完整短支撑集合未通过实际净空验证。"
+
+
+msgid "Individual support base sizes"
+msgstr "独立支撑底座尺寸"
+
+
+msgid "Select one independent physical model for individual base sizes."
+msgstr "请选择一个独立的实际模型以编辑单个底座。"
+
+
+msgid "Invalid saved member or pedestal size metadata."
+msgstr "保存的支撑杆或底座尺寸数据无效。"
+
+
+msgid "Reduce one actual ground-facing pedestal relative to its generated nominal size. Its physical position and top radius stay unchanged; 50–100% only, never narrower than its pillar. Verify printing strength separately."
+msgstr "按原生生成尺寸缩小所选真实落地底座，实际位置及顶部半径保持不变。仅允许 50–100%，不允许窄于支撑柱。打印强度须另外验证。"
+
+
+msgid "Verified generated bases"
+msgstr "已验证的原生底座"
+
+
+msgid "Base bottom diameter (%)"
+msgstr "底座底部直径（%）"
+
+
+msgid "Base height (%)"
+msgstr "底座高度（%）"
+
+
+msgid "Apply selected base size"
+msgstr "应用所选底座尺寸"
+
+
+msgid "Restore selected base"
+msgstr "恢复所选底座"
+
+
+msgid "Restore all base sizes"
+msgstr "恢复所有底座尺寸"
+
+
+msgid "No verified independent pedestal selected."
+msgstr "未选择已验证的独立底座。"
+
+
+msgid "Requested base size (preview only)"
+msgstr "请求底座尺寸（仅预览）"
+
+
+msgid "Requested base is narrower than the actual pillar or too short."
+msgstr "请求的底座窄于实际支撑柱或高度不足。"
+
+
+msgid "Generated nominal"
+msgstr "原生名义尺寸"
+
+
+msgid "Actual generated"
+msgstr "实际生成尺寸"

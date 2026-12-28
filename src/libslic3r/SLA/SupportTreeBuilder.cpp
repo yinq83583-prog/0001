@@ -94,6 +94,7 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_suppressions_applied{o.m_suppressions_applied}
     , m_pillar_width_requested{o.m_pillar_width_requested}
     , m_pillar_width_applied{o.m_pillar_width_applied}
+    , m_pedestal_sizes{std::move(o.m_pedestal_sizes)}
     , m_meshcache{std::move(o.m_meshcache)}
     , m_miniature_base_mesh{std::move(o.m_miniature_base_mesh)}
     , m_meshcache_valid{o.m_meshcache_valid}
@@ -124,6 +125,7 @@ SupportTreeBuilder::SupportTreeBuilder(const SupportTreeBuilder &o)
     , m_suppressions_applied{o.m_suppressions_applied}
     , m_pillar_width_requested{o.m_pillar_width_requested}
     , m_pillar_width_applied{o.m_pillar_width_applied}
+    , m_pedestal_sizes{o.m_pedestal_sizes}
     , m_meshcache{o.m_meshcache}
     , m_miniature_base_mesh{o.m_miniature_base_mesh}
     , m_meshcache_valid{o.m_meshcache_valid}
@@ -155,6 +157,7 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_suppressions_applied=o.m_suppressions_applied;
     m_pillar_width_requested=o.m_pillar_width_requested;
     m_pillar_width_applied=o.m_pillar_width_applied;
+    m_pedestal_sizes=std::move(o.m_pedestal_sizes);
     m_meshcache = std::move(o.m_meshcache);
     m_miniature_base_mesh=std::move(o.m_miniature_base_mesh);
     m_meshcache_valid = o.m_meshcache_valid;
@@ -187,6 +190,7 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_suppressions_applied=o.m_suppressions_applied;
     m_pillar_width_requested=o.m_pillar_width_requested;
     m_pillar_width_applied=o.m_pillar_width_applied;
+    m_pedestal_sizes=o.m_pedestal_sizes;
     m_meshcache = o.m_meshcache;
     m_miniature_base_mesh=o.m_miniature_base_mesh;
     m_meshcache_valid = o.m_meshcache_valid;
@@ -215,7 +219,7 @@ void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
     const std::vector<CrossbraceWidthOverride>& requests,double safety_mm)
 {
     m_pillar_width_requested=0;m_pillar_width_applied=0;
-    for(const auto& req:requests)if(req.axis[0]==req.axis[3] && req.axis[1]==req.axis[4] && req.axis[2]<req.axis[5])
+    for(const auto& req:requests)if(req.percent>0&&req.axis[0]==req.axis[3] && req.axis[1]==req.axis[4] && req.axis[2]<req.axis[5])
         ++m_pillar_width_requested;
     if(!m_pillar_width_requested || requests.size()>64 ||
         m_pillars.size()+m_crossbridges.size()+m_bridges.size()+m_diffbridges.size()>50000)return;
@@ -227,7 +231,7 @@ void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
     for(const auto& p:m_diffbridges)actual.push_back({p.startp,p.endp,p.r,p.end_r,SupportMemberKind::TaperedBridge});
     for(const auto& req:requests) {
         if(ctl().cancelfn)ctl().cancelfn();
-        if(req.axis[0]!=req.axis[3] || req.axis[1]!=req.axis[4] || req.axis[2]>=req.axis[5])continue;
+        if(req.percent==0||req.axis[0]!=req.axis[3] || req.axis[1]!=req.axis[4] || req.axis[2]>=req.axis[5])continue;
         size_t matched=m_pillars.size(),count=0;
         for(size_t i=0;i<m_pillars.size();++i)
             if(crossbrace_axis_key(actual[i].start,actual[i].end)==std::optional<CrossbraceAxisKey>{req.axis}){matched=i;++count;}
@@ -239,6 +243,53 @@ void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
             actual[matched].start_radius=actual[matched].end_radius=radius;
             ++m_pillar_width_applied;m_meshcache_valid=false;
         }
+    }
+}
+
+void SupportTreeBuilder::apply_pedestal_size_overrides(const std::vector<CrossbraceWidthOverride>& requests)
+{
+    m_pedestal_sizes={};
+    for(const auto& r:requests)if(r.base_diameter_percent||r.base_height_percent)++m_pedestal_sizes.requested;
+    if(requests.size()>64||m_pillars.size()>50000||m_pedestals.size()>50000){m_pedestal_sizes.limited=true;return;}
+    using Key=std::array<int,3>;
+    auto location_key=[](const Vec3d& p)->std::optional<Key>{
+        if(!p.allFinite()||p.cwiseAbs().maxCoeff()>1.e6)return {};
+        return Key{int(std::llround(p.x()*1000.)),int(std::llround(p.y()*1000.)),int(std::llround(p.z()*1000.))};
+    };
+    std::map<Key,std::vector<size_t>> pillars,bases;
+    for(size_t i=0;i<m_pillars.size();++i)if(const auto k=location_key(m_pillars[i].endpoint()))pillars[*k].push_back(i);
+    for(size_t i=0;i<m_pedestals.size();++i)if(const auto k=location_key(m_pedestals[i].pos))bases[*k].push_back(i);
+    for(auto& base:m_pedestals){
+        if(ctl().cancelfn)ctl().cancelfn();
+        const auto k=location_key(base.pos);if(!k)continue;
+        const auto pi=pillars.find(*k),bi=bases.find(*k);
+        if(pi==pillars.end()||bi==bases.end()||pi->second.size()!=1||bi->second.size()!=1)continue;
+        const auto& pillar=m_pillars[pi->second.front()];
+        const auto axis=crossbrace_axis_key(pillar.startpoint(),pillar.endpoint());
+        if(!axis||(*axis)[0]!=(*axis)[3]||(*axis)[1]!=(*axis)[4]||(*axis)[2]>=(*axis)[5]||
+            (pillar.endpoint()-base.pos).norm()>.0005||!std::isfinite(base.height)||!std::isfinite(base.r_bottom)||
+            !std::isfinite(base.r_top)||!std::isfinite(pillar.r)||base.height<.1||base.r_top<=0.||pillar.r<=0.||
+            base.r_bottom<base.r_top||base.r_bottom<pillar.r)continue;
+        PedestalSizeInspection info;
+        info.axis=*axis;info.base=base.pos;info.nominal_diameter=2.*base.r_bottom;info.nominal_height=base.height;
+        info.top_diameter=2.*base.r_top;info.pillar_diameter=2.*pillar.r;
+        const CrossbraceWidthOverride* requested=nullptr;size_t matches=0;
+        for(const auto& r:requests)if(r.axis==*axis&&(r.base_diameter_percent||r.base_height_percent)){requested=&r;++matches;}
+        if(matches==1&&requested->base_diameter_percent>=50&&requested->base_diameter_percent<=100&&
+            requested->base_height_percent>=50&&requested->base_height_percent<=100){
+            const double radius=base.r_bottom*requested->base_diameter_percent/100.;
+            const double height=base.height*requested->base_height_percent/100.;
+            // The new native halfcone is a geometric subset of the old
+            // halfcone: same position, same top radius, no enlargement of
+            // either bottom radius or height. Never narrow past the pillar.
+            // This avoids introducing new geometric collisions, not a strength guarantee.
+            if(radius>=std::max(base.r_top,pillar.r)&&height>=.1&&radius<=base.r_bottom&&height<=base.height){
+                base.r_bottom=radius;base.height=height;++m_pedestal_sizes.applied;m_meshcache_valid=false;
+            }
+        }
+        info.actual_diameter=2.*base.r_bottom;info.actual_height=base.height;
+        if(m_pedestal_sizes.bases.size()<500)m_pedestal_sizes.bases.push_back(info);
+        else m_pedestal_sizes.limited=true;
     }
 }
 

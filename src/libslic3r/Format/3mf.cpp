@@ -2140,8 +2140,15 @@ ModelVolumeType type_from_string(const std::string &s)
                 add_error("Invalid saved SLA miniature support metadata");return false;
             }
         }
+        const bool member_size_object_record=type==OBJECT_TYPE&&key=="support_crossbrace_width_overrides";
+        if(member_size_object_record){
+            std::vector<sla::CrossbraceWidthOverride> requests;
+            if(!sla::parse_crossbrace_width_overrides(value,requests)){
+                add_error("Invalid saved SLA member or pedestal size metadata");return false;
+            }
+        }
         auto itor = std::find(valid_keys.begin(), valid_keys.end(), key);
-        if (itor == valid_keys.end() && !miniature_object_record && !(type == VOLUME_TYPE && boost::starts_with(key, PRECISE_SEAM_CONFIG_PREFIX))) {
+        if (itor == valid_keys.end() && !miniature_object_record && !member_size_object_record && !(type == VOLUME_TYPE && boost::starts_with(key, PRECISE_SEAM_CONFIG_PREFIX))) {
             // do nothing if not valid keys
             return true;
         }

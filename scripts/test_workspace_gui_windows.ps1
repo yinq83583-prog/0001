@@ -215,6 +215,7 @@ try {
                 $log -notmatch 'Workspace smoke: actual inclined miniature contacts generated native geometry from automatic and clicked candidates and undo preserved ordinary support' -or
                 $log -notmatch 'Workspace smoke: actual asymmetric miniature contact dimensions generated native v2 members via automatic and clicked placement and both undos preserved ordinary support' -or
                 $log -notmatch 'Workspace smoke: actual saved miniature selection rejected invalid edit preserved other request removed only selected and three undos restored ordinary native support' -or
+                $log -notmatch 'Workspace smoke: actual independent native pedestal size applied and restored via real dialog and two undos preserved original ordinary supports' -or
                 $log -notmatch 'Workspace smoke: actual SLA process support parameter diagram updated rendered profile with native preset and restored original' -or
                 $log -notmatch 'Workspace smoke: actual SLA support parameter center previewed three references edited a field applied only native settings and restored opening values' -or
                 $log -notmatch 'Workspace smoke: native manual rod surface contact found in actual support mesh pairs' -or

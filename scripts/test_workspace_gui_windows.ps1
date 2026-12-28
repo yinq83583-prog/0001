@@ -218,6 +218,7 @@ try {
                 $log -notmatch 'Workspace smoke: actual independent native pedestal size applied and restored via real dialog and two undos preserved original ordinary supports' -or
                 $log -notmatch 'Workspace smoke: actual verified enlarged native pedestal applied through real size fields and undo restored ordinary support' -or
                 $log -notmatch 'Workspace smoke: actual independent manually saved native head width rerouted and restored via real dialog and two undos preserved original contact' -or
+                $log -notmatch 'Workspace smoke: actual connected native pillar diameter reduced through real member editor and undo restored ordinary support' -or
                 $log -notmatch 'Workspace smoke: actual SLA process support parameter diagram updated rendered profile with native preset and restored original' -or
                 $log -notmatch 'Workspace smoke: actual SLA support parameter center previewed three references edited a field applied only native settings and restored opening values' -or
                 $log -notmatch 'Workspace smoke: native manual rod surface contact found in actual support mesh pairs' -or

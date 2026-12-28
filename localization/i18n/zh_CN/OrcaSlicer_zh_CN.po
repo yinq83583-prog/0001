@@ -44457,3 +44457,15 @@ msgstr "没有有效头部尺寸预览。"
 
 msgid "Actual exposed head length"
 msgstr "实际外露头部长度"
+
+
+msgid "0 / pillar 50–150%, crossbrace 100–150%"
+msgstr "0 / 支撑柱 50–150%，加强杆 100–150%"
+
+
+msgid "Select a vertical pillar or automatic crossbrace above. Zero removes its override. Pillars allow 50–150%; reduction must preserve real existing component connections. Crossbraces allow 100–150%. Unmatched or blocked requests retain nominal width. Up to 64 per object; inspect actual regenerated geometry."
+msgstr "请选择上方的真实竖直支撑柱或自动加强杆。0 恢复原尺寸。柱径允许 50–150%，缩小须保持实际原生连接；加强杆 100–150%。不匹配或受阻的请求保留名义尺寸。每个对象最多 64 项，请核对实际重新生成的几何。"
+
+
+msgid "Choose one valid individual width override (pillar 50–150%, crossbrace 100–150%, or 0 to restore) without applying the whole-tree setting at the same time."
+msgstr "请选择有效的独立直径参数（柱 50–150%、加强杆 100–150%、0 恢复），不要同时应用整树尺寸。"

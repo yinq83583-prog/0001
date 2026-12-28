@@ -3173,6 +3173,43 @@ TEST_CASE("SLA independent manually saved native head widths reroute atomically 
     const auto* old_value=old.objects.front()->config.get().option<ConfigOptionString>("support_manual_head_widths");REQUIRE(old_value);CHECK(old_value->value==encoded);
 }
 
+TEST_CASE("SLA individual pillar reduction preserves real component connections and refuses detached joints", "[Model][SLA]")
+{
+    auto source=make_cube(20,20,2);source.translate(0.f,0.f,25.f);const sla::IndexedMesh model(source.its);
+    const Vec3d a(0,0,0),b(6,0,0);
+    const auto axis=sla::crossbrace_axis_key(a,a+Vec3d(0,0,10));REQUIRE(axis);
+    std::vector<sla::CrossbraceWidthOverride> requests;REQUIRE(sla::edit_crossbrace_width_override(requests,*axis,75));
+    const auto encoded=sla::serialize_crossbrace_width_overrides(requests);REQUIRE(encoded.rfind("v2 ",0)==0);
+    std::vector<sla::CrossbraceWidthOverride> parsed;REQUIRE(sla::parse_crossbrace_width_overrides(encoded,parsed));REQUIRE(parsed.size()==1);CHECK(parsed[0].percent==75);
+    CHECK_FALSE(sla::parse_crossbrace_width_overrides("v1 1 0 0 0 0 0 10000 75",parsed));
+    const auto diagonal=sla::crossbrace_axis_key(a,b+Vec3d(0,0,5));REQUIRE(diagonal);CHECK_FALSE(sla::edit_crossbrace_width_override(parsed,*diagonal,75));
+    auto fixture=[&](sla::SupportTreeBuilder& builder){
+        const auto first=builder.add_pillar(a,10.,1.),other=builder.add_pillar(b,10.,1.);
+        builder.add_pillar_base(first,1.5,2.);builder.add_pillar_base(other,1.5,2.);
+        builder.add_bridge(a+Vec3d(0,0,4),b+Vec3d(0,0,4),.5);
+    };
+    sla::SupportTreeBuilder before,after;fixture(before);fixture(after);
+    after.apply_pillar_width_overrides(model,requests,.2);
+    REQUIRE_FALSE(before.merge_and_cleanup().indices.empty());REQUIRE_FALSE(after.merge_and_cleanup().indices.empty());
+    const auto report=after.member_clearance_report();CHECK(report.pillar_width_overrides_requested==1);REQUIRE(report.pillar_width_overrides_applied==1);
+    CHECK(report.pillars==2);CHECK(report.bridges==1);
+    for(const auto& row:report.inspections)if(row.member.kind==sla::SupportMemberKind::Pillar){
+        const auto key=sla::crossbrace_axis_key(row.member.start,row.member.end);REQUIRE(key);
+        CHECK(row.member.start_radius==Catch::Approx(*key==*axis?.75:1.));
+    }
+    CHECK(std::abs(its_volume(after.retrieve_mesh(sla::MeshType::Support)))<std::abs(its_volume(before.retrieve_mesh(sla::MeshType::Support)))-.1);
+    const auto old_layers=before.slice({7.f},0.f),new_layers=after.slice({7.f},0.f);REQUIRE(old_layers.size()==1);REQUIRE(new_layers.size()==1);
+    auto area=[](const auto& p){double value=0.;for(const auto& poly:p)value+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;return value;};
+    CHECK(area(new_layers.front())<area(old_layers.front())-.1);
+    // The next real off-axis rod overlaps only the old outer shell, not
+    // the candidate 50% cylinder. A request must not detach it.
+    sla::SupportTreeBuilder unsafe;unsafe.add_pillar(a,10.,1.);unsafe.add_bridge(Vec3d(.9,0,4),Vec3d(2,0,4),.12);
+    REQUIRE(sla::edit_crossbrace_width_override(requests,*axis,50));unsafe.apply_pillar_width_overrides(model,requests,.2);
+    REQUIRE_FALSE(unsafe.merge_and_cleanup().indices.empty());const auto rejected=unsafe.member_clearance_report();
+    CHECK(rejected.pillar_width_overrides_requested==1);CHECK(rejected.pillar_width_overrides_applied==0);
+    for(const auto& row:rejected.inspections)if(row.member.kind==sla::SupportMemberKind::Pillar)CHECK(row.member.start_radius==Catch::Approx(1.));
+}
+
 TEST_CASE("SLA individual crossbrace override metadata is bounded and axis keyed", "[Model][SLA]")
 {
     const auto first=sla::crossbrace_axis_key(Vec3d(1,2,-3),Vec3d(4,5,-6));

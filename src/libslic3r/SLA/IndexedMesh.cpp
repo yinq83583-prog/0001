@@ -705,7 +705,8 @@ bool parse_crossbrace_width_overrides(const std::string& value,std::vector<Cross
         if(version=="v2"&&!(in>>row.base_diameter_percent>>row.base_height_percent))return false;
         const bool has_base=row.base_diameter_percent!=0||row.base_height_percent!=0;
         if(!valid_width_axis(row.axis)|| (has_base&&!valid_base_size(row.axis,row.base_diameter_percent,row.base_height_percent)) ||
-           (row.percent==0?!has_base:(row.percent<100||row.percent>150))||
+           (row.percent==0?!has_base:(row.percent<50||row.percent>150||
+               (row.percent<100&&(version!="v2"||row.axis[0]!=row.axis[3]||row.axis[1]!=row.axis[4]||row.axis[2]>=row.axis[5]))))||
            std::any_of(parsed.begin(),parsed.end(),[&](const auto& item){return item.axis==row.axis;}))return false;
         parsed.push_back(row);
     }
@@ -718,7 +719,7 @@ bool parse_crossbrace_width_overrides(const std::string& value,std::vector<Cross
 std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWidthOverride>& entries)
 {
     if(entries.empty()||entries.size()>64)return {};
-    const bool v2=std::any_of(entries.begin(),entries.end(),[](const auto& row){return row.base_diameter_percent||row.base_height_percent;});
+    const bool v2=std::any_of(entries.begin(),entries.end(),[](const auto& row){return row.base_diameter_percent||row.base_height_percent||(row.percent>0&&row.percent<100);});
     std::ostringstream out;out.imbue(std::locale::classic());
     out<<(v2?"v2 ":"v1 ")<<entries.size();
     for(const auto& row:entries) {
@@ -732,8 +733,8 @@ std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWid
 
 bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& key,int percent)
 {
-    if(percent!=0 && (percent<100 || percent>150))return false;
-    if(!valid_width_axis(key))return false;
+    if(percent!=0 && (percent<50 || percent>150))return false;
+    if(!valid_width_axis(key)||(percent>0&&percent<100&&(key[0]!=key[3]||key[1]!=key[4]||key[2]>=key[5])))return false;
     auto row=std::find_if(entries.begin(),entries.end(),[&](const auto& item){return item.axis==key;});
     if(percent==0) {
         if(row!=entries.end()){

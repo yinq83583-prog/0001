@@ -242,16 +242,114 @@ void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
     for(const auto& p:m_crossbridges)actual.push_back({p.startp,p.endp,p.r,p.r,
         p.manual_crossbrace?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge});
     for(const auto& p:m_diffbridges)actual.push_back({p.startp,p.endp,p.r,p.end_r,SupportMemberKind::TaperedBridge});
+    // Reducing an existing vertical cylinder is a geometric subset, but
+    // it may disconnect a joint attached to its original outer surface.
+    // Review actual native component geometry, including heads and bases,
+    // and keep every actual old intersecting connection.
+    size_t shrink_faces=0,shrink_components=0,shrink_pairs=0;
+    auto preserve_joints=[&](size_t index,double radius){
+        if(index>=m_pillars.size()||!std::isfinite(radius)||radius<=0.)return false;
+        const auto& pillar=m_pillars[index];
+        if(pillar.height<=EPSILON||radius>=pillar.r)return false;
+        constexpr size_t steps=45;
+        auto prep=[](indexed_triangle_set& mesh){
+            if(mesh.vertices.empty()||mesh.indices.empty()||mesh.indices.size()>250000||
+                std::any_of(mesh.vertices.begin(),mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite();})||
+                std::any_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();}))return false;
+            its_merge_vertices(mesh);its_remove_degenerate_faces(mesh);return !mesh.indices.empty();
+        };
+        auto old_raw=get_mesh(pillar,steps),new_raw=get_mesh(Pillar(pillar.endpoint(),pillar.height,radius),steps);
+        if(!prep(old_raw)||!prep(new_raw))return false;
+        const TriangleMesh old_mesh(std::move(old_raw)),new_mesh(std::move(new_raw));const auto old_box=old_mesh.bounding_box();
+        const IndexedMesh new_index(new_mesh.its);
+        auto positive_volume=[](const TriangleMesh& a,const TriangleMesh& b)->std::optional<double>{
+            try{
+                auto result=MeshBoolean::sla_validated_boolean(a,b,MeshBoolean::SLABooleanOperation::Intersection);
+                if(!result.valid)result=MeshBoolean::sla_exact_construction_intersection_volume(a,b);
+                if(!result.valid||!std::isfinite(result.result_volume)||result.result_volume<0.)return {};
+                return result.result_volume;
+            }catch(const std::exception&){return {};}
+        };
+        auto inside=[](const IndexedMesh& mesh,const Vec3d& p){
+            const Vec3d dirs[]={Vec3d(1.,.173,.291).normalized(),Vec3d(-.211,1.,.419).normalized()};
+            for(const auto& dir:dirs){const auto hit=mesh.query_ray_hit(p,dir);
+                if(!hit.is_hit()||!hit.is_valid()||!hit.is_inside()||!std::isfinite(hit.distance())||hit.distance()<.001||
+                    !hit.normal().allFinite()||std::abs(hit.normal().dot(dir))<1.e-5)return false;}
+            return true;
+        };
+        auto axis_witness=[&](const Vec3d& a,const Vec3d& b)->std::optional<Vec3d>{
+            for(const auto& pair:std::array<std::pair<Vec3d,Vec3d>,2>{std::make_pair(a,b),std::make_pair(b,a)}){
+                const auto& p=pair.first;const Vec3d d=pair.second-p;const double len=d.norm();
+                if((p-pillar.endpoint()).head<2>().norm()<.0005&&p.z()>pillar.endpoint().z()+.001&&p.z()<pillar.startpoint().z()-.001&&len>1.e-5)
+                    return p+d/len*std::min({radius*.2,.05,len*.2});
+            }return {};
+        };
+        auto review=[&](const auto& component,std::optional<Vec3d> witness=std::nullopt){
+            if(ctl().cancelfn)ctl().cancelfn();
+            if(++shrink_components>10000)return false;
+            auto raw=get_mesh(component,steps);if(raw.indices.size()>600000-shrink_faces||!prep(raw))return false;
+            shrink_faces+=raw.indices.size();
+            const TriangleMesh other(std::move(raw));const auto box=other.bounding_box();
+            if((box.max.array()+1.e-5<old_box.min.array()).any()||(old_box.max.array()+1.e-5<box.min.array()).any())return true;
+            if(++shrink_pairs>64)return false;
+            const IndexedMesh other_index(other.its);
+            // For known native axis-attached head/base/rod joints, a real
+            // strictly interior witness in both actual meshes certifies
+            // retained overlap even when an exact Boolean is unverified.
+            if(witness&&inside(new_index,*witness)&&inside(other_index,*witness))return true;
+            const auto before=positive_volume(old_mesh,other);
+            if(!before)return false;
+            const auto after=positive_volume(new_mesh,other);
+            if(*before>1.e-7)return after&&*after>1.e-7;
+            // Exact zero volume can still be surface contact. Use the
+            // actual triangle SAT review, not just axis proximity.
+            const SupportPoints no_tips;
+            const auto old_contact=assess_support_mesh_intersections(other_index,no_tips,old_mesh.its,0.,100000);
+            if(!old_contact.evaluated||old_contact.limited||old_contact.invalid_faces)return false;
+            if(!old_contact.intersection_pairs)return true;
+            if(after&&*after>1.e-7)return true;
+            const auto new_contact=assess_support_mesh_intersections(other_index,no_tips,new_mesh.its,0.,100000);
+            return new_contact.evaluated&&!new_contact.limited&&!new_contact.invalid_faces&&new_contact.intersection_pairs>0;
+        };
+        for(const auto& head:m_heads)if(head.is_valid()){
+            std::optional<Vec3d> witness;
+            if(pillar.starts_from_head&&head.id==pillar.start_junction_id&&
+                (head.junction_point()-pillar.startpoint()).norm()<.001)
+                witness=pillar.startpoint()-Vec3d(0,0,std::min(radius*.2,.05));
+            if(!review(head,witness))return false;
+        }
+        for(size_t p=0;p<m_pillars.size();++p)if(p!=index&&!review(m_pillars[p]))return false;
+        for(const auto& base:m_pedestals){
+            std::optional<Vec3d> witness;
+            if((base.pos-pillar.endpoint()).norm()<.0005&&base.height>.002)
+                witness=base.pos+Vec3d(0,0,std::min(base.height,pillar.height)*.5);
+            if(!review(base,witness))return false;
+        }
+        for(const auto& j:m_junctions){
+            std::optional<Vec3d> witness;
+            if((j.pos-pillar.endpoint()).head<2>().norm()<.0005&&j.pos.z()>pillar.endpoint().z()+.001&&j.pos.z()<pillar.startpoint().z()-.001)witness=j.pos;
+            if(!review(j,witness))return false;
+        }
+        for(const auto& b:m_bridges)if(!review(b,axis_witness(b.startp,b.endp)))return false;
+        for(const auto& b:m_crossbridges)if(!review(b,axis_witness(b.startp,b.endp)))return false;
+        for(const auto& b:m_diffbridges)if(!review(b,axis_witness(b.startp,b.endp)))return false;
+        for(const auto& a:m_anchors)if(!review(a))return false;
+        return true;
+    };
     for(const auto& req:requests) {
         if(ctl().cancelfn)ctl().cancelfn();
         if(req.percent==0||req.axis[0]!=req.axis[3] || req.axis[1]!=req.axis[4] || req.axis[2]>=req.axis[5])continue;
         size_t matched=m_pillars.size(),count=0;
         for(size_t i=0;i<m_pillars.size();++i)
             if(crossbrace_axis_key(actual[i].start,actual[i].end)==std::optional<CrossbraceAxisKey>{req.axis}){matched=i;++count;}
-        if(count!=1 || req.percent<100 || req.percent>150)continue;
+        if(count!=1 || req.percent<50 || req.percent>150)continue;
         if(req.percent==100){++m_pillar_width_applied;continue;}
-        const double radius=clear_pillar_override_radius(model,actual,matched,req.percent,safety_mm);
-        if(radius>m_pillars[matched].r+1.e-8) {
+        double radius=m_pillars[matched].r;
+        if(req.percent<100){
+            const double candidate=radius*req.percent/100.;
+            if(preserve_joints(matched,candidate))radius=candidate;
+        }else radius=clear_pillar_override_radius(model,actual,matched,req.percent,safety_mm);
+        if(std::abs(radius-m_pillars[matched].r)>1.e-8) {
             m_pillars[matched].r=radius;
             actual[matched].start_radius=actual[matched].end_radius=radius;
             ++m_pillar_width_applied;m_meshcache_valid=false;

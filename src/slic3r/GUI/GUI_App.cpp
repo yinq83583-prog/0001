@@ -1296,6 +1296,7 @@ void GUI_App::post_init()
         auto individual_base_edited=std::make_shared<double>(0.);
         auto individual_head_before=std::make_shared<sla::HeadWidthInspection>();
         auto individual_head_edited=std::make_shared<double>(0.),individual_head_requested=std::make_shared<double>(0.);
+        auto shrink_pillar_axis=std::make_shared<sla::CrossbraceAxisKey>();auto shrink_pillar_radius=std::make_shared<double>(0.);
         auto diagram_original=std::make_shared<std::string>();
         auto diagram_replacement=std::make_shared<std::string>();
         auto diagram_hash=std::make_shared<uint64_t>(0);
@@ -1329,7 +1330,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, mini_manage_before, mini_manage_edited, mini_manage_volume, mini_manage_edited_volume, individual_base_before, individual_base_edited, individual_head_before, individual_head_edited, individual_head_requested, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, mini_manage_before, mini_manage_edited, mini_manage_volume, mini_manage_edited_volume, individual_base_before, individual_base_edited, individual_head_before, individual_head_edited, individual_head_requested, shrink_pillar_axis, shrink_pillar_radius, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -4010,6 +4011,68 @@ void GUI_App::post_init()
                             }
                             verify(false);
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual independent manually saved native head width rerouted and restored via real dialog and two undos preserved original contact";
+                            *repair_stamp=0;*repair_stage=229001;return;
+                        }
+                        if(*repair_stage>=229001&&*repair_stage<=229003){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            if(object->sla_support_points!=*repair_points)throw std::runtime_error("Individual pillar reduction changed original support contacts");
+                            const auto report=printed->support_quality().member_clearance;
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");
+                            const std::string encoded=saved?saved->value:std::string{};
+                            const double volume=std::abs(double(its_volume(printed->support_mesh().its)));
+                            const auto stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            if(*repair_stage==229001){
+                                if(!encoded.empty()||std::abs(volume-*lattice_volume_before)>.01)throw std::runtime_error("Actual pillar reduction baseline changed");
+                                const auto found=std::find_if(report.inspections.begin(),report.inspections.end(),[](const auto& row){return row.member.kind==sla::SupportMemberKind::Pillar;});
+                                if(found==report.inspections.end())throw std::runtime_error("Actual ordinary vertical pillar unavailable");
+                                const auto key=sla::crossbrace_axis_key(found->member.start,found->member.end);
+                                if(!key)throw std::runtime_error("Actual ordinary pillar axis invalid");
+                                *shrink_pillar_axis=*key;*shrink_pillar_radius=found->member.start_radius;
+                                const int selection=int(found-report.inspections.begin())+1;
+                                plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                                if(quality)quality->UpdateWindowUI();if(!quality||!quality->IsEnabled())return;
+                                timer->Stop();auto checked=std::make_shared<bool>(false);
+                                CallAfter([checked,selection]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));if(!dialog)return;
+                                    auto* members=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-support-member-choice",dialog));
+                                    auto* apply=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-one-brace-apply",dialog));
+                                    auto* percent=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-one-brace-percent",dialog));
+                                    if(members&&apply&&percent&&size_t(selection)<members->GetCount()){
+                                        members->SetSelection(selection);wxCommandEvent choice(wxEVT_CHOICE,members->GetId());choice.SetEventObject(members);choice.SetInt(selection);members->GetEventHandler()->ProcessEvent(choice);
+                                        if(apply->IsEnabled()){
+                                            apply->SetValue(true);wxCommandEvent check(wxEVT_CHECKBOX,apply->GetId());check.SetEventObject(apply);check.SetInt(1);apply->GetEventHandler()->ProcessEvent(check);
+                                            if(percent->IsEnabled()){percent->SetValue("75");*checked=true;}
+                                        }
+                                    }
+                                    dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);quality->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*checked)throw std::runtime_error("Actual pillar reduction individual editor unavailable");
+                                *repair_stamp=stamp;*repair_stage=229002;return;
+                            }
+                            const auto found=std::find_if(report.inspections.begin(),report.inspections.end(),[&](const auto& row){
+                                return row.member.kind==sla::SupportMemberKind::Pillar&&sla::crossbrace_axis_key(row.member.start,row.member.end)==std::optional<sla::CrossbraceAxisKey>{*shrink_pillar_axis};
+                            });
+                            if(found==report.inspections.end())throw std::runtime_error("Actual reduced pillar no longer matches its original physical axis");
+                            const auto heads=printed->head_width_report();
+                            if(heads.heads.size()!=1||std::abs(heads.heads.front().width-individual_head_before->width)>1e-6||
+                                std::abs(heads.heads.front().back_diameter-individual_head_before->back_diameter)>1e-6)
+                                throw std::runtime_error("Actual pillar reduction changed the original connected head");
+                            if(*repair_stage==229002){
+                                std::vector<sla::CrossbraceWidthOverride> actual;
+                                if(!sla::parse_crossbrace_width_overrides(encoded,actual)||encoded.rfind("v2 ",0)!=0||actual.size()!=1||
+                                    actual[0].axis!=*shrink_pillar_axis||actual[0].percent!=75||report.pillar_width_overrides_requested!=1||report.pillar_width_overrides_applied!=1||
+                                    std::abs(found->member.start_radius-*shrink_pillar_radius*.75)>1e-6||volume>=*lattice_volume_before-.01)
+                                    throw std::runtime_error("Actual selected pillar reduction did not produce a connected narrower native shaft");
+                                *repair_stamp=stamp;*repair_stage=229003;
+                                if(!plater_->can_undo())throw std::runtime_error("Actual individual pillar reduction not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
+                            if(!encoded.empty()||report.pillar_width_overrides_requested||report.pillar_width_overrides_applied||
+                                std::abs(found->member.start_radius-*shrink_pillar_radius)>1e-6||std::abs(volume-*lattice_volume_before)>.01)
+                                throw std::runtime_error("Actual individual pillar reduction undo did not restore ordinary native support");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual connected native pillar diameter reduced through real member editor and undo restored ordinary support";
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");
                             const auto* value=tab->get_config()->option("support_pillar_diameter");

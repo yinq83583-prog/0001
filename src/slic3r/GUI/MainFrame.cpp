@@ -3224,9 +3224,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             one_row->Add(one_apply,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(8));
             auto* one_percent=new wxTextCtrl(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(75,-1)));
             one_percent->SetName("entropy-sla-one-brace-percent");one_row->Add(one_percent,0,wxRIGHT,FromDIP(4));
-            one_row->Add(new wxStaticText(&dialog,wxID_ANY,"0 / 100–150 %"),0,wxALIGN_CENTER_VERTICAL);
+            one_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("0 / pillar 50–150%, crossbrace 100–150%")),0,wxALIGN_CENTER_VERTICAL);
             layout->Add(one_row,0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
-            auto* one_hint=new wxStaticText(&dialog,wxID_ANY,_L("Select a vertical pillar or automatic crossbrace above. Zero removes its override; 100–150% requests its diameter. Unmatched or blocked axes retain their original diameter. Up to 64 per object; inspect the actual regenerated geometry."));
+            auto* one_hint=new wxStaticText(&dialog,wxID_ANY,_L("Select a vertical pillar or automatic crossbrace above. Zero removes its override. Pillars allow 50–150%; reduction must preserve real existing component connections. Crossbraces allow 100–150%. Unmatched or blocked requests retain nominal width. Up to 64 per object; inspect actual regenerated geometry."));
             one_hint->Wrap(FromDIP(630));layout->Add(one_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             auto selected_axis=[&]()->std::optional<sla::CrossbraceAxisKey> {
                 const int n=member_choice->GetSelection();
@@ -3952,9 +3952,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const auto key=selected_axis();
                 if(apply_braces->GetValue() || !overrides_valid || !key ||
                     !one_percent->GetValue().ToLong(&percent) ||
-                    (percent!=0 && (percent<100 || percent>150)) ||
+                    (percent!=0 && (percent<50 || percent>150)) ||
                     !sla::edit_crossbrace_width_override(overrides,*key,int(percent))) {
-                    wxMessageBox(_L("Choose one valid crossbrace override (0 or 100–150%) without applying the whole-tree setting at the same time."),
+                    wxMessageBox(_L("Choose one valid individual width override (pillar 50–150%, crossbrace 100–150%, or 0 to restore) without applying the whole-tree setting at the same time."),
                         _L("Support quality check"),wxOK|wxICON_WARNING,this);
                     return;
                 }

@@ -1297,6 +1297,7 @@ void GUI_App::post_init()
         auto individual_head_before=std::make_shared<sla::HeadWidthInspection>();
         auto individual_head_edited=std::make_shared<double>(0.),individual_head_requested=std::make_shared<double>(0.);
         auto shrink_pillar_axis=std::make_shared<sla::CrossbraceAxisKey>();auto shrink_pillar_radius=std::make_shared<double>(0.);
+        auto cross_mini_lower_uid=std::make_shared<size_t>(0);
         auto diagram_original=std::make_shared<std::string>();
         auto diagram_replacement=std::make_shared<std::string>();
         auto diagram_hash=std::make_shared<uint64_t>(0);
@@ -1330,7 +1331,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, mini_manage_before, mini_manage_edited, mini_manage_volume, mini_manage_edited_volume, individual_base_before, individual_base_edited, individual_head_before, individual_head_edited, individual_head_requested, shrink_pillar_axis, shrink_pillar_radius, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, mini_manage_before, mini_manage_edited, mini_manage_volume, mini_manage_edited_volume, individual_base_before, individual_base_edited, individual_head_before, individual_head_edited, individual_head_requested, shrink_pillar_axis, shrink_pillar_radius, cross_mini_lower_uid, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -4073,6 +4074,87 @@ void GUI_App::post_init()
                                 std::abs(found->member.start_radius-*shrink_pillar_radius)>1e-6||std::abs(volume-*lattice_volume_before)>.01)
                                 throw std::runtime_error("Actual individual pillar reduction undo did not restore ordinary native support");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual connected native pillar diameter reduced through real member editor and undo restored ordinary support";
+                            // Distinct actual current-plate models with a true
+                            // vertical gap. A separate closed stand keeps the
+                            // upper model's original physical bed frame.
+                            auto roof=make_cube(10,10,2);roof.translate(0.f,0.f,4.5f);
+                            auto stand=make_cube(4,4,4.5);stand.translate(-7.f,4.f,0.f);roof.merge(stand);
+                            auto* volume=object->volumes.front();volume->set_mesh(std::move(roof));volume->set_transformation(Geometry::Transformation(Transform3d::Identity()));
+                            volume->set_new_unique_id();volume->calculate_convex_hull();volume->invalidate_convex_hull_2d();object->invalidate_bounding_box();
+                            object->name="Actual upper cross-miniature fixture";object->sla_support_points.clear();object->sla_points_status=sla::PointsStatus::NoPoints;
+                            object->sla_drain_holes.clear();for(const char* key:{"supports_enable","pad_enable","hollowing_enable"})object->config.set_key_value(key,new ConfigOptionBool(false));
+                            for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links","support_manual_mini_links","support_manual_head_widths"})
+                                object->config.set_key_value(key,new ConfigOptionString(""));
+                            auto& models=plater_->model().objects;const auto upper_pos=std::find(models.begin(),models.end(),object);
+                            if(upper_pos==models.end())throw std::runtime_error("Cross-model fixture lost source");
+                            const size_t upper_index=size_t(upper_pos-models.begin());
+                            auto* lower=plater_->model().add_object();lower->name="Actual lower cross-miniature fixture";
+                            lower->add_volume(make_cube(10,10,2),false);
+                            lower->add_instance()->set_transformation(Geometry::Transformation(object->instances.front()->get_matrix()));
+                            for(const char* key:{"supports_enable","pad_enable","hollowing_enable"})lower->config.set_key_value(key,new ConfigOptionBool(false));
+                            *cross_mini_lower_uid=lower->id().id;
+                            const size_t lower_index=plater_->model().objects.size()-1;
+                            auto* plate=plater_->get_partplate_list().get_curr_plate();if(!plate)throw std::runtime_error("Cross-model fixture missing actual plate");
+                            plate->add_instance(int(lower_index),0,false);
+                            if(!plate->contain_instance(int(upper_index),0)||!plate->contain_instance(int(lower_index),0))
+                                throw std::runtime_error("Cross-model actual two instances not registered on current plate");
+                            plater_->changed_objects({upper_index,lower_index});
+                            plater_->reslice_SLA_supports(*object);*repair_stage=230001;return;
+                        }
+                        if(*repair_stage==230001||*repair_stage==230002){
+                            auto* object=find_object();auto* view=plater_->get_view3D_canvas3D();
+                            if(!object||!view)return;
+                            const auto& models=plater_->model().objects;const auto other=std::find_if(models.begin(),models.end(),[&](const auto* x){return x&&x->id().id==*cross_mini_lower_uid;});
+                            if(other==models.end())throw std::runtime_error("Cross-model real lower fixture missing");
+                            auto* lower=*other;const auto* upper_print=plater_->sla_print().get_print_object_by_model_object_id(object->id());
+                            const auto* lower_print=plater_->sla_print().get_print_object_by_model_object_id(lower->id());
+                            if(!upper_print||!upper_print->is_step_done(slaposDrillHoles)||!lower_print)return;
+                            if(*repair_stage==230001){
+                                plater_->reslice_SLA_supports(*lower);*repair_stage=230002;return;
+                            }
+                            if(!lower_print->is_step_done(slaposDrillHoles)||!upper_print->is_step_done(slaposSupportTree))return;
+                            const auto upper_pos=std::find(models.begin(),models.end(),object);if(upper_pos==models.end())return;
+                            const auto uid=object->instances.front()->id().id,lid=lower->instances.front()->id().id;
+                            view->get_selection().add_instance(unsigned(upper_pos-models.begin()),0,true);
+                            if(!view->get_selection().is_single_full_instance())return;
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-cross-mini-review",mainframe);
+                            if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                            const sla::MiniSupportRequest request;const auto audit=plater_->sla_print().review_cross_mini_candidates(object->id(),uid,request);
+                            if(!audit.review.evaluated||audit.review.candidates.empty()||audit.review.instances!=2)
+                                throw std::runtime_error("Cross-model actual native current-plate candidates unavailable");
+                            for(const auto& c:audit.review.candidates)if(c.upper_instance!=uid||c.lower_instance!=lid||std::abs(c.plan.gap-2.5)>.01)
+                                throw std::runtime_error("Cross-model actual owner identity or vertical gap incorrect");
+                            const auto before_upper=object->volumes.front()->mesh().its,before_lower=lower->volumes.front()->mesh().its;
+                            const auto count_before=models.size();auto checked=std::make_shared<bool>(false);
+                            timer->Stop();CallAfter([checked,view,expected=audit.review.candidates.size()]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-cross-mini-dialog"));if(!dialog)return;
+                                auto* find=wxWindow::FindWindowByName("entropy-sla-cross-mini-find",dialog);
+                                auto* list=dynamic_cast<wxListBox*>(wxWindow::FindWindowByName("entropy-sla-cross-mini-list",dialog));
+                                auto* details=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-cross-mini-details",dialog));
+                                if(find&&list&&details){
+                                    wxCommandEvent click(wxEVT_BUTTON,find->GetId());click.SetEventObject(find);find->GetEventHandler()->ProcessEvent(click);
+                                    if(list->GetCount()==expected&&expected>0){
+                                        list->SetSelection(0);wxCommandEvent select(wxEVT_LISTBOX,list->GetId());select.SetEventObject(list);select.SetInt(0);list->GetEventHandler()->ProcessEvent(select);
+                                        view->enable_render(true);view->render(false);
+                                        const auto text=details->GetValue();
+                                        *checked=text.Contains("Actual upper cross-miniature fixture")&&text.Contains("Actual lower cross-miniature fixture")&&
+                                            text.Contains("2.500 mm")&&text.Contains(_L("Read-only preview; no support added."))&&
+                                            view->has_sla_member_inspection()&&view->sla_member_inspection_rendered_lines()==111;
+                                    }
+                                }
+                                dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent event(wxEVT_BUTTON,button->GetId());event.SetEventObject(button);button->GetEventHandler()->ProcessEvent(event);
+                            if(!*checked||view->has_sla_member_inspection()||models.size()!=count_before||
+                                object->volumes.front()->mesh().its.vertices!=before_upper.vertices||object->volumes.front()->mesh().its.indices!=before_upper.indices||
+                                lower->volumes.front()->mesh().its.vertices!=before_lower.vertices||lower->volumes.front()->mesh().its.indices!=before_lower.indices||
+                                !object->sla_support_points.empty()||!lower->sla_support_points.empty())
+                                throw std::runtime_error("Actual read-only cross-model candidate dialog/overlay did not preserve source geometry");
+                            for(const auto* source:{object,lower}){
+                                const auto* value=source->config.get().option<ConfigOptionString>("support_manual_mini_links");
+                                if(value&&!value->value.empty())throw std::runtime_error("Read-only cross-model review wrote miniature support data");
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual cross-model miniature candidate review identified two real instances and drew three native members without writing supports";
                             auto* tab=get_tab(Preset::TYPE_SLA_PRINT);
                             if(!tab||!tab->get_config())throw std::runtime_error("Actual SLA process parameter tab unavailable");
                             const auto* value=tab->get_config()->option("support_pillar_diameter");

@@ -317,6 +317,12 @@ struct SLABorePlateReview {
     size_t other_instances=0,checked_components=0,separated_components=0,obstructed_components=0,unverified_components=0,unavailable_instances=0;
     std::vector<SLABorePlateFinding> findings;
 };
+struct SLACrossMiniAudit {
+    sla::CrossMiniReport review;
+    std::vector<std::pair<size_t,std::string>> labels;
+    Transform3d plate_to_selected=Transform3d::Identity();
+    size_t selected_support_stamp=0;
+};
 Pointf3s sla_bore_candidate_wireframe(const SLACavityWallRayReview& center,const SLACavityBoreReview& bore);
 struct SLASharedBoreFinding {
     size_t instance_id=0;
@@ -1031,6 +1037,7 @@ public:
     SLAGeometryComponents geometry_components() const;
     SLAPlateCollisionReport plate_collision_report() const;
     SLABorePlateReview review_bore_plate_obstacles(ObjectID selected_object,size_t selected_instance,const SLACavityWallRayReview& center,const SLACavityBoreReview& bore) const;
+    SLACrossMiniAudit review_cross_mini_candidates(ObjectID selected_object,size_t selected_instance,const sla::MiniSupportRequest& dimensions,double spacing=2.,size_t limit=64) const;
     SLASharedBoreReview review_shared_cavity_bore(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm,const ModelObject* authoritative_source=nullptr) const;
     SLABorePlacementPlan prepare_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,size_t component,size_t layer,double diameter_mm,const ModelObject* authoritative_source=nullptr) const;
     SLABorePlacementReview review_cavity_bore_placement(ObjectID selected_object,size_t selected_instance,const SLABorePlacementPlan& baseline,const ModelObject* authoritative_source=nullptr) const;

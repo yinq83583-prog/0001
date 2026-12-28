@@ -44469,3 +44469,51 @@ msgstr "请选择上方的真实竖直支撑柱或自动加强杆。0 恢复原�
 
 msgid "Choose one valid individual width override (pillar 50–150%, crossbrace 100–150%, or 0 to restore) without applying the whole-tree setting at the same time."
 msgstr "请选择有效的独立直径参数（柱 50–150%、加强杆 100–150%、0 恢复），不要同时应用整树尺寸。"
+
+
+msgid "Cross-model miniature candidate review"
+msgstr "跨模型短支撑候选检查"
+
+
+msgid "Read-only review of actual model, support and pad geometry on the current print plate. Select an upper model; candidates must reach a distinct physical lower instance with individually verified contact faces and unobstructed geometry. No support is written by this tool."
+msgstr "只读检查当前打印盘实际模型、支撑和底筏几何。请选择上方模型，候选必须连接另一个实际下方实例，并分别通过真实接触面和净空验证。本工具不会写入支撑。"
+
+
+msgid "Find cross-model candidates"
+msgstr "查找跨模型候选"
+
+
+msgid "Review actual current-plate geometry."
+msgstr "检查当前打印盘实际几何。"
+
+
+msgid "Verified cross-model candidates"
+msgstr "已验证跨模型候选"
+
+
+msgid "Current plate instances"
+msgstr "当前盘实例"
+
+
+msgid "Unavailable geometry"
+msgstr "未获得的实际几何"
+
+
+msgid "Review not verified"
+msgstr "检查未验证"
+
+
+msgid "Upper actual instance"
+msgstr "实际上方实例"
+
+
+msgid "Lower actual instance"
+msgstr "实际下方实例"
+
+
+msgid "Verified vertical gap"
+msgstr "已验证竖直间隙"
+
+
+msgid "Read-only preview; no support added."
+msgstr "仅只读预览，未添加支撑。"

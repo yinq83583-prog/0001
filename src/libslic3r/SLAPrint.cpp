@@ -2204,6 +2204,52 @@ SLAGeometryComponents sla_instance_geometry(const SLAPrintObject& object,const S
 }
 }
 
+SLACrossMiniAudit SLAPrint::review_cross_mini_candidates(ObjectID selected_object,size_t selected_instance,
+    const sla::MiniSupportRequest& dimensions,double spacing,size_t limit) const
+{
+    SLACrossMiniAudit out;
+    if(!selected_instance||!sla::valid_mini_support_request(dimensions))return out;
+    size_t upper=0,found=0,model_faces=0,model_vertices=0,other_faces=0,other_vertices=0;
+    std::vector<SLAGeometryComponents> geometry;geometry.reserve(64);
+    auto ready=[](const SLAPrintObject& object){
+        if(!object.model_object()||!object.is_step_done(slaposDrillHoles)||object.get_mesh_to_print().empty()||
+           (object.config().hollowing_enable.value&&(&object.get_mesh_to_print()==&object.transformed_mesh())))return false;
+        if(object.config().supports_enable.value&&(!object.is_step_done(slaposSupportTree)||object.support_mesh().empty()))return false;
+        if(object.config().pad_enable.value&&(!object.is_step_done(slaposPad)||object.pad_mesh().empty()))return false;
+        return true;
+    };
+    for(const auto* object:m_objects)if(object)out.review.instances+=object->instances().size();
+    if(out.review.instances<2)return out;
+    if(out.review.instances>64){out.review.limited=true;return out;}
+    for(const auto* object:m_objects)if(object){
+        if(!ready(*object)){out.review.unavailable+=object->instances().size();return out;}
+        for(const auto& instance:object->instances()){
+            const auto& model=object->get_mesh_to_print();const auto& support=object->support_mesh();const auto& pad=object->pad_mesh();
+            const auto of=support.its.indices.size()+pad.its.indices.size(),ov=support.its.vertices.size()+pad.its.vertices.size();
+            if(model.its.indices.size()>250000-model_faces||model.its.vertices.size()>500000-model_vertices||
+                of>1000000-other_faces||ov>1000000-other_vertices){out.review.limited=true;return out;}
+            model_faces+=model.its.indices.size();model_vertices+=model.its.vertices.size();other_faces+=of;other_vertices+=ov;
+            if(object->model_object()->id()==selected_object&&instance.instance_id.id==selected_instance){
+                upper=geometry.size();++found;
+                auto transform=Geometry::assemble_transform(Vec3d(unscaled<double>(instance.shift.x()),unscaled<double>(instance.shift.y()),0.),
+                    double(instance.rotation)*Vec3d::UnitZ(),Vec3d::Ones(),object->is_left_handed()?Vec3d(-1.,1.,1.):Vec3d::Ones());
+                double zmin=model.bounding_box().min.z();
+                for(const auto* m:{&support,&pad})if(!m->empty())zmin=std::min(zmin,double(m->bounding_box().min.z()));
+                if(!std::isfinite(zmin)||!transform.matrix().allFinite()||std::abs(transform.linear().determinant())<1.e-12){++out.review.unavailable;return out;}
+                transform.translation().z()-=float(zmin);out.plate_to_selected=transform.inverse();
+                out.selected_support_stamp=object->is_step_done(slaposSupportTree)?object->step_state_with_timestamp(slaposSupportTree).timestamp:0;
+            }
+            out.labels.emplace_back(instance.instance_id.id,object->model_object()->name+" #"+std::to_string(instance.instance_id.id));
+            geometry.push_back(sla_instance_geometry(*object,instance));
+        }
+    }
+    if(found!=1||geometry.size()!=out.labels.size())return out;
+    std::vector<sla::CrossMiniInstanceView> views;views.reserve(geometry.size());
+    for(size_t i=0;i<geometry.size();++i)views.push_back({out.labels[i].first,&geometry[i].model.its,&geometry[i].supports.its,&geometry[i].pad.its});
+    out.review=sla::find_cross_instance_mini_candidates(views,upper,dimensions,spacing,limit);
+    return out;
+}
+
 SLABorePlateReview SLAPrint::review_bore_plate_obstacles(ObjectID selected_object,size_t selected_instance,
     const SLACavityWallRayReview& center,const SLACavityBoreReview& bore) const
 {

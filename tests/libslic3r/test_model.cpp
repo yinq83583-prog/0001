@@ -5438,6 +5438,70 @@ TEST_CASE("SLA saved miniature edits review the actual ordinary support base wit
     CHECK(std::abs(its_volume(*removed->miniature_base_mesh()))==Catch::Approx(std::abs(its_volume(*base))).margin(.001));
 }
 
+TEST_CASE("SLA cross-instance miniature candidate review verifies actual opposing owners and plate obstacles", "[Model][SLA]")
+{
+    auto lower=make_cube(10,10,2),upper=make_cube(10,10,2);upper.translate(0.f,0.f,4.5f);
+    const indexed_triangle_set empty;
+    sla::MiniSupportRequest request;
+    std::vector<sla::CrossMiniInstanceView> instances={{17,&upper.its,&empty,&empty},{28,&lower.its,&empty,&empty}};
+    const auto result=sla::find_cross_instance_mini_candidates(instances,0,request,2.,64);
+    REQUIRE(result.evaluated);REQUIRE_FALSE(result.candidates.empty());
+    for(const auto& c:result.candidates){
+        CHECK(c.upper_instance==17);CHECK(c.lower_instance==28);CHECK(c.plan.gap==Catch::Approx(2.5).margin(.001));
+        CHECK(c.plan.upper.z()==Catch::Approx(4.5).margin(.001));CHECK(c.plan.lower.z()==Catch::Approx(2.).margin(.001));
+        CHECK(c.plan.upper_face<upper.its.indices.size());CHECK(c.plan.lower_face>=upper.its.indices.size());
+    }
+    const auto reverse=sla::find_cross_instance_mini_candidates(instances,1,request,2.,64);CHECK(reverse.evaluated);CHECK(reverse.candidates.empty());
+    // Real coincident lower owners are ambiguous and must not be chosen.
+    instances.push_back({39,&lower.its,&empty,&empty});
+    const auto ambiguous=sla::find_cross_instance_mini_candidates(instances,0,request,2.,64);CHECK(ambiguous.evaluated);CHECK(ambiguous.candidates.empty());instances.pop_back();
+    // A real support/pad obstacle spanning the local gap blocks all candidates.
+    auto blocked=make_cube(10,10,.5);blocked.translate(0.f,0.f,3.f);
+    instances[1].supports=&blocked.its;
+    const auto obstructed=sla::find_cross_instance_mini_candidates(instances,0,request,2.,64);CHECK(obstructed.evaluated);CHECK(obstructed.candidates.empty());
+    instances[1].supports=&empty;instances[1].pad=&blocked.its;
+    CHECK(sla::find_cross_instance_mini_candidates(instances,0,request).candidates.empty());instances[1].pad=&empty;
+    instances.push_back({40,nullptr,&empty,&empty});
+    const auto unavailable=sla::find_cross_instance_mini_candidates(instances,0,request);CHECK_FALSE(unavailable.evaluated);CHECK(unavailable.unavailable==1);CHECK(unavailable.candidates.empty());
+    const double theta=25.*PI/180.;const Eigen::AngleAxisd tilt(theta,Vec3d::UnitY());
+    auto tilted_lower=make_cube(12,12,2),tilted_upper=make_cube(12,12,2);
+    const double lift=12.*std::sin(theta),separation=2./std::cos(theta)+2.5;
+    for(auto& p:tilted_lower.its.vertices)p=(tilt*p.cast<double>()+Vec3d(0,0,lift)).cast<float>();
+    for(auto& p:tilted_upper.its.vertices)p=(tilt*p.cast<double>()+Vec3d(0,0,lift+separation)).cast<float>();
+    request.upper_penetration=.18;request.lower_penetration=.18;
+    const auto angled=sla::find_cross_instance_mini_candidates({{17,&tilted_upper.its,&empty,&empty},{28,&tilted_lower.its,&empty,&empty}},0,request);
+    REQUIRE(angled.evaluated);REQUIRE_FALSE(angled.candidates.empty());
+    for(const auto& c:angled.candidates)CHECK(c.plan.gap==Catch::Approx(2.5).margin(.005));
+}
+
+TEST_CASE("Actual SLA current plate cross-model candidate audit does not change source or exposure geometry", "[Model][SLA]")
+{
+    Model model;auto* a=model.add_object();a->name="Upper true model";
+    auto roof=make_cube(10,10,2);roof.translate(0.f,0.f,4.5f);
+    auto stand=make_cube(4,4,4.5);stand.translate(-7.f,4.f,0.f);roof.merge(stand);
+    a->add_volume(roof,false);auto* ia=a->add_instance();ia->set_offset(Vec3d(35,25,0));
+    auto* b=model.add_object();b->name="Lower true model";b->add_volume(make_cube(10,10,2),false);auto* ib=b->add_instance();ib->set_offset(Vec3d(35,25,0));
+    auto* c=model.add_object();c->name="Excluded other plate";c->add_volume(make_cube(10,10,2),false);auto* ic=c->add_instance();ic->set_offset(Vec3d(175,25,0));
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;options.supports_enable.value=false;options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    REQUIRE(print.set_plate_context(Point(0,0),std::vector<ObjectID>{ia->id(),ib->id()}));
+    print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));print.set_task(PrintBase::TaskParams{});print.process();print.finalize();REQUIRE(print.exposure_stack_ready());
+    const auto layer_count=print.print_layers().size();const auto* upper=print.get_print_object_by_model_object_id(a->id());REQUIRE(upper);
+    const auto& upper_mesh=upper->get_mesh_to_print().its;const auto saved_vertices=upper_mesh.vertices;const auto saved_faces=upper_mesh.indices;
+    sla::MiniSupportRequest request;const auto audit=print.review_cross_mini_candidates(a->id(),ia->id().id,request);
+    REQUIRE(audit.review.evaluated);REQUIRE(audit.labels.size()==2);REQUIRE_FALSE(audit.review.candidates.empty());CHECK(audit.plate_to_selected.matrix().allFinite());
+    for(const auto& plan:audit.review.candidates){
+        CHECK(plan.upper_instance==ia->id().id);CHECK(plan.lower_instance==ib->id().id);CHECK(plan.plan.gap==Catch::Approx(2.5).margin(.005));
+        const auto original_contact=audit.plate_to_selected*plan.plan.upper;
+        CHECK(sla::IndexedMesh(upper_mesh).squared_distance(original_contact)<1e-6);
+    }
+    CHECK_FALSE(print.get_print_object_by_model_object_id(c->id())!=nullptr);
+    CHECK(upper_mesh.vertices==saved_vertices);CHECK(upper_mesh.indices==saved_faces);CHECK(print.print_layers().size()==layer_count);CHECK(print.exposure_stack_ready());
+    CHECK(a->sla_support_points.empty());CHECK(b->sla_support_points.empty());
+}
+
 TEST_CASE("SLA miniature supports verify tilted planar contact footprints and sufficient penetration", "[Model][SLA]")
 {
     auto make_tilted=[](double angle){

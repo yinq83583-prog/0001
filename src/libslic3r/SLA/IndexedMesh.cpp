@@ -1218,6 +1218,7 @@ std::optional<MiniSupportPlan> plan_mini_support(const IndexedMesh& model,const 
            !mini_tilted_prism_clear(model,upper,top_normal,lower,lower_normal,shaft_box,r.lower_penetration,r.upper_penetration))return {};
     }
     MiniSupportPlan plan;plan.upper=upper;plan.lower=lower;plan.gap=gap;
+    plan.upper_face=size_t(face);plan.lower_face=size_t(lower_hit.face());
     const Vec3d a=lower-r.lower_penetration*up,b=lower+lower_head*up,c=upper-upper_head*up,d=upper+r.upper_penetration*up;
     plan.segments={SupportMember{a,b,lower_tip,shaft,SupportMemberKind::TaperedBridge},
                    SupportMember{b-.005*up,c+.005*up,shaft,shaft,SupportMemberKind::Bridge},
@@ -1241,12 +1242,15 @@ bool mini_support_pair_clear(const MiniSupportPlan& a,const MiniSupportPlan& b,d
 }
 
 MiniSupportCandidates find_mini_support_candidates(const IndexedMesh& model,const MiniSupportRequest& dimensions,double ground_z,
-    const IndexedMesh* supports,double spacing,size_t limit)
+    const IndexedMesh* supports,double spacing,size_t limit,size_t first_face,size_t last_face,
+    const std::function<bool(const MiniSupportPlan&)>& accept)
 {
     MiniSupportCandidates out;
     const auto* mesh=model.get_triangle_mesh();
     if(!mesh||!valid_mini_support_request(dimensions)||!std::isfinite(spacing)||spacing<.5||spacing>20.||!limit||limit>64)return out;
     if(mesh->indices.size()>250000){out.limited=true;return out;}
+    last_face=std::min(last_face,mesh->indices.size());
+    if(first_face>=last_face)return out;
     size_t attempts=0,grid_work=0;std::set<std::array<long long,3>> visited;
     auto consider=[&](const Vec3d& p){
         if(out.plans.size()>=limit||attempts>=1500){out.limited=true;return;}
@@ -1256,12 +1260,13 @@ MiniSupportCandidates find_mini_support_candidates(const IndexedMesh& model,cons
         ++attempts;auto r=dimensions;r.upper=p;const auto plan=plan_mini_support(model,r,ground_z);
         if(!plan)return;
         if(supports&&!mini_support_clear_of_support_mesh(*plan,*supports,.03))return;
+        if(accept&&!accept(*plan))return;
         for(const auto& prior:out.plans)
             if(!mini_support_pair_clear(prior,*plan,.03)||
                 ((prior.upper-plan->upper).head<2>().norm()<spacing&&std::abs(prior.upper.z()-plan->upper.z())<.01))return;
         out.plans.push_back(*plan);
     };
-    for(size_t i=0;i<mesh->indices.size()&&!out.limited;++i){
+    for(size_t i=first_face;i<last_face&&!out.limited;++i){
         const auto& f=mesh->indices[i];std::array<Vec3d,3> p;
         bool valid=true;for(int k=0;k<3;++k){
             if(f[k]<0||size_t(f[k])>=mesh->vertices.size()){valid=false;break;}
@@ -1283,6 +1288,90 @@ MiniSupportCandidates find_mini_support_candidates(const IndexedMesh& model,cons
                 if(cross(b-a,q-a)*orient>=-1e-8&&cross(c-b,q-b)*orient>=-1e-8&&cross(a-c,q-c)*orient>=-1e-8)
                     consider(Vec3d(x,y,p[0].z()-(normal.x()*(x-p[0].x())+normal.y()*(y-p[0].y()))/normal.z()));
             }
+    }
+    return out;
+}
+
+CrossMiniReport find_cross_instance_mini_candidates(const std::vector<CrossMiniInstanceView>& instances,size_t upper_index,
+    const MiniSupportRequest& dimensions,double spacing,size_t limit)
+{
+    CrossMiniReport out;out.instances=instances.size();
+    if(instances.size()<2||upper_index>=instances.size()||!valid_mini_support_request(dimensions)||
+        !std::isfinite(spacing)||spacing<.5||spacing>20.||!limit||limit>64)return out;
+    if(instances.size()>64){out.limited=true;return out;}
+    indexed_triangle_set combined,obstacles;
+    std::vector<std::pair<size_t,size_t>> ranges;
+    std::vector<std::unique_ptr<IndexedMesh>> owners;owners.reserve(instances.size());ranges.reserve(instances.size());
+    std::set<size_t> ids;
+    auto valid=[](const indexed_triangle_set* mesh,bool empty_allowed){
+        if(!mesh)return false;
+        if(mesh->indices.empty())return empty_allowed&&mesh->vertices.empty();
+        if(mesh->vertices.empty())return false;
+        return std::all_of(mesh->vertices.begin(),mesh->vertices.end(),[](const Vec3f& p){return p.allFinite()&&p.cwiseAbs().maxCoeff()<=100000.f;})&&
+            std::all_of(mesh->indices.begin(),mesh->indices.end(),[&](const Vec3i32& f){return f.minCoeff()>=0&&size_t(f.maxCoeff())<mesh->vertices.size();});
+    };
+    for(const auto& instance:instances){
+        if(!instance.id||!ids.insert(instance.id).second||!valid(instance.model,false)||!valid(instance.supports,true)||!valid(instance.pad,true)){
+            ++out.unavailable;return out;
+        }
+        if(instance.model->indices.size()>250000-combined.indices.size()||instance.model->vertices.size()>500000-combined.vertices.size()){
+            out.limited=true;return out;
+        }
+        const size_t begin=combined.indices.size();its_merge(combined,*instance.model);
+        if(combined.indices.size()!=begin+instance.model->indices.size()){++out.unavailable;return out;}
+        ranges.push_back({begin,combined.indices.size()});owners.push_back(std::make_unique<IndexedMesh>(*instance.model));
+        for(const auto* mesh:{instance.supports,instance.pad}){
+            if(mesh->indices.size()>1000000-obstacles.indices.size()||mesh->vertices.size()>1000000-obstacles.vertices.size()){
+                out.limited=true;return out;
+            }
+            if(!mesh->indices.empty())its_merge(obstacles,*mesh);
+        }
+    }
+    const IndexedMesh model(combined);
+    std::unique_ptr<IndexedMesh> support;if(!obstacles.indices.empty())support=std::make_unique<IndexedMesh>(obstacles);
+    auto face_owner=[&](size_t face)->std::optional<size_t>{
+        for(size_t i=0;i<ranges.size();++i)if(face>=ranges[i].first&&face<ranges[i].second)return i;
+        return {};
+    };
+    auto unique_owner=[&](const Vec3d& p,size_t expected){
+        size_t matches=0,owner=0;
+        for(size_t i=0;i<owners.size();++i){
+            const double distance=owners[i]->squared_distance(p);
+            if(!std::isfinite(distance))return false;
+            if(distance<=.0001){++matches;owner=i;}
+        }
+        return matches==1&&owner==expected;
+    };
+    auto isolated_contacts=[&](const MiniSupportPlan& plan){
+        const auto upper=face_owner(plan.upper_face),lower=face_owner(plan.lower_face);
+        if(!upper||!lower||*upper!=upper_index||*upper==*lower||!unique_owner(plan.upper,*upper)||!unique_owner(plan.lower,*lower))return false;
+        const Vec3d un=model.normal_by_face_id(int(plan.upper_face)).normalized(),ln=model.normal_by_face_id(int(plan.lower_face)).normalized();
+        if(!un.allFinite()||!ln.allFinite()||un.z()>-.5||ln.z()<.5)return false;
+        const double top_tip=dimensions.tip_diameter*.5+.006,bottom_tip=(dimensions.lower_tip_diameter>0.?dimensions.lower_tip_diameter:dimensions.tip_diameter)*.5+.006;
+        const double shaft_box=dimensions.shaft_diameter*.5+.015;
+        const bool horizontal=un.head<2>().norm()<1.e-5&&ln.head<2>().norm()<1.e-5;
+        // A merged plate patch is not sufficient. Each actual opposing
+        // contact must be wholly covered by the unique individual owner.
+        if(horizontal){
+            if(!mini_contact_footprint(*owners[*upper],plan.upper,top_tip,true)||!mini_contact_footprint(*owners[*lower],plan.lower,bottom_tip,false))return false;
+        }else if(!mini_tilted_footprint(*owners[*upper],plan.upper,un,shaft_box)||
+                 !mini_tilted_footprint(*owners[*lower],plan.lower,ln,shaft_box))return false;
+        // The combined solver already checked the two true contacts and
+        // the gap. Independently exclude even coplanar third-model faces
+        // from the entire expanded prism, plus any possible containment.
+        const double z0=plan.lower.z()-std::max(dimensions.lower_penetration,mini_plane_deviation(ln,shaft_box))-.004;
+        const double z1=plan.upper.z()+std::max(dimensions.upper_penetration,mini_plane_deviation(un,shaft_box))+.004;
+        if(!std::isfinite(z0)||!std::isfinite(z1)||z1<=z0)return false;
+        const Vec3d base(plan.lower.x(),plan.lower.y(),z0);
+        for(size_t i=0;i<owners.size();++i)if(i!=*upper&&i!=*lower&&!pedestal_envelope_clear(*owners[i],base,shaft_box,z1-z0,.003))return false;
+        return true;
+    };
+    auto candidates=find_mini_support_candidates(model,dimensions,0.,support.get(),spacing,limit,
+        ranges[upper_index].first,ranges[upper_index].second,isolated_contacts);
+    out.limited=candidates.limited;out.evaluated=true;
+    for(const auto& plan:candidates.plans){
+        const auto lower=face_owner(plan.lower_face);
+        if(lower&&*lower!=upper_index)out.candidates.push_back({instances[upper_index].id,instances[*lower].id,plan});
     }
     return out;
 }

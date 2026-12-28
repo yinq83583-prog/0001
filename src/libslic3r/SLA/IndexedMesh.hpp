@@ -383,6 +383,7 @@ struct MiniSupportPlan {
     Vec3d upper=Vec3d::Zero(),lower=Vec3d::Zero();
     std::array<SupportMember,3> segments;
     double gap=0.;
+    size_t upper_face=0,lower_face=0; // actual verified nearest/ray face identities
 };
 bool parse_mini_support_requests(const std::string& value,std::vector<MiniSupportRequest>& out);
 std::string serialize_mini_support_requests(const std::vector<MiniSupportRequest>& requests);
@@ -396,7 +397,22 @@ bool mini_support_clear_of_support_mesh(const MiniSupportPlan& plan,const Indexe
 bool mini_support_pair_clear(const MiniSupportPlan& a,const MiniSupportPlan& b,double safety_mm);
 struct MiniSupportCandidates {std::vector<MiniSupportPlan> plans;bool limited=false;};
 MiniSupportCandidates find_mini_support_candidates(const IndexedMesh& model,const MiniSupportRequest& dimensions,double ground_z,
-    const IndexedMesh* supports=nullptr,double spacing_mm=2.,size_t limit=64);
+    const IndexedMesh* supports=nullptr,double spacing_mm=2.,size_t limit=64,
+    size_t first_face=0,size_t last_face=std::numeric_limits<size_t>::max(),
+    const std::function<bool(const MiniSupportPlan&)>& accept={});
+// Read-only cross-instance candidate review in one actual common bed frame.
+struct CrossMiniInstanceView {
+    size_t id=0;
+    const indexed_triangle_set *model=nullptr,*supports=nullptr,*pad=nullptr;
+};
+struct CrossMiniCandidate {size_t upper_instance=0,lower_instance=0;MiniSupportPlan plan;};
+struct CrossMiniReport {
+    bool evaluated=false,limited=false;
+    size_t instances=0,unavailable=0;
+    std::vector<CrossMiniCandidate> candidates;
+};
+CrossMiniReport find_cross_instance_mini_candidates(const std::vector<CrossMiniInstanceView>& instances,size_t upper_index,
+    const MiniSupportRequest& dimensions,double spacing_mm=2.,size_t limit=64);
 // A branch may touch only its two uniquely matched generated target axes.
 bool manual_branch_clear(const SupportMember& link,const std::vector<SupportMember>& original,
     const CrossbraceAxisKey& first,const CrossbraceAxisKey& second);

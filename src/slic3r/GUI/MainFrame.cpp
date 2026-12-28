@@ -1997,6 +1997,90 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             m_plater->take_snapshot(result==wxID_DELETE?"Clear SLA miniature supports":result==replace_mini_result?"Edit SLA miniature support dimensions":result==remove_mini_result?"Remove SLA miniature support":"Add SLA miniature supports");
             object->config.set_key_value("support_manual_mini_links",new ConfigOptionString(encoded));m_plater->reslice_SLA_supports(*object);
         });
+        auto* cross_mini=new wxButton(workspace,wxID_ANY,_L("Cross-model miniature candidate review"));
+        cross_mini->SetName("entropy-sla-cross-mini-review");workspace_sizer->Add(cross_mini,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        cross_mini->Bind(wxEVT_UPDATE_UI,[this,cross_mini,workspace,points_ready](wxUpdateUIEvent& e){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(cross_mini->IsShown()!=visible){cross_mini->Show(visible);workspace->Layout();}
+            e.Enable(points_ready()&&m_plater->get_selection().is_single_full_instance());
+        });
+        cross_mini->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
+            if(!points_ready()||!m_plater->get_selection().is_single_full_instance())return;
+            auto* view=m_plater->get_view3D_canvas3D();if(!view)return;
+            const int oi=m_plater->get_selection().get_object_idx(),ii=m_plater->get_selection().get_instance_idx();
+            auto& objects=m_plater->model().objects;
+            if(oi<0||ii<0||size_t(oi)>=objects.size()||size_t(ii)>=objects[size_t(oi)]->instances.size())return;
+            const auto id=objects[size_t(oi)]->id();const size_t instance=objects[size_t(oi)]->instances[size_t(ii)]->id().id;
+            wxDialog dialog(this,wxID_ANY,_L("Cross-model miniature candidate review"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-cross-mini-dialog");auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Read-only review of actual model, support and pad geometry on the current print plate. Select an upper model; candidates must reach a distinct physical lower instance with individually verified contact faces and unobstructed geometry. No support is written by this tool."));
+            note->Wrap(FromDIP(600));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* grid=new wxFlexGridSizer(8,2,FromDIP(4),FromDIP(6));grid->AddGrowableCol(1);
+            const std::array<wxString,8> labels={_L("Maximum gap (mm)"),_L("Miniature shaft diameter (mm)"),_L("Upper tip diameter (mm)"),_L("Upper penetration (mm)"),_L("Lower penetration (mm)"),
+                _L("Lower tip diameter (0 = inherit)"),_L("Upper exposed head length (0 = auto)"),_L("Lower exposed head length (0 = auto)")};
+            const std::array<const char*,8> names={"entropy-sla-cross-mini-gap","entropy-sla-cross-mini-shaft","entropy-sla-cross-mini-tip","entropy-sla-cross-mini-upper-depth","entropy-sla-cross-mini-lower-depth",
+                "entropy-sla-cross-mini-lower-tip","entropy-sla-cross-mini-upper-head","entropy-sla-cross-mini-lower-head"};
+            const std::array<wxString,8> defaults={"3","0.5","0.35","0.08","0.08","0","0","0"};
+            std::array<wxTextCtrl*,8> fields{};
+            for(size_t i=0;i<fields.size();++i){
+                grid->Add(new wxStaticText(&dialog,wxID_ANY,labels[i]),0,wxALIGN_CENTER_VERTICAL);
+                fields[i]=new wxTextCtrl(&dialog,wxID_ANY,defaults[i]);fields[i]->SetName(names[i]);grid->Add(fields[i],1,wxEXPAND);
+            }
+            layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(6));
+            auto* action=new wxButton(&dialog,wxID_ANY,_L("Find cross-model candidates"));action->SetName("entropy-sla-cross-mini-find");layout->Add(action,0,wxEXPAND|wxALL,FromDIP(6));
+            auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Review actual current-plate geometry."));status->SetName("entropy-sla-cross-mini-status");
+            status->Wrap(FromDIP(610));layout->Add(status,0,wxEXPAND|wxALL,FromDIP(6));
+            auto* list=new wxListBox(&dialog,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(610,140)));list->SetName("entropy-sla-cross-mini-list");layout->Add(list,1,wxEXPAND|wxALL,FromDIP(6));
+            auto* details=new wxTextCtrl(&dialog,wxID_ANY,wxEmptyString,wxDefaultPosition,FromDIP(wxSize(610,115)),wxTE_MULTILINE|wxTE_READONLY);
+            details->SetName("entropy-sla-cross-mini-details");layout->Add(details,0,wxEXPAND|wxALL,FromDIP(6));
+            layout->Add(dialog.CreateSeparatedButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(6));
+            std::optional<SLACrossMiniAudit> audit;
+            auto selected_source=[&](){
+                return points_ready()&&m_plater->get_selection().is_single_full_instance()&&m_plater->get_selection().get_object_idx()==oi&&
+                    m_plater->get_selection().get_instance_idx()==ii&&size_t(oi)<objects.size()&&objects[size_t(oi)]->id()==id&&
+                    size_t(ii)<objects[size_t(oi)]->instances.size()&&objects[size_t(oi)]->instances[size_t(ii)]->id().id==instance;
+            };
+            auto label=[&](size_t target){
+                if(audit)for(const auto& p:audit->labels)if(p.first==target)return from_u8(p.second);
+                return wxString::Format("#%llu",static_cast<unsigned long long>(target));
+            };
+            action->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                audit.reset();list->Clear();details->Clear();view->clear_sla_member_inspection();
+                std::array<double,8> dims{};
+                for(size_t i=0;i<dims.size();++i)if(!fields[i]->GetValue().ToDouble(&dims[i])||!std::isfinite(dims[i])){
+                    status->SetLabel(_L("Invalid miniature support settings or source changed."));return;
+                }
+                sla::MiniSupportRequest request;request.max_gap=dims[0];request.shaft_diameter=dims[1];request.tip_diameter=dims[2];request.upper_penetration=dims[3];request.lower_penetration=dims[4];
+                request.lower_tip_diameter=dims[5];request.upper_head_length=dims[6];request.lower_head_length=dims[7];
+                if(!selected_source()||!sla::valid_mini_support_request(request)){status->SetLabel(_L("Invalid miniature support settings or source changed."));return;}
+                try{
+                    wxBusyCursor busy;audit=m_plater->sla_print().review_cross_mini_candidates(id,instance,request);
+                    const auto& result=audit->review;
+                    status->SetLabel(_L("Verified cross-model candidates")+wxString::Format(": %llu | ",static_cast<unsigned long long>(result.candidates.size()))+
+                        _L("Current plate instances")+wxString::Format(": %llu | ",static_cast<unsigned long long>(result.instances))+
+                        _L("Unavailable geometry")+wxString::Format(": %llu",static_cast<unsigned long long>(result.unavailable))+
+                        (result.limited?wxString(" | ")+_L("Search limited"):wxString{})+(result.evaluated?wxString{}:wxString(" | ")+_L("Review not verified")));
+                    for(const auto& c:result.candidates)list->Append(label(c.upper_instance)+" → "+label(c.lower_instance)+wxString::Format(" | %.3f mm",c.plan.gap));
+                    dialog.Layout();
+                }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
+            });
+            list->Bind(wxEVT_LISTBOX,[&](wxCommandEvent&){
+                view->clear_sla_member_inspection();
+                const int index=list->GetSelection();
+                if(!audit||!selected_source()||index<0||size_t(index)>=audit->review.candidates.size())return;
+                const auto& c=audit->review.candidates[size_t(index)];const auto& p=c.plan;
+                details->SetValue(_L("Upper actual instance")+": "+label(c.upper_instance)+wxString::Format("\nX %.3f Y %.3f Z %.3f mm\n",p.upper.x(),p.upper.y(),p.upper.z())+
+                    _L("Lower actual instance")+": "+label(c.lower_instance)+wxString::Format("\nX %.3f Y %.3f Z %.3f mm\n",p.lower.x(),p.lower.y(),p.lower.z())+
+                    _L("Verified vertical gap")+wxString::Format(": %.3f mm\n",p.gap)+_L("Read-only preview; no support added."));
+                const auto* now=m_plater->sla_print().get_print_object_by_model_object_id(id);
+                if(now&&now->is_step_done(slaposSupportTree)&&now->step_state_with_timestamp(slaposSupportTree).timestamp==audit->selected_support_stamp){
+                    Pointf3s lines;for(const auto& segment:p.segments){auto outline=sla::support_member_outline(segment);for(const auto& v:outline)lines.emplace_back(audit->plate_to_selected*v);}
+                    if(lines.size()==222){view->set_sla_member_inspection(id.id,instance,audit->selected_support_stamp,std::move(lines));view->set_as_dirty();}
+                }
+            });
+            dialog.SetSizerAndFit(layout);dialog.CentreOnParent();dialog.ShowModal();
+            view->clear_sla_member_inspection();
+        });
         auto* base_sizes=new wxButton(workspace,wxID_ANY,_L("Individual support base sizes"));
         base_sizes->SetName("entropy-sla-base-sizes");
         workspace_sizer->Add(base_sizes,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));

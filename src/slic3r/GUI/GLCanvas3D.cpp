@@ -13856,7 +13856,7 @@ void GLCanvas3D::_render_sla_solid_display()
 
 void GLCanvas3D::set_sla_member_inspection(size_t object_id,size_t instance_id,size_t stamp,Pointf3s lines)
 {
-    if(lines.size()!=74 || std::any_of(lines.begin(),lines.end(),[](const Vec3d& p){return !p.allFinite();})) {
+    if((lines.size()!=74&&lines.size()!=222) || std::any_of(lines.begin(),lines.end(),[](const Vec3d& p){return !p.allFinite();})) {
         clear_sla_member_inspection();return;
     }
     m_sla_member_object_id=object_id;

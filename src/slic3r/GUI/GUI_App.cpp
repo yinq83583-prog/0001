@@ -4342,6 +4342,21 @@ void GUI_App::post_init()
                             auto* sibling=object->add_instance(*object->instances.front());
                             sibling->set_offset(sibling->get_offset()+Vec3d(25,0,0));
                             object->invalidate_bounding_box();
+                            // Native plate membership is an explicit registry, not
+                            // inferred from the model's printable bounding boxes.
+                            // Register the actual copy before background slicing,
+                            // just as Plater::increase_instances does.
+                            const auto& models=plater_->model().objects;
+                            const auto found=std::find(models.begin(),models.end(),object);
+                            if(found==models.end())throw std::runtime_error("Actual shared fixture object unavailable for plate registration");
+                            const int object_index=int(std::distance(models.begin(),found));
+                            auto& plates=plater_->get_partplate_list();
+                            const int plate_index=plates.get_curr_plate_index();
+                            if(plates.notify_instance_update(object_index,1,true)<0||
+                               plates.find_instance(object_index,0)!=plate_index||plates.find_instance(object_index,1)!=plate_index||
+                               !plates.get_curr_plate()->contain_instance_totally(object_index,1))
+                                throw std::runtime_error("Actual second copy could not be registered completely on the same print plate");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke diagnostic: shared fixture plate registry includes both actual model copies";
                             *repair_stamp=printed->step_state_with_timestamp(slaposObjectSlice).timestamp;
                             plater_->changed_object(*object);
                             *repair_stage=2042;

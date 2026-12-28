@@ -278,3 +278,8 @@ Remove single-instance restriction only when every source copy is on the current
 ### Build 212 candidate — actual Windows two-copy shared drain confirmation and undo
 
 Require the authoritative project source model (not a filtered slice copy) when enabling placement, and make the explicit joint review prerequisite part of the action handler as well as the button state. Extend actual Windows workspace regression after the verified single-instance workflow: create a second separated physical copy on the same plate, select one real instance, require native joint checks to clear both, prove placement is disabled without explicit joint review, require the native confirmation to display two affected copies, cancel without writing, then confirm one object-local hole. Verify real native reslice includes both copies and the geometry's closed cavity becomes open, one undo restores both copies and closed cavity, and undo of the independent fixture restores the original single copy before prior tests continue. This checks application behavior and actual native geometry on Windows CI, not physical printing. All 228 existing GUI gates retained.
+
+
+### Build 212 fixture repair — native PartPlate registry
+
+First real GUI run succeeded compilation and native tests but found two printable model instances with only one registered current-plate instance. Register the actual newly added copy through PartPlateList::notify_instance_update, independently verify both records refer to the same current plate and that the added copy is wholly contained before changing/reslicing the object. Preserve all joint review, actual two-instance reslice and undo requirements; do not weaken the gate.

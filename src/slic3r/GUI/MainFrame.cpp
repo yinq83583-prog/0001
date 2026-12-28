@@ -1,6 +1,7 @@
 #include <cctype>
 #include "MainFrame.hpp"
 
+#include <wx/scrolwin.h>
 #include <wx/event.h>
 #include <wx/button.h>
 #include <wx/dialog.h>
@@ -1732,14 +1733,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if (!still_ready() || canvas!=m_plater->get_view3D_canvas3D()) return;
             if (op==0) {
                 wxDialog config(this,wxID_ANY,_L("Configure new drain holes"),wxDefaultPosition,
-                    FromDIP(wxSize(500,490)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                    FromDIP(wxSize(570,650)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 config.SetName("entropy-sla-drain-config");
+                auto* outer=new wxBoxSizer(wxVERTICAL);
+                auto* body=new wxScrolledWindow(&config,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxTAB_TRAVERSAL|wxBORDER_NONE);
+                body->SetScrollRate(0,FromDIP(10));
                 auto* layout=new wxBoxSizer(wxVERTICAL);
                 auto* fields=new wxFlexGridSizer(2,FromDIP(6),FromDIP(8));
                 fields->AddGrowableCol(1,1);
                 auto field=[&](const wxString& label,const wxString& name,double value) {
-                    fields->Add(new wxStaticText(&config,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL);
-                    auto* input=new wxTextCtrl(&config,wxID_ANY,wxString::Format("%.2f",value));
+                    fields->Add(new wxStaticText(body,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL);
+                    auto* input=new wxTextCtrl(body,wxID_ANY,wxString::Format("%.2f",value));
                     input->SetName(name);
                     fields->Add(input,1,wxEXPAND);
                     return input;
@@ -1749,12 +1753,25 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* end_dia=field(_L("Inner diameter (0 = cylindrical)"),"entropy-sla-drain-end-diameter",canvas->sla_drain_end_diameter());
                 auto* tilt=field(_L("Tilt from inward normal (0 - 60 degrees)"),"entropy-sla-drain-tilt",canvas->sla_drain_tilt());
                 auto* az=field(_L("Azimuth (0 - 360 degrees)"),"entropy-sla-drain-azimuth",canvas->sla_drain_azimuth());
+                fields->Add(new wxStaticText(body,wxID_ANY,_L("Drain direction mode")),0,wxALIGN_CENTER_VERTICAL);
+                wxArrayString axis_modes;axis_modes.Add(_L("Relative inward tilt and azimuth"));axis_modes.Add(_L("Inward normal with world X/Y tilt"));
+                axis_modes.Add(_L("World -Z with X/Y tilt"));axis_modes.Add(_L("World +Z with X/Y tilt"));
+                auto* axis_mode=new wxChoice(body,wxID_ANY,wxDefaultPosition,wxDefaultSize,axis_modes);
+                axis_mode->SetName("entropy-sla-drain-axis-mode");axis_mode->SetSelection(canvas->sla_drain_direction_mode());fields->Add(axis_mode,1,wxEXPAND);
+                auto* world_x=field(_L("World X tilt (-80 to 80 degrees)"),"entropy-sla-drain-world-x",canvas->sla_drain_world_x());
+                auto* world_y=field(_L("World Y tilt (-80 to 80 degrees)"),"entropy-sla-drain-world-y",canvas->sla_drain_world_y());
+                auto update_directions=[axis_mode,tilt,az,world_x,world_y]{const bool relative=axis_mode->GetSelection()==0;tilt->Enable(relative);az->Enable(relative);world_x->Enable(!relative);world_y->Enable(!relative);};
+                axis_mode->Bind(wxEVT_CHOICE,[update_directions](wxCommandEvent&){update_directions();});update_directions();
                 auto* sides=field(_L("Polygon sides (0 = legacy round, 6 - 96)"),"entropy-sla-drain-polygon-sides",canvas->sla_drain_polygon_sides());
                 auto* rotation=field(_L("Polygon rotation (-360 to 360 degrees)"),"entropy-sla-drain-polygon-rotation",canvas->sla_drain_polygon_rotation());
                 layout->Add(fields,0,wxEXPAND|wxALL,FromDIP(10));
-                auto* polygon_hint=new wxStaticText(&config,wxID_ANY,_L("A custom polygon uses its circumcircle diameter and an axis-relative vertex rotation. The actual cutter geometry and saved hole use this shape. Legacy round holes remain unchanged."));
+                auto* world_hint=new wxStaticText(body,wxID_ANY,_L("World X/Y rotations follow the original software's XYZ Euler order. The actual selected surface must allow the requested axis within 60 degrees of its inward normal; invalid surface directions are rejected, not silently redirected."));
+                world_hint->Wrap(FromDIP(450));layout->Add(world_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
+                auto* polygon_hint=new wxStaticText(body,wxID_ANY,_L("A custom polygon uses its circumcircle diameter and an axis-relative vertex rotation. The actual cutter geometry and saved hole use this shape. Legacy round holes remain unchanged."));
                 polygon_hint->Wrap(FromDIP(450));layout->Add(polygon_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
-                auto* through=new wxCheckBox(&config,wxID_ANY,_L("Automatically drill through selected model (up to 100 mm)"));
+                auto* compat_hint=new wxStaticText(body,wxID_ANY,_L("Projects containing a custom polygon hole use newer drain metadata. Save as a new project and keep the original. Do not reopen and resave that project with a build older than Build 213; ordinary holes in the same metadata group may also be lost."));
+                compat_hint->Wrap(FromDIP(450));layout->Add(compat_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
+                auto* through=new wxCheckBox(body,wxID_ANY,_L("Automatically drill through selected model (up to 100 mm)"));
                 through->SetName("entropy-sla-drain-through");
                 through->SetValue(canvas->sla_drain_through());
                 dep->Enable(!through->GetValue());
@@ -1765,18 +1782,22 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     dep->Enable(!through->GetValue());
                 });
                 layout->Add(through,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
-                auto* through_hint=new wxStaticText(&config,wxID_ANY,_L("Automatic depth is calculated at the clicked original surface using the conservative entry-diameter envelope. A taper may pass through multiple shells; its inner diameter is at the calculated far cap. All copies share the saved depth; check the resulting slice."));
+                auto* through_hint=new wxStaticText(body,wxID_ANY,_L("Automatic depth is calculated at the clicked original surface using the conservative entry-diameter envelope. A taper may pass through multiple shells; its inner diameter is at the calculated far cap. All copies share the saved depth; check the resulting slice."));
                 through_hint->Wrap(FromDIP(420));
                 layout->Add(through_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
-                auto* taper_hint=new wxStaticText(&config,wxID_ANY,_L("Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Manual and automatic depth support safe tilt. Automatic mode verifies the tapered outer cap using calculated depth. Older versions cannot preserve tapered hole metadata."));
+                auto* taper_hint=new wxStaticText(body,wxID_ANY,_L("Tapered holes narrow inward (inner diameter at least 0.5 mm, slope at most 45 degrees). Manual and automatic depth support safe tilt. Automatic mode verifies the tapered outer cap using calculated depth. Older versions cannot preserve tapered hole metadata."));
                 taper_hint->Wrap(FromDIP(450));layout->Add(taper_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
-                auto* hint=new wxStaticText(&config,wxID_ANY,_L("Azimuth zero follows projected scene X (scene Y when parallel to the surface normal). Hold Ctrl+Shift and click to place the configured hole."));
+                auto* hint=new wxStaticText(body,wxID_ANY,_L("Azimuth zero follows projected scene X (scene Y when parallel to the surface normal). Hold Ctrl+Shift and click to place the configured hole."));
                 hint->Wrap(FromDIP(410));
                 layout->Add(hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
-                layout->Add(config.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(10));
-                config.SetSizer(layout);
-                config.CentreOnParent();
+                body->SetSizer(layout);body->FitInside();
+                outer->Add(body,1,wxEXPAND|wxALL,FromDIP(4));
+                outer->Add(config.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(10));
+                config.SetSizer(outer);config.SetMinSize(FromDIP(wxSize(470,420)));
+                config.Layout();config.CentreOnParent();
                 if (config.ShowModal()!=wxID_OK || !still_ready()) return;
+                const int direction_mode=axis_mode->GetSelection();
+                double wx_angle=canvas->sla_drain_world_x(),wy_angle=canvas->sla_drain_world_y();
                 double diameter=0.,depth=canvas->sla_drain_depth(),angle=0.,bearing=0.,inner=0.,polygon_sides=0.,polygon_rotation=0.;
                 if (!dia->GetValue().ToDouble(&diameter) || (!through->GetValue() && !dep->GetValue().ToDouble(&depth)) ||
                     !tilt->GetValue().ToDouble(&angle) || !az->GetValue().ToDouble(&bearing) ||
@@ -1791,9 +1812,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if (!std::isfinite(inner) || inner<0. || (inner>0. &&
                     (inner<.5 || inner>diameter || (!through->GetValue() &&
                      ((diameter-inner)*.5>depth || (inner<diameter &&
-                      !sla::tapered_drain_cap_extension(diameter*.5,inner*.5,depth,std::cos(angle*0.017453292519943295)))))))) {
+                      direction_mode==0&&!sla::tapered_drain_cap_extension(diameter*.5,inner*.5,depth,std::cos(angle*0.017453292519943295)))))))) {
                     wxMessageBox(_L("Invalid tapered hole or outer cap clearance. Reduce the tilt or taper and use a valid inner diameter."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
                     return;
+                }
+                if(direction_mode<0||direction_mode>3||(direction_mode!=0&&
+                    (!world_x->GetValue().ToDouble(&wx_angle)||!world_y->GetValue().ToDouble(&wy_angle)||
+                    !std::isfinite(wx_angle)||!std::isfinite(wy_angle)||std::abs(wx_angle)>80.||std::abs(wy_angle)>80.))){
+                    wxMessageBox(_L("Invalid world X/Y drain tilt."),_L("Drain holes"),wxOK|wxICON_WARNING,this);return;
                 }
                 if(!sides->GetValue().ToDouble(&polygon_sides)||!rotation->GetValue().ToDouble(&polygon_rotation)||
                     !std::isfinite(polygon_sides)||std::floor(polygon_sides)!=polygon_sides||
@@ -1804,6 +1830,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 canvas->set_sla_drain_dimensions(diameter,depth);
                 canvas->set_sla_drain_end_diameter(inner);
                 canvas->set_sla_drain_polygon(unsigned(polygon_sides),polygon_rotation);
+                canvas->set_sla_drain_world_direction(direction_mode,wx_angle,wy_angle);
                 canvas->set_sla_drain_orientation(angle,bearing);
                 canvas->set_sla_drain_through(through->GetValue());
                 return;

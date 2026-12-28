@@ -668,6 +668,8 @@ private:
     double m_sla_drain_end_diameter{0.0};
     unsigned m_sla_drain_polygon_sides{0};
     double m_sla_drain_polygon_rotation{0.};
+    int m_sla_drain_direction_mode{0};
+    double m_sla_drain_world_x{0.},m_sla_drain_world_y{0.};
     double m_sla_drain_depth{8.0};
     double m_sla_drain_tilt{0.0};
     double m_sla_drain_azimuth{0.0};
@@ -1116,6 +1118,10 @@ public:
     double sla_drain_end_diameter() const { return m_sla_drain_end_diameter; }
     unsigned sla_drain_polygon_sides() const {return m_sla_drain_polygon_sides;}
     double sla_drain_polygon_rotation() const {return m_sla_drain_polygon_rotation;}
+    int sla_drain_direction_mode() const {return m_sla_drain_direction_mode;}
+    double sla_drain_world_x() const {return m_sla_drain_world_x;}
+    double sla_drain_world_y() const {return m_sla_drain_world_y;}
+    void set_sla_drain_world_direction(int mode,double x,double y){m_sla_drain_direction_mode=mode;m_sla_drain_world_x=x;m_sla_drain_world_y=y;}
     void set_sla_drain_polygon(unsigned sides,double rotation){m_sla_drain_polygon_sides=sides;m_sla_drain_polygon_rotation=rotation;}
     void set_sla_drain_end_diameter(double diameter) {m_sla_drain_end_diameter=diameter;}
     double sla_drain_depth() const { return m_sla_drain_depth; }

@@ -399,6 +399,34 @@ std::optional<double> tapered_drain_cap_extension(double entry_radius,double inn
     return extension;
 }
 
+std::optional<DrainWorldDirection> drain_world_direction(const Vec3d& scene_outward_normal,int mode,double x_degrees,double y_degrees)
+{
+    if(!scene_outward_normal.allFinite()||scene_outward_normal.squaredNorm()<1e-12||
+       mode<1||mode>3||!std::isfinite(x_degrees)||!std::isfinite(y_degrees)||
+       std::abs(x_degrees)>80.||std::abs(y_degrees)>80.)return std::nullopt;
+    const Vec3d inward=-scene_outward_normal.normalized();
+    Vec3d base=inward;
+    if(mode==2)base=-Vec3d::UnitZ();
+    if(mode==3)base=Vec3d::UnitZ();
+    // Three.js Euler XYZ with Z=0 rotates the vector by Y then X.
+    const Eigen::AngleAxisd rx(x_degrees*PI/180.,Vec3d::UnitX()),ry(y_degrees*PI/180.,Vec3d::UnitY());
+    const Vec3d axis=(rx*(ry*base)).normalized();
+    if(!axis.allFinite())return std::nullopt;
+    const double alignment=std::clamp(axis.dot(inward),-1.,1.);
+    if(alignment<std::cos(PI/3.)-1e-10)return std::nullopt;
+    Vec3d tangent=Vec3d::UnitX()-inward*inward.x();
+    if(tangent.squaredNorm()<1e-8)tangent=Vec3d::UnitY()-inward*inward.y();
+    tangent.normalize();
+    const Vec3d bitangent=inward.cross(tangent);
+    const double tilt=std::min(60.,std::acos(alignment)*180./PI);
+    double azimuth=tilt<1e-7?0.:std::atan2(axis.dot(bitangent),axis.dot(tangent))*180./PI;
+    if(azimuth<0.)azimuth+=360.;
+    const double a=tilt*PI/180.,b=azimuth*PI/180.;
+    const Vec3d reconstructed=std::cos(a)*inward+std::sin(a)*(std::cos(b)*tangent+std::sin(b)*bitangent);
+    if((reconstructed-axis).norm()>1e-6)return std::nullopt;
+    return DrainWorldDirection{axis,tilt,azimuth};
+}
+
 std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_scene,
                                                 const Vec3d &scene_position,
                                                 const Vec3d &scene_outward_normal,

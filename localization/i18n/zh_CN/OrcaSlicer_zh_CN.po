@@ -43845,3 +43845,39 @@ msgstr "多边形边数"
 
 msgid "Saved local vertex rotation"
 msgstr "已保存局部顶点旋转"
+
+msgid "The requested world direction is outside the verified inward 60-degree cone at this surface. No hole was added."
+msgstr "所选表面的请求方向超出已验证的向内 60° 范围，未添加排液孔。"
+
+msgid "The requested world direction cannot be preserved in the model. No hole was added."
+msgstr "无法在模型中精确保存请求的世界方向，未添加排液孔。"
+
+msgid "Drain direction mode"
+msgstr "打孔方向模式"
+
+msgid "Relative inward tilt and azimuth"
+msgstr "相对向内法线倾角和方位角"
+
+msgid "Inward normal with world X/Y tilt"
+msgstr "向内法线 + 世界 X/Y 倾角"
+
+msgid "World -Z with X/Y tilt"
+msgstr "沿世界 −Z + X/Y 倾角"
+
+msgid "World +Z with X/Y tilt"
+msgstr "沿世界 +Z + X/Y 倾角"
+
+msgid "World X tilt (-80 to 80 degrees)"
+msgstr "世界 X 倾角（−80° 至 80°）"
+
+msgid "World Y tilt (-80 to 80 degrees)"
+msgstr "世界 Y 倾角（−80° 至 80°）"
+
+msgid "World X/Y rotations follow the original software's XYZ Euler order. The actual selected surface must allow the requested axis within 60 degrees of its inward normal; invalid surface directions are rejected, not silently redirected."
+msgstr "世界 X/Y 旋转遵循原软件 XYZ 欧拉顺序。实际点选表面必须允许轴向位于向内法线 60° 范围内；无效方向明确拒绝，不自动改变方向。"
+
+msgid "Invalid world X/Y drain tilt."
+msgstr "世界 X/Y 排液孔倾角无效。"
+
+msgid "Projects containing a custom polygon hole use newer drain metadata. Save as a new project and keep the original. Do not reopen and resave that project with a build older than Build 213; ordinary holes in the same metadata group may also be lost."
+msgstr "含自定义多边形孔的工程使用新版排液孔数据。请另存为并保留原工程；不要在低于 Build 213 的旧版打开后重新保存该工程，同一数据组中的普通孔也可能丢失。"

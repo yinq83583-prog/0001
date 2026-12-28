@@ -6206,19 +6206,34 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         auto* object = m_model->objects[size_t(index)];
         Transform3d to_scene = volume->get_instance_transformation().get_matrix();
         to_scene.translation().z() += volume->get_sla_shift_z();
+        double tilt=m_sla_drain_tilt,azimuth=m_sla_drain_azimuth;
+        std::optional<sla::DrainWorldDirection> world_direction;
+        if(m_sla_drain_direction_mode){
+            world_direction=sla::drain_world_direction(hit.normal.cast<double>(),m_sla_drain_direction_mode,m_sla_drain_world_x,m_sla_drain_world_y);
+            if(!world_direction){
+                notify(_u8L("The requested world direction is outside the verified inward 60-degree cone at this surface. No hole was added."),true);return;
+            }
+            tilt=world_direction->tilt_degrees;azimuth=world_direction->azimuth_degrees;
+        }
         std::optional<sla::DrainHole> hole;
         if (m_sla_drain_through) {
             wxBusyCursor busy;
             hole=sla::through_drain_hole_from_surface(object->raw_mesh(),to_scene,hit.position.cast<double>(),
-                hit.normal.cast<double>(),m_sla_drain_diameter,m_sla_drain_tilt,m_sla_drain_azimuth,m_sla_drain_end_diameter);
+                hit.normal.cast<double>(),m_sla_drain_diameter,tilt,azimuth,m_sla_drain_end_diameter);
         } else
             hole=sla::drain_hole_from_surface(to_scene,hit.position.cast<double>(),
                 hit.normal.cast<double>(),m_sla_drain_diameter,m_sla_drain_depth,
-                m_sla_drain_tilt,m_sla_drain_azimuth,m_sla_drain_end_diameter);
+                tilt,azimuth,m_sla_drain_end_diameter);
         if (!hole) {
             notify(m_sla_drain_through ? _u8L("Through hole depth or tapered cap could not be verified within the limits. No hole was added.") :
                 _u8L("Drain hole dimensions or surface direction are invalid."), true);
             return;
+        }
+        if(world_direction){
+            const Vec3d actual=(to_scene.linear().inverse().transpose()*hole->normal.cast<double>()).normalized();
+            if(!actual.allFinite()||(actual-world_direction->axis).norm()>1e-5){
+                notify(_u8L("The requested world direction cannot be preserved in the model. No hole was added."),true);return;
+            }
         }
         if(!sla::set_drain_polygon_profile(*hole,to_scene,m_sla_drain_polygon_sides,m_sla_drain_polygon_rotation)){
             notify(_u8L("Invalid drain polygon sides or rotation. No hole was added."),true);return;

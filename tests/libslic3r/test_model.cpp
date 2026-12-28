@@ -5066,6 +5066,35 @@ TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual sli
 }
 
 
+TEST_CASE("SLA original world Z and world X Y tilt preserve the actual physical inward drain axis", "[Model][SLA]")
+{
+    const auto down=sla::drain_world_direction(Vec3d::UnitZ(),2,0.,0.);
+    REQUIRE(down);CHECK(down->axis.isApprox(-Vec3d::UnitZ(),1e-8));CHECK(down->tilt_degrees==Catch::Approx(0.));
+    const auto up=sla::drain_world_direction(-Vec3d::UnitZ(),3,0.,0.);
+    REQUIRE(up);CHECK(up->axis.isApprox(Vec3d::UnitZ(),1e-8));
+    CHECK_FALSE(sla::drain_world_direction(Vec3d::UnitZ(),3,0.,0.));
+    CHECK_FALSE(sla::drain_world_direction(Vec3d::UnitX(),2,0.,0.));
+    CHECK_FALSE(sla::drain_world_direction(Vec3d::UnitZ(),2,80.,0.));
+    CHECK_FALSE(sla::drain_world_direction(Vec3d::UnitZ(),2,81.,0.));
+    CHECK_FALSE(sla::drain_world_direction(Vec3d::Zero(),2,0.,0.));
+    CHECK_FALSE(sla::drain_world_direction(Vec3d::UnitZ(),0,0.,0.));
+    const double x=10.*PI/180.,y=-5.*PI/180.;
+    // Independent explicit XYZ Euler equation applied to -Z.
+    const Vec3d expected(-std::sin(y),std::sin(x)*std::cos(y),-std::cos(x)*std::cos(y));
+    const auto tilted=sla::drain_world_direction(Vec3d::UnitZ(),2,10.,-5.);
+    REQUIRE(tilted);CHECK(tilted->axis.isApprox(expected,1e-8));
+    const auto follows_normal=sla::drain_world_direction(Vec3d(.2,0,1).normalized(),1,10.,-5.);
+    REQUIRE(follows_normal);CHECK((follows_normal->axis-tilted->axis).norm()>.1);
+    Transform3d scene=Transform3d::Identity();scene.linear()=Eigen::AngleAxisd(.4,Vec3d::UnitZ()).toRotationMatrix()*Vec3d(-2.,1.5,1.).asDiagonal();scene.translation()=Vec3d(30,40,5);
+    const auto hole=sla::drain_hole_from_surface(scene,Vec3d(25,25,20),Vec3d::UnitZ(),4.,5.,tilted->tilt_degrees,tilted->azimuth_degrees);
+    REQUIRE(hole);CHECK((scene.linear().inverse().transpose()*hole->normal.cast<double>()).normalized().isApprox(expected,1e-6));
+    const auto cube=make_cube(20,20,20);
+    const auto through=sla::through_drain_hole_from_surface(cube,Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),2.,down->tilt_degrees,down->azimuth_degrees);
+    REQUIRE(through);CHECK(through->normal.cast<double>().isApprox(-Vec3d::UnitZ(),1e-6));CHECK(through->height>20.);
+    const auto through_up=sla::through_drain_hole_from_surface(cube,Transform3d::Identity(),Vec3d(10,10,0),-Vec3d::UnitZ(),2.,up->tilt_degrees,up->azimuth_degrees);
+    REQUIRE(through_up);CHECK(through_up->normal.cast<double>().isApprox(Vec3d::UnitZ(),1e-6));CHECK(through_up->height>20.);
+}
+
 TEST_CASE("SLA custom polygon drain uses actual rotated facets, physical slices and project records", "[Model][SLA]")
 {
     sla::DrainHole h(Vec3f::Zero(),Vec3f::UnitZ(),2.f,6.f);
@@ -5166,6 +5195,58 @@ TEST_CASE("SLA custom polygon drain uses actual rotated facets, physical slices 
     REQUIRE_FALSE(legacy_cfg.has("layer_height"));
     REQUIRE_FALSE(legacy_cfg.has("initial_layer_height"));
     check_saved(legacy_model,save_config,"legacy polygon geometry reopened, identical explicit SLA process");
+
+    // Mixed metadata matters: a v3 object can contain old round holes, and
+    // legacy 3MF promotes the whole drain entry. Verify both new readers
+    // really retain ordinary holes too, including a round-only second object.
+    const auto ordinary=sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(4,4,20),Vec3d::UnitZ(),2.,8.);
+    REQUIRE(ordinary);REQUIRE(ordinary->polygon_sides==0);
+    object->sla_drain_holes.push_back(*ordinary);
+    auto* other=model.add_object();other->add_volume(cube,false);other->add_instance()->set_offset(Vec3d(55.,25.,0.));
+    other->sla_drain_holes={*ordinary};
+    const auto check_mixed=[&](Model& saved,const DynamicPrintConfig& config,const char* kind){
+        INFO(kind);REQUIRE(saved.objects.size()==2);
+        const ModelObject* mixed=nullptr;const ModelObject* round_only=nullptr;
+        for(const auto* o:saved.objects){if(o->sla_drain_holes.size()==2)mixed=o;else if(o->sla_drain_holes.size()==1)round_only=o;}
+        REQUIRE(mixed);REQUIRE(round_only);
+        const auto& group=mixed->sla_drain_holes;
+        const auto polygon=std::find_if(group.begin(),group.end(),[](const auto& v){return v.polygon_sides==6;});
+        REQUIRE(polygon!=group.end());
+        CHECK(polygon->polygon_rotation_deg==Catch::Approx(hole->polygon_rotation_deg));
+        CHECK(polygon->end_radius==Catch::Approx(hole->end_radius));
+        const auto round=std::find_if(group.begin(),group.end(),[](const auto& v){return v.polygon_sides==0;});
+        REQUIRE(round!=group.end());
+        CHECK(round->radius==Catch::Approx(ordinary->radius));CHECK(round->height==Catch::Approx(ordinary->height));
+        CHECK(round_only->sla_drain_holes.front().polygon_sides==0);CHECK(round_only->sla_drain_holes.front().radius==Catch::Approx(ordinary->radius));
+        SL1Archive archive2;SLAPrint print2;print2.set_printer(&archive2);print2.apply(saved,config);
+        print2.set_task(PrintBase::TaskParams{});print2.process();print2.finalize();REQUIRE(print2.exposure_stack_ready());REQUIRE(print2.objects().size()==2);
+        const double round_area=16.*std::sin(2.*PI/32.);
+        for(const auto* po:print2.objects()){
+            const auto& saved_holes=po->model_object()->sla_drain_holes;
+            REQUIRE((saved_holes.size()==1||saved_holes.size()==2));
+            const auto anchor=po->trafo()*saved_holes.front().pos.cast<double>();
+            size_t checked=0;
+            for(const auto& rec:po->get_slice_index()){
+                const double depth=anchor.z()-rec.slice_level();if(depth<.1||depth>7.9)continue;
+                const auto& section=rec.get_slice(soModel);REQUIRE(section.size()==1);REQUIRE(section.front().holes.size()==saved_holes.size());
+                std::vector<double> actual,expected{round_area};
+                for(const auto& cutout:section.front().holes)actual.push_back(std::abs(cutout.area())*SCALING_FACTOR*SCALING_FACTOR);
+                if(saved_holes.size()==2){const double r=3.-depth/4.;expected.push_back(area_scale*r*r);}
+                std::sort(actual.begin(),actual.end());std::sort(expected.begin(),expected.end());
+                for(size_t k=0;k<expected.size();++k)CHECK(actual[k]==Catch::Approx(expected[k]).margin(.12));
+                ++checked;
+            }
+            CHECK(checked==16);
+        }
+    };
+    const std::string mixed_native=(temp.path()/"mixed-native.3mf").string();sp.path=mixed_native.c_str();REQUIRE(store_bbs_3mf(sp));
+    Model mn;mn.set_backup_path((temp.path()/"mixed-loaded-backup").string());DynamicPrintConfig mn_cfg;ConfigSubstitutionContext mn_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs mn_plates;std::vector<Preset*> mn_presets;ScopeGuard mn_cleanup([&]{release_PlateData_list(mn_plates);for(auto* preset:mn_presets)delete preset;});
+    bool mn_bbl=false,mn_orca=false;Semver mn_version;
+    REQUIRE(load_bbs_3mf(mixed_native.c_str(),&mn_cfg,&mn_ctxt,&mn,&mn_plates,&mn_presets,&mn_bbl,&mn_orca,&mn_version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));check_mixed(mn,mn_cfg,"mixed native v3 and round-only project");
+    const std::string mixed_legacy=(temp.path()/"mixed-legacy.3mf").string();REQUIRE(store_3mf(mixed_legacy.c_str(),&model,&save_config,false));
+    Model ml;DynamicPrintConfig ml_cfg;ConfigSubstitutionContext ml_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(mixed_legacy.c_str(),ml_cfg,ml_ctxt,&ml,false));REQUIRE_FALSE(ml_cfg.has("layer_height"));check_mixed(ml,save_config,"mixed legacy v3 geometry, identical explicit SLA process");
 }
 
 TEST_CASE("SLA tilted taper clears tangent cap and preserves actual oblique frustum sections", "[Model][SLA]")

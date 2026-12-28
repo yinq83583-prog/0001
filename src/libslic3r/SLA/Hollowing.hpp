@@ -110,6 +110,16 @@ std::optional<DrainPlugLayout> make_drain_plug_layout(const DrainHoles& holes,co
     double radial_clearance_mm,double max_length_mm,double available_width_mm,double available_depth_mm,
     bool match_taper=false);
 
+// Exact original direction modes with world X/Y Euler tilt. mode 1 =
+// surface inward normal, 2 = world -Z, 3 = world +Z; mode 0 remains
+// the existing relative tilt/azimuth UI. Refuse directions outside the
+// native verified inward 60-degree cone, rather than changing the axis.
+struct DrainWorldDirection {
+    Vec3d axis=Vec3d::Zero();
+    double tilt_degrees=0.,azimuth_degrees=0.;
+};
+std::optional<DrainWorldDirection> drain_world_direction(const Vec3d& scene_outward_normal,int mode,double x_degrees,double y_degrees);
+
 // World-space raycast result to the object-local representation persisted in 3MF.
 // The hole axis points INTO the clicked surface. Diameter/depth are print mm.
 std::optional<DrainHole> drain_hole_from_surface(const Transform3d &object_to_scene,

@@ -4204,6 +4204,65 @@ void GUI_App::post_init()
                             if(!object||!view||!object->sla_drain_holes.empty())throw std::runtime_error("One undo did not restore original polygon drain metadata");
                             view->set_sla_drain_polygon(0,0.);
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual configured six-sided rotated drain placed resliced native closed polygon cutter and undo restored original";
+                            plater_->select_all();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
+                            if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                            timer->Stop();auto configured=std::make_shared<bool>(false);
+                            CallAfter([configured]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-config"));if(!dialog)return;
+                                auto* mode=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-drain-axis-mode",dialog));
+                                auto set=[&](const char* name,const char* value){auto* field=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName(name,dialog));if(!field)return false;field->SetValue(value);return true;};
+                                auto* through=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-drain-through",dialog));
+                                if(through){through->SetValue(false);wxCommandEvent ev(wxEVT_CHECKBOX,through->GetId());ev.SetEventObject(through);ev.SetInt(0);through->GetEventHandler()->ProcessEvent(ev);}
+                                if(mode){mode->SetSelection(2);wxCommandEvent ev(wxEVT_CHOICE,mode->GetId());ev.SetEventObject(mode);ev.SetInt(2);mode->GetEventHandler()->ProcessEvent(ev);}
+                                *configured=mode&&through&&set("entropy-sla-drain-world-x","10")&&set("entropy-sla-drain-world-y","-5")&&set("entropy-sla-drain-diameter","2")&&set("entropy-sla-drain-depth","5")&&set("entropy-sla-drain-end-diameter","0")&&set("entropy-sla-drain-polygon-sides","0")&&set("entropy-sla-drain-polygon-rotation","0");
+                                dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent event(wxEVT_BUTTON,button->GetId());event.SetEventObject(button);button->GetEventHandler()->ProcessEvent(event);
+                            if(!*configured||view->sla_drain_direction_mode()!=2||std::abs(view->sla_drain_world_x()-10.)>1e-6||std::abs(view->sla_drain_world_y()+5.)>1e-6)
+                                throw std::runtime_error("Actual native world drain controls did not configure mode and physical tilts");
+                            view->select_view("top");view->zoom_to_selection();
+                            if(auto* notifications=plater_->get_notification_manager())notifications->remove_notification_of_type(NotificationType::CustomNotification);
+                            view->enable_render(true);view->render(false);
+                            const GLVolume* volume=nullptr;
+                            for(const auto* v:view->get_volumes().volumes)if(v&&v->object_idx()==0&&v->instance_idx()==0&&v->volume_idx()>=0&&v->is_active&&!v->disabled&&!v->is_modifier){volume=v;break;}
+                            if(!volume)throw std::runtime_error("Actual world direction model not visible");
+                            Transform3d scene=volume->get_instance_transformation().get_matrix();scene.translation().z()+=volume->get_sla_shift_z();
+                            const TriangleMesh mesh=object->raw_mesh();double largest=0.;Vec3d sample=Vec3d::Zero();
+                            for(const auto& face:mesh.its.indices){
+                                const Vec3d a=mesh.its.vertices[face[0]].cast<double>(),b=mesh.its.vertices[face[1]].cast<double>(),c=mesh.its.vertices[face[2]].cast<double>();
+                                const double n=(b-a).cross(c-a).z();if(n>largest){largest=n;sample=scene*((a+b+c)/3.);}
+                            }
+                            if(largest<=0.)throw std::runtime_error("Actual world drain top surface missing");
+                            const auto screen=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{sample});if(screen.size()!=1)throw std::runtime_error("Actual world drain projection failed");
+                            const auto* before=plater_->sla_print().get_print_object_by_model_object_id(object->id());
+                            *repair_stamp=before?before->step_state_with_timestamp(slaposObjectSlice).timestamp:0;
+                            auto mouse=[&](wxEventType type,bool down){wxMouseEvent e(type);e.SetEventObject(view->get_wxglcanvas());e.SetX(int(screen[0].x()));e.SetY(int(screen[0].y()));e.SetControlDown(true);e.SetShiftDown(true);e.SetLeftDown(down);view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(e);};
+                            mouse(wxEVT_MOTION,false);view->render(false);mouse(wxEVT_LEFT_DOWN,true);mouse(wxEVT_LEFT_UP,false);
+                            if(object->sla_drain_holes.size()!=1)throw std::runtime_error("Actual world-axis drain not placed");
+                            const auto& hole=object->sla_drain_holes.front();
+                            const Vec3d actual=(scene.linear().inverse().transpose()*hole.normal.cast<double>()).normalized();
+                            const double x=10.*PI/180.,y=-5.*PI/180.;
+                            const Vec3d expected(-std::sin(y),std::sin(x)*std::cos(y),-std::cos(x)*std::cos(y));
+                            if(!actual.isApprox(expected,1e-5)||hole.polygon_sides!=0)throw std::runtime_error("Actual saved world drain axis differed from independent XYZ Euler calculation");
+                            *repair_stage=2037;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==2037){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed)return;
+                            if(!printed->is_step_done(slaposObjectSlice)||printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp){
+                                static bool requested=false;if(!requested){requested=true;plater_->reslice_SLA_until_step(slaposObjectSlice,*object);}return;
+                            }
+                            const auto holes=printed->transformed_drainhole_points();
+                            if(holes.size()!=1||holes.front().height<=5.||holes.front().polygon_sides!=0)throw std::runtime_error("Actual native world-axis drain cutter failed reslice");
+                            if(!plater_->can_undo())throw std::runtime_error("Actual world-axis drain not undoable");
+                            *repair_stage=2038;plater_->undo();return;
+                        }
+                        if(*repair_stage==2038){
+                            auto* object=find_object();auto* view=plater_->get_view3D_canvas3D();
+                            if(!object||!view||!object->sla_drain_holes.empty())throw std::runtime_error("World-axis drill undo did not restore original model metadata");
+                            view->set_sla_drain_world_direction(0,0.,0.);
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real configured world minus Z drain preserved independent X Y physical axis resliced and undo restored original";
                             // After all preceding real GUI operations, replace the
                             // test-only mesh by a closed 10 mm shell with a 6 mm void.
                             // Use real native slicing and the normal analysis dialog.

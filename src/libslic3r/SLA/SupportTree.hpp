@@ -9,6 +9,7 @@
 
 #include <libslic3r/Polygon.hpp>
 #include <libslic3r/ExPolygon.hpp>
+#include <libslic3r/TriangleMesh.hpp>
 
 #include <libslic3r/SLA/Pad.hpp>
 #include <libslic3r/SLA/IndexedMesh.hpp>

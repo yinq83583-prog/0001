@@ -285,7 +285,7 @@ void SupportTreeBuilder::apply_pedestal_size_overrides(const IndexedMesh& model,
             }
             work_faces+=mesh.indices.size();
             Vec3d mn=Vec3d::Constant(std::numeric_limits<double>::infinity()),mx=-mn;
-            for(const auto& v:mesh.vertices){
+            for(const Vec3f& v:mesh.vertices){
                 if(!v.allFinite())return false;
                 mn=mn.cwiseMin(v.cast<double>());mx=mx.cwiseMax(v.cast<double>());
             }

@@ -1634,7 +1634,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const auto& p = points[i];
                 labels.Add(wxString::Format("%u: X %.3f  Y %.3f  Z %.3f  D %.3f mm",
                     static_cast<unsigned>(i + 1), double(p.pos.x()), double(p.pos.y()), double(p.pos.z()),
-                    double(p.head_front_radius * 2.f)));
+                    double(p.head_front_radius * 2.f))+"  • "+(p.is_new_island?_L("Native island flag"):_L("Other / unclassified")));
             }
             // Present all point edits in one native dialog rather than an
             // overlapping stack of modal dialogs. Selection and values remain
@@ -1645,6 +1645,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Select support points to edit (model coordinates).")),0,wxEXPAND|wxALL,FromDIP(8));
             auto* list=new wxCheckListBox(&dialog,wxID_ANY,wxDefaultPosition,wxSize(FromDIP(520),FromDIP(230)),labels);
             list->SetName("entropy-sla-contact-list");
+            const auto class_counts=sla::contact_class_counts(points);
+            auto* quick=new wxBoxSizer(wxHORIZONTAL);
+            auto* island_select=new wxButton(&dialog,wxID_ANY,_L("Native island flag")+wxString::Format(" (%llu)",static_cast<unsigned long long>(class_counts[0])));
+            island_select->SetName("entropy-sla-select-island-contacts");
+            auto* other_select=new wxButton(&dialog,wxID_ANY,_L("Other / unclassified")+wxString::Format(" (%llu)",static_cast<unsigned long long>(class_counts[1])));
+            other_select->SetName("entropy-sla-select-other-contacts");
+            auto* all_select=new wxButton(&dialog,wxID_ANY,_L("Select all"));
+            auto* clear_select=new wxButton(&dialog,wxID_ANY,_L("Clear selection"));
+            quick->Add(island_select,1,wxALL,FromDIP(2));quick->Add(other_select,1,wxALL,FromDIP(2));
+            quick->Add(all_select,0,wxALL,FromDIP(2));quick->Add(clear_select,0,wxALL,FromDIP(2));
+            layout->Add(quick,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
             layout->Add(list,1,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             wxArrayString operations;
             operations.Add(_L("Delete selected support points"));
@@ -1689,6 +1700,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 info->Wrap(FromDIP(500));info->Enable(mode==2||mode==3);dialog.Layout();
             };
             operation->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){update();});
+            auto select_class=[&](int mode){
+                size_t selected=0,last=0;
+                for(size_t i=0;i<points.size();++i){
+                    const bool include=mode==2||(mode>=0&&size_t(mode)==size_t(sla::contact_class(points[i])));
+                    list->Check(unsigned(i),include);if(include){++selected;last=i;}
+                }
+                if(selected==1)diameter_field->SetValue(wxString::Format("%.3f",double(points[last].head_front_radius*2.f)));
+            };
+            island_select->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){select_class(0);});
+            other_select->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){select_class(1);});
+            all_select->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){select_class(2);});
+            clear_select->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){select_class(-1);});
             list->Bind(wxEVT_CHECKLISTBOX,[&](wxCommandEvent& event) {
                 const int i=event.GetInt();
                 if(i>=0 && size_t(i)<points.size() && list->IsChecked(unsigned(i))) {
@@ -1785,6 +1808,55 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             object->sla_support_points = std::move(kept);
             object->sla_points_status = sla::PointsStatus::UserModified;
             m_plater->reslice_SLA_supports(*object);
+        });
+        auto* contact_classes=new wxButton(workspace,wxID_ANY,_L("Support contact categories"));
+        contact_classes->SetName("entropy-sla-contact-classes");
+        workspace_sizer->Add(contact_classes,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        contact_classes->Bind(wxEVT_UPDATE_UI,[this,contact_classes,workspace,points_ready](wxUpdateUIEvent& e){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(contact_classes->IsShown()!=visible){contact_classes->Show(visible);workspace->Layout();}
+            e.Enable(points_ready()&&m_plater->get_selection().is_from_single_instance());
+        });
+        contact_classes->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
+            if(!points_ready()||!m_plater->get_selection().is_from_single_instance())return;
+            auto* canvas=m_plater->get_view3D_canvas3D();if(!canvas)return;
+            auto& selection=m_plater->get_selection();
+            const int oi=selection.get_object_idx(),ii=selection.get_instance_idx();
+            auto& objects=m_plater->model().objects;
+            if(oi<0||ii<0||size_t(oi)>=objects.size()||size_t(ii)>=objects[size_t(oi)]->instances.size())return;
+            const auto* object=objects[size_t(oi)];const auto id=object->id();
+            const size_t instance_id=object->instances[size_t(ii)]->id().id;
+            const auto* printed=m_plater->sla_print().get_print_object_by_model_object_id(id);
+            if(!printed||!printed->is_step_done(slaposSupportPoints)||!printed->config().supports_enable.getBool()){
+                wxMessageBox(_L("Generate supports before editing support points."),_L("Support contact categories"),wxOK|wxICON_INFORMATION,this);return;
+            }
+            const auto& actual=printed->get_support_points();
+            if(actual.empty()||actual.size()>5000){
+                wxMessageBox(actual.empty()?_L("No support contacts to display."):_L("Contact class display is limited to 5,000 actual contacts."),_L("Support contact categories"),wxOK|wxICON_INFORMATION,this);return;
+            }
+            const size_t stamp=printed->step_state_with_timestamp(slaposSupportPoints).timestamp;
+            const auto counts=sla::contact_class_counts(actual);
+            std::array<Pointf3s,2> positions;
+            for(const auto& p:actual)positions[size_t(sla::contact_class(p))].emplace_back(p.pos.cast<double>());
+            const unsigned mask=canvas->sla_contact_class_mask(id.id,instance_id);
+            wxDialog dialog(this,wxID_ANY,_L("Support contact categories"));dialog.SetName("entropy-sla-contact-classes-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* island=new wxCheckBox(&dialog,wxID_ANY,_L("Orange: native island flag")+wxString::Format(" (%llu)",static_cast<unsigned long long>(counts[0])));
+            island->SetName("entropy-sla-category-island-eye");island->SetValue(!mask||(mask&1));layout->Add(island,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* other=new wxCheckBox(&dialog,wxID_ANY,_L("Blue: other / unclassified")+wxString::Format(" (%llu)",static_cast<unsigned long long>(counts[1])));
+            other->SetName("entropy-sla-category-other-eye");other->SetValue(!mask||(mask&2));layout->Add(other,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Shows actual contact markers through the model, not support solids. Native data has an island flag only; other contacts are not classified as overhang, stabilization or reinforcement. Hiding markers never deletes supports."));
+            note->Wrap(FromDIP(460));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
+            layout->Add(dialog.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));dialog.SetSizerAndFit(layout);dialog.CentreOnParent();
+            if(dialog.ShowModal()!=wxID_OK||!points_ready())return;
+            if(!selection.is_from_single_instance()||selection.get_object_idx()!=oi||selection.get_instance_idx()!=ii||
+                size_t(oi)>=objects.size()||!(objects[size_t(oi)]->id()==id)||size_t(ii)>=objects[size_t(oi)]->instances.size()||
+                objects[size_t(oi)]->instances[size_t(ii)]->id().id!=instance_id)return;
+            const auto* now=m_plater->sla_print().get_print_object_by_model_object_id(id);
+            if(!now||!now->is_step_done(slaposSupportPoints)||now->step_state_with_timestamp(slaposSupportPoints).timestamp!=stamp)return;
+            const unsigned requested=(island->GetValue()?1u:0u)|(other->GetValue()?2u:0u);
+            if(requested)canvas->set_sla_contact_class_markers(id.id,instance_id,stamp,std::move(positions),requested);
+            else canvas->clear_sla_contact_class_markers();
         });
         auto* brush = new wxButton(workspace, wxID_ANY, _L("Support brush"));
         brush->SetName("entropy-sla-support-brush");

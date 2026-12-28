@@ -835,6 +835,12 @@ private:
     std::array<GLModel,4> m_sla_quality_models;
     size_t m_sla_quality_object_id{0},m_sla_quality_instance_id{0},m_sla_quality_stamp{0},m_sla_quality_rendered{0};
     bool m_sla_quality_dirty{false};
+    std::array<Pointf3s,2> m_sla_contact_class_points;
+    std::array<GLModel,2> m_sla_contact_class_models;
+    std::array<size_t,2> m_sla_contact_class_rendered{};
+    size_t m_sla_contact_class_object_id=0,m_sla_contact_class_instance_id=0,m_sla_contact_class_stamp=0;
+    unsigned m_sla_contact_class_mask=0;
+    bool m_sla_contact_class_dirty=false;
     Pointf3s m_sla_member_lines;
     GLModel m_sla_member_model;
     size_t m_sla_member_object_id{0},m_sla_member_instance_id{0},m_sla_member_stamp{0};
@@ -1244,6 +1250,10 @@ public:
              !m_sla_quality_points[2].empty() || !m_sla_quality_points[3].empty());
     }
     size_t sla_support_quality_rendered_count() const { return m_sla_quality_rendered; }
+    void set_sla_contact_class_markers(size_t object_id,size_t instance_id,size_t stamp,std::array<Pointf3s,2> points,unsigned mask);
+    void clear_sla_contact_class_markers();
+    unsigned sla_contact_class_mask(size_t object_id,size_t instance_id) const { return object_id==m_sla_contact_class_object_id&&instance_id==m_sla_contact_class_instance_id?m_sla_contact_class_mask:0; }
+    const std::array<size_t,2>& sla_contact_class_rendered_counts() const {return m_sla_contact_class_rendered;}
     void set_sla_member_inspection(size_t object_id,size_t instance_id,size_t stamp,Pointf3s lines);
     void clear_sla_member_inspection();
     bool has_sla_member_inspection() const { return !m_sla_member_lines.empty(); }
@@ -1838,6 +1848,7 @@ private:
     void _render_sla_island_overlay();
     void _render_sla_wall_risk_points();
     void _render_sla_support_quality_markers();
+    void _render_sla_contact_class_markers();
     void _render_sla_member_inspection();
     void _render_sla_cavity_outlines();
     void _render_selection_sidebar_hints() { m_selection.render_sidebar_hints(m_sidebar_field, m_gizmos.get_uniform_scaling()); }

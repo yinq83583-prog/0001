@@ -5599,7 +5599,8 @@ void GUI_App::post_init()
                             const auto bb=object->raw_mesh().bounding_box();
                             const auto center=(bb.min+bb.max)*.5;
                             const float z=float(bb.min.z());
-                            *repair_points={sla::SupportPoint(Vec3f(float(center.x()-2.5),float(center.y()),z),.4f,false),
+                            // Explicit saved native flag on one physical fixture contact; this tests classification metadata, not automatic island detection.
+                            *repair_points={sla::SupportPoint(Vec3f(float(center.x()-2.5),float(center.y()),z),.4f,true),
                                 sla::SupportPoint(Vec3f(float(center.x()+2.5),float(center.y()),z),.4f,false)};
                             object->replace_sla_support_points(*repair_points);
                             object->config.set_key_value("supports_enable",new ConfigOptionBool(true));
@@ -7461,7 +7462,34 @@ void GUI_App::post_init()
                             auto* button=wxWindow::FindWindowByName("entropy-sla-edit-points",mainframe);
                             if(button)button->UpdateWindowUI();
                             if(!button || !button->IsEnabled())throw std::runtime_error("Precise contact editor unavailable");
+                            auto* categories=wxWindow::FindWindowByName("entropy-sla-contact-classes",mainframe);
+                            auto* category_view=plater_->get_view3D_canvas3D();
+                            if(categories)categories->UpdateWindowUI();
+                            if(!categories||!categories->IsEnabled()||!category_view)throw std::runtime_error("Actual native contact category controls unavailable");
+                            const auto category_stamp=printed->step_state_with_timestamp(slaposSupportPoints).timestamp;
+                            const auto counts=sla::contact_class_counts(printed->get_support_points());
+                            if(counts[0]!=1||counts[1]!=1)throw std::runtime_error("Native contact class fixture did not preserve real saved flags");
                             timer->Stop();
+                            auto show_categories=[&](bool show_island,bool show_other,std::array<size_t,2> expected){
+                                auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled,show_island,show_other]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-classes-dialog"));if(!dialog)return;
+                                    auto* island=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-category-island-eye",dialog));
+                                    auto* other=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-category-other-eye",dialog));
+                                    if(island&&other&&island->GetLabel().Contains("(1)")&&other->GetLabel().Contains("(1)")){
+                                        island->SetValue(show_island);other->SetValue(show_other);*handled=true;
+                                    }
+                                    dialog->EndModal(*handled?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent event(wxEVT_BUTTON,categories->GetId());event.SetEventObject(categories);categories->GetEventHandler()->ProcessEvent(event);
+                                category_view->set_as_dirty();category_view->render(false);
+                                if(!*handled||category_view->sla_contact_class_rendered_counts()!=expected)
+                                    throw std::runtime_error("Native contact category checkbox did not render exactly the requested real contact markers");
+                            };
+                            show_categories(true,true,{1,1});show_categories(true,false,{1,0});
+                            show_categories(false,true,{0,1});show_categories(false,false,{0,0});
+                            if(object->sla_support_points!=*repair_points||printed->step_state_with_timestamp(slaposSupportPoints).timestamp!=category_stamp)
+                                throw std::runtime_error("Contact class overlay changed the actual support geometry");
                             auto checked=std::make_shared<bool>(false);
                             CallAfter([checked,delta]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-editor"));
@@ -7470,7 +7498,15 @@ void GUI_App::post_init()
                                 auto* operation=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-contact-operation",dialog));
                                 bool all=list && list->GetCount()==2 && operation && operation->GetCount()==4;
                                 if(all) {
-                                    list->Check(0);list->Check(1);
+                                    auto* island=wxWindow::FindWindowByName("entropy-sla-select-island-contacts",dialog);
+                                    auto* other=wxWindow::FindWindowByName("entropy-sla-select-other-contacts",dialog);
+                                    auto group_click=[](wxWindow* button){
+                                        wxCommandEvent e(wxEVT_BUTTON,button->GetId());e.SetEventObject(button);button->GetEventHandler()->ProcessEvent(e);
+                                    };
+                                    all=island&&other;
+                                    if(all){group_click(island);all=list->IsChecked(0)&&!list->IsChecked(1);}
+                                    if(all){group_click(other);all=!list->IsChecked(0)&&list->IsChecked(1);}
+                                    if(all){list->Check(0);list->Check(1);}
                                     operation->SetSelection(2);
                                     wxCommandEvent change(wxEVT_CHOICE,operation->GetId());
                                     change.SetEventObject(operation);change.SetInt(2);
@@ -7487,6 +7523,7 @@ void GUI_App::post_init()
                             wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);
                             button->GetEventHandler()->ProcessEvent(click);
                             if(!*checked)throw std::runtime_error("Actual precise support translation editor was not exercised");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA contact categories selected native flags and toggled real contact markers without edits";
                             *repair_stage=225;timer->Start(1800);return;
                         }
                         if(*repair_stage==225) {

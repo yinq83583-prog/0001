@@ -5067,6 +5067,24 @@ TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual sli
 }
 
 
+TEST_CASE("SLA contact classes preserve native island flags without guessing other provenance", "[Model][SLA]")
+{
+    const sla::SupportPoints points{
+        sla::SupportPoint(Vec3f(1,2,3),.2f,true),
+        sla::SupportPoint(Vec3f(4,5,6),.3f,false),
+        sla::SupportPoint(Vec3f(7,8,9),.4f,true),
+        sla::SupportPoint(Vec3f(10,11,12),.5f,false)
+    };
+    const auto original=points;
+    const auto counts=sla::contact_class_counts(points);
+    CHECK(counts[0]==2);CHECK(counts[1]==2);
+    CHECK(sla::contact_class(points[0])==sla::ContactClass::IslandFlag);
+    CHECK(sla::contact_class(points[1])==sla::ContactClass::OtherUnclassified);
+    const auto empty=sla::contact_class_counts({});
+    CHECK(empty[0]==0);CHECK(empty[1]==0);
+    CHECK(points==original);
+}
+
 TEST_CASE("SLA current plate source preflight distinguishes outside floating topology and possible box overlap", "[Model][SLA]")
 {
     auto cube=make_cube(10,10,10).its;

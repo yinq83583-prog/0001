@@ -328,6 +328,7 @@ struct SLABorePlacementPlan {
     float rotation=0.f;
     bool left_handed=false;
     indexed_triangle_set source_mesh;
+    Transform3d source_instance_matrix=Transform3d::Identity();
     std::vector<std::pair<std::string,std::string>> source_config;
     sla::DrainHoles expected_holes;
 };

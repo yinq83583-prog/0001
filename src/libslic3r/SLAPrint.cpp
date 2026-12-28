@@ -2299,7 +2299,9 @@ SLABorePlacementPlan SLAPrint::prepare_cavity_bore_placement(ObjectID selected_o
     plan.object_id=selected_object.id;plan.instance_id=selected_instance;plan.source_stamp=object->step_state_with_timestamp(slaposObjectSlice).timestamp;
     plan.before_components=report.enclosed_components;plan.before_enclosed_volume_mm3=report.enclosed_volume_mm3;
     plan.shift=object->instances().front().shift;plan.rotation=object->instances().front().rotation;plan.left_handed=object->is_left_handed();
-    plan.source_mesh=object->transformed_mesh().its;
+    plan.source_mesh=object->model_object()->raw_mesh().its;
+    plan.source_instance_matrix=object->model_object()->instances.front()->get_matrix();
+    if(plan.source_mesh.indices.size()>500000||plan.source_mesh.vertices.size()>1000000||!plan.source_instance_matrix.matrix().allFinite())return {};
     for(const auto& key:object->config().keys())plan.source_config.emplace_back(key,object->config().opt_serialize(key));
     plan.expected_holes=object->model_object()->sla_drain_holes;plan.expected_holes.push_back(hole);plan.hole_index=plan.expected_holes.size();
     plan.valid=true;return plan;
@@ -2313,20 +2315,36 @@ SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_
        object->instances().front().instance_id.id!=selected_instance||object->model_object()->sla_drain_holes!=baseline.expected_holes||
        object->instances().front().shift!=baseline.shift||object->instances().front().rotation!=baseline.rotation||object->is_left_handed()!=baseline.left_handed){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: object, instance, saved holes or placement mismatch";out.stale=true;return out;}
     if(!object->is_step_done(slaposObjectSlice)||!object->is_step_done(slaposSliceSupports)||object->step_state_with_timestamp(slaposObjectSlice).timestamp==baseline.source_stamp){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: native slice records not ready or stamp unchanged";out.waiting=true;return out;}
-    const auto& actual=object->transformed_mesh().its;const auto& expected=baseline.source_mesh;
-    if(actual.vertices.size()!=expected.vertices.size()||actual.indices.size()!=expected.indices.size()){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source mesh size changed";out.stale=true;return out;}
-    // The actual GUI model update recomputes the same native float
-    // transform after committing a drain. Preserve exact topology and
-    // bound physical roundoff to the existing 0.002 mm anchor tolerance.
-    double vertex_error=0.;
-    for(size_t i=0;i<actual.vertices.size();++i){
-        const double error=(actual.vertices[i].cast<double>()-expected.vertices[i].cast<double>()).norm();
-        if(!std::isfinite(error)){out.stale=true;return out;}
-        vertex_error=std::max(vertex_error,error);
+    // The native transformed mesh can be reordered/recentered during an
+    // unchanged GUI model update. Compare the actual original model in its
+    // physical instance frame, preserving oriented triangle multiplicity,
+    // independently of index/vertex ordering; do not align changed models.
+    const auto actual_mesh=object->model_object()->raw_mesh();
+    const auto& actual=actual_mesh.its;const auto& expected=baseline.source_mesh;
+    if(actual.indices.size()!=expected.indices.size()||actual.indices.size()>500000||actual.vertices.size()>1000000){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source face count changed or limit exceeded";out.stale=true;return out;}
+    using Face=std::array<Vec3d,3>;
+    auto point_less=[](const Vec3d& a,const Vec3d& b){for(int k=0;k<3;++k){if(a[k]<b[k])return true;if(a[k]>b[k])return false;}return false;};
+    auto face_less=[&](const Face& a,const Face& b){for(int k=0;k<3;++k){if(point_less(a[k],b[k]))return true;if(point_less(b[k],a[k]))return false;}return false;};
+    auto canonical=[&](const indexed_triangle_set& mesh,const Transform3d& matrix,std::vector<Face>& output){
+        if(!matrix.matrix().allFinite()||std::abs(matrix.linear().determinant())<1.e-12)return false;
+        output.reserve(mesh.indices.size());
+        for(const auto& f:mesh.indices){
+            if(f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size())return false;
+            Face points;
+            for(int k=0;k<3;++k){points[k]=matrix*mesh.vertices[size_t(f[k])].cast<double>();if(!points[k].allFinite())return false;}
+            int min=0;for(int k=1;k<3;++k)if(point_less(points[k],points[min]))min=k;
+            output.push_back({points[min],points[(min+1)%3],points[(min+2)%3]});
+        }
+        std::sort(output.begin(),output.end(),face_less);return true;
+    };
+    std::vector<Face> old_faces,new_faces;
+    if(!canonical(expected,baseline.source_instance_matrix,old_faces)||!canonical(actual,object->model_object()->instances.front()->get_matrix(),new_faces)){
+        BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: physical source triangle canonicalization failed";out.stale=true;return out;
     }
-    if(vertex_error>.002){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source mesh physical vertex change exceeds 0.002 mm, max="<<vertex_error;out.stale=true;return out;}
-    BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: same source topology, physical vertex roundoff max="<<vertex_error;
-    for(size_t i=0;i<actual.indices.size();++i)if(!(actual.indices[i].array()==expected.indices[i].array()).all()){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source mesh indices changed";out.stale=true;return out;}
+    double maximum=0.;
+    for(size_t i=0;i<old_faces.size();++i)for(int k=0;k<3;++k)maximum=std::max(maximum,(old_faces[i][k]-new_faces[i][k]).norm());
+    if(maximum>.002){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: original physical oriented triangles changed, max="<<maximum;out.stale=true;return out;}
+    BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: original oriented triangle geometry verified, max="<<maximum;
     std::vector<std::pair<std::string,std::string>> config;
     for(const auto& key:object->config().keys())config.emplace_back(key,object->config().opt_serialize(key));
     if(config!=baseline.source_config){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: native config changed";out.stale=true;return out;}

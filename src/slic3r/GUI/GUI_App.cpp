@@ -3737,6 +3737,7 @@ void GUI_App::post_init()
                                 timer->Stop();auto handled=std::make_shared<bool>(false);
                                 CallAfter([handled,action]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-mini-dialog"));if(!dialog)return;
+                                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: saved miniature management dialog action "<<action<<" opened";
                                     auto click=[](wxWindow* b){wxCommandEvent e(wxEVT_BUTTON,b->GetId());e.SetEventObject(b);b->GetEventHandler()->ProcessEvent(e);};
                                     auto field=[&](const char* name){return dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName(name,dialog));};
                                     if(action==1){
@@ -3765,13 +3766,23 @@ void GUI_App::post_init()
                                                 auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-mini-status",dialog));
                                                 if(load&&replace&&tip&&upper&&lower&&status&&load->IsEnabled()){
                                                     click(load);double loaded=0.;
-                                                    if(replace->IsEnabled()&&tip->GetValue().ToDouble(&loaded)&&std::abs(loaded-.25)<1e-6){
+                                                    const bool parsed_tip=tip->GetValue().ToDouble(&loaded);
+                                                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: saved miniature edit loaded enabled="<<replace->IsEnabled()<<", tip="<<loaded<<", parsed="<<parsed_tip;
+                                                    if(replace->IsEnabled()&&parsed_tip&&std::abs(loaded-.25)<1e-6){
                                                         // First request an impossible shaft; the real
                                                         // dialog must reject it before touching metadata.
                                                         upper->SetValue("2.3");click(replace);
-                                                        if(dialog->IsModal()&&status->GetLabel().Contains(_L("Selected edit was not applied: no change or the complete miniature set has no verified clearance."))){
+                                                        const bool rejected=dialog->IsModal()&&status->GetLabel().Contains(_L("Selected edit was not applied: no change or the complete miniature set has no verified clearance."));
+                                                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: saved miniature invalid shaft rejected="<<rejected<<", status="<<into_u8(status->GetLabel());
+                                                        if(rejected){
                                                             tip->SetValue("0.3");upper->SetValue("0.65");lower->SetValue("0.35");
-                                                            click(replace);*handled=!dialog->IsModal();if(!*handled)dialog->EndModal(wxID_CANCEL);return;
+                                                            click(replace);
+                                                            // EndModal sets the return code before the nested
+                                                            // modal event loop unwinds; IsModal may still
+                                                            // be true on Windows at this point.
+                                                            *handled=dialog->GetReturnCode()==wxID_HIGHEST+225;
+                                                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: saved miniature valid edit return="<<dialog->GetReturnCode()<<", status="<<into_u8(status->GetLabel());
+                                                            if(!*handled&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);return;
                                                         }
                                                     }
                                                 }
@@ -3781,7 +3792,11 @@ void GUI_App::post_init()
                                     dialog->EndModal(wxID_CANCEL);
                                 });
                                 wxCommandEvent event(wxEVT_BUTTON,button->GetId());event.SetEventObject(button);button->GetEventHandler()->ProcessEvent(event);
-                                timer->Start(1800);if(!*handled)throw std::runtime_error("Actual saved miniature management dialog action failed");
+                                timer->Start(1800);
+                                const auto* changed=object->config.get().option<ConfigOptionString>("support_manual_mini_links");
+                                const bool metadata_changed=(changed?changed->value:std::string{})!=encoded;
+                                if(!*handled||!metadata_changed)throw std::runtime_error("Actual saved miniature management dialog action "+std::to_string(action)+
+                                    " failed; accepted="+std::to_string(*handled)+", actual metadata changed="+std::to_string(metadata_changed));
                                 return true;
                             };
                             auto undo=[&](int stage){

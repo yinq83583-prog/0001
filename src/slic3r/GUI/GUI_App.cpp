@@ -3543,6 +3543,14 @@ void GUI_App::post_init()
                                 hash^=pixels[3*(y*width+x)+k];hash*=1099511628211ULL;
                             }
                             if(*repair_stage==218001){
+                                // Validate SLA-specific membership rather than bypassing the
+                                // shared atomic preset editor. An FDM-only key must still reject
+                                // the entire batch, including the otherwise valid pillar change.
+                                bool rejected=false;
+                                try{tab->apply_preset_config_values({{"support_pillar_diameter",*diagram_replacement},{"wall_loops","3"}});}
+                                catch(const std::invalid_argument&){rejected=true;}
+                                if(!rejected||std::abs(tab->get_config()->opt_float("support_pillar_diameter")-current)>.001)
+                                    throw std::runtime_error("Native SLA preset editor did not reject cross-technology batch atomically");
                                 *diagram_hash=hash;*diagram_wait=0;*repair_stage=218002;
                                 tab->apply_preset_config_values({{"support_pillar_diameter",*diagram_replacement}});return;
                             }

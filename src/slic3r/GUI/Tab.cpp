@@ -1668,6 +1668,8 @@ static const std::vector<std::string>& preset_type_options(Preset::Type type)
     switch (type) {
     case Preset::TYPE_PRINT:    return Preset::print_options();
     case Preset::TYPE_FILAMENT: return Preset::filament_options();
+    case Preset::TYPE_SLA_PRINT: return Preset::sla_print_options();
+    case Preset::TYPE_SLA_MATERIAL: return Preset::sla_material_options();
     case Preset::TYPE_PRINTER:  return Preset::printer_options();
     default:                    return none;
     }
@@ -1678,6 +1680,8 @@ static const char* preset_type_name(Preset::Type type)
     switch (type) {
     case Preset::TYPE_PRINT:    return "process";
     case Preset::TYPE_FILAMENT: return "filament";
+    case Preset::TYPE_SLA_PRINT: return "SLA process";
+    case Preset::TYPE_SLA_MATERIAL: return "SLA material";
     case Preset::TYPE_PRINTER:  return "printer";
     default:                    return "preset";
     }

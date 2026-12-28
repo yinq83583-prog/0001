@@ -51,6 +51,11 @@ struct DrainHole
     // Zero preserves the historical cylindrical geometry. Positive values
     // describe a convergent frustum's physical inner end radius.
     float end_radius = 0.f;
+    // 0 keeps the historical 32-sided geometry and legacy analytic ray tests.
+    // Explicit polygon profiles store a vertex phase in the local axis frame.
+    unsigned polygon_sides = 0;
+    float polygon_rotation_deg = 0.f;
+    size_t effective_sides() const { return polygon_sides ? polygon_sides : steps; }
     bool tapered() const { return end_radius>0.f && end_radius<radius; }
     float inner_radius() const { return end_radius>0.f?end_radius:radius; }
     bool valid_taper() const;
@@ -68,6 +73,7 @@ struct DrainHole
     bool operator!=(const DrainHole &sp) const { return !(sp == (*this)); }
 
     bool is_inside(const Vec3f& pt) const;
+    bool matches_polygon_wall(const Vec3d& center, const Vec3f& face_normal) const;
 
     bool get_intersections(const Vec3f& s, const Vec3f& dir,
                            std::array<std::pair<float, Vec3d>, 2>& out) const;
@@ -76,13 +82,17 @@ struct DrainHole
     
     template<class Archive> inline void serialize(Archive &ar)
     {
-        ar(pos, normal, radius, height, failed, end_radius);
+        ar(pos, normal, radius, height, failed, end_radius, polygon_sides, polygon_rotation_deg);
     }
 
     static constexpr size_t steps = 32;
 };
 
 using DrainHoles = std::vector<DrainHole>;
+// Establish a physical regular polygon vertex phase when a hole is picked;
+// transform a saved local polygon tangent into a new physical axis frame.
+bool set_drain_polygon_profile(DrainHole& hole,const Transform3d& object_to_scene,unsigned sides,double rotation_deg);
+std::optional<double> transformed_drain_polygon_phase(const DrainHole& hole,const Transform3d& transform,const Vec3d& physical_axis);
 
 struct DrainPlugEntry {
     size_t hole_index=0;

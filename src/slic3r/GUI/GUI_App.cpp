@@ -4145,6 +4145,65 @@ void GUI_App::post_init()
                             if (!object || !object->sla_drain_holes.empty())
                                 throw std::runtime_error("One undo did not restore through-hole starting state");
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: one undo restored original automatic drain holes";
+                            auto* view=plater_->get_view3D_canvas3D();
+                            if(!view)throw std::runtime_error("Actual polygon drain view unavailable");
+                            plater_->select_all();
+                            auto* button=wxWindow::FindWindowByName("entropy-sla-drain-holes",mainframe);
+                            if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                            timer->Stop();auto configured=std::make_shared<bool>(false);
+                            CallAfter([configured]{
+                                auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-config"));if(!dialog)return;
+                                auto set=[&](const char* name,const char* value){auto* field=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName(name,dialog));if(!field)return false;field->SetValue(value);return true;};
+                                auto* through=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-drain-through",dialog));
+                                if(through){through->SetValue(false);wxCommandEvent e(wxEVT_CHECKBOX,through->GetId());e.SetEventObject(through);e.SetInt(0);through->GetEventHandler()->ProcessEvent(e);}
+                                *configured=through&&set("entropy-sla-drain-diameter","2.0")&&set("entropy-sla-drain-depth","5.0")&&set("entropy-sla-drain-end-diameter","0")&&set("entropy-sla-drain-tilt","0")&&set("entropy-sla-drain-azimuth","0")&&set("entropy-sla-drain-polygon-sides","6")&&set("entropy-sla-drain-polygon-rotation","30");
+                                dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
+                            });
+                            wxCommandEvent event(wxEVT_BUTTON,button->GetId());event.SetEventObject(button);button->GetEventHandler()->ProcessEvent(event);
+                            if(!*configured||view->sla_drain_polygon_sides()!=6||std::abs(view->sla_drain_polygon_rotation()-30.)>1e-6)
+                                throw std::runtime_error("Actual native polygon drain configuration did not apply six sides and rotation");
+                            view->select_view("top");view->zoom_to_selection();
+                            if(auto* notifications=plater_->get_notification_manager())notifications->remove_notification_of_type(NotificationType::CustomNotification);
+                            view->enable_render(true);view->render(false);
+                            const GLVolume* volume=nullptr;
+                            for(const auto* v:view->get_volumes().volumes)if(v&&v->object_idx()==0&&v->instance_idx()==0&&v->volume_idx()>=0&&v->is_active&&!v->disabled&&!v->is_modifier){volume=v;break;}
+                            if(!volume)throw std::runtime_error("Actual polygon drain fixture not visible");
+                            Transform3d scene=volume->get_instance_transformation().get_matrix();scene.translation().z()+=volume->get_sla_shift_z();
+                            const TriangleMesh mesh=object->raw_mesh();double largest=0.;Vec3d sample=Vec3d::Zero();
+                            for(const auto& face:mesh.its.indices){
+                                const Vec3d a=mesh.its.vertices[face[0]].cast<double>(),b=mesh.its.vertices[face[1]].cast<double>(),c=mesh.its.vertices[face[2]].cast<double>();
+                                const double normal=(b-a).cross(c-a).z();if(normal>largest){largest=normal;sample=scene*((a+b+c)/3.);}
+                            }
+                            if(largest<=0.)throw std::runtime_error("No actual polygon surface sample");
+                            const auto screen=CameraUtils::project(plater_->get_camera(),std::vector<Vec3d>{sample});if(screen.size()!=1)throw std::runtime_error("Actual polygon surface projection failed");
+                            const auto* before=plater_->sla_print().get_print_object_by_model_object_id(object->id());
+                            *repair_stamp=before?before->step_state_with_timestamp(slaposObjectSlice).timestamp:0;
+                            auto mouse=[&](wxEventType type,bool down){wxMouseEvent e(type);e.SetEventObject(view->get_wxglcanvas());e.SetX(int(screen[0].x()));e.SetY(int(screen[0].y()));e.SetControlDown(true);e.SetShiftDown(true);e.SetLeftDown(down);view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(e);};
+                            mouse(wxEVT_MOTION,false);view->render(false);mouse(wxEVT_LEFT_DOWN,true);mouse(wxEVT_LEFT_UP,false);
+                            if(object->sla_drain_holes.size()!=1||object->sla_drain_holes.front().polygon_sides!=6)throw std::runtime_error("Real Ctrl+Shift polygon hole failed");
+                            const auto& hole=object->sla_drain_holes.front();
+                            const Vec3d axis=(scene.linear().inverse().transpose()*hole.normal.cast<double>()).normalized();
+                            const auto physical=sla::transformed_drain_polygon_phase(hole,scene,axis);
+                            if(!physical||std::abs(*physical-30.)>.002)throw std::runtime_error("Actual polygon vertex physical rotation mismatch");
+                            *repair_stage=2035;timer->Start(1800);return;
+                        }
+                        if(*repair_stage==2035){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed)return;
+                            if(!printed->is_step_done(slaposObjectSlice)||printed->step_state_with_timestamp(slaposObjectSlice).timestamp==*repair_stamp){
+                                static bool requested=false;if(!requested){requested=true;plater_->reslice_SLA_until_step(slaposObjectSlice,*object);}return;
+                            }
+                            const auto holes=printed->transformed_drainhole_points();
+                            if(holes.size()!=1||holes.front().polygon_sides!=6||holes.front().to_mesh().vertices.size()!=14||its_num_open_edges(holes.front().to_mesh())!=0)
+                                throw std::runtime_error("Actual native polygon cutter did not retain six closed physical facets on reslice");
+                            if(!plater_->can_undo())throw std::runtime_error("Actual polygon drain not undoable");
+                            *repair_stage=2036;plater_->undo();return;
+                        }
+                        if(*repair_stage==2036){
+                            auto* object=find_object();auto* view=plater_->get_view3D_canvas3D();
+                            if(!object||!view||!object->sla_drain_holes.empty())throw std::runtime_error("One undo did not restore original polygon drain metadata");
+                            view->set_sla_drain_polygon(0,0.);
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual configured six-sided rotated drain placed resliced native closed polygon cutter and undo restored original";
                             // After all preceding real GUI operations, replace the
                             // test-only mesh by a closed 10 mm shell with a 6 mm void.
                             // Use real native slicing and the normal analysis dialog.

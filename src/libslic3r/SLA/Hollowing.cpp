@@ -587,6 +587,7 @@ std::optional<DrainHoles> reorient_drain_holes(const TriangleMesh& local_mesh,
         edited->radius=hole.radius;
         edited->height=hole.height;
         edited->end_radius=hole.end_radius;
+        edited->polygon_sides=hole.polygon_sides;edited->polygon_rotation_deg=hole.polygon_rotation_deg;
         result[i]=*edited;
     }
     return result;
@@ -674,18 +675,66 @@ indexed_triangle_set DrainHole::to_mesh() const
     if(!valid_taper())return {};
     auto r = double(radius);
     auto h = double(height);
-    indexed_triangle_set hole = sla::cylinder(r, h, steps);
+    indexed_triangle_set hole = sla::cylinder(r, h, effective_sides());
     if (tapered() && valid_taper()) {
         for(auto& p:hole.vertices) {
             const float scale=1.f+(end_radius/radius-1.f)*(p.z()/height);
             p.x()*=scale;p.y()*=scale;
         }
     }
-    Eigen::Quaternionf q;
-    q.setFromTwoVectors(Vec3f{0.f, 0.f, 1.f}, normal);
-    for(auto& p : hole.vertices) p = q * p + pos;
+    if(polygon_sides){
+        if(!normal.allFinite()||normal.squaredNorm()<1e-12f)return {};
+        Eigen::Quaterniond q;q.setFromTwoVectors(Vec3d::UnitZ(),normal.cast<double>().normalized());
+        const Eigen::AngleAxisd spin(double(polygon_rotation_deg)*PI/180.,Vec3d::UnitZ());
+        for(auto& p:hole.vertices)p=(q*(spin*p.cast<double>())+pos.cast<double>()).cast<float>();
+    } else {
+        Eigen::Quaternionf q;q.setFromTwoVectors(Vec3f{0.f,0.f,1.f},normal);
+        for(auto& p:hole.vertices)p=q*p+pos;
+    }
     
     return hole;
+}
+
+// A regular polygon is specified by the physical direction of one vertex.
+// The tangent is transformed as a vector; the axis is a normal. Their dot
+// product remains zero even with non-uniform scale and reflection.
+static std::optional<double> drain_vertex_phase(const Vec3d& axis,const Vec3d& direction)
+{
+    if(!axis.allFinite()||!direction.allFinite()||axis.squaredNorm()<1e-16||direction.squaredNorm()<1e-16)return std::nullopt;
+    const Vec3d n=axis.normalized();
+    const Vec3d t=direction-n*n.dot(direction);
+    if(t.squaredNorm()<1e-16)return std::nullopt;
+    Eigen::Quaterniond q;q.setFromTwoVectors(Vec3d::UnitZ(),n);
+    const Vec3d local=q.conjugate()*t.normalized();
+    if(!local.allFinite())return std::nullopt;
+    return std::atan2(local.y(),local.x())*180./PI;
+}
+
+bool set_drain_polygon_profile(DrainHole& hole,const Transform3d& object_to_scene,unsigned sides,double rotation_deg)
+{
+    if(!hole.valid_taper()||!object_to_scene.matrix().allFinite()||std::abs(object_to_scene.linear().determinant())<1e-12||
+        !std::isfinite(rotation_deg)||std::abs(rotation_deg)>360.||(sides&&(sides<6||sides>96))||(!sides&&rotation_deg!=0.))return false;
+    if(!sides){hole.polygon_sides=0;hole.polygon_rotation_deg=0.f;return true;}
+    const Vec3d axis=object_to_scene.linear().inverse().transpose()*hole.normal.cast<double>();
+    if(!axis.allFinite()||axis.squaredNorm()<1e-16)return false;
+    Eigen::Quaterniond q;q.setFromTwoVectors(Vec3d::UnitZ(),axis.normalized());
+    const double phase=rotation_deg*PI/180.;
+    const Vec3d tangent=q*Vec3d(std::cos(phase),std::sin(phase),0.);
+    const auto local_phase=drain_vertex_phase(hole.normal.cast<double>(),object_to_scene.linear().inverse()*tangent);
+    if(!local_phase)return false;
+    hole.polygon_sides=sides;hole.polygon_rotation_deg=float(*local_phase);
+    return hole.valid_taper();
+}
+
+std::optional<double> transformed_drain_polygon_phase(const DrainHole& hole,const Transform3d& transform,const Vec3d& physical_axis)
+{
+    if(!hole.valid_taper()||!transform.matrix().allFinite())return std::nullopt;
+    if(!hole.polygon_sides)return 0.;
+    if(!hole.normal.allFinite()||hole.normal.squaredNorm()<1e-12f)return std::nullopt;
+    Eigen::Quaterniond q;q.setFromTwoVectors(Vec3d::UnitZ(),hole.normal.cast<double>().normalized());
+    const double phase=double(hole.polygon_rotation_deg)*PI/180.;
+    const Vec3d tangent=q*Vec3d(std::cos(phase),std::sin(phase),0.);
+    return drain_vertex_phase(physical_axis,transform.linear()*tangent);
 }
 
 std::optional<DrainPlugLayout> make_drain_plug_layout(const DrainHoles& holes,const std::vector<bool>& selected,
@@ -703,10 +752,10 @@ std::optional<DrainPlugLayout> make_drain_plug_layout(const DrainHoles& holes,co
             !std::isfinite(h.radius) || !std::isfinite(h.height) || h.radius<=0.f || h.radius>50.f ||
             h.height<.2f || h.height>100.f || h.failed || layout.entries.size()>=500) return std::nullopt;
         // Fit the maximum plug radius within the inscribed radius of the
-        // actual 32-sided native bore, independent of relative facet rotation.
+        // actual native bore's polygon apothem, independent of relative facet rotation.
         if (!h.valid_taper()) return std::nullopt;
         const double length=std::min(max_length,double(h.height));
-        const double facet=std::cos(PI/double(DrainHole::steps));
+        const double facet=std::cos(PI/double(h.effective_sides()));
         const bool match=match_taper && h.tapered();
         // Wide base corresponds to the actual entry; the narrow tip is
         // evaluated at the requested insertion length, not the distant cap
@@ -748,6 +797,8 @@ std::optional<DrainPlugLayout> make_drain_plug_layout(const DrainHoles& holes,co
 bool DrainHole::valid_taper() const
 {
     return std::isfinite(radius) && radius>0.f && std::isfinite(height) && height>0.f &&
+        std::isfinite(polygon_rotation_deg) && std::abs(polygon_rotation_deg)<=360.f &&
+        (polygon_sides?(polygon_sides>=6&&polygon_sides<=96):polygon_rotation_deg==0.f) &&
         std::isfinite(end_radius) && (end_radius==0.f ||
             (end_radius>=.25f && end_radius<=radius && radius-end_radius<=height+1e-5f));
 }
@@ -756,12 +807,26 @@ bool DrainHole::operator==(const DrainHole &sp) const
 {
     return (pos == sp.pos) && (normal == sp.normal) &&
             is_approx(radius, sp.radius) &&
-            is_approx(height, sp.height) && is_approx(end_radius, sp.end_radius);
+            is_approx(height, sp.height) && is_approx(end_radius, sp.end_radius) &&
+            polygon_sides==sp.polygon_sides && is_approx(polygon_rotation_deg,sp.polygon_rotation_deg);
 }
 
 bool DrainHole::is_inside(const Vec3f& pt) const
 {
     if(!valid_taper())return false;
+    if(polygon_sides){
+        if(!pt.allFinite()||!normal.allFinite()||normal.squaredNorm()<1e-12f)return false;
+        Eigen::Quaterniond q;q.setFromTwoVectors(Vec3d::UnitZ(),normal.cast<double>().normalized());
+        const Vec3d p=q.conjugate()*(pt-pos).cast<double>();
+        if(p.z()<=EPSILON||p.z()>height)return false;
+        const double r=radius+(double(inner_radius())-radius)*p.z()/height;
+        const double apothem=r*std::cos(PI/polygon_sides);
+        for(unsigned i=0;i<polygon_sides;++i){
+            const double a=double(polygon_rotation_deg)*PI/180.+2.*PI*(i+.5)/polygon_sides;
+            if(std::cos(a)*p.x()+std::sin(a)*p.y()>=apothem)return false;
+        }
+        return true;
+    }
     Eigen::Hyperplane<float, 3> plane(normal, pos);
     float dist = plane.signedDistance(pt);
     if (dist < float(EPSILON) || dist > height)
@@ -776,6 +841,31 @@ bool DrainHole::is_inside(const Vec3f& pt) const
 }
 
 
+// Exact custom polygon side-plane test for the drilled mesh's trim mask.
+// Retain wall faces by matching their physical facet position and normal.
+bool DrainHole::matches_polygon_wall(const Vec3d& center,const Vec3f& face_normal) const
+{
+    if(!polygon_sides||!valid_taper()||!center.allFinite()||!face_normal.allFinite()||
+        !normal.allFinite()||normal.squaredNorm()<1e-12f||face_normal.squaredNorm()<1e-12f)return false;
+    Eigen::Quaterniond q;q.setFromTwoVectors(Vec3d::UnitZ(),normal.cast<double>().normalized());
+    const Vec3d p=q.conjugate()*(center-pos.cast<double>());
+    if(p.z()<-.01||p.z()>height+.01)return false;
+    const Vec3d n=q.conjugate()*face_normal.cast<double>().normalized();
+    const double facet=std::cos(PI/polygon_sides);
+    const double k=(double(inner_radius())-radius)*facet/height;
+    const double apothem=radius*facet+k*p.z();
+    const double tolerance=std::max(.002,double(radius)*1e-4);
+    bool matched=false;
+    for(unsigned i=0;i<polygon_sides;++i){
+        const double a=double(polygon_rotation_deg)*PI/180.+2.*PI*(i+.5)/polygon_sides;
+        const Vec3d side(std::cos(a),std::sin(a),-k);
+        const double distance=side.x()*p.x()+side.y()*p.y()-apothem;
+        if(distance>tolerance)return false;
+        if(std::abs(distance)<=tolerance&&std::abs(n.dot(side.normalized()))>.999)matched=true;
+    }
+    return matched;
+}
+
 // Given a line s+dir*t, find parameter t of intersections with the hole
 // and the normal (points inside the hole). Outputs through out reference,
 // returns true if two intersections were found.
@@ -789,6 +879,39 @@ bool DrainHole::get_intersections(const Vec3f& s, const Vec3f& dir,
 
     for (size_t i=0; i<2; ++i)
         out[i] = std::make_pair(sla::IndexedMesh::hit_result::infty(), Vec3d::Zero());
+
+    if(polygon_sides){
+        if(!s.allFinite()||!dir.allFinite()||dir.squaredNorm()<1e-12f||!normal.allFinite()||normal.squaredNorm()<1e-12f)return false;
+        Eigen::Quaterniond q;q.setFromTwoVectors(Vec3d::UnitZ(),normal.cast<double>().normalized());
+        const Vec3d p=q.conjugate()*(s-pos).cast<double>();
+        const Vec3d d=q.conjugate()*dir.cast<double>().normalized();
+        double lo=-std::numeric_limits<double>::infinity(),hi=std::numeric_limits<double>::infinity();
+        Vec3d nlo=Vec3d::Zero(),nhi=Vec3d::Zero();
+        auto clip=[&](const Vec3d& n,double b){
+            const double a=n.dot(d),c=b-n.dot(p);
+            if(std::abs(a)<1e-12)return c>=-1e-9;
+            const double t=c/a;
+            if(a>0.&&t<hi){hi=t;nhi=-n.normalized();}
+            if(a<0.&&t>lo){lo=t;nlo=-n.normalized();}
+            return lo<=hi;
+        };
+        if(!clip(-Vec3d::UnitZ(),0.)||!clip(Vec3d::UnitZ(),height))return false;
+        const double facet=std::cos(PI/polygon_sides);
+        const double k=(double(inner_radius())-radius)*facet/height;
+        for(unsigned i=0;i<polygon_sides;++i){
+            const double a=double(polygon_rotation_deg)*PI/180.+2.*PI*(i+.5)/polygon_sides;
+            if(!clip(Vec3d(std::cos(a),std::sin(a),-k),radius*facet))return false;
+        }
+        if(!std::isfinite(lo)||!std::isfinite(hi)||hi-lo<=1e-7)return false;
+        // A line along a boundary is not a positive interior crossing.
+        const Vec3d mid=p+d*((lo+hi)*.5);
+        if(mid.z()<=1e-8||mid.z()>=height-1e-8)return false;
+        for(unsigned i=0;i<polygon_sides;++i){
+            const double a=double(polygon_rotation_deg)*PI/180.+2.*PI*(i+.5)/polygon_sides;
+            if(std::cos(a)*mid.x()+std::sin(a)*mid.y()>=radius*facet+k*mid.z()-1e-8)return false;
+        }
+        out[0]={float(lo),q*nlo};out[1]={float(hi),q*nhi};return true;
+    }
 
     if (tapered()) {
         if (!valid_taper() || !s.allFinite() || !dir.allFinite() || dir.squaredNorm()<1e-12f) return false;

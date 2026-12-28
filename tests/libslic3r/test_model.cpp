@@ -5066,6 +5066,92 @@ TEST_CASE("SLA normal tapered drainage preserves physical frustum and actual sli
 }
 
 
+TEST_CASE("SLA custom polygon drain uses actual rotated facets, physical slices and project records", "[Model][SLA]")
+{
+    sla::DrainHole h(Vec3f::Zero(),Vec3f::UnitZ(),2.f,6.f);
+    REQUIRE(sla::set_drain_polygon_profile(h,Transform3d::Identity(),6,0.));
+    REQUIRE(h.polygon_sides==6);CHECK(h.effective_sides()==6);
+    auto mesh=h.to_mesh();REQUIRE(its_num_open_edges(mesh)==0);CHECK(mesh.vertices.size()==14);
+    const double area_scale=3.*std::sin(PI/3.);
+    CHECK(its_volume(mesh)==Catch::Approx(area_scale*4.*6.).margin(.001));
+    CHECK(h.is_inside(Vec3f(1.9f,0,3)));CHECK_FALSE(h.is_inside(Vec3f(2.1f,0,3)));
+    std::array<std::pair<float,Vec3d>,2> hits;
+    REQUIRE(h.get_intersections(Vec3f(-10,0,3),Vec3f::UnitX(),hits));
+    CHECK(hits[0].first==Catch::Approx(8.));CHECK(hits[1].first==Catch::Approx(12.));
+    REQUIRE(sla::set_drain_polygon_profile(h,Transform3d::Identity(),6,30.));
+    CHECK(h.polygon_rotation_deg==Catch::Approx(30.).margin(.0001));
+    CHECK_FALSE(h.is_inside(Vec3f(1.9f,0,3)));CHECK(h.is_inside(Vec3f(1.7f,0,3)));
+    REQUIRE(h.get_intersections(Vec3f(-10,0,3),Vec3f::UnitX(),hits));
+    CHECK(hits[0].first==Catch::Approx(10.-std::sqrt(3.)).margin(.0001));CHECK(hits[1].first==Catch::Approx(10.+std::sqrt(3.)).margin(.0001));
+    CHECK_FALSE(h.get_intersections(Vec3f(-10,0,0),Vec3f::UnitX(),hits));
+    CHECK(h.matches_polygon_wall(Vec3d(std::sqrt(3.),0,3),Vec3f::UnitX()));
+    CHECK_FALSE(h.matches_polygon_wall(Vec3d(1.,0,3),Vec3f::UnitX()));
+    CHECK_FALSE(sla::set_drain_polygon_profile(h,Transform3d::Identity(),5,0.));
+    CHECK_FALSE(sla::set_drain_polygon_profile(h,Transform3d::Identity(),6,361.));
+    CHECK_FALSE(sla::set_drain_polygon_profile(h,Transform3d::Identity(),0,30.));
+    Transform3d mirrored=Transform3d::Identity();mirrored.linear()=Vec3d(-2.,1.5,1.).asDiagonal();
+    REQUIRE(sla::set_drain_polygon_profile(h,mirrored,7,41.));
+    const auto phase=sla::transformed_drain_polygon_phase(h,mirrored,Vec3d::UnitZ());REQUIRE(phase);
+    CHECK(*phase==Catch::Approx(41.).margin(.0001));
+    REQUIRE(sla::set_drain_polygon_profile(h,Transform3d::Identity(),96,-60.));
+    CHECK(h.to_mesh().vertices.size()==194);
+    REQUIRE(sla::set_drain_polygon_profile(h,Transform3d::Identity(),6,30.));
+    h.end_radius=1.f;
+    const auto tapered=h.to_mesh();CHECK(its_volume(tapered)==Catch::Approx(area_scale*6./3.*7.).margin(.001));
+    const auto plugs=sla::make_drain_plug_layout({h},{true},.15,3.,20.,20.);
+    REQUIRE(plugs);CHECK(plugs->entries.front().radius_mm==Catch::Approx(std::cos(PI/6.)-.15));
+    CHECK(sla::DrainHole(Vec3f::Zero(),Vec3f::UnitZ(),2.f,6.f).effective_sides()==32);
+
+    const auto cube=make_cube(20,20,20);
+    auto hole=sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(10,10,20),Vec3d::UnitZ(),6.,8.,0.,0.,2.);
+    REQUIRE(hole);REQUIRE(sla::set_drain_polygon_profile(*hole,Transform3d::Identity(),6,30.));
+    const auto oriented=sla::reorient_drain_holes(cube,Transform3d::Identity(),{*hole},{true},20.,0.);
+    REQUIRE(oriented);CHECK(oriented->front().polygon_sides==6);CHECK(oriented->front().polygon_rotation_deg==hole->polygon_rotation_deg);
+    Model model;auto* object=model.add_object();object->add_volume(cube,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));object->sla_drain_holes={*hole};
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    auto check_slices=[&](Model& source,const DynamicPrintConfig& config){
+        SL1Archive archive;SLAPrint print;print.set_printer(&archive);print.apply(source,config);
+        print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+        REQUIRE(print.exposure_stack_ready());REQUIRE(print.objects().size()==1);
+        const auto* po=print.objects().front();const auto cutters=po->transformed_drainhole_points();REQUIRE(cutters.size()==1);
+        CHECK(cutters.front().polygon_sides==6);CHECK(cutters.front().to_mesh().vertices.size()==14);
+        const auto anchor=po->trafo()*source.objects.front()->sla_drain_holes.front().pos.cast<double>();
+        size_t checked=0;
+        for(const auto& rec:po->get_slice_index()){
+            const double depth=anchor.z()-rec.slice_level();if(depth<.1||depth>7.9)continue;
+            const auto& section=rec.get_slice(soModel);REQUIRE(section.size()==1);REQUIRE(section.front().holes.size()==1);
+            const double r=3.-depth/4.;
+            const double area=std::abs(section.front().holes.front().area())*SCALING_FACTOR*SCALING_FACTOR;
+            CHECK(area==Catch::Approx(area_scale*r*r).margin(.12));++checked;
+        }
+        CHECK(checked==16);
+    };
+    check_slices(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+    ScopedSlic3rTemporaryDir temp("entropy_polygon_drain");
+    model.set_backup_path((temp.path()/"native-backup").string());
+    DynamicPrintConfig save_config=DynamicPrintConfig::full_print_config();save_config.apply(static_cast<const SLAPrinterConfig&>(options),true);
+    save_config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    auto check_saved=[&](Model& reopened,const DynamicPrintConfig& cfg){
+        REQUIRE(reopened.objects.size()==1);const auto& records=reopened.objects.front()->sla_drain_holes;REQUIRE(records.size()==1);
+        CHECK(records.front().polygon_sides==6);CHECK(records.front().polygon_rotation_deg==Catch::Approx(hole->polygon_rotation_deg));
+        CHECK(records.front().end_radius==Catch::Approx(hole->end_radius));check_slices(reopened,cfg);
+    };
+    const std::string native=(temp.path()/"polygon-native.3mf").string();
+    StoreParams sp;sp.path=native.c_str();sp.model=&model;sp.config=&save_config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig cfg;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool is_bbl=false,is_orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&cfg,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));check_saved(reopened,cfg);
+    const std::string legacy=(temp.path()/"polygon-legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&model,&save_config,false));
+    Model legacy_model;DynamicPrintConfig legacy_cfg;ConfigSubstitutionContext legacy_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(legacy.c_str(),legacy_cfg,legacy_ctxt,&legacy_model,false));check_saved(legacy_model,legacy_cfg);
+}
+
 TEST_CASE("SLA tilted taper clears tangent cap and preserves actual oblique frustum sections", "[Model][SLA]")
 {
     const double cosine=std::cos(30.*PI/180.),sine=std::sin(30.*PI/180.);

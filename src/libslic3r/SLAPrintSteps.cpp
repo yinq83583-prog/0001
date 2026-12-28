@@ -312,6 +312,12 @@ static std::vector<bool> create_exclude_mask(
 
         for (const sla::DrainHole &dh : holes) {
             if (dh.failed) continue;
+            if(dh.polygon_sides){
+                if(dh.matches_polygon_wall(tr_center,face_normal)){
+                    exclude_mask[fi]=true;exclude_neighbors(face);
+                }
+                continue;
+            }
 
             Vec3d dhpos = dh.pos.cast<double>();
             Vec3d dhend = dhpos + dh.normal.cast<double>() * dh.height;

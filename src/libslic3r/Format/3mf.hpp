@@ -47,6 +47,7 @@ private:
     enum {
         // v1: eight values, historical elevated anchor; v2: nine values,
         // actual surface anchor, entry radius, depth and inner-end radius.
+        // v3: eleven values, v2 plus explicit polygon sides (0 = legacy) and local vertex phase in degrees.
         drain_holes_format_version = 1
     };
 

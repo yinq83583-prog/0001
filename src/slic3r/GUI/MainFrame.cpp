@@ -1652,9 +1652,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxArrayString labels;
                 for (size_t i=0;i<original.size();++i) {
                     const auto& h=original[i];
-                    labels.Add(wxString::Format("%u: X %.2f  Y %.2f  Z %.2f  D %.2f > %.2f  H %.2f mm",
+                    wxString label=wxString::Format("%u: X %.2f  Y %.2f  Z %.2f  D %.2f > %.2f  H %.2f mm",
                         unsigned(i+1),double(h.pos.x()),double(h.pos.y()),double(h.pos.z()),
-                        double(h.radius*2),double(h.inner_radius()*2),double(h.height)));
+                        double(h.radius*2),double(h.inner_radius()*2),double(h.height));
+                    if(h.polygon_sides)label+=" | "+_L("Polygon sides")+wxString::Format(": %u",h.polygon_sides)+" | "+_L("Saved local vertex rotation")+wxString::Format(": %.2f",double(h.polygon_rotation_deg));
+                    labels.Add(label);
                 }
                 auto* holes=new wxCheckListBox(&action,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(490,130)),labels);
                 holes->SetName("entropy-sla-drain-select");
@@ -1747,7 +1749,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* end_dia=field(_L("Inner diameter (0 = cylindrical)"),"entropy-sla-drain-end-diameter",canvas->sla_drain_end_diameter());
                 auto* tilt=field(_L("Tilt from inward normal (0 - 60 degrees)"),"entropy-sla-drain-tilt",canvas->sla_drain_tilt());
                 auto* az=field(_L("Azimuth (0 - 360 degrees)"),"entropy-sla-drain-azimuth",canvas->sla_drain_azimuth());
+                auto* sides=field(_L("Polygon sides (0 = legacy round, 6 - 96)"),"entropy-sla-drain-polygon-sides",canvas->sla_drain_polygon_sides());
+                auto* rotation=field(_L("Polygon rotation (-360 to 360 degrees)"),"entropy-sla-drain-polygon-rotation",canvas->sla_drain_polygon_rotation());
                 layout->Add(fields,0,wxEXPAND|wxALL,FromDIP(10));
+                auto* polygon_hint=new wxStaticText(&config,wxID_ANY,_L("A custom polygon uses its circumcircle diameter and an axis-relative vertex rotation. The actual cutter geometry and saved hole use this shape. Legacy round holes remain unchanged."));
+                polygon_hint->Wrap(FromDIP(450));layout->Add(polygon_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
                 auto* through=new wxCheckBox(&config,wxID_ANY,_L("Automatically drill through selected model (up to 100 mm)"));
                 through->SetName("entropy-sla-drain-through");
                 through->SetValue(canvas->sla_drain_through());
@@ -1771,7 +1777,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 config.SetSizer(layout);
                 config.CentreOnParent();
                 if (config.ShowModal()!=wxID_OK || !still_ready()) return;
-                double diameter=0.,depth=canvas->sla_drain_depth(),angle=0.,bearing=0.,inner=0.;
+                double diameter=0.,depth=canvas->sla_drain_depth(),angle=0.,bearing=0.,inner=0.,polygon_sides=0.,polygon_rotation=0.;
                 if (!dia->GetValue().ToDouble(&diameter) || (!through->GetValue() && !dep->GetValue().ToDouble(&depth)) ||
                     !tilt->GetValue().ToDouble(&angle) || !az->GetValue().ToDouble(&bearing) ||
                     !end_dia->GetValue().ToDouble(&inner) ||
@@ -1789,8 +1795,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxMessageBox(_L("Invalid tapered hole or outer cap clearance. Reduce the tilt or taper and use a valid inner diameter."),_L("Drain holes"),wxOK|wxICON_WARNING,this);
                     return;
                 }
+                if(!sides->GetValue().ToDouble(&polygon_sides)||!rotation->GetValue().ToDouble(&polygon_rotation)||
+                    !std::isfinite(polygon_sides)||std::floor(polygon_sides)!=polygon_sides||
+                    (polygon_sides!=0.&&(polygon_sides<6.||polygon_sides>96.))||
+                    !std::isfinite(polygon_rotation)||std::abs(polygon_rotation)>360.||(polygon_sides==0.&&polygon_rotation!=0.)){
+                    wxMessageBox(_L("Invalid drain polygon sides or rotation. No hole was added."),_L("Drain holes"),wxOK|wxICON_WARNING,this);return;
+                }
                 canvas->set_sla_drain_dimensions(diameter,depth);
                 canvas->set_sla_drain_end_diameter(inner);
+                canvas->set_sla_drain_polygon(unsigned(polygon_sides),polygon_rotation);
                 canvas->set_sla_drain_orientation(angle,bearing);
                 canvas->set_sla_drain_through(through->GetValue());
                 return;

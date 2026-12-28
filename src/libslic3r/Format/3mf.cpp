@@ -1322,6 +1322,7 @@ ModelVolumeType type_from_string(const std::string &s)
             const std::string version_value=objects[0].substr(key.size());
             if(version_value=="1" || version_value=="1\r")version=1;
             else if(version_value=="2" || version_value=="2\r")version=2;
+            else if(version_value=="3" || version_value=="3\r")version=3;
             else {add_error("Unsupported SLA drain hole format version");return;}
             objects.erase(objects.begin()); // pop the header
 
@@ -1358,14 +1359,14 @@ ModelVolumeType type_from_string(const std::string &s)
 
                 sla::DrainHoles sla_drain_holes;
 
-                if (version==1 || version==2) {
-                    const size_t stride=version==2?9:8;
+                if (version>=1 && version<=3) {
+                    const size_t stride=version==3?11:version==2?9:8;
                     if (object_data_points.size()%stride!=0) {
                         add_error("Invalid SLA drain hole record size");continue;
                     }
                     bool valid=true;
                     for(size_t i=0;i<object_data_points.size();i+=stride) {
-                        float f[9]{};
+                        float f[11]{};
                         for(size_t j=0;j<stride;++j) {
                             std::istringstream input(object_data_points[i+j]);
                             input.imbue(std::locale::classic());
@@ -1377,7 +1378,11 @@ ModelVolumeType type_from_string(const std::string &s)
                         if(version==1) {
                             // Legacy stored an elevated cap and extra 1mm depth.
                             hole.pos+=hole.normal.normalized();hole.height-=1.f;
-                        } else hole.end_radius=f[8]; // v2 stores actual surface anchor and both radii.
+                        } else hole.end_radius=f[8]; // v2/v3 store actual surface anchor and both radii.
+                        if(version==3){
+                            if(f[9]<0.f||f[9]>96.f||std::floor(f[9])!=f[9]){valid=false;break;}
+                            hole.polygon_sides=unsigned(f[9]);hole.polygon_rotation_deg=f[10];
+                        }
                         if(!hole.valid_taper()) {valid=false;break;}
                         sla_drain_holes.push_back(hole);
                     }
@@ -3137,6 +3142,9 @@ ModelVolumeType type_from_string(const std::string &s)
         const bool tapered=std::any_of(model.objects.begin(),model.objects.end(),[](const ModelObject* object){
             return std::any_of(object->sla_drain_holes.begin(),object->sla_drain_holes.end(),[](const auto& h){return h.end_radius>0.f;});
         });
+        const bool polygon=std::any_of(model.objects.begin(),model.objects.end(),[](const ModelObject* object){
+            return std::any_of(object->sla_drain_holes.begin(),object->sla_drain_holes.end(),[](const auto& h){return h.polygon_sides!=0;});
+        });
         unsigned int count = 0;
         for (const ModelObject* object : model.objects) {
             ++count;
@@ -3146,7 +3154,7 @@ ModelVolumeType type_from_string(const std::string &s)
             // This was a bad idea and the reference point was changed in 2.3 so
             // to be on the mesh exactly. The elevated position is still saved
             // in 3MFs for compatibility reasons.
-            if(!tapered)for (sla::DrainHole& hole : drain_holes) {
+            if(!tapered&&!polygon)for (sla::DrainHole& hole : drain_holes) {
                 hole.pos -= hole.normal.normalized();
                 hole.height += 1.f;
             }
@@ -3157,7 +3165,10 @@ ModelVolumeType type_from_string(const std::string &s)
                 // Store the layer height profile as a single space separated list.
                 for (size_t i = 0; i < drain_holes.size(); ++i) {
                     const auto& h=drain_holes[i];
-                    if(tapered)
+                    if(polygon)
+                        out+=string_printf(i==0?"%.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %u %.9g":" %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %u %.9g",
+                            h.pos.x(),h.pos.y(),h.pos.z(),h.normal.x(),h.normal.y(),h.normal.z(),h.radius,h.height,h.end_radius,h.polygon_sides,h.polygon_rotation_deg);
+                    else if(tapered)
                         out+=string_printf(i==0?"%.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g":" %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g",
                             h.pos.x(),h.pos.y(),h.pos.z(),h.normal.x(),h.normal.y(),h.normal.z(),h.radius,h.height,h.end_radius);
                     else out += string_printf((i == 0 ? "%f %f %f %f %f %f %f %f" : " %f %f %f %f %f %f %f %f"),
@@ -3170,7 +3181,7 @@ ModelVolumeType type_from_string(const std::string &s)
 
         if (!out.empty()) {
             // Adds version header at the beginning:
-            out = std::string("drain_holes_format_version=") + std::to_string(tapered?2:drain_holes_format_version) + std::string("\n") + out;
+            out = std::string("drain_holes_format_version=") + std::to_string(polygon?3:tapered?2:drain_holes_format_version) + std::string("\n") + out;
 
             if (!mz_zip_writer_add_mem(&archive, SLA_DRAIN_HOLES_FILE.c_str(), static_cast<const void*>(out.data()), out.length(), mz_uint(MZ_DEFAULT_COMPRESSION))) {
                 add_error("Unable to add sla support points file to archive");

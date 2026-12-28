@@ -728,6 +728,7 @@ namespace {
 constexpr const char* SLA_MANUAL_SUPPORTS_KEY = "entropy_sla_manual_supports_v1";
 constexpr const char* SLA_DRAIN_HOLES_KEY = "entropy_sla_drain_holes_v1";
 constexpr const char* SLA_DRAIN_HOLES_V2_KEY = "entropy_sla_drain_holes_v2";
+constexpr const char* SLA_DRAIN_HOLES_V3_KEY = "entropy_sla_drain_holes_v3";
 
 // Object metadata follows the actual BBS object ID, including split-model and
 // selected-plate exports. Use locale-independent, round-trip float precision.
@@ -742,7 +743,7 @@ std::string encode_sla_supports(const sla::SupportPoints& points)
     return out.str();
 }
 
-std::string encode_sla_drain_holes(const sla::DrainHoles& holes,bool v2)
+std::string encode_sla_drain_holes(const sla::DrainHoles& holes,int version)
 {
     std::ostringstream out;
     out.imbue(std::locale::classic());
@@ -751,7 +752,8 @@ std::string encode_sla_drain_holes(const sla::DrainHoles& holes,bool v2)
         out << ' ' << h.pos.x() << ' ' << h.pos.y() << ' ' << h.pos.z()
             << ' ' << h.normal.x() << ' ' << h.normal.y() << ' ' << h.normal.z()
             << ' ' << h.radius << ' ' << h.height;
-        if(v2)out << ' ' << h.end_radius;
+        if(version>=2)out << ' ' << h.end_radius;
+        if(version>=3)out << ' ' << h.polygon_sides << ' ' << h.polygon_rotation_deg;
     }
     return out.str();
 }
@@ -781,7 +783,7 @@ bool decode_sla_supports(const std::string& value, ModelObject& object)
     return true;
 }
 
-bool decode_sla_drain_holes(const std::string& value, ModelObject& object,bool v2)
+bool decode_sla_drain_holes(const std::string& value, ModelObject& object,int version)
 {
     std::istringstream in(value);
     in.imbue(std::locale::classic());
@@ -791,15 +793,17 @@ bool decode_sla_drain_holes(const std::string& value, ModelObject& object,bool v
     sla::DrainHoles holes;
     for (size_t i = 0; i < count; ++i) {
         Vec3f pos, normal;
-        float radius, height,end_radius=0.f;
+        float radius, height,end_radius=0.f,rotation=0.f;
+        unsigned sides=0;
         if (!(in >> pos.x() >> pos.y() >> pos.z() >> normal.x() >> normal.y() >> normal.z() >> radius >> height) ||
-            (v2 && !(in >> end_radius)) ||
+            (version>=2 && !(in >> end_radius)) ||
+            (version>=3 && !(in >> sides >> rotation)) ||
             !pos.allFinite() || !normal.allFinite() || normal.squaredNorm() <= 0.f ||
             !std::isfinite(normal.squaredNorm()) || !std::isfinite(radius) || radius <= 0.f ||
             !std::isfinite(height) || height <= 0.f)
             return false;
         sla::DrainHole hole(pos,normal,radius,height);
-        hole.end_radius=end_radius;
+        hole.end_radius=end_radius;hole.polygon_sides=sides;hole.polygon_rotation_deg=rotation;
         if(!hole.valid_taper())return false;
         holes.push_back(hole);
     }
@@ -2371,8 +2375,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     else if (metadata.key == SLA_MANUAL_SUPPORTS_KEY) {
                         if (!decode_sla_supports(metadata.value, *model_object))
                             BOOST_LOG_TRIVIAL(warning) << "Ignoring malformed SLA support metadata";
-                    } else if (metadata.key == SLA_DRAIN_HOLES_KEY || metadata.key == SLA_DRAIN_HOLES_V2_KEY) {
-                        if (!decode_sla_drain_holes(metadata.value, *model_object,metadata.key==SLA_DRAIN_HOLES_V2_KEY))
+                    } else if (metadata.key == SLA_DRAIN_HOLES_KEY || metadata.key == SLA_DRAIN_HOLES_V2_KEY || metadata.key == SLA_DRAIN_HOLES_V3_KEY) {
+                        if (!decode_sla_drain_holes(metadata.value, *model_object,metadata.key==SLA_DRAIN_HOLES_V3_KEY?3:metadata.key==SLA_DRAIN_HOLES_V2_KEY?2:1))
                             BOOST_LOG_TRIVIAL(warning) << "Ignoring malformed SLA drain hole metadata";
                     } else
                         model_object->config.set_deserialize(metadata.key, metadata.value, config_substitutions);
@@ -8470,9 +8474,11 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << SLA_MANUAL_SUPPORTS_KEY
                            << "\" " << VALUE_ATTR << "=\"" << encode_sla_supports(obj->sla_support_points) << "\"/>\n";
                 if (!obj->sla_drain_holes.empty()) {
+                    const bool v3=std::any_of(obj->sla_drain_holes.begin(),obj->sla_drain_holes.end(),[](const auto& h){return h.polygon_sides!=0;});
                     const bool v2=std::any_of(obj->sla_drain_holes.begin(),obj->sla_drain_holes.end(),[](const auto& h){return h.end_radius>0.f;});
-                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << (v2?SLA_DRAIN_HOLES_V2_KEY:SLA_DRAIN_HOLES_KEY)
-                           << "\" " << VALUE_ATTR << "=\"" << encode_sla_drain_holes(obj->sla_drain_holes,v2) << "\"/>\n";
+                    const int version=v3?3:v2?2:1;
+                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << (v3?SLA_DRAIN_HOLES_V3_KEY:v2?SLA_DRAIN_HOLES_V2_KEY:SLA_DRAIN_HOLES_KEY)
+                           << "\" " << VALUE_ATTR << "=\"" << encode_sla_drain_holes(obj->sla_drain_holes,version) << "\"/>\n";
                 }
 
                 // stores object's config data

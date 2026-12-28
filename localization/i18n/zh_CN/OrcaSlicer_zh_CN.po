@@ -43824,3 +43824,24 @@ msgstr "受影响的共享模型副本"
 
 msgid "This single object-level hole will be placed on every listed model copy."
 msgstr "这一个对象级排液孔将同步放置到全部列出的模型副本。"
+
+msgid "A custom drain polygon's physical orientation cannot be verified."
+msgstr "无法验证自定义多边形孔的实际物理旋转方向。"
+
+msgid "Invalid drain polygon sides or rotation. No hole was added."
+msgstr "排液孔的多边形边数或旋转角无效，未添加孔。"
+
+msgid "Polygon sides (0 = legacy round, 6 - 96)"
+msgstr "多边形边数（0 = 原有圆孔，6–96）"
+
+msgid "Polygon rotation (-360 to 360 degrees)"
+msgstr "孔型旋转（−360° 至 360°）"
+
+msgid "A custom polygon uses its circumcircle diameter and an axis-relative vertex rotation. The actual cutter geometry and saved hole use this shape. Legacy round holes remain unchanged."
+msgstr "多边形孔径为外接圆直径，孔型绕孔轴旋转。实际刀具和工程保存均使用该形状；原有圆孔保持不变。"
+
+msgid "Polygon sides"
+msgstr "多边形边数"
+
+msgid "Saved local vertex rotation"
+msgstr "已保存局部顶点旋转"

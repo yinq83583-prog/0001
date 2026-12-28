@@ -3847,8 +3847,14 @@ sla::DrainHoles SLAPrintObject::transformed_drainhole_points() const
     if (!pts.empty() && !transformed_mesh().empty())
         entry_surface=std::make_unique<sla::IndexedMesh>(transformed_mesh());
     for (sla::DrainHole &hl : pts) {
+        const Vec3f physical_axis=(normal_matrix*hl.normal).normalized();
+        if(hl.polygon_sides){
+            const auto phase=sla::transformed_drain_polygon_phase(hl,tr.cast<double>(),physical_axis.cast<double>());
+            if(!phase)throw Slic3r::SlicingError(L("A custom drain polygon's physical orientation cannot be verified."));
+            hl.polygon_rotation_deg=float(*phase);
+        }
         hl.pos = tr * hl.pos;
-        hl.normal = (normal_matrix * hl.normal).normalized();
+        hl.normal = physical_axis;
 
         // Now shift the hole a bit above the object and make it deeper to
         // compensate for it. This is to avoid problems when the hole is placed

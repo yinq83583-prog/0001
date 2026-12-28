@@ -3683,8 +3683,15 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
                         !std::isfinite(hole.radius) || hole.radius <= 0.f || clipping.is_point_clipped(center))
                         continue;
                     const Vec3d axis = n.normalized();
-                    const Vec3d u = axis.unitOrthogonal() * double(hole.radius);
-                    const Vec3d v = axis.cross(u);
+                    Vec3d u=axis.unitOrthogonal()*double(hole.radius);
+                    if(hole.polygon_sides){
+                        const auto phase=sla::transformed_drain_polygon_phase(hole,transform,axis);
+                        if(!phase)continue;
+                        Eigen::Quaterniond q;q.setFromTwoVectors(Vec3d::UnitZ(),axis);
+                        const double a=*phase*PI/180.;
+                        u=q*Vec3d(std::cos(a)*hole.radius,std::sin(a)*hole.radius,0.);
+                    }
+                    const Vec3d v=axis.cross(u);
                     // Offset slightly to the visible side so coplanar rings
                     // don't z-fight with the mesh surface.
                     const Vec3d mouth = center - 0.08 * axis;
@@ -3694,7 +3701,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
                         rings.add_vertex(Vec3f(b.cast<float>()));
                         rings.add_line(id, id+1);
                     };
-                    constexpr int segments = 24;
+                    const int segments=hole.polygon_sides?int(hole.effective_sides()):24;
                     for (int i=0; i<segments; ++i) {
                         const double a = 6.283185307179586 * i / segments;
                         const double b = 6.283185307179586 * (i+1) / segments;
@@ -3705,8 +3712,8 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
                     if (std::isfinite(hole.height) && hole.height>0.f) {
                         const Vec3d end=center+double(hole.height)*axis;
                         line(mouth,end);
-                        if(hole.tapered() && hole.valid_taper()) {
-                            const double ratio=hole.end_radius/hole.radius;
+                        if((hole.tapered()||hole.polygon_sides)&&hole.valid_taper()) {
+                            const double ratio=hole.inner_radius()/hole.radius;
                             for(int i=0;i<segments;++i) {
                                 const double a=2.*PI*i/segments,b=2.*PI*(i+1)/segments;
                                 line(end+ratio*(std::cos(a)*u+std::sin(a)*v),end+ratio*(std::cos(b)*u+std::sin(b)*v));
@@ -6212,6 +6219,9 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             notify(m_sla_drain_through ? _u8L("Through hole depth or tapered cap could not be verified within the limits. No hole was added.") :
                 _u8L("Drain hole dimensions or surface direction are invalid."), true);
             return;
+        }
+        if(!sla::set_drain_polygon_profile(*hole,to_scene,m_sla_drain_polygon_sides,m_sla_drain_polygon_rotation)){
+            notify(_u8L("Invalid drain polygon sides or rotation. No hole was added."),true);return;
         }
         for (const auto& existing : object->sla_drain_holes) {
             if ((to_scene * existing.pos.cast<double>() - to_scene * hole->pos.cast<double>()).squaredNorm() < 0.25) {

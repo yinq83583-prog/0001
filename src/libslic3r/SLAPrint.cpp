@@ -2322,29 +2322,48 @@ SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_
     const auto actual_mesh=object->model_object()->raw_mesh();
     const auto& actual=actual_mesh.its;const auto& expected=baseline.source_mesh;
     if(actual.indices.size()!=expected.indices.size()||actual.indices.size()>500000||actual.vertices.size()>1000000){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: source face count changed or limit exceeded";out.stale=true;return out;}
-    using Face=std::array<Vec3d,3>;
-    auto point_less=[](const Vec3d& a,const Vec3d& b){for(int k=0;k<3;++k){if(a[k]<b[k])return true;if(a[k]>b[k])return false;}return false;};
-    auto face_less=[&](const Face& a,const Face& b){for(int k=0;k<3;++k){if(point_less(a[k],b[k]))return true;if(point_less(b[k],a[k]))return false;}return false;};
-    auto canonical=[&](const indexed_triangle_set& mesh,const Transform3d& matrix,std::vector<Face>& output){
+    using Face=std::array<Vec3d,3>;using Key=std::array<int64_t,3>;
+    constexpr double tolerance=.002,cell=.004;
+    auto physical_faces=[](const indexed_triangle_set& mesh,const Transform3d& matrix,std::vector<Face>& output){
         if(!matrix.matrix().allFinite()||std::abs(matrix.linear().determinant())<1.e-12)return false;
         output.reserve(mesh.indices.size());
         for(const auto& f:mesh.indices){
             if(f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size())return false;
             Face points;
-            for(int k=0;k<3;++k){points[k]=matrix*mesh.vertices[size_t(f[k])].cast<double>();if(!points[k].allFinite())return false;}
-            int min=0;for(int k=1;k<3;++k)if(point_less(points[k],points[min]))min=k;
-            output.push_back({points[min],points[(min+1)%3],points[(min+2)%3]});
+            for(int k=0;k<3;++k){points[k]=matrix*mesh.vertices[size_t(f[k])].cast<double>();if(!points[k].allFinite()||points[k].cwiseAbs().maxCoeff()>1.e6)return false;}
+            output.push_back(points);
         }
-        std::sort(output.begin(),output.end(),face_less);return true;
+        return true;
     };
+    auto key=[=](const Face& face){const Vec3d center=(face[0]+face[1]+face[2])/3.;
+        return Key{int64_t(std::floor(center.x()/cell)),int64_t(std::floor(center.y()/cell)),int64_t(std::floor(center.z()/cell))};};
     std::vector<Face> old_faces,new_faces;
-    if(!canonical(expected,baseline.source_instance_matrix,old_faces)||!canonical(actual,object->model_object()->instances.front()->get_matrix(),new_faces)){
-        BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: physical source triangle canonicalization failed";out.stale=true;return out;
+    if(!physical_faces(expected,baseline.source_instance_matrix,old_faces)||!physical_faces(actual,object->model_object()->instances.front()->get_matrix(),new_faces)){
+        BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: physical source triangle extraction failed";out.stale=true;return out;
     }
-    double maximum=0.;
-    for(size_t i=0;i<old_faces.size();++i)for(int k=0;k<3;++k)maximum=std::max(maximum,(old_faces[i][k]-new_faces[i][k]).norm());
-    if(maximum>.002){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: original physical oriented triangles changed, max="<<maximum;out.stale=true;return out;}
-    BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: original oriented triangle geometry verified, max="<<maximum;
+    // Exact floating-point lexicographic sorting is unstable on coplanar
+    // triangles with almost equal coordinates. Use bounded centroid buckets
+    // only as broad phase, then match all three physical vertices cyclically.
+    std::map<Key,std::vector<size_t>> buckets;
+    for(size_t i=0;i<new_faces.size();++i)buckets[key(new_faces[i])].push_back(i);
+    std::vector<bool> used(new_faces.size(),false);size_t comparisons=0;double maximum=0.;
+    for(const Face& face:old_faces){
+        const Key k=key(face);size_t match=size_t(-1);double best=std::numeric_limits<double>::infinity();
+        for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y)for(int z=-1;z<=1;++z){
+            const auto it=buckets.find(Key{k[0]+x,k[1]+y,k[2]+z});if(it==buckets.end())continue;
+            for(size_t idx:it->second){
+                if(++comparisons>4000000){out.limited=true;return out;}
+                if(used[idx])continue;const auto& candidate=new_faces[idx];
+                for(int rotation=0;rotation<3;++rotation){
+                    double error=0.;for(int j=0;j<3;++j)error=std::max(error,(face[j]-candidate[(j+rotation)%3]).norm());
+                    if(error<=tolerance&&error<best){best=error;match=idx;}
+                }
+            }
+        }
+        if(match==size_t(-1)){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: unmatched original physical oriented triangle in bounded centroid match";out.stale=true;return out;}
+        used[match]=true;maximum=std::max(maximum,best);
+    }
+    BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: original oriented triangle geometry verified, max="<<maximum<<", comparisons="<<comparisons;
     std::vector<std::pair<std::string,std::string>> config;
     for(const auto& key:object->config().keys())config.emplace_back(key,object->config().opt_serialize(key));
     if(config!=baseline.source_config){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: native config changed";out.stale=true;return out;}

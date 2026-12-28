@@ -4216,6 +4216,7 @@ TEST_CASE("SLA model slice void connectivity distinguishes sealed cavities and e
     CHECK(placed_review.original_core_mm3>0.);CHECK(placed_review.model_residual_mm3<.05);CHECK(placed_review.support_residual_mm3==0.);
     auto rounded_baseline=placement;for(auto& vertex:rounded_baseline.source_mesh.vertices)vertex.x()+=.0005f;CHECK(print.review_cavity_bore_placement(object->id(),chosen_id,rounded_baseline).evaluated);
     auto reordered_baseline=placement;std::swap(reordered_baseline.source_mesh.vertices[0],reordered_baseline.source_mesh.vertices[1]);for(auto& f:reordered_baseline.source_mesh.indices)for(int k=0;k<3;++k){if(f[k]==0)f[k]=1;else if(f[k]==1)f[k]=0;}std::reverse(reordered_baseline.source_mesh.indices.begin(),reordered_baseline.source_mesh.indices.end());CHECK(print.review_cavity_bore_placement(object->id(),chosen_id,reordered_baseline).evaluated);
+    auto perturbed_baseline=placement;for(size_t i=0;i<perturbed_baseline.source_mesh.vertices.size();++i)perturbed_baseline.source_mesh.vertices[i].x()+=(i%2?.0004f:-.0004f);CHECK(print.review_cavity_bore_placement(object->id(),chosen_id,perturbed_baseline).evaluated);
     auto changed_baseline=placement;changed_baseline.source_mesh.vertices.front().x()+=.03f;CHECK(print.review_cavity_bore_placement(object->id(),chosen_id,changed_baseline).stale);
     CHECK_FALSE(print.prepare_cavity_bore_placement(object->id(),chosen_id,1,middle,2.).valid);
     object->sla_drain_holes.clear();process_placement();

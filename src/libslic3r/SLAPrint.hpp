@@ -428,7 +428,7 @@ struct SLADrainCoreReport {
 };
 struct SLABorePlacementReview {
     bool evaluated=false,stale=false,waiting=false,limited=false;
-    size_t before_components=0,after_components=0,hole_index=0;
+    size_t before_components=0,after_components=0,hole_index=0,source_winding_changes=0;
     double before_enclosed_volume_mm3=0.,after_enclosed_volume_mm3=0.,original_core_mm3=0.,model_residual_mm3=0.,support_residual_mm3=0.;
     SLADrainConnectivity connectivity;
 };

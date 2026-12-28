@@ -2350,17 +2350,20 @@ SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_
     // only as broad phase, then match all three physical vertices cyclically.
     std::map<Key,std::vector<size_t>> buckets;
     for(size_t i=0;i<new_faces.size();++i)buckets[key(new_faces[i])].push_back(i);
-    std::vector<bool> used(new_faces.size(),false);size_t comparisons=0;double maximum=0.;
+    const double old_volume=std::abs(its_volume(expected))*std::abs(baseline.source_instance_matrix.linear().determinant());
+    const double new_volume=std::abs(its_volume(actual))*std::abs(source_model->instances.front()->get_matrix().linear().determinant());
+    if(!std::isfinite(old_volume)||!std::isfinite(new_volume)||std::abs(old_volume-new_volume)>std::max(.02,old_volume*1.e-4)){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: original signed-volume magnitude changed, before="<<old_volume<<", after="<<new_volume;out.stale=true;return out;}
+    std::vector<bool> used(new_faces.size(),false);size_t comparisons=0,reversed_faces=0;double maximum=0.;
     for(const Face& face:old_faces){
-        const Key k=key(face);size_t match=size_t(-1);double best=std::numeric_limits<double>::infinity();
+        const Key k=key(face);size_t match=size_t(-1);double best=std::numeric_limits<double>::infinity();bool reversed=false;
         for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y)for(int z=-1;z<=1;++z){
             const auto it=buckets.find(Key{k[0]+x,k[1]+y,k[2]+z});if(it==buckets.end())continue;
             for(size_t idx:it->second){
                 if(++comparisons>4000000){out.limited=true;return out;}
                 if(used[idx])continue;const auto& candidate=new_faces[idx];
-                for(int rotation=0;rotation<3;++rotation){
-                    double error=0.;for(int j=0;j<3;++j)error=std::max(error,(face[j]-candidate[(j+rotation)%3]).norm());
-                    if(error<=tolerance&&error<best){best=error;match=idx;}
+                for(int reverse=0;reverse<2;++reverse)for(int rotation=0;rotation<3;++rotation){
+                    double error=0.;for(int j=0;j<3;++j)error=std::max(error,(face[j]-candidate[(rotation+(reverse?3-j:j))%3]).norm());
+                    if(error<=tolerance&&(error<best||(error==best&&reversed&&!reverse))){best=error;match=idx;reversed=reverse!=0;}
                 }
             }
         }
@@ -2371,9 +2374,9 @@ SLABorePlacementReview SLAPrint::review_cavity_bore_placement(ObjectID selected_
             BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: unmatched authoritative physical triangle, source="<<bool(authoritative_source)<<", old centroid="<<old_center.transpose()<<", nearest="<<nearest_center.transpose()<<", center distance="<<nearest<<", oriented vertex error="<<nearest_error;
             out.stale=true;return out;
         }
-        used[match]=true;maximum=std::max(maximum,best);
+        used[match]=true;maximum=std::max(maximum,best);if(reversed)++reversed_faces;
     }
-    BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: original oriented triangle geometry verified, max="<<maximum<<", comparisons="<<comparisons;
+    BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: original physical triangle geometry verified, max="<<maximum<<", comparisons="<<comparisons<<", winding changes="<<reversed_faces<<", source volumes="<<old_volume<<"/"<<new_volume;out.source_winding_changes=reversed_faces;
     std::vector<std::pair<std::string,std::string>> config;
     for(const auto& key:object->config().keys())config.emplace_back(key,object->config().opt_serialize(key));
     if(config!=baseline.source_config){BOOST_LOG_TRIVIAL(info)<<"Candidate bore audit: native config changed";out.stale=true;return out;}

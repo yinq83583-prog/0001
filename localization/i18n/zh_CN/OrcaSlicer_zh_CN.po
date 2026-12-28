@@ -43720,3 +43720,11 @@ msgstr "确认放置"
 
 msgid "Cancel candidate placement"
 msgstr "取消候选孔放置"
+
+
+msgid "Source triangle winding changes"
+msgstr "原模型三角面绕向变化"
+
+
+msgid "Source surface positions and signed-volume magnitude match despite winding normalization. The before/after slice counts are observed, not proof of hole-only causation."
+msgstr "绕向规范化后原始表面位置及有符号体积绝对值一致。前后切片数量为实际观测，不证明变化仅由排液孔导致。"

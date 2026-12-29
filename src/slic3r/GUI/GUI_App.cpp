@@ -3851,7 +3851,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual saved miniature selection rejected invalid edit preserved other request removed only selected and three undos restored ordinary native support";
                             *repair_stamp=0;*repair_stage=226001;return;
                         }
-                        if(*repair_stage>=226001&&*repair_stage<=226010){
+                        if(*repair_stage>=226001&&*repair_stage<=226012){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             if(object->sla_support_points!=*repair_points)throw std::runtime_error("Individual base editing changed ordinary support contacts");
@@ -3877,11 +3877,11 @@ void GUI_App::post_init()
                                 }else if(!encoded.empty()||report.requested||report.applied||std::abs(volume-*lattice_volume_before)>.01)
                                     throw std::runtime_error("Actual individual base restoration failed");
                             };
-                            auto perform=[&](bool restore,size_t index,int dp=80,int hp=70,int requested_shape=0){
+                            auto perform=[&](bool restore,size_t index,int dp=80,int hp=70,int requested_shape=0,double bh=0.,double bd=0.){
                                 plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-base-sizes",mainframe);
                                 if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return false;
                                 timer->Stop();auto handled=std::make_shared<bool>(false);
-                                CallAfter([handled,restore,index,dp,hp,requested_shape]{
+                                CallAfter([handled,restore,index,dp,hp,requested_shape,bh,bd]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-base-sizes-dialog"));if(!dialog)return;
                                     auto* choice=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-base-choice",dialog));
                                     auto* apply=wxWindow::FindWindowByName(restore?"entropy-sla-base-restore":"entropy-sla-base-apply",dialog);
@@ -3889,10 +3889,12 @@ void GUI_App::post_init()
                                     auto* height=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-base-height-percent",dialog));
                                     auto* preview=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-base-preview",dialog));
                                     auto* shape=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-base-shape",dialog));
-                                    if(!choice||index>=choice->GetCount()||!apply||!diameter||!height||!preview||!shape){dialog->EndModal(wxID_CANCEL);return;}
+                                    auto* boss_height=dynamic_cast<wxSpinCtrlDouble*>(wxWindow::FindWindowByName("entropy-sla-boss-height",dialog));
+                                    auto* boss_diameter=dynamic_cast<wxSpinCtrlDouble*>(wxWindow::FindWindowByName("entropy-sla-boss-diameter",dialog));
+                                    if(!choice||index>=choice->GetCount()||!apply||!diameter||!height||!preview||!shape||!boss_height||!boss_diameter){dialog->EndModal(wxID_CANCEL);return;}
                                     choice->SetSelection(int(index));wxCommandEvent select(wxEVT_CHOICE,choice->GetId());select.SetEventObject(choice);select.SetInt(int(index));choice->GetEventHandler()->ProcessEvent(select);
                                     if(!restore){
-                                        diameter->SetValue(dp);height->SetValue(hp);shape->SetSelection(requested_shape);
+                                        diameter->SetValue(dp);height->SetValue(hp);shape->SetSelection(requested_shape);boss_height->SetValue(bh);boss_diameter->SetValue(bd);
                                         wxCommandEvent choose_shape(wxEVT_CHOICE,shape->GetId());choose_shape.SetEventObject(shape);choose_shape.SetInt(requested_shape);shape->GetEventHandler()->ProcessEvent(choose_shape);
                                         wxCommandEvent change(wxEVT_TEXT,height->GetId());change.SetEventObject(height);height->GetEventHandler()->ProcessEvent(change);
                                         if(!preview->GetLabel().Contains(_L("Requested base size (preview only)"))){dialog->EndModal(wxID_CANCEL);return;}
@@ -3959,8 +3961,26 @@ void GUI_App::post_init()
                                 if(!plater_->can_undo())throw std::runtime_error("Actual square pedestal change not undoable");
                                 *repair_stamp=stamp;*repair_stage=226010;plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
                             }
+                            if(*repair_stage==226010){
+                                verify(false);
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual square pedestal shape applied with nominal side and undo restored original native round base";
+                                const auto found=std::find_if(report.bases.begin(),report.bases.end(),[&](const auto& b){return b.axis==individual_base_before->axis;});
+                                if(!perform(false,size_t(found-report.bases.begin()),100,100,0,.5,2.))return;
+                                *repair_stamp=stamp;*repair_stage=226011;return;
+                            }
+                            if(*repair_stage==226011){
+                                const auto found=std::find_if(report.bases.begin(),report.bases.end(),[&](const auto& b){return b.axis==individual_base_before->axis;});
+                                std::vector<sla::CrossbraceWidthOverride> boss_entries;
+                                if(found==report.bases.end()||found->actual_square||std::abs(found->actual_diameter-individual_base_before->nominal_diameter)>1e-6||
+                                    std::abs(found->actual_height-individual_base_before->nominal_height)>1e-6||std::abs(found->boss_height-.5)>1e-6||std::abs(found->boss_diameter-2.)>1e-6||
+                                    report.applied!=1||report.requested!=1||!sla::parse_crossbrace_width_overrides(encoded,boss_entries)||encoded.rfind("v6 ",0)!=0||
+                                    boss_entries.size()!=1||boss_entries.front().boss_height_cmm!=50||boss_entries.front().boss_diameter_cmm!=200||volume<=*lattice_volume_before+.05)
+                                    throw std::runtime_error("Actual selected native bottom boss did not preserve nominal base and add real geometry");
+                                if(!plater_->can_undo())throw std::runtime_error("Native bottom boss not undoable");
+                                *repair_stamp=stamp;*repair_stage=226012;plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
                             verify(false);
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual square pedestal shape applied with nominal side and undo restored original native round base";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual independent bottom boss height and diameter produced native profile and undo restored ordinary pedestal";
                             *repair_stamp=0;*repair_stage=228001;return;
                         }
                         if(*repair_stage>=228001&&*repair_stage<=228013){

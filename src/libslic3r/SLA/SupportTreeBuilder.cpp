@@ -465,7 +465,7 @@ void SupportTreeBuilder::apply_pillar_shape_overrides(const IndexedMesh& model,c
 void SupportTreeBuilder::apply_pedestal_size_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,const std::vector<MiniSupportRequest>& miniatures,double safety_mm)
 {
     m_pedestal_sizes={};
-    for(const auto& r:requests)if(r.base_diameter_percent||r.base_height_percent)++m_pedestal_sizes.requested;
+    for(const auto& r:requests)if(r.base_diameter_percent||r.base_height_percent||r.boss_height_cmm)++m_pedestal_sizes.requested;
     if(requests.size()>64||m_pillars.size()>50000||m_pedestals.size()>50000){m_pedestal_sizes.limited=true;return;}
     using Key=std::array<int,3>;
     auto location_key=[](const Vec3d& p)->std::optional<Key>{
@@ -544,11 +544,21 @@ void SupportTreeBuilder::apply_pedestal_size_overrides(const IndexedMesh& model,
         info.axis=*axis;info.base=base.pos;info.nominal_diameter=2.*base.r_bottom;info.nominal_height=base.height;
         info.top_diameter=2.*base.r_top;info.pillar_diameter=2.*pillar.bottom_radius();
         const CrossbraceWidthOverride* requested=nullptr;size_t matches=0;
-        for(const auto& r:requests)if(r.axis==*axis&&(r.base_diameter_percent||r.base_height_percent)){requested=&r;++matches;}
-        if(matches==1&&requested->base_diameter_percent>=50&&requested->base_diameter_percent<=150&&
-            requested->base_height_percent>=50&&requested->base_height_percent<=150){
-            const double radius=base.r_bottom*requested->base_diameter_percent/100.;
-            const double height=base.height*requested->base_height_percent/100.;
+        for(const auto& r:requests)if(r.axis==*axis&&(r.base_diameter_percent||r.base_height_percent||r.boss_height_cmm)){requested=&r;++matches;}
+        if(matches==1){
+            const int diameter_percent=requested->base_diameter_percent?requested->base_diameter_percent:100;
+            const int height_percent=requested->base_height_percent?requested->base_height_percent:100;
+            if(diameter_percent<50||diameter_percent>150||height_percent<50||height_percent>150||
+               requested->boss_height_cmm<0||requested->boss_height_cmm>1000||requested->boss_diameter_cmm<0||requested->boss_diameter_cmm>3000||
+               (!requested->boss_height_cmm&&requested->boss_diameter_cmm))continue;
+            const double radius=base.r_bottom*diameter_percent/100.;
+            const double height=base.height*height_percent/100.;
+            const double boss_height=requested->boss_height_cmm/100.;
+            const double boss_radius=boss_height>0.?(requested->boss_diameter_cmm?requested->boss_diameter_cmm/200.:radius):0.;
+            const double total=height+boss_height;
+            const double shaft_radius=pillar.bottom_radius()+(pillar.r-pillar.bottom_radius())*std::clamp(total/pillar.height,0.,1.);
+            const double shaft_mid=pillar.bottom_radius()+(pillar.r-pillar.bottom_radius())*std::clamp((height+.25*boss_height)/pillar.height,0.,1.);
+            const double shaft_shoulder=pillar.bottom_radius()+(pillar.r-pillar.bottom_radius())*std::clamp(height/pillar.height,0.,1.);
             // Reductions remain a strict subset. Enlargement must pass
             // the actual model and every other generated/planned member
             // clearance review; never widen past an unverified neighbor or
@@ -556,13 +566,17 @@ void SupportTreeBuilder::apply_pedestal_size_overrides(const IndexedMesh& model,
             // Square corners always receive the actual conservative
             // prism check even at unchanged nominal side or smaller size.
             const bool square=requested->base_shape==1;
-            const bool reducing=!square&&radius<=base.r_bottom&&height<=base.height;
-            if(radius>=std::max(base.r_top,pillar.bottom_radius())&&height>=.1&&height<=pillar.height&&
-                (reducing||enlargement_clear(base,pi->second.front(),radius,height))){
-                base.r_bottom=radius;base.height=height;base.square=square;++m_pedestal_sizes.applied;m_meshcache_valid=false;
+            const bool reducing=!square&&boss_height==0.&&radius<=base.r_bottom&&height<=base.height;
+            if(radius>=std::max(base.r_top,pillar.bottom_radius())&&height>=.1&&total<=pillar.height&&
+                (boss_height==0.||(boss_height>=.1&&boss_radius>=std::max(.05,shaft_mid)&&radius>=shaft_shoulder&&shaft_radius>0.))&&
+                (reducing||enlargement_clear(base,pi->second.front(),boss_height>0.?std::max({radius,boss_radius,shaft_radius}):radius,total))){
+                base.r_bottom=radius;base.height=height;base.square=square;base.boss_height=boss_height;
+                base.boss_radius=boss_radius;base.boss_end_radius=boss_height>0.?shaft_radius:0.;
+                ++m_pedestal_sizes.applied;m_meshcache_valid=false;
             }
         }
         info.actual_diameter=2.*base.r_bottom;info.actual_height=base.height;info.actual_square=base.square;
+        info.boss_height=base.boss_height;info.boss_diameter=2.*base.boss_radius;
         if(m_pedestal_sizes.bases.size()<500)m_pedestal_sizes.bases.push_back(info);
         else m_pedestal_sizes.limited=true;
     }
@@ -873,7 +887,7 @@ SupportAuxiliaryMeshReview review_auxiliary_mesh_pairs(
     for(const auto& h:heads)add_head(h);
     for(const auto& j:junctions)append_bounds(point_valid(j.pos)&&radius_valid(j.r),j.pos,j.pos,j.r);
     for(const auto& p:pedestals)append_bounds(point_valid(p.pos)&&radius_valid(p.height)&&radius_valid(p.r_top)&&radius_valid(p.r_bottom),
-        p.pos,p.pos+Vec3d(0,0,p.height),std::max(p.r_bottom,p.r_top));
+        p.pos,p.pos+Vec3d(0,0,p.total_height()),p.maximum_radius());
     for(const auto& a:anchors)add_head(a);
     out.valid_members=bounds.size();
     if(bounds.empty())return result;

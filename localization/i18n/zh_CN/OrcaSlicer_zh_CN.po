@@ -44757,3 +44757,15 @@ msgstr "原生方形尖端"
 
 msgid "Edit the connecting width (0–5 mm) and round, needle, cone, cylinder or square terminal of a real manually saved native contact head. Cone and needle are pointed; cylinder and square have conservative flat contact faces. The original seam, centerline and penetration plane are retained. Both complete native trees are compared; unverified changes retain the original tree. Verify printing strength separately."
 msgstr "编辑实际手动保存原生支撑头的连接宽度（0–5 mm）及圆端、针端、锥端、圆柱端或方形端形状。锥端和针端为尖头；圆柱端和方形端具有保守尺寸的实际平面接触面。保留原接缝、中心线和嵌入平面。比较完整原生支撑树，无法验证时保留原树。实际打印强度需另行验证。"
+
+msgid "Bottom boss height (mm)"
+msgstr "底部凸台高度（mm）"
+
+msgid "Bottom boss diameter (mm, 0 automatic)"
+msgstr "底部凸台直径（mm，0 为自动）"
+
+msgid "Requested boss"
+msgstr "请求的凸台"
+
+msgid "Actual generated boss"
+msgstr "实际生成凸台"

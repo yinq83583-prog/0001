@@ -218,6 +218,7 @@ try {
                 $log -notmatch 'Workspace smoke: actual independent native pedestal size applied and restored via real dialog and two undos preserved original ordinary supports' -or
                 $log -notmatch 'Workspace smoke: actual verified enlarged native pedestal applied through real size fields and undo restored ordinary support' -or
                 $log -notmatch 'Workspace smoke: actual square pedestal shape applied with nominal side and undo restored original native round base' -or
+                $log -notmatch 'Workspace smoke: actual independent bottom boss height and diameter produced native profile and undo restored ordinary pedestal' -or
                 $log -notmatch 'Workspace smoke: actual independent manually saved native head width rerouted and restored via real dialog and two undos preserved original contact' -or
                 $log -notmatch 'Workspace smoke: actual native needle terminal narrowed real head and undo restored round contact' -or
                 $log -notmatch 'Workspace smoke: actual native cone cylinder and square terminals selected individually and each undo restored round contact' -or

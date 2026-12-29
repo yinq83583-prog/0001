@@ -226,6 +226,7 @@ struct CrossbraceWidthOverride {
     int base_shape=0;
     int pillar_shape=0; // v4 independent real vertical section
     int pillar_bottom_percent=0; // v5 relative to actual generated top side/diameter
+    int boss_height_cmm=0,boss_diameter_cmm=0; // v6 actual independent bottom boss, 0 diameter automatic
 };
 struct PedestalSizeInspection {
     CrossbraceAxisKey axis{};
@@ -233,6 +234,7 @@ struct PedestalSizeInspection {
     double nominal_diameter=0.,nominal_height=0.,actual_diameter=0.,actual_height=0.,
         top_diameter=0.,pillar_diameter=0.;
     bool actual_square=false;
+    double boss_height=0.,boss_diameter=0.;
 };
 struct HeadWidthRequest {Vec3d contact=Vec3d::Zero();double width=0.;int tip_shape=0;}; // v2/v3: -1 width retains original; 1 needle, 2 cone, 3 cylinder, 4 square
 struct HeadWidthInspection {
@@ -257,6 +259,7 @@ bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entrie
 bool edit_pillar_bottom_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int percent);
 bool edit_pillar_shape_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int shape);
 bool edit_pedestal_size_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int diameter_percent,int height_percent,int shape=0);
+bool edit_pedestal_boss_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int height_cmm,int diameter_cmm);
 // Enlarges a single generated vertical pillar without moving its endpoint
 // anchors or changing the rest of the tree. Reject possible model contact
 // and newly introduced straight-member proximity, preserving nominal size.

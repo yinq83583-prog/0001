@@ -3120,6 +3120,66 @@ TEST_CASE("SLA pedestal enlargement verifies actual model and other support mesh
     CHECK(miniature_blocked.pedestal_size_report().applied==0);
 }
 
+TEST_CASE("SLA independent actual bottom boss preserves base axis and rejects blocked original-profile geometry", "[Model][SLA]")
+{
+    auto source=make_cube(30,30,2);const sla::IndexedMesh model(source.its);
+    const Vec3d from(5,5,-10),neighbor(15,5,-10);
+    const auto key=sla::crossbrace_axis_key(from,from+Vec3d(0,0,10));REQUIRE(key);
+    std::vector<sla::CrossbraceWidthOverride> request;
+    REQUIRE(sla::edit_pedestal_boss_override(request,*key,100,300));
+    CHECK_FALSE(sla::edit_pedestal_boss_override(request,*key,1001,300));
+    const auto encoded=sla::serialize_crossbrace_width_overrides(request);REQUIRE(encoded.rfind("v6 ",0)==0);
+    std::vector<sla::CrossbraceWidthOverride> parsed;REQUIRE(sla::parse_crossbrace_width_overrides(encoded,parsed));REQUIRE(parsed.size()==1);
+    CHECK(parsed.front().boss_height_cmm==100);CHECK(parsed.front().boss_diameter_cmm==300);
+    REQUIRE(sla::edit_crossbrace_width_override(parsed,*key,75));REQUIRE(sla::edit_pedestal_size_override(parsed,*key,100,100,1));
+    REQUIRE(sla::edit_pedestal_size_override(parsed,*key,0,0));REQUIRE(sla::edit_crossbrace_width_override(parsed,*key,0));REQUIRE(parsed.size()==1);
+    CHECK(parsed.front().boss_height_cmm==100);REQUIRE(sla::edit_pedestal_boss_override(parsed,*key,0,0));CHECK(parsed.empty());
+    sla::Pedestal raw(from,1.5,2.,.5);raw.boss_height=1.;raw.boss_radius=1.5;raw.boss_end_radius=.5;
+    for(bool square:{false,true}){
+        raw.square=square;const auto mesh=sla::get_mesh(raw,45);const size_t n=square?4:45;
+        REQUIRE(mesh.vertices.size()==4*n);REQUIRE(mesh.indices.size()==8*n-4);CHECK(std::abs(its_volume(mesh))>10.);
+        for(size_t k=0;k<4;++k){
+            const double z=from.z()+std::array<double,4>{0.,1.5,1.75,2.5}[k];
+            const double r=std::array<double,4>{2.,2.,1.5,.5}[k];
+            for(size_t i=0;i<n;++i){const Vec3d d=mesh.vertices[k*n+i].cast<double>()-from;
+                CHECK(d.z()+from.z()==Catch::Approx(z).margin(.0001));
+                if(square)CHECK(d.head<2>().cwiseAbs().maxCoeff()==Catch::Approx(r).margin(.0001));
+                else CHECK(d.head<2>().norm()==Catch::Approx(r).margin(.0001));
+            }
+        }
+    }
+    auto prepare=[&](sla::SupportTreeBuilder& b){
+        const auto a=b.add_pillar(from,10.,.5),other=b.add_pillar(neighbor,10.,.5);
+        b.add_pillar_base(a,1.5,2.);b.add_pillar_base(other,1.5,2.);b.ground_level=-10.;
+    };
+    sla::SupportTreeBuilder baseline,modified;prepare(baseline);prepare(modified);
+    baseline.apply_pedestal_size_overrides(model,{}, {},.2);modified.apply_pedestal_size_overrides(model,request,{},.2);
+    REQUIRE_FALSE(baseline.merge_and_cleanup().indices.empty());REQUIRE_FALSE(modified.merge_and_cleanup().indices.empty());
+    const auto report=modified.pedestal_size_report();REQUIRE(report.applied==1);REQUIRE(report.bases.size()==2);
+    for(const auto& base:report.bases){
+        CHECK(base.actual_diameter==Catch::Approx(4.));CHECK(base.actual_height==Catch::Approx(1.5));
+        CHECK(base.boss_height==Catch::Approx(base.axis==*key?1.:0.));CHECK(base.boss_diameter==Catch::Approx(base.axis==*key?3.:0.));
+    }
+    CHECK(std::abs(its_volume(modified.retrieve_mesh(sla::MeshType::Support)))>std::abs(its_volume(baseline.retrieve_mesh(sla::MeshType::Support)))+.1);
+    auto obstacle=make_cube(.1,.1,.1);obstacle.translate(5.9f,5.f,-8.2f);
+    auto blocked_mesh=source;blocked_mesh.merge(obstacle);
+    sla::SupportTreeBuilder blocked;prepare(blocked);blocked.apply_pedestal_size_overrides(sla::IndexedMesh(blocked_mesh.its),request,{},.02);
+    REQUIRE_FALSE(blocked.merge_and_cleanup().indices.empty());CHECK(blocked.pedestal_size_report().applied==0);
+    for(const auto& base:blocked.pedestal_size_report().bases)CHECK(base.boss_height==0.);
+    Model project;auto* object=project.add_object();object->add_volume(source,false);object->add_instance();
+    object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(encoded));
+    ScopedSlic3rTemporaryDir temp("entropy_boss_3mf");project.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const auto native=(temp.path()/"boss-native.3mf").string();StoreParams sp;sp.path=native.c_str();sp.model=&project;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==1);const auto* saved=reopened.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(saved);CHECK(saved->value==encoded);
+    const auto legacy=(temp.path()/"boss-legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&project,&config,false));
+    Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));
+    REQUIRE(old.objects.size()==1);const auto* old_saved=old.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(old_saved);CHECK(old_saved->value==encoded);
+}
+
 TEST_CASE("SLA native independent square pedestal preserves its physical side and rejects actual corner obstacles", "[Model][SLA]")
 {
     auto source=make_cube(30,30,2);const sla::IndexedMesh model(source.its);

@@ -3,6 +3,7 @@
 
 #include "libslic3r/Point.hpp"
 #include <cstddef>
+#include <algorithm>
 #include <cassert>
 #include "libslic3r/libslic3r.h"
 #include <libslic3r/SLA/Concurrency.hpp>
@@ -166,6 +167,9 @@ struct Pedestal: public SupportTreeNode {
     Vec3d pos;
     double height, r_bottom, r_top;
     bool square=false;
+    double boss_height=0.,boss_radius=0.,boss_end_radius=0.;
+    double total_height() const {return height+boss_height;}
+    double maximum_radius() const {return std::max({r_bottom,r_top,boss_radius,boss_end_radius});}
 
     Pedestal(const Vec3d &p, double h, double rbottom, double rtop)
         : pos{p}, height{h}, r_bottom{rbottom}, r_top{rtop}

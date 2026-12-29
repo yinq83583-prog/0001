@@ -85,6 +85,35 @@ inline indexed_triangle_set get_mesh(const Pillar &p, size_t steps)
 
 inline indexed_triangle_set get_mesh(const Pedestal &p, size_t steps)
 {
+    if(p.boss_height>0.){
+        // Original bottom-boss profile: full-width straight base to the
+        // shoulder, first quarter of extra height to the boss diameter,
+        // then taper to the actual lower shaft. One closed native mesh;
+        // no stacked internal caps or duplicate contact faces.
+        if(!p.pos.allFinite()||p.height<=EPSILON||p.boss_height<=EPSILON||p.r_bottom<=0.||
+            p.boss_radius<=0.||p.boss_end_radius<=0.||!std::isfinite(p.total_height())||
+            !std::isfinite(p.maximum_radius())||steps<3)return {};
+        const size_t n=p.square?4:steps;
+        constexpr std::array<std::pair<int,int>,4> corners={{{-1,-1},{1,-1},{1,1},{-1,1}}};
+        const std::array<double,4> radii={p.r_bottom,p.r_bottom,p.boss_radius,p.boss_end_radius};
+        const std::array<double,4> zs={0.,p.height,p.height+.25*p.boss_height,p.total_height()};
+        indexed_triangle_set mesh;mesh.vertices.reserve(4*n);mesh.indices.reserve(8*n);
+        for(size_t k=0;k<4;++k)for(size_t i=0;i<n;++i){
+            const double angle=2.*PI*double(i)/double(n);
+            const double x=p.square?double(corners[i].first):std::cos(angle);
+            const double y=p.square?double(corners[i].second):std::sin(angle);
+            mesh.vertices.emplace_back((p.pos+Vec3d(radii[k]*x,radii[k]*y,zs[k])).cast<float>());
+        }
+        for(size_t k=0;k<3;++k)for(size_t i=0;i<n;++i){
+            const int a=int(k*n+i),b=int(k*n+(i+1)%n),c=int((k+1)*n+i),d=int((k+1)*n+(i+1)%n);
+            mesh.indices.emplace_back(a,b,d);mesh.indices.emplace_back(a,d,c);
+        }
+        for(size_t i=1;i+1<n;++i){
+            mesh.indices.emplace_back(0,int(i+1),int(i));
+            mesh.indices.emplace_back(int(3*n),int(3*n+i),int(3*n+i+1));
+        }
+        return mesh;
+    }
     if(!p.square)return halfcone(p.height,p.r_bottom,p.r_top,p.pos,steps);
     // Exact original square cross-section convention: the nominal
     // diameter becomes the side length, not the circumscribed diameter.

@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <boost/log/trivial.hpp>
 #include <map>
+#include <set>
 #include <memory>
 #include <limits>
 #include "libslic3r/BoundingBox.hpp"
@@ -100,6 +101,12 @@ SupportTreeBuilder::SupportTreeBuilder(SupportTreeBuilder &&o)
     , m_pillar_shape_applied{o.m_pillar_shape_applied}
     , m_pillar_bottom_requested{o.m_pillar_bottom_requested}
     , m_pillar_bottom_applied{o.m_pillar_bottom_applied}
+    , m_pillar_styles_requested{o.m_pillar_styles_requested}
+    , m_pillar_styles_applied{o.m_pillar_styles_applied}
+    , m_default_styles_requested{o.m_default_styles_requested}
+    , m_default_styles_applied{o.m_default_styles_applied}
+    , m_default_styles_excluded{o.m_default_styles_excluded}
+    , m_default_styles_limited{o.m_default_styles_limited}
     , m_pedestal_sizes{std::move(o.m_pedestal_sizes)}
     , m_head_width_requested{o.m_head_width_requested}
     , m_head_width_applied{o.m_head_width_applied}
@@ -135,6 +142,16 @@ SupportTreeBuilder::SupportTreeBuilder(const SupportTreeBuilder &o)
     , m_suppressions_applied{o.m_suppressions_applied}
     , m_pillar_width_requested{o.m_pillar_width_requested}
     , m_pillar_width_applied{o.m_pillar_width_applied}
+    , m_pillar_shape_requested{o.m_pillar_shape_requested}
+    , m_pillar_shape_applied{o.m_pillar_shape_applied}
+    , m_pillar_bottom_requested{o.m_pillar_bottom_requested}
+    , m_pillar_bottom_applied{o.m_pillar_bottom_applied}
+    , m_pillar_styles_requested{o.m_pillar_styles_requested}
+    , m_pillar_styles_applied{o.m_pillar_styles_applied}
+    , m_default_styles_requested{o.m_default_styles_requested}
+    , m_default_styles_applied{o.m_default_styles_applied}
+    , m_default_styles_excluded{o.m_default_styles_excluded}
+    , m_default_styles_limited{o.m_default_styles_limited}
     , m_pedestal_sizes{o.m_pedestal_sizes}
     , m_head_width_requested{o.m_head_width_requested}
     , m_head_width_applied{o.m_head_width_applied}
@@ -173,6 +190,9 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(SupportTreeBuilder &&o)
     m_pillar_width_applied=o.m_pillar_width_applied;
     m_pillar_shape_requested=o.m_pillar_shape_requested;m_pillar_shape_applied=o.m_pillar_shape_applied;
     m_pillar_bottom_requested=o.m_pillar_bottom_requested;m_pillar_bottom_applied=o.m_pillar_bottom_applied;
+    m_pillar_styles_requested=o.m_pillar_styles_requested;m_pillar_styles_applied=o.m_pillar_styles_applied;
+    m_default_styles_requested=o.m_default_styles_requested;m_default_styles_applied=o.m_default_styles_applied;
+    m_default_styles_excluded=o.m_default_styles_excluded;m_default_styles_limited=o.m_default_styles_limited;
     m_pedestal_sizes=std::move(o.m_pedestal_sizes);
     m_head_width_requested=o.m_head_width_requested;m_head_width_applied=o.m_head_width_applied;
     m_head_width_limited=o.m_head_width_limited;m_head_width_blocked=o.m_head_width_blocked;
@@ -210,6 +230,9 @@ SupportTreeBuilder &SupportTreeBuilder::operator=(const SupportTreeBuilder &o)
     m_pillar_width_applied=o.m_pillar_width_applied;
     m_pillar_shape_requested=o.m_pillar_shape_requested;m_pillar_shape_applied=o.m_pillar_shape_applied;
     m_pillar_bottom_requested=o.m_pillar_bottom_requested;m_pillar_bottom_applied=o.m_pillar_bottom_applied;
+    m_pillar_styles_requested=o.m_pillar_styles_requested;m_pillar_styles_applied=o.m_pillar_styles_applied;
+    m_default_styles_requested=o.m_default_styles_requested;m_default_styles_applied=o.m_default_styles_applied;
+    m_default_styles_excluded=o.m_default_styles_excluded;m_default_styles_limited=o.m_default_styles_limited;
     m_pedestal_sizes=o.m_pedestal_sizes;
     m_head_width_requested=o.m_head_width_requested;m_head_width_applied=o.m_head_width_applied;
     m_head_width_limited=o.m_head_width_limited;m_head_width_blocked=o.m_head_width_blocked;
@@ -238,15 +261,19 @@ void SupportTreeBuilder::add_pillar_base(long pid, double baseheight, double rad
 }
 
 void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
-    const std::vector<CrossbraceWidthOverride>& requests,double safety_mm)
+    const std::vector<CrossbraceWidthOverride>& requests,double safety_mm,int default_style)
 {
+    m_default_styles_requested=0;m_default_styles_applied=0;m_default_styles_excluded=0;m_default_styles_limited=false;
+    if(default_style<0||default_style>3)default_style=0;
     m_pillar_width_requested=0;m_pillar_width_applied=0;m_pillar_bottom_requested=0;m_pillar_bottom_applied=0;m_pillar_styles_requested=0;m_pillar_styles_applied=0;
     for(const auto& req:requests)if(req.pillar_style>0)++m_pillar_styles_requested;
     for(const auto& req:requests)if(req.pillar_bottom_percent>0)++m_pillar_bottom_requested;
     for(const auto& req:requests)if(req.percent>0&&req.axis[0]==req.axis[3] && req.axis[1]==req.axis[4] && req.axis[2]<req.axis[5])
         ++m_pillar_width_requested;
-    if((!m_pillar_width_requested&&!m_pillar_bottom_requested&&!m_pillar_styles_requested) || requests.size()>64 ||
-        m_pillars.size()+m_crossbridges.size()+m_bridges.size()+m_diffbridges.size()>50000)return;
+    if(!m_pillar_width_requested&&!m_pillar_bottom_requested&&!m_pillar_styles_requested&&!default_style)return;
+    if(requests.size()>64||m_pillars.size()+m_crossbridges.size()+m_bridges.size()+m_diffbridges.size()>50000){
+        m_default_styles_limited=default_style!=0;return;
+    }
     std::vector<SupportMember> actual;actual.reserve(m_pillars.size()+m_crossbridges.size()+m_bridges.size()+m_diffbridges.size());
     for(const auto& p:m_pillars)actual.push_back({p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar});
     for(const auto& p:m_bridges)actual.push_back({p.startp,p.endp,p.r,p.r,SupportMemberKind::Bridge});
@@ -369,32 +396,52 @@ void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
             ++m_pillar_width_applied;m_meshcache_valid=false;
         }
     }
-    // Original support style formulas on a real native vertical pillar.
-    // Apply one atomic profile so reducing the top never temporarily
-    // disconnects the original lower attachment.
-    for(const auto& request:requests){
+    // Original support style formulas on native vertical pillars. Resolve
+    // physical axes and direct heads once, without persistent IDs for the
+    // default style. Explicit geometry edits take precedence.
+    std::map<CrossbraceAxisKey,std::vector<size_t>> keyed;
+    std::map<long,const Head*> direct_heads;
+    for(const auto& head:m_heads)if(head.is_valid()){
+        auto [it,inserted]=direct_heads.emplace(head.id,&head);if(!inserted)it->second=nullptr;
+    }
+    for(size_t i=0;i<m_pillars.size();++i)if(const auto axis=crossbrace_axis_key(m_pillars[i].startpoint(),m_pillars[i].endpoint()))keyed[*axis].push_back(i);
+    auto real_tip=[&](size_t index)->double{
+        const auto& pillar=m_pillars[index];if(!pillar.starts_from_head)return 0.;
+        const auto it=direct_heads.find(pillar.start_junction_id);
+        if(it==direct_heads.end()||!it->second||!std::isfinite(it->second->r_pin_mm)||it->second->r_pin_mm<=1.e-6||
+           (it->second->junction_point()-pillar.startpoint()).norm()>=.001)return 0.;
+        return it->second->r_pin_mm;
+    };
+    auto apply_style=[&](size_t index,int style){
         if(ctl().cancelfn)ctl().cancelfn();
-        if(request.pillar_style<1||request.pillar_style>3||request.percent||request.pillar_bottom_percent)continue;
-        size_t index=m_pillars.size(),count=0;
-        for(size_t i=0;i<m_pillars.size();++i)
-            if(crossbrace_axis_key(m_pillars[i].startpoint(),m_pillars[i].endpoint())==std::optional<CrossbraceAxisKey>{request.axis}){index=i;++count;}
-        if(count!=1)continue;
-        auto& pillar=m_pillars[index];
-        if(request.pillar_style==1){++m_pillar_styles_applied;continue;}
-        // A tree trunk or an indirectly routed junction has no unambiguous
-        // single physical contact-tip diameter. Never fabricate its style.
-        if(!pillar.starts_from_head)continue;
-        const Head* head=nullptr;size_t matches=0;
-        for(const auto& h:m_heads)if(h.is_valid()&&h.id==pillar.start_junction_id&&(h.junction_point()-pillar.startpoint()).norm()<.001){head=&h;++matches;}
-        if(matches!=1||!head||!std::isfinite(head->r_pin_mm)||head->r_pin_mm<=1.e-6)continue;
-        const double nominal=pillar.r,tip=head->r_pin_mm;
-        const double upper=request.pillar_style==2?std::min(nominal,std::max(tip,nominal*.65)):std::min(nominal,tip);
-        const double lower=request.pillar_style==2?pillar.bottom_radius():upper;
-        if(upper<=0.||lower<=0.||upper>nominal||lower>pillar.bottom_radius())continue;
+        if(style==1)return true;
+        auto& pillar=m_pillars[index];const double nominal=pillar.r,tip=real_tip(index);
+        if(tip<=0.)return false;
+        const double upper=style==2?std::min(nominal,std::max(tip,nominal*.65)):std::min(nominal,tip);
+        const double lower=style==2?pillar.bottom_radius():upper;
+        if(upper<=0.||lower<=0.||upper>nominal||lower>pillar.bottom_radius())return false;
         if((upper>=nominal&&lower>=pillar.bottom_radius())||preserve_joints(index,upper,lower)){
             pillar.r=upper;pillar.lower_r=lower;actual[index].start_radius=upper;actual[index].end_radius=lower;
-            ++m_pillar_styles_applied;m_meshcache_valid=false;
+            m_meshcache_valid=false;return true;
         }
+        return false;
+    };
+    std::set<CrossbraceAxisKey> individual;
+    for(const auto& request:requests){
+        if(request.percent||request.pillar_bottom_percent||request.pillar_style)individual.insert(request.axis);
+        if(request.pillar_style<1||request.pillar_style>3||request.percent||request.pillar_bottom_percent)continue;
+        const auto it=keyed.find(request.axis);
+        if(it!=keyed.end()&&it->second.size()==1&&apply_style(it->second.front(),request.pillar_style))++m_pillar_styles_applied;
+    }
+    if(default_style){
+        for(const auto& entry:keyed){
+            if(entry.second.size()!=1||individual.count(entry.first)||real_tip(entry.second.front())<=0.){
+                m_default_styles_excluded+=entry.second.size();continue;
+            }
+            ++m_default_styles_requested;
+            if(apply_style(entry.second.front(),default_style))++m_default_styles_applied;
+        }
+        if(shrink_components>=10000||shrink_faces>=600000||shrink_pairs>=64)m_default_styles_limited=true;
     }
     // Taper is independent of the already regenerated top diameter.
     // Shrinking remains a true geometric subset; expansion must pass the
@@ -1344,6 +1391,7 @@ SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
     report.pillar_shape_overrides_requested=m_pillar_shape_requested;report.pillar_shape_overrides_applied=m_pillar_shape_applied;
     report.pillar_bottom_overrides_requested=m_pillar_bottom_requested;report.pillar_bottom_overrides_applied=m_pillar_bottom_applied;
     report.pillar_styles_requested=m_pillar_styles_requested;report.pillar_styles_applied=m_pillar_styles_applied;
+    report.default_styles_requested=m_default_styles_requested;report.default_styles_applied=m_default_styles_applied;report.default_styles_excluded=m_default_styles_excluded;report.default_styles_limited=m_default_styles_limited;
     return report;
 }
 

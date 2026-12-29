@@ -2147,6 +2147,10 @@ ModelVolumeType type_from_string(const std::string &s)
                 add_error("Invalid saved SLA member or pedestal size metadata");return false;
             }
         }
+        const bool default_style_object_record=type==OBJECT_TYPE&&key=="support_native_pillar_style";
+        if(default_style_object_record&&value!="0"&&value!="1"&&value!="2"&&value!="3"){
+            add_error("Invalid saved SLA native default pillar style");return false;
+        }
         const bool head_width_object_record=type==OBJECT_TYPE&&key=="support_manual_head_widths";
         if(head_width_object_record){
             std::vector<sla::HeadWidthRequest> requests;
@@ -2166,7 +2170,7 @@ ModelVolumeType type_from_string(const std::string &s)
             }
         }
         auto itor = std::find(valid_keys.begin(), valid_keys.end(), key);
-        if (itor == valid_keys.end() && !miniature_object_record && !member_size_object_record && !head_width_object_record && !cross_mini_identity_record && !cross_mini_links_record && !(type == VOLUME_TYPE && boost::starts_with(key, PRECISE_SEAM_CONFIG_PREFIX))) {
+        if (itor == valid_keys.end() && !miniature_object_record && !member_size_object_record && !head_width_object_record && !default_style_object_record && !cross_mini_identity_record && !cross_mini_links_record && !(type == VOLUME_TYPE && boost::starts_with(key, PRECISE_SEAM_CONFIG_PREFIX))) {
             // do nothing if not valid keys
             return true;
         }

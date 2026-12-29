@@ -57,6 +57,7 @@ struct SupportTreeConfig
     // a uniquely matched pillar after all original connections are built.
     int crossbrace_diameter_percent = 100;
     std::vector<CrossbraceWidthOverride> crossbrace_width_overrides;
+    int native_pillar_style=0; // object-level automatic style, individual requests take precedence
     std::vector<ManualCrossbraceLink> manual_crossbrace_links;
     std::vector<MiniSupportRequest> manual_mini_supports;
     std::vector<HeadWidthRequest> manual_head_widths;

@@ -508,6 +508,8 @@ struct SupportMemberClearanceReport {
     size_t pillar_shape_overrides_requested=0,pillar_shape_overrides_applied=0;
     size_t pillar_bottom_overrides_requested=0,pillar_bottom_overrides_applied=0;
     size_t pillar_styles_requested=0,pillar_styles_applied=0;
+    size_t default_styles_requested=0,default_styles_applied=0,default_styles_excluded=0;
+    bool default_styles_limited=false;
     size_t candidate_pairs = 0, body_proximity_pairs = 0, end_region_pairs = 0;
     bool evaluated = false, limited = false;
     std::vector<SupportMemberInspection> inspections; // first 500 valid, actual source order

@@ -4203,7 +4203,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual expanded connector colliding with real model was rejected and undo cleared its request";
                             *repair_stamp=0;*repair_stage=229001;return;
                         }
-                        if(*repair_stage>=229001&&*repair_stage<=229013){
+                        if(*repair_stage>=229001&&*repair_stage<=229015){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             if(object->sla_support_points!=*repair_points)throw std::runtime_error("Individual pillar reduction changed original support contacts");
@@ -4307,9 +4307,22 @@ void GUI_App::post_init()
                                 if(!plater_->can_undo())throw std::runtime_error("Native batch shaft style not undoable");
                                 plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
                             }
+                            if(*repair_stage==229014){
+                                const double tip=heads.heads.front().front_diameter/2.,nominal=*shrink_pillar_radius;
+                                const double upper=std::min(nominal,std::max(tip,.65*nominal));
+                                const auto* style=object->config.get().option<ConfigOptionInt>("support_native_pillar_style");
+                                if(!encoded.empty()||!style||style->value!=2||found->member.square||std::abs(found->member.start_radius-upper)>1e-6||
+                                   std::abs(found->member.end_radius-nominal)>1e-6||report.default_styles_requested!=1||report.default_styles_applied!=1||
+                                   report.pillar_styles_requested||volume>=*lattice_volume_before-.01)
+                                    throw std::runtime_error("Actual object default pillar style did not regenerate real shaft without axis metadata");
+                                *repair_stamp=stamp;*repair_stage=229015;
+                                if(!plater_->can_undo())throw std::runtime_error("Native default shaft style is not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
                             if(!encoded.empty()||report.pillar_width_overrides_requested||report.pillar_width_overrides_applied||
                                 report.pillar_shape_overrides_requested||report.pillar_shape_overrides_applied||found->member.square||
                                 report.pillar_bottom_overrides_requested||report.pillar_bottom_overrides_applied||report.pillar_styles_requested||report.pillar_styles_applied||
+                                report.default_styles_requested||report.default_styles_applied||
                                 std::abs(found->member.start_radius-*shrink_pillar_radius)>1e-6||std::abs(found->member.end_radius-*shrink_pillar_radius)>1e-6||std::abs(volume-*lattice_volume_before)>.01)
                                 throw std::runtime_error("Actual individual pillar restoration did not restore ordinary native support");
                             if(*repair_stage==229003){
@@ -4407,7 +4420,26 @@ void GUI_App::post_init()
                                 timer->Start(1800);if(!*checked)throw std::runtime_error("Actual batch pillar style editor unavailable");
                                 *repair_stamp=stamp;*repair_stage=229012;return;
                             }
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual direct-head batch shaft style applied through real eligibility preview and undo restored nominal geometry";
+                            if(*repair_stage==229013){
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual direct-head batch shaft style applied through real eligibility preview and undo restored nominal geometry";
+                                plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                                if(quality)quality->UpdateWindowUI();if(!quality||!quality->IsEnabled())return;
+                                timer->Stop();auto checked=std::make_shared<bool>(false);
+                                CallAfter([checked]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));if(!dialog)return;
+                                    auto* apply=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-default-pillar-style-apply",dialog));
+                                    auto* style=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-default-pillar-style",dialog));
+                                    if(apply&&style&&style->IsEnabled()){
+                                        style->SetSelection(2);wxCommandEvent pick(wxEVT_CHOICE,style->GetId());pick.SetEventObject(style);pick.SetInt(2);style->GetEventHandler()->ProcessEvent(pick);
+                                        if(apply->IsEnabled()){apply->SetValue(true);*checked=true;}
+                                    }
+                                    dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);quality->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*checked)throw std::runtime_error("Actual object default style editor unavailable");
+                                *repair_stamp=stamp;*repair_stage=229014;return;
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual object default native pillar style regenerated without axis metadata and undo restored nominal geometry";
                             // The earlier two-slab GUI fixture correctly
                             // rejected real model interference. Exercise an
                             // independently clear closed cube with one actual

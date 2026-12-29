@@ -260,6 +260,8 @@ class SupportTreeBuilder: public SupportTree {
     size_t m_pillar_shape_requested=0,m_pillar_shape_applied=0;
     size_t m_pillar_bottom_requested=0,m_pillar_bottom_applied=0;
     size_t m_pillar_styles_requested=0,m_pillar_styles_applied=0;
+    size_t m_default_styles_requested=0,m_default_styles_applied=0,m_default_styles_excluded=0;
+    bool m_default_styles_limited=false;
     PedestalSizeReport m_pedestal_sizes;
     size_t m_head_width_requested=0,m_head_width_applied=0;
     bool m_head_width_limited=false,m_head_width_blocked=false;
@@ -439,7 +441,7 @@ public:
     inline const std::vector<Bridge> &crossbridges() const { return m_crossbridges; }
     inline const std::vector<DiffBridge>& diffbridges() const { return m_diffbridges; }
     void suppress_redundant_crossbraces(const std::vector<CrossbraceAxisKey>& requests);
-    void apply_pillar_width_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm);
+    void apply_pillar_width_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm,int default_style=0);
     void apply_pillar_shape_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm);
     bool verify_pillar_expanded_prism(const IndexedMesh& model,size_t selected,double half_extent,double safety_mm,size_t& components,size_t& faces,size_t& near_pairs);
     void apply_pedestal_size_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,const std::vector<MiniSupportRequest>& miniatures,double safety_mm);

@@ -44838,3 +44838,30 @@ msgstr "达到保存请求上限，未修改任何支撑柱。"
 
 msgid "Complete component list unavailable; nothing changed."
 msgstr "完整构件列表不可用，未修改任何支撑柱。"
+
+msgid "Default native pillar style"
+msgstr "原生默认支撑柱样式"
+
+msgid "Reapply the selected style to directly attached native pillars on regeneration; explicit individual overrides take precedence."
+msgstr "每次重新生成时将已选样式应用于实际直连支撑柱，独立覆盖设置优先。"
+
+msgid "Default style eligible pillars"
+msgstr "默认样式符合条件的柱"
+
+msgid "Default style applied pillars"
+msgstr "默认样式实际应用柱数"
+
+msgid "Default style excluded pillars"
+msgstr "默认样式排除柱数"
+
+msgid "Default style review reached its safety budget; unverified pillars remain nominal."
+msgstr "默认样式审查已达到安全工作量上限，未验证柱保留名义轮廓。"
+
+msgid "Apply default native pillar style on regeneration"
+msgstr "重新生成时应用原生默认柱样式"
+
+msgid "Original automatic geometry"
+msgstr "原始自动几何"
+
+msgid "This model setting is reapplied to genuine direct-head pillars on every regeneration; individual dimensions and styles take precedence. Other or unverified members remain nominal."
+msgstr "此模型设置每次生成时均应用于真实直连支撑柱，独立尺寸和样式优先。其他或未验证构件保留原轮廓。"

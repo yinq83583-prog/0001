@@ -3407,6 +3407,59 @@ TEST_CASE("SLA independent native needle contact terminal preserves its centerli
     Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));check_reopened(old);
 }
 
+TEST_CASE("SLA object default native pillar style regenerates actual supports and respects individual exceptions without per-axis storage", "[Model][SLA]")
+{
+    const auto cube=make_cube(80,20,10);const sla::SupportPoints pts{sla::SupportPoint(Vec3f(15,10,0),.3f,false),sla::SupportPoint(Vec3f(65,10,0),.3f,false)};
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=5.;cfg.ground_facing_only=true;
+    cfg.head_front_radius_mm=.3;cfg.head_penetration_mm=.25;cfg.head_width_mm=1.;cfg.head_back_radius_mm=.5;
+    const auto baseline=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(baseline);
+    const auto base=baseline->member_clearance_report();REQUIRE(base.members==2);REQUIRE(base.pillars==2);
+    const auto axis=sla::crossbrace_axis_key(base.inspections.front().member.start,base.inspections.front().member.end);REQUIRE(axis);
+    const double nominal=base.inspections.front().member.start_radius;
+    cfg.native_pillar_style=2;
+    REQUIRE(sla::edit_crossbrace_width_override(cfg.crossbrace_width_overrides,*axis,75));
+    const auto modified=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(modified);
+    const auto report=modified->member_clearance_report();REQUIRE(report.default_styles_requested==1);REQUIRE(report.default_styles_applied==1);CHECK(report.default_styles_excluded==1);CHECK(report.pillar_width_overrides_applied==1);
+    for(const auto& r:report.inspections){
+        REQUIRE(r.member.kind==sla::SupportMemberKind::Pillar);
+        if(sla::crossbrace_axis_key(r.member.start,r.member.end)==axis){
+            CHECK(r.member.start_radius==Catch::Approx(nominal*.75));CHECK(r.member.end_radius==Catch::Approx(nominal*.75));
+        }else{
+            CHECK(r.member.start_radius==Catch::Approx(std::min(r.member.end_radius,std::max(r.member.direct_tip_radius,.65*r.member.end_radius))));
+            CHECK(r.member.start_radius<r.member.end_radius);
+        }
+    }
+    cfg.crossbrace_width_overrides.clear();cfg.native_pillar_style=3;
+    const auto regenerated=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(regenerated);
+    const auto fine=regenerated->member_clearance_report();CHECK(fine.default_styles_requested==2);CHECK(fine.default_styles_applied==2);CHECK(fine.default_styles_excluded==0);
+    for(const auto& r:fine.inspections){CHECK(r.member.start_radius==Catch::Approx(r.member.direct_tip_radius));CHECK(r.member.end_radius==Catch::Approx(r.member.direct_tip_radius));}
+    // More than 64 actual directly attached head/pillar components need
+    // no persistent per-axis record. Standard geometry has no change and
+    // is not a claim that unlimited reductions are safe.
+    sla::SupportTreeBuilder many;
+    for(size_t i=0;i<65;++i){
+        const Vec3d position(double(i%13)*2.,double(i/13)*2.,0.);
+        many.add_head(unsigned(i),.5,.3,1.,.25,sla::DOWN,position);
+        many.add_pillar(long(i),3.);
+    }
+    many.ground_level=-5.;many.apply_pillar_width_overrides(sla::IndexedMesh(cube.its),{},.02,1);
+    REQUIRE_FALSE(many.merge_and_cleanup().indices.empty());
+    const auto many_report=many.member_clearance_report();CHECK(many_report.default_styles_requested==65);CHECK(many_report.default_styles_applied==65);CHECK(many_report.default_styles_excluded==0);
+    const sla::SupportTreeBuilder copied(many);CHECK(copied.member_clearance_report().default_styles_applied==65);
+    Model project;auto* object=project.add_object();object->add_volume(cube,false);object->add_instance();
+    object->config.set_key_value("support_native_pillar_style",new ConfigOptionInt(3));
+    ScopedSlic3rTemporaryDir temp("entropy_default_style_3mf");project.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const auto native=(temp.path()/"default-style-native.3mf").string();StoreParams sp;sp.path=native.c_str();sp.model=&project;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==1);const auto* saved=reopened.objects.front()->config.get().option<ConfigOptionInt>("support_native_pillar_style");REQUIRE(saved);CHECK(saved->value==3);
+    const auto legacy=(temp.path()/"default-style-legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&project,&config,false));
+    Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));
+    REQUIRE(old.objects.size()==1);const auto* old_saved=old.objects.front()->config.get().option<ConfigOptionInt>("support_native_pillar_style");REQUIRE(old_saved);CHECK(old_saved->value==3);
+}
+
 TEST_CASE("SLA native direct-head batch style preserves independent dimensions and verifies actual multi-pillar rebuild", "[Model][SLA]")
 {
     const auto cube=make_cube(80,20,10);const sla::SupportPoints pts{sla::SupportPoint(Vec3f(15,10,0),.3f,false),sla::SupportPoint(Vec3f(65,10,0),.3f,false)};

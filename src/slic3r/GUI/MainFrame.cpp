@@ -3173,6 +3173,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 row(_L("Individual lower shaft diameters applied"),members.pillar_bottom_overrides_applied);
                 row(_L("Native pillar style requests"),members.pillar_styles_requested);
                 row(_L("Native pillar styles applied"),members.pillar_styles_applied);
+                row(_L("Default style eligible pillars"),members.default_styles_requested);
+                row(_L("Default style applied pillars"),members.default_styles_applied);
+                row(_L("Default style excluded pillars"),members.default_styles_excluded);
+                if(members.default_styles_limited)message+=_L("Default style review reached its safety budget; unverified pillars remain nominal.")+"\n";
                 if(members.pillar_styles_requested!=members.pillar_styles_applied)message+=_L("Unverified pillar styles retain the original shaft.")+"\n";
                 if(members.pillar_bottom_overrides_requested!=members.pillar_bottom_overrides_applied)message+=_L("Blocked lower shaft dimensions retained the generated width.")+"\n";
                 if(members.pillar_shape_overrides_requested!=members.pillar_shape_overrides_applied)message+=_L("Blocked square pillars retained their actual round shaft.")+"\n";
@@ -3534,6 +3538,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(!batch_style_apply->IsEnabled())batch_style_apply->SetValue(false);
             };
             batch_style->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){update_batch();});update_batch();
+            const int original_default_style=std::clamp(printed->config().support_native_pillar_style.getInt(),0,3);
+            auto* default_style_apply=new wxCheckBox(&dialog,wxID_ANY,_L("Apply default native pillar style on regeneration"));default_style_apply->SetName("entropy-sla-default-pillar-style-apply");default_style_apply->Enable(false);
+            auto* default_style=new wxChoice(&dialog,wxID_ANY);default_style->SetName("entropy-sla-default-pillar-style");
+            default_style->Append(_L("Original automatic geometry"));default_style->Append(_L("Standard shaft"));default_style->Append(_L("Tapered shaft style"));default_style->Append(_L("Fine needle shaft style"));default_style->SetSelection(original_default_style);default_style->Enable(can_overlay);
+            auto* default_row=new wxBoxSizer(wxHORIZONTAL);default_row->Add(default_style_apply,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(6));default_row->Add(default_style,1,wxEXPAND);
+            layout->Add(default_row,0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
+            auto* default_hint=new wxStaticText(&dialog,wxID_ANY,_L("This model setting is reapplied to genuine direct-head pillars on every regeneration; individual dimensions and styles take precedence. Other or unverified members remain nominal."));
+            default_hint->Wrap(FromDIP(620));layout->Add(default_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            default_style->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){default_style_apply->Enable(can_overlay&&default_style->GetSelection()!=original_default_style);if(!default_style_apply->IsEnabled())default_style_apply->SetValue(false);});
             auto* remove_brace=new wxCheckBox(&dialog,wxID_ANY,_L("Remove selected redundant crossbrace"));
             remove_brace->SetName("entropy-sla-brace-remove");
             remove_brace->SetToolTip(_L("Only uniquely matched automatic crossbraces with another original connection between the same pillars can be removed. Verify strength after rebuilding."));
@@ -4188,6 +4201,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto* current=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
             if(!current || !current->is_step_done(slaposSupportTree) ||
                 current->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
+            if(default_style_apply->GetValue()){
+                if(batch_style_apply->GetValue()||apply_repair->GetValue()||pending_links||apply_braces->GetValue()||one_apply->GetValue()||remove_brace->GetValue()||restore_braces->GetValue()||
+                   current->config().support_native_pillar_style.getInt()!=original_default_style){
+                    wxMessageBox(_L("Apply one support edit at a time."),_L("Support quality check"),wxOK|wxICON_WARNING,this);return;
+                }
+                const int selected=default_style->GetSelection();
+                if(selected<0||selected>3||selected==original_default_style)return;
+                auto* target=objects[size_t(index)];m_plater->take_snapshot("SLA native default pillar style");
+                target->config.set_key_value("support_native_pillar_style",new ConfigOptionInt(selected));
+                view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();m_plater->reslice_SLA_supports(*target);return;
+            }
             if(batch_style_apply->GetValue()){
                 if(apply_repair->GetValue()||pending_links||apply_braces->GetValue()||one_apply->GetValue()||remove_brace->GetValue()||restore_braces->GetValue()||
                    !overrides_valid||!batch_complete||current->config().support_crossbrace_width_overrides.value!=original_overrides){

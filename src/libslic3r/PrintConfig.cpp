@@ -9609,6 +9609,12 @@ void PrintConfigDef::init_sla_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(100));
 
+    def = this->add("support_native_pillar_style", coInt);
+    def->label = L("Default native pillar style");
+    def->tooltip = L("Reapply the selected style to directly attached native pillars on regeneration; explicit individual overrides take precedence.");
+    def->min = 0;def->max = 3;def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("support_crossbrace_width_overrides", coString);
     def->label = L("Individual support-member diameter overrides");
     def->mode = comAdvanced;

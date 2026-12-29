@@ -19,6 +19,52 @@ struct Rod {Vec3d a,b;double ar,br;};
 struct Root {Vec3d top,base;double radius,base_radius;int leaf=-1;};
 struct Joint {Vec3d p;double r;};
 struct GroundRoute {Root root;std::optional<Rod> detour;};
+// Exact linear triangle subdivision for intersection review only. The
+// native conical robe uses long triangles; an actual intersection confined
+// to the intended tip can otherwise be marked outside merely because the
+// other vertex of its long triangle is far away. Never expand the contact
+// envelope or alter the printable mesh: every original triangle is
+// partitioned into coplanar child triangles, which are all reviewed.
+// A bounded refinement failure rejects the candidate, never skips a face.
+indexed_triangle_set refine_anchor_review_mesh(const indexed_triangle_set& input,double max_edge)
+{
+    indexed_triangle_set output;
+    if(!std::isfinite(max_edge)||max_edge<=0.)return output;
+    constexpr size_t face_limit=200000;
+    using Tri=std::array<Vec3f,3>;
+    const double edge_sq=max_edge*max_edge;
+    std::vector<std::pair<Tri,unsigned>> work;
+    for(const auto& face:input.indices){
+        if(face.minCoeff()<0||size_t(face.maxCoeff())>=input.vertices.size())return {};
+        work.emplace_back(Tri{input.vertices[size_t(face[0])],input.vertices[size_t(face[1])],input.vertices[size_t(face[2])]},0u);
+        while(!work.empty()){
+            const auto item=work.back();work.pop_back();
+            const auto& q=item.first;
+            if(!q[0].allFinite()||!q[1].allFinite()||!q[2].allFinite())return {};
+            const double longest=std::max({double((q[0]-q[1]).squaredNorm()),
+                double((q[1]-q[2]).squaredNorm()),double((q[2]-q[0]).squaredNorm())});
+            if(longest>edge_sq){
+                if(item.second>=8||output.indices.size()+work.size()+4>face_limit)return {};
+                const Vec3f ab=(q[0]+q[1])*.5f,bc=(q[1]+q[2])*.5f,ca=(q[2]+q[0])*.5f;
+                const unsigned depth=item.second+1;
+                work.emplace_back(Tri{q[0],ab,ca},depth);
+                work.emplace_back(Tri{ab,q[1],bc},depth);
+                work.emplace_back(Tri{ca,bc,q[2]},depth);
+                work.emplace_back(Tri{ab,bc,ca},depth);
+            }else{
+                if(output.indices.size()>=face_limit)return {};
+                const int i=int(output.vertices.size());
+                output.vertices.insert(output.vertices.end(),q.begin(),q.end());
+                output.indices.emplace_back(i,i+1,i+2);
+            }
+        }
+    }
+    const size_t planned_faces=output.indices.size();
+    its_merge_vertices(output);
+    its_remove_degenerate_faces(output);
+    if(output.indices.size()!=planned_faces)return {};
+    return output;
+}
 
 // Topology comes from Prusa 2.9.7's native BranchingTree core. This adapter
 // uses the existing native conservative full-envelope BVH checks and builds
@@ -100,13 +146,17 @@ public:
         auto mesh=get_mesh(anchor,45);its_merge_vertices(mesh);its_remove_degenerate_faces(mesh);
         if(mesh.indices.empty()||mesh.vertices.empty())return reject(7);
         const SupportPoints tip{SupportPoint(contact.cast<float>(),float(pin))};
-        const auto surface=assess_support_mesh_intersections(m_mesh,tip,mesh,penetr,100000);
+        // Match the real anchor's surfaces without classifying the entire
+        // long native robe triangle as if it were the contact intersection.
+        const auto review=refine_anchor_review_mesh(mesh,std::clamp(pin*.75,.05,.15));
+        if(review.indices.empty()||review.vertices.empty())return reject(7);
+        const auto surface=assess_support_mesh_intersections(m_mesh,tip,review,penetr,100000);
         if(!surface.evaluated||surface.limited||surface.invalid_faces||
            surface.reviewed_faces!=surface.support_faces||!surface.near_tip_pairs||surface.outside_tip_pairs){
             if(m_anchor_rejections[8]==0)BOOST_LOG_TRIVIAL(warning)<<"Branch anchor surface review: evaluated="<<surface.evaluated<<" invalid="<<surface.invalid_faces<<" near="<<surface.near_tip_pairs<<" outside="<<surface.outside_tip_pairs<<" reviewed="<<surface.reviewed_faces<<" faces="<<surface.support_faces<<" limited="<<surface.limited;
             return reject(8);
         }
-        const auto solid=assess_support_containment(m_mesh,tip,mesh,penetr,100000);
+        const auto solid=assess_support_containment(m_mesh,tip,review,penetr,100000);
         const auto clean=[](const SupportContainmentDirection& v) {
             return v.evaluated&&!v.limited&&!v.invalid&&!v.ambiguous&&!v.outside_tip&&v.reviewed==v.vertices;
         };

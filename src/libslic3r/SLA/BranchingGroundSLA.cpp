@@ -5,6 +5,8 @@
 #include "libslic3r/BranchingTree/PointCloud.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include <algorithm>
+#include <array>
+#include <boost/log/trivial.hpp>
 #include <cmath>
 #include <optional>
 #include <set>
@@ -32,6 +34,7 @@ class GroundBuilder final : public branchingtree::Builder {
     std::vector<bool> m_routed;
     bool m_failed=false;
     size_t m_route_attempts=0,m_anchor_attempts=0;
+    std::array<size_t,11> m_anchor_rejections{};
     std::optional<double> m_model_weight_limit;
 public:
     std::vector<Rod> rods;
@@ -66,45 +69,52 @@ public:
         return m_model_weight_limit.has_value()&&!m_cfg.ground_facing_only;
     }
     bool add_mesh_bridge(const Node& from,const Node& to) override {
+        const auto reject=[this](size_t reason){++m_anchor_rejections[reason];return false;};
         if(!is_valid()||!model_anchor_enabled()||!std::isfinite(from.weight)||
-           from.weight<0.f||double(from.weight)>*m_model_weight_limit)return false;
+           from.weight<0.f||double(from.weight)>*m_model_weight_limit)return reject(0);
         m_ctl.cancelfn();
-        if(++m_anchor_attempts>256)return false;
+        if(++m_anchor_attempts>256)return reject(1);
         // The hint is not an assumed contact: recover its real face and
         // physical normal, and only accept a sufficiently upward-facing patch.
         int face=-1;Vec3d contact;
         const double sq=m_mesh.squared_distance(to.pos.cast<double>(),face,contact);
-        if(face<0||!std::isfinite(sq)||sq>1.e-6||!contact.allFinite())return false;
+        if(face<0||!std::isfinite(sq)||sq>1.e-6||!contact.allFinite())return reject(2);
         Vec3d n=m_mesh.normal_by_face_id(face);
-        if(!n.allFinite()||n.norm()<1.e-8)return false;
+        if(!n.allFinite()||n.norm()<1.e-8)return reject(3);
         n.normalize();
-        if(n.z()<.5)return false;
+        if(n.z()<.5)return reject(3);
         const double r=radius(from),pin=m_cfg.head_front_radius_mm,penetr=m_cfg.head_penetration_mm,
             width=m_cfg.head_width_mm;
         if(!std::isfinite(r)||r<=0.||r>100.||!std::isfinite(pin)||pin<=0.||pin>r||
-           !std::isfinite(width)||width<0.||!std::isfinite(penetr)||penetr<=0.)return false;
+           !std::isfinite(width)||width<0.||!std::isfinite(penetr)||penetr<=0.)return reject(4);
         for(const Anchor& old:anchors)
-            if((old.pos-contact).norm()<2.*std::max(old.r_back_mm,r))return false;
+            if((old.pos-contact).norm()<2.*std::max(old.r_back_mm,r))return reject(4);
         Anchor anchor(r,pin,width,penetr,n,contact);
         const Vec3d junction=anchor.junction_point(),begin=from.pos.cast<double>();
         // The actual body-to-junction connector is independently checked;
         // only the small intended anchor tip may touch the model.
         const Vec3d delta=begin-junction;
-        if(delta.z()<=1.e-5||std::atan2(delta.head<2>().norm(),delta.z())>m_cfg.bridge_slope+1.e-5)return false;
+        if(delta.z()<=1.e-5||std::atan2(delta.head<2>().norm(),delta.z())>m_cfg.bridge_slope+1.e-5)return reject(5);
         Node target(junction.cast<float>(),float(r));
-        if(!clear(from,target))return false;
+        if(!clear(from,target))return reject(6);
         auto mesh=get_mesh(anchor,45);its_merge_vertices(mesh);its_remove_degenerate_faces(mesh);
-        if(mesh.indices.empty()||mesh.vertices.empty())return false;
+        if(mesh.indices.empty()||mesh.vertices.empty())return reject(7);
         const SupportPoints tip{SupportPoint(contact.cast<float>(),float(pin))};
         const auto surface=assess_support_mesh_intersections(m_mesh,tip,mesh,penetr,100000);
         if(!surface.evaluated||surface.limited||surface.invalid_faces||
-           surface.reviewed_faces!=surface.support_faces||!surface.near_tip_pairs||surface.outside_tip_pairs)return false;
+           surface.reviewed_faces!=surface.support_faces||!surface.near_tip_pairs||surface.outside_tip_pairs){
+            if(m_anchor_rejections[8]==0)BOOST_LOG_TRIVIAL(warning)<<"Branch anchor surface review: evaluated="<<surface.evaluated<<" invalid="<<surface.invalid_faces<<" near="<<surface.near_tip_pairs<<" outside="<<surface.outside_tip_pairs<<" reviewed="<<surface.reviewed_faces<<" faces="<<surface.support_faces<<" limited="<<surface.limited;
+            return reject(8);
+        }
         const auto solid=assess_support_containment(m_mesh,tip,mesh,penetr,100000);
         const auto clean=[](const SupportContainmentDirection& v) {
             return v.evaluated&&!v.limited&&!v.invalid&&!v.ambiguous&&!v.outside_tip&&v.reviewed==v.vertices;
         };
-        if(solid.reverse_unavailable||!clean(solid.support_in_model)||!clean(solid.model_in_support))return false;
-        if(!add_subtree(from))return false;
+        if(solid.reverse_unavailable||!clean(solid.support_in_model)||!clean(solid.model_in_support)){
+            if(m_anchor_rejections[9]==0)BOOST_LOG_TRIVIAL(warning)<<"Branch anchor containment review: support near="<<solid.support_in_model.near_tip<<" outside="<<solid.support_in_model.outside_tip<<" ambiguous="<<solid.support_in_model.ambiguous<<" invalid="<<solid.support_in_model.invalid<<" reverse outside="<<solid.model_in_support.outside_tip<<" ambiguous="<<solid.model_in_support.ambiguous<<" invalid="<<solid.model_in_support.invalid<<" unavailable="<<solid.reverse_unavailable;
+            return reject(9);
+        }
+        if(!add_subtree(from))return reject(10);
         rods.push_back({begin,junction,r,r});
         anchors.push_back(anchor);
         return true;
@@ -214,7 +224,11 @@ public:
         m_failed=true;
     }
     bool complete() const {
-        return is_valid()&&(!roots.empty()||!anchors.empty())&&std::all_of(m_routed.begin(),m_routed.end(),[](bool b){return b;});
+        const bool ok=is_valid()&&(!roots.empty()||!anchors.empty())&&std::all_of(m_routed.begin(),m_routed.end(),[](bool b){return b;});
+        if(!ok&&model_anchor_enabled()){
+            BOOST_LOG_TRIVIAL(warning)<<"Branch anchor plan failed attempts="<<m_anchor_attempts<<" weight="<<m_anchor_rejections[0]<<" budget="<<m_anchor_rejections[1]<<" face="<<m_anchor_rejections[2]<<" normal="<<m_anchor_rejections[3]<<" dimensions="<<m_anchor_rejections[4]<<" angle="<<m_anchor_rejections[5]<<" rod="<<m_anchor_rejections[6]<<" empty="<<m_anchor_rejections[7]<<" surface="<<m_anchor_rejections[8]<<" containment="<<m_anchor_rejections[9]<<" topology="<<m_anchor_rejections[10];
+        }
+        return ok;
     }
 };
 }

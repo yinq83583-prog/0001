@@ -114,12 +114,13 @@ SupportTree::UPtr SupportTree::create(const SupportableMesh &sm,
     auto reject=[&](){baseline->set_head_width_result(requested,0,limited,true);return std::move(baseline);};
     if(limited||conflict||!sm.cfg.head_width_metadata_valid||!sm.cfg.head_widths_manual_contacts)return reject();
     const auto& oldheads=baseline->actual_completed_heads();
-    std::map<long,double> desired;
+    std::map<long,HeadWidthRequest> desired;
     for(const auto& r:sm.cfg.manual_head_widths){
-        if(!r.contact.allFinite()||!std::isfinite(r.width)||r.width<0.||r.width>5.)return reject();
+        if(!r.contact.allFinite()||!std::isfinite(r.width)||r.tip_shape<0||r.tip_shape>1||
+           !((r.width>=0.&&r.width<=5.)||(r.width==-1.&&r.tip_shape==1)))return reject();
         const Head* match=nullptr;size_t count=0;
         for(const auto& h:oldheads)if((h.pos-r.contact).norm()<.005){match=&h;++count;}
-        if(count!=1||!desired.emplace(match->id,r.width).second)return reject();
+        if(count!=1||!desired.emplace(match->id,r).second)return reject();
     }
 
     // Validate a complete reroute. The current normal routing remains the
@@ -138,8 +139,10 @@ SupportTree::UPtr SupportTree::create(const SupportableMesh &sm,
         const auto& next=*found->second;const auto wanted=desired.find(old.id);
         if(!old.pos.isApprox(next.pos,1e-7)||std::abs(old.r_pin_mm-next.r_pin_mm)>1e-7||
             std::abs(old.r_back_mm-next.r_back_mm)>1e-7||std::abs(old.penetration_mm-next.penetration_mm)>1e-7||
-            (wanted==desired.end()?std::abs(old.width_mm-next.width_mm)>1e-6||!old.dir.isApprox(next.dir,1e-6)
-                                  :std::abs(wanted->second-next.width_mm)>1e-6))return reject();
+            (wanted==desired.end()?std::abs(old.width_mm-next.width_mm)>1e-6||!old.dir.isApprox(next.dir,1e-6)||next.tip_shape!=old.tip_shape
+                                  :next.tip_shape!=wanted->second.tip_shape||
+                                   (wanted->second.width<0.?std::abs(old.width_mm-next.width_mm)>1e-6||!old.dir.isApprox(next.dir,1e-6):
+                                       std::abs(wanted->second.width-next.width_mm)>1e-6)))return reject();
     }
     // Compare actual whole-tree model intersection findings as well as
     // the native routed head identities. Reject incomplete review or any

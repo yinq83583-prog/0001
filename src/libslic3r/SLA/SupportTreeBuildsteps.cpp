@@ -711,14 +711,18 @@ void SupportTreeBuildsteps::filter()
     // Only unique real physical support contacts can carry a requested
     // connecting length. The completed tree verifies the entire result.
     std::vector<double> requested_width;
-    if(!m_cfg.manual_head_widths.empty())requested_width.assign(m_support_pts.size(),std::numeric_limits<double>::quiet_NaN());
+    std::vector<int> requested_shape;
+    if(!m_cfg.manual_head_widths.empty()){
+        requested_width.assign(m_support_pts.size(),std::numeric_limits<double>::quiet_NaN());
+        requested_shape.assign(m_support_pts.size(),0);
+    }
     for(const auto& request:m_cfg.manual_head_widths){
         size_t match=0,count=0;
         for(size_t i=0;i<m_support_pts.size();++i)if((m_support_pts[i].pos.cast<double>()-request.contact).norm()<.005){match=i;++count;}
-        if(count==1)requested_width[match]=request.width;
+        if(count==1){if(request.width>=0.)requested_width[match]=request.width;requested_shape[match]=request.tip_shape;}
     }
     std::function<void(unsigned, size_t, double)> filterfn;
-    filterfn = [this, &nmls, &heads, &filterfn, &requested_width](unsigned fidx, size_t i, double back_r) {
+    filterfn = [this, &nmls, &heads, &filterfn, &requested_width, &requested_shape](unsigned fidx, size_t i, double back_r) {
         m_thr();
 
         auto n = nmls.row(Eigen::Index(i));
@@ -807,6 +811,7 @@ void SupportTreeBuildsteps::filter()
         if (t.distance() > w && hp(Z) + w * nn(Z) >= m_builder.ground_level) {
             Head &h = heads[fidx];
             h.id = fidx; h.dir = nn; h.width_mm = lmin; h.r_back_mm = back_r;
+            h.tip_shape=requested_shape.empty()?0:requested_shape[fidx];
         } else if (back_r > m_cfg.head_fallback_radius_mm) {
             filterfn(fidx, i, m_cfg.head_fallback_radius_mm);
         }

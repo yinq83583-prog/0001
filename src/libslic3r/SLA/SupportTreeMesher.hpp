@@ -40,7 +40,7 @@ indexed_triangle_set cylinder(double       r,
 indexed_triangle_set pinhead(double r_pin,
                              double r_back,
                              double length,
-                             size_t steps = 45);
+                             size_t steps = 45,int tip_shape=0);
 
 indexed_triangle_set halfcone(double       baseheight,
                               double       r_bottom,
@@ -50,7 +50,7 @@ indexed_triangle_set halfcone(double       baseheight,
 
 inline indexed_triangle_set get_mesh(const Head &h, size_t steps)
 {
-    indexed_triangle_set mesh = pinhead(h.r_pin_mm, h.r_back_mm, h.width_mm, steps);
+    indexed_triangle_set mesh = pinhead(h.r_pin_mm, h.r_back_mm, h.width_mm, steps,h.tip_shape);
 
     for (auto& p : mesh.vertices) p.z() -= (h.fullwidth() - h.r_back_mm);
 

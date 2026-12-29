@@ -84,6 +84,7 @@ struct Head: public SupportTreeNode {
     double r_pin_mm = 0.5;
     double width_mm = 2;
     double penetration_mm = 0.5;
+    int tip_shape=0; // 0 original native round cap, 1 narrowed needle cap
 
     
     // If there is a pillar connecting to this head, then the id will be set.

@@ -3292,6 +3292,61 @@ TEST_CASE("SLA native independent lower pillar diameter creates a real tapered s
     REQUIRE(old.objects.size()==1);const auto* old_saved=old.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(old_saved);CHECK(old_saved->value==encoded);
 }
 
+TEST_CASE("SLA independent native needle contact terminal preserves its centerline, penetration and existing routed head", "[Model][SLA]")
+{
+    auto round=sla::pinhead(.3,.5,1.,45,0),needle=sla::pinhead(.3,.5,1.,45,1);
+    REQUIRE(round.vertices.size()==needle.vertices.size());CHECK(round.indices==needle.indices);
+    size_t narrowed=0;
+    for(size_t i=0;i<round.vertices.size();++i){
+        CHECK(round.vertices[i].z()==needle.vertices[i].z());
+        CHECK(needle.vertices[i].head<2>().norm()<=round.vertices[i].head<2>().norm()+1.e-6);
+        if((needle.vertices[i]-round.vertices[i]).norm()>1.e-5)++narrowed;
+    }
+    REQUIRE(narrowed>0);CHECK(std::abs(its_volume(needle))<std::abs(its_volume(round)));
+    const auto cube=make_cube(20,20,10);
+    const sla::SupportPoints pts{sla::SupportPoint(Vec3f(6,10,0),.3f,false),sla::SupportPoint(Vec3f(12,10,0),.3f,false)};
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=18.;cfg.ground_facing_only=true;
+    cfg.head_front_radius_mm=.3;cfg.head_penetration_mm=.25;cfg.head_width_mm=1.;cfg.head_back_radius_mm=.5;
+    const auto original=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(original);
+    const auto before=original->head_width_report();REQUIRE(before.heads.size()==2);const auto chosen=before.heads.front();
+    REQUIRE(sla::edit_head_shape_request(cfg.manual_head_widths,chosen.contact,1));
+    const auto encoded=sla::serialize_head_width_requests(cfg.manual_head_widths);REQUIRE(encoded.rfind("v2 ",0)==0);
+    std::vector<sla::HeadWidthRequest> decoded;REQUIRE(sla::parse_head_width_requests(encoded,decoded));REQUIRE(decoded.size()==1);
+    CHECK(decoded.front().tip_shape==1);CHECK(decoded.front().width==-1.);
+    REQUIRE(sla::edit_head_width_request(decoded,chosen.contact,1.3));
+    REQUIRE(sla::edit_head_width_request(decoded,chosen.contact,std::nullopt));REQUIRE(decoded.size()==1);CHECK(decoded.front().tip_shape==1);
+    REQUIRE(sla::edit_head_shape_request(decoded,chosen.contact,0));CHECK(decoded.empty());
+    const auto modified=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(modified);
+    const auto after=modified->head_width_report();REQUIRE(after.applied==1);CHECK_FALSE(after.blocked);REQUIRE(after.heads.size()==before.heads.size());
+    for(const auto& old:before.heads){
+        const auto found=std::find_if(after.heads.begin(),after.heads.end(),[&](const auto& h){return h.id==old.id;});REQUIRE(found!=after.heads.end());
+        CHECK(found->contact.isApprox(old.contact,1e-7));CHECK(found->direction.isApprox(old.direction,1e-7));CHECK(found->width==Catch::Approx(old.width));
+        CHECK(found->penetration==Catch::Approx(old.penetration));CHECK(found->exposed_length==Catch::Approx(old.exposed_length));
+        CHECK(found->tip_shape==(old.id==chosen.id?1:0));
+    }
+    CHECK(std::abs(its_volume(modified->retrieve_mesh(sla::MeshType::Support)))<std::abs(its_volume(original->retrieve_mesh(sla::MeshType::Support))));
+    Model project;auto* object=project.add_object();object->add_volume(cube,false);
+    auto* instance=object->add_instance();instance->set_offset(Vec3d(35,25,0));object->sla_support_points=pts;object->sla_points_status=sla::PointsStatus::UserModified;
+    object->config.set_key_value("support_manual_head_widths",new ConfigOptionString(encoded));
+    const Vec3d world=instance->get_matrix()*chosen.contact;
+    ScopedSlic3rTemporaryDir temp("entropy_needle_3mf");project.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const auto path=(temp.path()/"needle-native.3mf").string();StoreParams sp;sp.path=path.c_str();sp.model=&project;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(path.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    auto check_reopened=[&](Model& model){
+        REQUIRE(model.objects.size()==1);const auto* restored=model.objects.front();REQUIRE(restored->instances.size()==1);
+        const auto* value=restored->config.get().option<ConfigOptionString>("support_manual_head_widths");REQUIRE(value);
+        std::vector<sla::HeadWidthRequest> requests;REQUIRE(sla::parse_head_width_requests(value->value,requests));REQUIRE(requests.size()==1);
+        CHECK(requests.front().tip_shape==1);CHECK(requests.front().width==-1.);
+        REQUIRE((restored->instances.front()->get_matrix()*requests.front().contact-world).norm()<.001);
+    };
+    check_reopened(reopened);
+    const auto legacy=(temp.path()/"needle-legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&project,&config,false));
+    Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));check_reopened(old);
+}
+
 TEST_CASE("SLA independent manually saved native head widths reroute atomically and keep the original tree when unverified", "[Model][SLA]")
 {
     const auto cube=make_cube(20,20,10);

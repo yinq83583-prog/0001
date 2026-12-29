@@ -44729,3 +44729,19 @@ msgstr "已应用独立柱体下端尺寸"
 
 msgid "Blocked lower shaft dimensions retained the generated width."
 msgstr "受阻的下端尺寸保留原生生成宽度。"
+
+
+msgid "Native contact tip shape"
+msgstr "原生接触尖端形状"
+
+
+msgid "Native round tip"
+msgstr "原生圆端"
+
+
+msgid "Native needle tip"
+msgstr "原生针端"
+
+
+msgid "Edit the connecting width (0–5 mm) and round or needle terminal shape of a real manually saved native contact head. Needle narrows the actual spherical front while retaining the original seam, centerline and penetration. Both complete native trees are compared; any unverified change retains the original tree. Verify printing strength separately."
+msgstr "编辑实际手动保存的原生接触头连接宽度（0–5 mm）及圆端/针端形状。针端缩窄真实球形前端并保留原接缝、轴心和嵌入深度。对比两棵实际原生支撑树，未验证的改动保留原树。打印强度需单独验证。"

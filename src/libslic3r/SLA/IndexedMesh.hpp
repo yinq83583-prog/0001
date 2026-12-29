@@ -234,14 +234,16 @@ struct PedestalSizeInspection {
         top_diameter=0.,pillar_diameter=0.;
     bool actual_square=false;
 };
-struct HeadWidthRequest {Vec3d contact=Vec3d::Zero();double width=0.;};
+struct HeadWidthRequest {Vec3d contact=Vec3d::Zero();double width=0.;int tip_shape=0;}; // v2: -1 width retains original, 1 native needle
 struct HeadWidthInspection {
     size_t id=0;Vec3d contact=Vec3d::Zero(),direction=Vec3d::Zero();
     double width=0.,front_diameter=0.,back_diameter=0.,penetration=0.,exposed_length=0.;
+    int tip_shape=0;
 };
 struct HeadWidthReport {size_t requested=0,applied=0;bool limited=false,blocked=false;std::vector<HeadWidthInspection> heads;};
 bool parse_head_width_requests(const std::string& value,std::vector<HeadWidthRequest>& out);
 std::string serialize_head_width_requests(const std::vector<HeadWidthRequest>& requests);
+bool edit_head_shape_request(std::vector<HeadWidthRequest>& requests,const Vec3d& contact,int shape);
 bool edit_head_width_request(std::vector<HeadWidthRequest>& requests,const Vec3d& contact,std::optional<double> width);
 struct PedestalSizeReport {
     size_t requested=0,applied=0;

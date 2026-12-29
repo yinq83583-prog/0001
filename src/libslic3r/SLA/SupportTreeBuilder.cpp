@@ -1175,7 +1175,7 @@ HeadWidthReport SupportTreeBuilder::head_width_report() const
         if(!h.is_valid()||!h.pos.allFinite()||!h.dir.allFinite()||!std::isfinite(h.width_mm)||
             !std::isfinite(h.r_pin_mm)||!std::isfinite(h.r_back_mm)||!std::isfinite(h.penetration_mm))continue;
         if(out.heads.size()>=500){out.limited=true;break;}
-        out.heads.push_back({size_t(h.id),h.pos,h.dir,h.width_mm,2.*h.r_pin_mm,2.*h.r_back_mm,h.penetration_mm,h.fullwidth()});
+        out.heads.push_back({size_t(h.id),h.pos,h.dir,h.width_mm,2.*h.r_pin_mm,2.*h.r_back_mm,h.penetration_mm,h.fullwidth(),h.tip_shape});
     }
     return out;
 }

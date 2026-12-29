@@ -2481,6 +2481,21 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
         for(size_t i=0;i<model.objects.size();++i){
             auto* object=model.objects[i];
+            const auto& origin_shift=cross_mini_origin_shifts[i];
+            if(origin_shift.squaredNorm()>0.){
+                // v2 actual contact-shape records explicitly use physical
+                // object-local contact coordinates, so preserve them
+                // through the same native origin normalization.
+                const auto* heads=object->config.get().option<ConfigOptionString>("support_manual_head_widths");
+                if(heads&&heads->value.rfind("v2 ",0)==0){
+                    std::vector<sla::HeadWidthRequest> requests;
+                    if(!sla::parse_head_width_requests(heads->value,requests)){add_error("Invalid saved SLA head configuration");return false;}
+                    for(auto& request:requests)request.contact-=origin_shift;
+                    const auto encoded=sla::serialize_head_width_requests(requests);
+                    if(encoded.empty()){add_error("Invalid remapped SLA head configuration");return false;}
+                    object->config.set_key_value("support_manual_head_widths",new ConfigOptionString(encoded));
+                }
+            }
             const auto* value=object->config.get().option<ConfigOptionString>("support_cross_mini_links");
             if(!value||value->value.empty())continue;
             std::vector<sla::CrossMiniSavedLink> links;

@@ -1,4 +1,5 @@
 #include "SupportTreeMesher.hpp"
+#include <algorithm>
 #include "libslic3r/libslic3r.h"
 #include <cmath>
 #include <vector>
@@ -167,7 +168,7 @@ indexed_triangle_set cylinder(double r, double h, size_t ssteps, const Vec3d &sp
 indexed_triangle_set pinhead(double r_pin,
                              double r_back,
                              double length,
-                             size_t steps)
+                             size_t steps,int tip_shape)
 {
     assert(steps > 0);
     assert(length >= 0.);
@@ -200,6 +201,20 @@ indexed_triangle_set pinhead(double r_pin,
     auto &&s1 = sphere(r_back, make_portion(0, PI / 2 + phi), detail);
     auto &&s2 = sphere(r_pin, make_portion(PI / 2 + phi, PI), detail);
 
+    // Native needle terminal is a true radial subset of the existing
+    // spherical front. Keep its seam, centerline, penetration and rear
+    // junction untouched. Every ring has the same original Z position.
+    // The near-tip section narrows progressively to 45% of the original
+    // radial profile; no triangle is added outside the old cap.
+    if(tip_shape==1&&!s2.vertices.empty()){
+        float z0=s2.vertices.front().z(),z1=z0;
+        for(const auto& p:s2.vertices){z0=std::min(z0,p.z());z1=std::max(z1,p.z());}
+        if(z1>z0)for(auto& p:s2.vertices){
+            const float t=std::clamp((p.z()-z0)/(z1-z0),0.f,1.f);
+            const float scale=1.f-.55f*t;
+            p.x()*=scale;p.y()*=scale;
+        }
+    }
     for (auto &p : s2.vertices) p.z() += h;
 
     its_merge(mesh, s1);

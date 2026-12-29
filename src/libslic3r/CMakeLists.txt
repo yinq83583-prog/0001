@@ -500,6 +500,10 @@ set(lisbslic3r_sources
     SLA/SupportTreeBuildsteps.hpp
     SLA/SupportTree.cpp
     SLA/SupportTree.hpp
+    BranchingTree/BranchingTree.hpp
+    BranchingTree/BranchingTree.cpp
+    BranchingTree/PointCloud.hpp
+    BranchingTree/PointCloud.cpp
     SLA/SupportTreeMesher.cpp
     SLA/SupportTreeMesher.hpp
     SlicesToTriangleMesh.cpp

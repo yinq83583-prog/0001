@@ -32,6 +32,8 @@
 #include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/SLA/SupportBrush.hpp"
 #include "libslic3r/SLA/SupportTreeBuilder.hpp"
+#include "libslic3r/BranchingTree/BranchingTree.hpp"
+#include "libslic3r/BranchingTree/PointCloud.hpp"
 #include "libslic3r/SLA/SupportTreeMesher.hpp"
 #include <Eigen/Geometry>
 #include <limits>
@@ -1385,6 +1387,54 @@ TEST_CASE("SLA printer preset transition has no FDM extruder variant options", "
     CHECK(bundle.printers.get_edited_preset().config.option("extruder_type") != nullptr);
 }
 
+
+TEST_CASE("Prusa branching topology core routes a real Y shape and rejects unavailable paths", "[Model][SLA]")
+{
+    using namespace Slic3r::branchingtree;
+    struct Recorder : Builder {
+        bool allow=true,valid=true;size_t mergers=0,ground=0,bridges=0,rejected=0;
+        int root=Node::ID_NONE;Vec3f merge=Vec3f::Zero();
+        bool add_bridge(const Node&,const Node&) override {++bridges;return allow;}
+        bool add_merger(const Node& a,const Node& b,const Node& n) override {
+            if(allow){++mergers;merge=n.pos;CHECK(n.pos.z()<a.pos.z());CHECK(n.pos.z()<b.pos.z());}
+            return allow;
+        }
+        bool add_ground_bridge(const Node& a,const Node& b) override {
+            if(allow){++ground;root=a.id;CHECK(b.pos.z()==0.f);}return allow;
+        }
+        bool add_mesh_bridge(const Node&,const Node&) override {return false;}
+        void report_unroutable(const Node&) override {++rejected;}
+        bool is_valid() const override {return valid;}
+    };
+    Properties props;props.ground_level(0.).max_slope(PI/4.).max_branch_length(20.);
+    const std::vector<Node> leaves{{Vec3f(-2,0,10),.5f},{Vec3f(2,0,10),.5f}};
+    const std::vector<Node> bed{{Vec3f(0,0,0),.5f}};
+    auto point=find_merge_pt(leaves[0].pos,leaves[1].pos,float(PI/4.));REQUIRE(point);
+    CHECK(point->x()==Catch::Approx(0.).margin(1.e-5));CHECK(point->z()==Catch::Approx(8.).margin(1.e-5));
+    auto vertical=find_merge_pt(Vec3f(1,1,5),Vec3f(1,1,7),float(PI/4.));REQUIRE(vertical);
+    CHECK(vertical->isApprox(Vec3f(1,1,5),1.e-6f));
+    CHECK_FALSE(find_merge_pt(Vec3f(1,1,5),Vec3f(1,1,5),float(PI/4.)));
+    PointCloud cloud({},bed,leaves,props);Recorder actual;build_tree(cloud,actual);
+    REQUIRE(actual.mergers==1);REQUIRE(actual.ground==1);CHECK(actual.rejected==0);
+    CHECK(actual.merge.isApprox(Vec3f(0,0,8),1.e-4f));
+    std::vector<int> mapped;
+    traverse(cloud,size_t(actual.root),[&](const Node& node){const int leaf=cloud.get_leaf_id(node.id);if(leaf>=0)mapped.push_back(leaf);});
+    std::sort(mapped.begin(),mapped.end());const std::vector<int> expected{0,1};CHECK(mapped==expected);
+    CHECK(cloud.find(size_t(-1))==nullptr);
+    PointCloud blocked({},bed,leaves,props);Recorder refusal;refusal.allow=false;build_tree(blocked,refusal);
+    CHECK(refusal.mergers==0);CHECK(refusal.ground==0);CHECK(refusal.rejected==2);
+    PointCloud canceled({},bed,leaves,props);Recorder stop;stop.valid=false;build_tree(canceled,stop);
+    CHECK(stop.mergers==0);CHECK(stop.ground==0);CHECK(stop.rejected==0);
+    Properties restricted;restricted.ground_level(0.).max_slope(PI/4.).max_branch_length(1.);
+    PointCloud limited({},bed,leaves,restricted);Recorder no_long;build_tree(limited,no_long);
+    CHECK(no_long.mergers==0);CHECK(no_long.ground==0);CHECK(no_long.rejected==2);
+    const auto cube=make_cube(2,2,2);const auto samples=sample_mesh(cube.its,.5);
+    REQUIRE_FALSE(samples.empty());for(const auto& n:samples)CHECK(n.pos.allFinite());
+    CHECK_THROWS_AS(sample_mesh(cube.its,0.),std::runtime_error);
+    CHECK_THROWS_AS(sample_mesh(make_cube(2000,2000,2000).its,.01),std::runtime_error);
+    Properties invalid;invalid.max_branch_length(0.);
+    CHECK_THROWS_AS((PointCloud({},bed,leaves,invalid)),std::runtime_error);
+}
 
 TEST_CASE("Native SLA object slicing mode uses the real winding rule and persists independent override", "[Model][SLA]")
 {

@@ -574,3 +574,7 @@ The object-level round, needle, cone, cylinder and square terminal setting now a
 ### Build 254 — 原版原生强制/阻止支撑区域及自动点限定
 
 基于官方PrusaSlicer version_2.9.7 的 SLA真实 modifier 过滤：当前原生模型中的 SUPPORT_ENFORCER/BLOCKER 作为非打印区域体，在对象实际坐标及原始物理层网格分别切片；只筛选真实自动候选点，强制区域优先于阻止区域、仅强制模式无强制区时无自动点，手动UserModified支撑点保留。区域体增删/位置变化使真实对象重新从原生切片及支撑生成，不依赖旧几何缓存。新增对象及SLA全局继承的 support_enforcers_only；GUI实际对象模式及创建可移动/缩放的独立非打印强制/阻止区域盒，单步undo。原生真实多个区域重叠、无区域、删除变化、手动点独立、BBS/legacy 3MF数据往返；真实GUI创建区域、设置仅强制、手动点不变及两次undo待CI。此逻辑过滤实际候选而非保证每个enforcer都有支撑、也不计算实际材料强度。253+254通过后原版21同名缺项中已解决2项真实功能，余下19项须继续核对真实自动分支算法及其字段，不以名称数量冒充模块完成率。
+
+### Build 255 — 官方Prusa分支支撑拓扑核心移植（内部基础，尚未公开自动分支树选项）
+
+来源官方AGPL PrusaSlicer version_2.9.7 的 BranchingTree/BranchingTree.hpp/.cpp、PointCloud.hpp/.cpp，以及 SupportTreeUtils.hpp 的实际向下几何锥交点逻辑，保留原作者及许可标注。复用本fork真实Tesselate、igl采样、MutablePriorityQueue 与Boost Rtree；明确浮点Vec3f索引和原生边界，处理相同XY、无效/近平行交点、无效坐标/网格/参数/节点、取消和实际采样/节点上限，避免无路由重复扣计/无界重试及深递归。Native验证真实两叶Y汇合、底部路由、原节点映射、拒绝分支及无路由、长度限制、取消、垂直退化、实际三角网格抽样和拒绝超限。此次只迁移真实拓扑核心与native测试，不将模拟/回调测试几何当作可打印的原生支撑实体，不新增空壳支撑算法按钮或虚假GUI门；已有272项实际GUI回归全部保留。后续需接入本fork实际接触头、不同径杆、节点、底座/锚点、真实模型净空、手工结构覆盖及对象配置作用域，才算自动分支树功能完成。19个剩余对象字段差距仍需真实移植（253/254成功后），不能以本内部模块宣称完成。

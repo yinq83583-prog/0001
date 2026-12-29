@@ -846,10 +846,17 @@ ModelVolumeType type_from_string(const std::string &s)
                     _extract_custom_gcode_per_print_z_from_archive(archive, stat);
                 }
                 */
+                // Import only the explicitly identified SLA resin metadata
+                // supported by this fork. The legacy FDM/global configuration
+                // import remains disabled; never apply an arbitrary printer
+                // or material profile from a geometry-only legacy 3MF.
+                if (boost::algorithm::iequals(name, PRINT_CONFIG_FILE)) {
+                    _extract_print_config_from_archive(archive, stat, config, config_substitutions, filename);
+                }
                 // Drain hole metadata belongs to the geometry, not the printer
                 // preset. Read both legacy cylinders and version-2 frustums even
                 // when the rest of the legacy print metadata is not imported.
-                if (boost::algorithm::iequals(name, SLA_DRAIN_HOLES_FILE)) {
+                else if (boost::algorithm::iequals(name, SLA_DRAIN_HOLES_FILE)) {
                     _extract_sla_drain_holes_from_archive(archive, stat);
                 }
                 else if (boost::algorithm::iequals(name, MODEL_CONFIG_FILE)) {
@@ -1079,22 +1086,52 @@ ModelVolumeType type_from_string(const std::string &s)
         DynamicPrintConfig& config, ConfigSubstitutionContext& config_substitutions,
         const std::string& archive_filename)
     {
-        if (stat.m_uncomp_size > 0) {
-            std::string buffer((size_t)stat.m_uncomp_size, 0);
-            mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
-            if (res == 0) {
-                add_error("Error while reading config data to buffer");
-                return;
-            }
-            //FIXME Loading a "will be one day a legacy format" of configuration in a form of a G-code comment.
-            // Each config line is prefixed with a semicolon (G-code comment), that is ugly.
-
-            // Replacing the legacy function with load_from_ini_string_commented leads to issues when
-            // parsing 3MFs from before PrusaSlicer 2.0.0 (which can have duplicated entries in the INI.
-            // See https://github.com/prusa3d/PrusaSlicer/issues/7155. We'll revert it for now.
-            //config_substitutions.substitutions = config.load_from_ini_string_commented(std::move(buffer), config_substitutions.rule);
-            ConfigBase::load_from_gcode_string_legacy(config, buffer.data(), config_substitutions);
+        // Only import this bounded, typed subset. The old whole-profile
+        // reader was deliberately disabled in the Orca fork. Keep arbitrary
+        // FDM settings, device parameters and commands out of this path.
+        constexpr size_t max_resin_metadata_bytes = 4 * 1024 * 1024;
+        if (stat.m_uncomp_size == 0 || stat.m_uncomp_size > max_resin_metadata_bytes)
+            return;
+        std::string buffer(size_t(stat.m_uncomp_size), '\0');
+        if (!mz_zip_reader_extract_file_to_mem(&archive,stat.m_filename,buffer.data(),buffer.size(),0)) {
+            add_error("Error while reading SLA resin metadata");
+            return;
         }
+        const std::array<std::string,3> allowed{"zcorrection_layers","material_notes","material_uuid"};
+        std::map<std::string,std::string> fields;
+        std::istringstream input(buffer);
+        for(std::string line;std::getline(input,line);){
+            if(!line.empty()&&line.back()=='\r')line.pop_back();
+            if(line.rfind("; ",0)!=0)continue;
+            const size_t sep=line.find(" = ",2);
+            if(sep==std::string::npos)continue;
+            const std::string key=line.substr(2,sep-2);
+            if(key!="printer_technology"&&std::find(allowed.begin(),allowed.end(),key)==allowed.end())continue;
+            if(!fields.emplace(key,line.substr(sep+3)).second){
+                add_error("Duplicate legacy SLA resin metadata key");return;
+            }
+        }
+        const auto technology=fields.find("printer_technology");
+        if(technology==fields.end()||technology->second!="SLA")return;
+        DynamicPrintConfig parsed;
+        ConfigSubstitutionContext local{config_substitutions.rule};
+        try{
+            for(const auto& key:allowed){
+                const auto it=fields.find(key);
+                if(it!=fields.end())parsed.set_deserialize(key,it->second,local);
+            }
+            if(const auto* z=parsed.option<ConfigOptionInt>("zcorrection_layers");z&&z->value<0){
+                add_error("Invalid negative SLA resin exposure compensation");return;
+            }
+        }catch(const std::exception&){
+            add_error("Invalid legacy SLA resin metadata");return;
+        }
+        // Retain the explicitly declared technology only when these resin
+        // settings were actually present. No unrelated profile is restored.
+        if(parsed.keys().empty())return;
+        config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+        for(const auto& key:allowed)
+            if(const auto* opt=parsed.option(key))config.set_key_value(key,opt->clone());
     }
 
     void _3MF_Importer::_extract_layer_heights_profile_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)

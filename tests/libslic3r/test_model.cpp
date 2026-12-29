@@ -9103,4 +9103,31 @@ TEST_CASE("Native SLA resin Z exposure compensation intersects real model sectio
     for(const std::string key:{"material_notes","material_uuid"}){
         REQUIRE(loaded.option<ConfigOptionString>(key));CHECK(loaded.option<ConfigOptionString>(key)->value==config.option<ConfigOptionString>(key)->value);
     }
+    REQUIRE(loaded.option<ConfigOptionEnum<PrinterTechnology>>("printer_technology"));
+    CHECK(loaded.option<ConfigOptionEnum<PrinterTechnology>>("printer_technology")->value==ptSLA);
+
+    // Actual native project JSON as well as the limited legacy reader.
+    model.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig native_config=DynamicPrintConfig::full_print_config();
+    native_config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    for(const std::string key:{"zcorrection_layers","material_notes","material_uuid"})
+        native_config.set_key_value(key,config.option(key)->clone());
+    const auto native=(temp.path()/"resin-native.3mf").string();
+    StoreParams sp;sp.path=native.c_str();sp.model=&model;sp.config=&native_config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model native_reopened;native_reopened.set_backup_path((temp.path()/"native-backup").string());
+    DynamicPrintConfig native_loaded;ConfigSubstitutionContext nc{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* p:presets)delete p;});
+    bool bbl=false,orca=false;Semver version;
+    REQUIRE(load_bbs_3mf(native.c_str(),&native_loaded,&nc,&native_reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    for(const std::string key:{"zcorrection_layers","material_notes","material_uuid"}){
+        REQUIRE(native_loaded.option(key));CHECK(native_loaded.option(key)->serialize()==config.option(key)->serialize());
+    }
+
+    // An FDM geometry-only legacy file may carry unknown SLA keys but must
+    // never switch technology or inject a resin profile.
+    auto foreign=config;foreign.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptFFF));
+    const auto fdm=(temp.path()/"fdm.3mf").string();REQUIRE(store_3mf(fdm.c_str(),&model,&foreign,false));
+    Model fdm_opened;DynamicPrintConfig fdm_loaded;ConfigSubstitutionContext fc{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(fdm.c_str(),fdm_loaded,fc,&fdm_opened,false));
+    for(const std::string key:{"zcorrection_layers","material_notes","material_uuid"})CHECK_FALSE(fdm_loaded.has(key));
 }

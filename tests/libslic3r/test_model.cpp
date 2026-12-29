@@ -9035,3 +9035,66 @@ TEST_CASE("Native SLA branching object profile selects real support tree and ind
         REQUIRE(v);REQUIRE(b);REQUIRE(l);CHECK(b->serialize()==v->serialize());CHECK(l->serialize()==v->serialize());
     }
 }
+
+TEST_CASE("Native SLA resin Z exposure compensation intersects real model sections only and preserves material data", "[Model][SLA]")
+{
+    Model model;auto* object=model.add_object();
+    auto mesh=make_cube(10.,10.,4.);
+    for(auto& v:mesh.its.vertices)v.x()+=.5f*v.z();
+    object->add_volume(TriangleMesh(mesh.its),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(30.,30.,0.));
+    object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;
+    options.display_width.value=120.;options.display_height.value=80.;
+    options.display_pixels_x.value=240;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.display_mirror_x.value=false;options.display_mirror_y.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    auto config=DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options));
+    config.set_key_value("zcorrection_layers",new ConfigOptionInt(0));
+    auto process=[&](){
+        print.apply(model,config);
+        PrintBase::TaskParams task;task.to_object_step=slaposObjectSlice;print.set_task(task);print.process();print.finalize();
+        REQUIRE(print.objects().size()==1);REQUIRE(print.is_step_done(slaposObjectSlice));
+        return print.objects().front()->get_model_slices();
+    };
+    const auto original=process();REQUIRE(original.size()>=5);
+    const auto measure=[](const ExPolygons& polys){double a=0.;for(const auto& p:polys)a+=p.area()*SCALING_FACTOR*SCALING_FACTOR;return a;};
+    REQUIRE(measure(original.front())>0.);
+    config.set_key_value("zcorrection_layers",new ConfigOptionInt(2));
+    const auto corrected=process();REQUIRE(corrected.size()==original.size());
+    bool reduced=false;
+    for(size_t i=0;i<original.size();++i){
+        auto reference=original[i];
+        for(size_t k=1;k<=std::min(i,size_t(2));++k)reference=intersection_ex(reference,original[i-k]);
+        CHECK(measure(corrected[i])==Catch::Approx(measure(reference)).margin(1.e-6));
+        CHECK(measure(diff_ex(corrected[i],reference))<1.e-6);
+        CHECK(measure(diff_ex(reference,corrected[i]))<1.e-6);
+        CHECK(measure(diff_ex(corrected[i],original[i]))<1.e-6);
+        reduced|=measure(original[i])-measure(corrected[i])>1.e-3;
+    }
+    CHECK(reduced);CHECK(measure(corrected.front())==Catch::Approx(measure(original.front())));
+    config.set_key_value("zcorrection_layers",new ConfigOptionInt(0));
+    const auto restored=process();REQUIRE(restored.size()==original.size());
+    for(size_t i=0;i<original.size();++i){
+        CHECK(measure(diff_ex(restored[i],original[i]))<1.e-6);
+        CHECK(measure(diff_ex(original[i],restored[i]))<1.e-6);
+    }
+    const auto& keys=Preset::sla_material_options();
+    for(const std::string key:{"zcorrection_layers","material_notes","material_uuid"})
+        CHECK(std::find(keys.begin(),keys.end(),key)!=keys.end());
+    config.set_key_value("zcorrection_layers",new ConfigOptionInt(2));
+    config.set_key_value("material_notes",new ConfigOptionString("Resin batch A17\nCalibration notes: geometry only"));
+    config.set_key_value("material_uuid",new ConfigOptionString("batch-A17"));
+    ScopedSlic3rTemporaryDir temp("entropy_sla_z_compensation");
+    const auto legacy=(temp.path()/"resin.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&model,&config,false));
+    Model reopened;DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(legacy.c_str(),loaded,ctxt,&reopened,false));
+    REQUIRE(loaded.option<ConfigOptionInt>("zcorrection_layers"));CHECK(loaded.option<ConfigOptionInt>("zcorrection_layers")->value==2);
+    for(const std::string key:{"material_notes","material_uuid"}){
+        REQUIRE(loaded.option<ConfigOptionString>(key));CHECK(loaded.option<ConfigOptionString>(key)->value==config.option<ConfigOptionString>(key)->value);
+    }
+}

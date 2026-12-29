@@ -515,6 +515,31 @@ void SLAPrint::Steps::slice_model(SLAPrintObject &po)
     // We apply the printer correction offset here.
     apply_printer_corrections(po, soModel);
 
+    // PrusaSlicer 2.9.7, SLA/ZCorrection.cpp, AGPL-3.0-or-later:
+    // restrict each model slice to the common material of the requested
+    // preceding physical layers. Retain the first layer and never modify
+    // support or pad slices. Work from immutable uncured sections so that
+    // a two-layer correction never becomes a cumulative intersection.
+    const int correction_layers = m_print->m_material_config.zcorrection_layers.getInt();
+    if (correction_layers < 0)
+        throw SlicingError(L("Z exposure compensation layers cannot be negative."));
+    if (correction_layers > 0 && !po.m_model_slices.empty()) {
+        const auto& original = po.m_model_slices;
+        std::vector<ExPolygons> corrected(original.size());
+        sla::ccr::for_each(size_t(0), original.size(), [&](size_t i) {
+            m_print->throw_if_canceled();
+            ExPolygons section = original[i];
+            const size_t count = std::min(i, size_t(correction_layers));
+            for(size_t k=1; k<=count && !section.empty(); ++k) {
+                if (k % 16 == 0) m_print->throw_if_canceled();
+                section = intersection_ex(section, original[i-k]);
+            }
+            corrected[i] = std::move(section);
+        });
+        m_print->throw_if_canceled();
+        po.m_model_slices.swap(corrected);
+    }
+
     if (po.m_config.supports_enable.getBool() || po.m_config.pad_enable.getBool())
         po.m_supportdata.reset(new SLAPrintObject::SupportData(po.get_mesh_to_print()));
     else

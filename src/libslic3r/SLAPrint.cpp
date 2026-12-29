@@ -781,6 +781,9 @@ StringObjectException SLAPrint::validate(std::vector<StringObjectException> *war
         if (!pval.empty()) return {pval, po};
     }
 
+    if (m_material_config.zcorrection_layers.getInt() < 0)
+        return {L("Z exposure compensation layers cannot be negative.")};
+
     double expt_max = m_printer_config.max_exposure_time.getFloat();
     double expt_min = m_printer_config.min_exposure_time.getFloat();
     double expt_cur = m_material_config.exposure_time.getFloat();
@@ -3548,6 +3551,7 @@ bool SLAPrint::invalidate_state_by_config_options(const std::vector<t_config_opt
         "material_correction_x",
         "material_correction_y",
         "material_correction_z",
+        "zcorrection_layers",
         "relative_correction",
         "relative_correction_x",
         "relative_correction_y",

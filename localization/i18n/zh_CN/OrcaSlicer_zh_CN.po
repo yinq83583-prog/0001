@@ -45033,3 +45033,21 @@ msgstr "自动"
 
 msgid "Invalid support parameters"
 msgstr "支撑参数无效"
+
+msgid "Z exposure compensation layers"
+msgstr "Z向串层曝光补偿层数"
+
+msgid "Intersect the model section with preceding layers to reduce cross-layer exposure bleed. Zero preserves the original model slices. Supports and pad are not compensated."
+msgstr "将模型当前截面与指定数量的前序层截面求交，减少串层曝光。0保留原始模型切片；支撑和底筏不参与补偿。"
+
+msgid "Resin material notes"
+msgstr "树脂材料备注"
+
+msgid "Record resin batch, calibration observations or material-specific notes."
+msgstr "记录树脂批次、标定观察或材料专用备注。"
+
+msgid "Resin material UUID"
+msgstr "树脂材料唯一标识"
+
+msgid "Z exposure compensation layers cannot be negative."
+msgstr "Z向串层曝光补偿层数不能为负数。"

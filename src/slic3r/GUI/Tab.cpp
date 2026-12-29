@@ -9796,6 +9796,7 @@ void TabSLAMaterial::build()
     {
         auto optgroup = page->new_optgroup(L("Material"));
         if (m_config->option("material_colour")) optgroup->append_single_option_line("material_colour");
+        if (m_config->option("material_type")) optgroup->append_single_option_line("material_type");
         if (m_config->option("bottle_cost")) optgroup->append_single_option_line("bottle_cost");
         if (m_config->option("bottle_volume")) optgroup->append_single_option_line("bottle_volume");
         if (m_config->option("bottle_weight")) optgroup->append_single_option_line("bottle_weight");
@@ -9810,6 +9811,11 @@ void TabSLAMaterial::build()
         auto optgroup = page->new_optgroup(L("Exposure"));
         if (m_config->option("exposure_time")) optgroup->append_single_option_line("exposure_time");
         if (m_config->option("initial_exposure_time")) optgroup->append_single_option_line("initial_exposure_time");
+        if (m_config->option("zcorrection_layers")) optgroup->append_single_option_line("zcorrection_layers");
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Resin material notes"));
+        if (m_config->option("material_notes")) optgroup->append_single_option_line("material_notes");
     }
 }
 

@@ -9365,6 +9365,26 @@ void PrintConfigDef::init_sla_params()
 
     // SLA Material settings.
 
+    // Z compensation is material specific, as in PrusaSlicer 2.9.7.
+    def = this->add("zcorrection_layers", coInt);
+    def->label = L("Z exposure compensation layers");
+    def->tooltip = L("Intersect the model section with preceding layers to reduce cross-layer exposure bleed. Zero preserves the original model slices. Supports and pad are not compensated.");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("material_notes", coString);
+    def->label = L("Resin material notes");
+    def->tooltip = L("Record resin batch, calibration observations or material-specific notes.");
+    def->multiline = true;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionString(""));
+
+    def = this->add("material_uuid", coString);
+    def->label = L("Resin material UUID");
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionString(""));
+
     def = this->add("material_colour", coString);
     //def->label = L("");
     //def->tooltip = L("");

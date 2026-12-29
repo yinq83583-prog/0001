@@ -14,6 +14,7 @@
 #include <cassert>
 #include <cstddef>
 #include <algorithm>
+#include <boost/log/trivial.hpp>
 #include <map>
 #include <memory>
 #include <limits>

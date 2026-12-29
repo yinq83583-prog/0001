@@ -3542,9 +3542,14 @@ TEST_CASE("SLA native expanded connecting section requires real model and compon
     // Separately prove an unobstructed, actual single direct head accepts
     // enlargement, with the same real geometry/obstacle review.
     cfg.manual_head_widths.clear();
+    // The native tree deliberately adds stabilizing pillars/links above
+    // its 15 mm solo height limit even for one point. Keep this positive
+    // fixture below that real threshold, matching the actual GUI fixture.
+    cfg.object_elevation_mm=5.;
     const sla::SupportPoints pts{sla::SupportPoint(Vec3f(6,10,0),.3f,false)};
     const auto baseline=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(baseline);
     const auto before=baseline->head_width_report();REQUIRE(before.heads.size()==1);const auto chosen=before.heads.front();
+    const auto base_members=baseline->member_clearance_report();REQUIRE(base_members.members==1);REQUIRE(base_members.pillars==1);
     const double d0=chosen.connector_lower_max*1.2,d1=chosen.connector_upper_max*1.15;
     REQUIRE(sla::edit_head_connector_request(cfg.manual_head_widths,chosen.contact,d0,d1));
     const auto modified=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(modified);

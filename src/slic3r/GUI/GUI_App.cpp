@@ -4517,8 +4517,12 @@ void GUI_App::post_init()
                                 if(!plater_->can_undo())throw std::runtime_error("Native default head shape not undoable");
                                 plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
                             }
-                            if(!encoded.empty()||report.requested||report.applied||report.default_shape_requested||report.default_shape_applied||
-                               std::abs(h.connector_lower-old.connector_lower)>1e-6||std::abs(h.connector_upper-old.connector_upper)>1e-6||std::abs(volume-*lattice_volume_before)>.01)
+                            // Stage 229111 is the newly edited branch profile with a deliberately
+                            // different physical base diameter. Its real geometry is checked below.
+                            // Every previous standard-profile gate and stage 229112 after undo
+                            // must still restore the exact original taper AND total solid volume.
+                            if(*repair_stage!=229111&&(!encoded.empty()||report.requested||report.applied||report.default_shape_requested||report.default_shape_applied||
+                               std::abs(h.connector_lower-old.connector_lower)>1e-6||std::abs(h.connector_upper-old.connector_upper)>1e-6||std::abs(volume-*lattice_volume_before)>.01))
                                 throw std::runtime_error("Isolated enlargement or default shape undo did not restore native original taper");
                             if(*repair_stage==229102){
                                 BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual enlarged upper and lower native connecting diameters passed component clearance and undo restored original taper";

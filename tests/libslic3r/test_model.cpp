@@ -2140,7 +2140,7 @@ TEST_CASE("SLA neutral contour passes support zero and multiple offsets with las
     CHECK(holed.applied_contour_passes==2);CHECK(holed.contour_length_mm==Catch::Approx(112.));
     for(const auto& seg:holed.hatches)for(double t:{.2,.5,.8}){
         const Vec2d q=seg.start+t*(seg.end-seg.start);
-        CHECK_FALSE(q.x()>2.&&q.x()<8.&&q.y()>2.&&q.y()<8.);
+        CHECK_FALSE((q.x()>2.&&q.x()<8.&&q.y()>2.&&q.y()<8.));
     }
     CHECK_THROWS_AS(plan_sla_laser_section(square,1.,0.,false,11,.4),SlicingError);
     CHECK_THROWS_AS(plan_sla_laser_section(square,1.,0.,false,2,.009),SlicingError);

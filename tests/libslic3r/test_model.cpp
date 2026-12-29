@@ -8906,9 +8906,10 @@ TEST_CASE("Native branching zero elevation respects embedded pad ground and actu
     auto prepare=[&](sla::SupportTreeBuilder& b){
         b.ground_level=model.ground_level();
         b.add_head(0,.5,.2,1.,.3,Vec3d(0.,0.,-1.),Vec3d(5.2,10.,10.));
-        b.add_head(1,.5,.2,1.,.3,Vec3d(6.4,10.,10.));
+        b.add_head(1,.5,.2,1.,.3,Vec3d(0.,0.,-1.),Vec3d(6.4,10.,10.));
     };
     sla::SupportTreeBuilder tree;prepare(tree);
+    for(const auto& head:tree.heads()){REQUIRE(head.dir.norm()==Catch::Approx(1.));REQUIRE(model.squared_distance(head.pos)<1.e-8);}
     const auto root=branchingtree::find_merge_pt(tree.head(0).junction_point().cast<float>(),
              tree.head(1).junction_point().cast<float>(),float(cfg.bridge_slope));REQUIRE(root);
     const Vec3d old_foot(root->x(),root->y(),model.ground_level());

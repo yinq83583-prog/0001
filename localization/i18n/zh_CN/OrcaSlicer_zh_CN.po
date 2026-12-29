@@ -44961,3 +44961,36 @@ msgstr "当前实际切片模式"
 
 msgid "Controls slice polygon winding for this object and all its instances. Hollowing interior and drain geometry retain their own subtraction rules. Reslicing may change layer geometry; review before printing."
 msgstr "控制此对象及全部实例的层截面环绕规则。镂空内部和排液几何保持独立减法规则。重新切片可能改变截面，打印前请检查。"
+
+msgid "Support only in enforced regions"
+msgstr "仅在强制支撑区域生成支撑"
+
+msgid "Only retain automatic support points in a support enforcer. Manual support points are preserved."
+msgstr "仅保留强制支撑区内的自动支撑点，手动支撑点保持不变。"
+
+msgid "Automatic support regions"
+msgstr "自动支撑区域"
+
+msgid "Automatic with region exclusions"
+msgstr "自动支撑并应用区域排除"
+
+msgid "Enforcer / blocker volumes"
+msgstr "强制支撑区／阻止支撑区数量"
+
+msgid "Nonprinting region volumes filter automatic contact candidates; enforced regions take priority. No enforcer means no automatic points in enforced-only mode. Manual contacts are unchanged."
+msgstr "非打印区域体过滤真实自动接触点，强制区域优先。仅强制模式下没有强制区域则无自动点，手动接触保持不变。"
+
+msgid "Add enforcer box"
+msgstr "添加强制支撑区域盒"
+
+msgid "Add blocker box"
+msgstr "添加阻止支撑区域盒"
+
+msgid "A box covers half of the model in local X and the full local Y/Z. Move or scale its separate region volume in the object list to adjust."
+msgstr "区域盒覆盖对象局部X一半及整个局部Y/Z；可在对象列表选择该独立区域体移动或缩放。"
+
+msgid "SLA enforcer region"
+msgstr "SLA强制支撑区域"
+
+msgid "SLA blocker region"
+msgstr "SLA阻止支撑区域"

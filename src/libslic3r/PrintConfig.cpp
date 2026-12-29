@@ -9739,6 +9739,13 @@ void PrintConfigDef::init_sla_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(5.0));
 
+    def = this->add("support_enforcers_only", coBool);
+    def->label = L("Support only in enforced regions");
+    def->category = L("Supports");
+    def->tooltip = L("Only retain automatic support points in a support enforcer. Manual support points are preserved.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("support_points_density_relative", coInt);
     //def->label = L("");
     //def->category = L("");

@@ -2297,6 +2297,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat, support_object_elevation))/*= 5.0*/
 
     /////// Following options influence automatic support points placement:
+    ((ConfigOptionBool, support_enforcers_only))
     ((ConfigOptionInt, support_points_density_relative))
     ((ConfigOptionFloat, support_points_minimal_distance))
 

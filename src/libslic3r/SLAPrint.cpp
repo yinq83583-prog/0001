@@ -463,12 +463,14 @@ SLAPrint::ApplyStatus SLAPrint::apply(const Model &model, DynamicPrintConfig con
                 it_print_object_status = print_object_status.end();
             // Check whether a model part volume was added or removed, their transformations or order changed.
             bool model_parts_differ = model_volume_list_changed(model_object, model_object_new, ModelVolumeType::MODEL_PART);
+            const bool support_regions_differ=model_volume_list_changed(model_object,model_object_new,ModelVolumeType::SUPPORT_BLOCKER)||
+                model_volume_list_changed(model_object,model_object_new,ModelVolumeType::SUPPORT_ENFORCER);
             bool sla_trafo_differs  =
                 model_object.instances.empty() != model_object_new.instances.empty() ||
                 (! model_object.instances.empty() &&
                   (! sla_trafo(model_object).isApprox(sla_trafo(model_object_new)) ||
                     model_object.instances.front()->is_left_handed() != model_object_new.instances.front()->is_left_handed()));
-            if (model_parts_differ || sla_trafo_differs) {
+            if (model_parts_differ || sla_trafo_differs || support_regions_differ) {
                 // The very first step (the slicing step) is invalidated. One may freely remove all associated PrintObjects.
                 if (it_print_object_status != print_object_status.end()) {
                     update_apply_status(it_print_object_status->print_object->invalidate_all_steps());
@@ -3640,6 +3642,7 @@ bool SLAPrintObject::invalidate_state_by_config_options(const std::vector<t_conf
             steps.emplace_back(slaposObjectSlice);
         } else if (
                opt_key == "support_points_density_relative"
+            || opt_key == "support_enforcers_only"
             || opt_key == "support_points_minimal_distance"
             || opt_key == "support_head_front_diameter") {
             // Automatic point placement uses the head diameter, not just the tree.

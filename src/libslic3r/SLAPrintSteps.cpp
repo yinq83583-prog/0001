@@ -579,6 +579,44 @@ void SLAPrint::Steps::support_points(SLAPrintObject &po)
         const std::vector<sla::SupportPoint>& points = auto_supports.output();
         throw_if_canceled();
         po.m_supportdata->pts = points;
+        // Only automatic contacts are filtered. Slice the actual nonprinting
+        // modifier volumes in the same object frame and physical height grid.
+        bool have_enforcer=false,have_blocker=false;
+        for(const auto* vol:mo.volumes){have_enforcer|=vol->is_support_enforcer();have_blocker|=vol->is_support_blocker();}
+        const bool enforcers_only=cfg.support_enforcers_only.getBool();
+        if(enforcers_only&&!have_enforcer)po.m_supportdata->pts.clear();
+        else if(have_enforcer||have_blocker){
+            MeshSlicingParamsEx mask_params;mask_params.closing_radius=float(cfg.slice_closing_radius.value);
+            mask_params.mode=MeshSlicingParams::SlicingMode::Regular;
+            const auto mask_slices=[&](bool enforce){
+                indexed_triangle_set combined;
+                for(const auto* vol:mo.volumes){
+                    if(enforce?!vol->is_support_enforcer():!vol->is_support_blocker())continue;
+                    if(vol->mesh().empty())continue;
+                    TriangleMesh physical(vol->mesh());physical.transform(po.trafo()*vol->get_matrix(),true);
+                    its_merge(combined,physical.its);
+                }
+                if(combined.empty())return std::vector<ExPolygons>{};
+                auto layers=slice_mesh_ex(combined,heights,mask_params,[this](){throw_if_canceled();});
+                if(layers.size()!=heights.size())throw SlicingError("SLA support region slice grid mismatch.");
+                return layers;
+            };
+            const auto enforcers=mask_slices(true),blockers=mask_slices(false);
+            if(!std::is_sorted(heights.begin(),heights.end()))throw SlicingError("Invalid SLA support region layer grid.");
+            const auto contains=[](const std::vector<ExPolygons>& masks,size_t i,const Point& xy){
+                return i<masks.size()&&std::any_of(masks[i].begin(),masks[i].end(),[&](const auto& poly){return poly.contains(xy,true);});
+            };
+            auto& filtered=po.m_supportdata->pts;
+            filtered.erase(std::remove_if(filtered.begin(),filtered.end(),[&](const auto& point){
+                throw_if_canceled();
+                if(!point.pos.allFinite())throw SlicingError("Invalid automatic SLA support point.");
+                const auto at=std::lower_bound(heights.begin(),heights.end(),point.pos.z());
+                if(at==heights.end())return enforcers_only;
+                const size_t layer=size_t(at-heights.begin());const Point xy(scaled(double(point.pos.x())),scaled(double(point.pos.y())));
+                if(contains(enforcers,layer,xy))return false; // explicit region precedence
+                return enforcers_only||contains(blockers,layer,xy);
+            }),filtered.end());
+        }
 
         BOOST_LOG_TRIVIAL(debug) << "Automatic support points: "
                                  << po.m_supportdata->pts.size();

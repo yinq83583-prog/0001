@@ -2147,6 +2147,10 @@ ModelVolumeType type_from_string(const std::string &s)
                 add_error("Invalid saved SLA member or pedestal size metadata");return false;
             }
         }
+        const bool sla_enforcers_only_object_record=type==OBJECT_TYPE&&key=="support_enforcers_only";
+        if(sla_enforcers_only_object_record&&value!="0"&&value!="1"){
+            add_error("Invalid saved SLA enforced-only support setting");return false;
+        }
         const bool sla_slice_mode_object_record=type==OBJECT_TYPE&&key=="slicing_mode";
         if(sla_slice_mode_object_record&&value!="regular"&&value!="even_odd"&&value!="close_holes"){
             add_error("Invalid saved object slicing mode");return false;
@@ -2178,7 +2182,7 @@ ModelVolumeType type_from_string(const std::string &s)
             }
         }
         auto itor = std::find(valid_keys.begin(), valid_keys.end(), key);
-        if (itor == valid_keys.end() && !miniature_object_record && !member_size_object_record && !head_width_object_record && !default_style_object_record && !default_shape_object_record && !sla_slice_mode_object_record && !cross_mini_identity_record && !cross_mini_links_record && !(type == VOLUME_TYPE && boost::starts_with(key, PRECISE_SEAM_CONFIG_PREFIX))) {
+        if (itor == valid_keys.end() && !miniature_object_record && !member_size_object_record && !head_width_object_record && !default_style_object_record && !default_shape_object_record && !sla_slice_mode_object_record && !sla_enforcers_only_object_record && !cross_mini_identity_record && !cross_mini_links_record && !(type == VOLUME_TYPE && boost::starts_with(key, PRECISE_SEAM_CONFIG_PREFIX))) {
             // do nothing if not valid keys
             return true;
         }

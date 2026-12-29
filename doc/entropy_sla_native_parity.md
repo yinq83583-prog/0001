@@ -570,3 +570,7 @@ The object-level round, needle, cone, cylinder and square terminal setting now a
 原版 SUPPORT-MERGE 说明使用PrusaSlicer 2.9.7原生 SLAPrintObjectConfig 58项对象键；本次把原始授权清单与252的真实 C++ 类逐项核对，37项存在同名声明（声明并非功能通过），21项缺同名对象键。缺口是17项 branchingsupport_*、support_tree_type、support_enforcers_only、support_max_weight_on_model、slicing_mode。已经具备的真实手工多级支撑或单柱编辑不能等同于Prusa自动分支树生成算法/独立参数；必须继续实际迁移。不能因此宣称剩余仅设备或实机问题，更新上一阶段验收矩阵。
 
 本次从官方 PrusaSlicer version_2.9.7 的 SLAPrintSteps.cpp 对照当前分支实际被注释掉的环绕规则，恢复SLA对象级 slicing_mode（Regular、EvenOdd、CloseHoles对应原生NonZero、EvenOdd、Positive规则）；全局SLA预设及对象独立覆盖/继承真实接入，变化使对象切片步骤失效并重建；默认Regular不改变旧行为，镂空内部和排液孔仍独立减法。不改变FDM切片模式行为。Native实际嵌套同向闭合壳Regular/EvenOdd面积差、CloseHoles恢复、删除覆盖继承，以及BBS/legacy 3MF保存读取；GUI实际本对象模式应用、重切和撤销恢复继承待CI。后续20项仍须源码迁移及验收，不能只加配置名字或静默忽略不支持的几何字段。既有普通支撑树安全检查及四个外部实机/专有阻塞仍有效。
+
+### Build 254 — 原版原生强制/阻止支撑区域及自动点限定
+
+基于官方PrusaSlicer version_2.9.7 的 SLA真实 modifier 过滤：当前原生模型中的 SUPPORT_ENFORCER/BLOCKER 作为非打印区域体，在对象实际坐标及原始物理层网格分别切片；只筛选真实自动候选点，强制区域优先于阻止区域、仅强制模式无强制区时无自动点，手动UserModified支撑点保留。区域体增删/位置变化使真实对象重新从原生切片及支撑生成，不依赖旧几何缓存。新增对象及SLA全局继承的 support_enforcers_only；GUI实际对象模式及创建可移动/缩放的独立非打印强制/阻止区域盒，单步undo。原生真实多个区域重叠、无区域、删除变化、手动点独立、BBS/legacy 3MF数据往返；真实GUI创建区域、设置仅强制、手动点不变及两次undo待CI。此逻辑过滤实际候选而非保证每个enforcer都有支撑、也不计算实际材料强度。253+254通过后原版21同名缺项中已解决2项真实功能，余下19项须继续核对真实自动分支算法及其字段，不以名称数量冒充模块完成率。

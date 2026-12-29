@@ -1628,6 +1628,55 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             else object.config.erase("slicing_mode");
             m_plater->reslice_SLA_supports(object);
         });
+        auto* support_regions=new wxButton(workspace,wxID_ANY,_L("Automatic support regions"));
+        support_regions->SetName("entropy-sla-support-regions");workspace_sizer->Add(support_regions,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        support_regions->Bind(wxEVT_UPDATE_UI,[this,support_regions,workspace,points_ready](wxUpdateUIEvent& e){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(support_regions->IsShown()!=visible){support_regions->Show(visible);workspace->Layout();}
+            e.Enable(points_ready()&&m_plater->get_selection().is_from_single_object());
+        });
+        support_regions->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
+            if(!points_ready()||!m_plater->get_selection().is_from_single_object())return;
+            const int index=m_plater->get_selection().get_object_idx();auto& objects=m_plater->model().objects;
+            if(index<0||size_t(index)>=objects.size())return;
+            auto& target=*objects[size_t(index)];const auto id=target.id();
+            const auto* local=target.config.get().option<ConfigOptionBool>("support_enforcers_only");const int current=local?(local->value?2:1):0;
+            size_t enforcers=0,blockers=0;for(const auto* vol:target.volumes){enforcers+=vol->is_support_enforcer()?1:0;blockers+=vol->is_support_blocker()?1:0;}
+            wxDialog dialog(this,wxID_ANY,_L("Automatic support regions"),wxDefaultPosition,FromDIP(wxSize(510,325)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-support-regions-dialog");auto* box=new wxBoxSizer(wxVERTICAL);
+            auto* mode=new wxChoice(&dialog,wxID_ANY);mode->SetName("entropy-sla-support-region-mode");mode->Append(_L("Inherit print profile"));mode->Append(_L("Automatic with region exclusions"));mode->Append(_L("Support only in enforced regions"));mode->SetSelection(current);box->Add(mode,0,wxEXPAND|wxALL,FromDIP(10));
+            box->Add(new wxStaticText(&dialog,wxID_ANY,_L("Enforcer / blocker volumes")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(enforcers),static_cast<unsigned long long>(blockers))),0,wxALL,FromDIP(8));
+            auto* hint=new wxStaticText(&dialog,wxID_ANY,_L("Nonprinting region volumes filter automatic contact candidates; enforced regions take priority. No enforcer means no automatic points in enforced-only mode. Manual contacts are unchanged."));
+            hint->Wrap(FromDIP(480));box->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* row=new wxBoxSizer(wxHORIZONTAL);auto* add_enf=new wxButton(&dialog,wxID_ANY,_L("Add enforcer box"));auto* add_blk=new wxButton(&dialog,wxID_ANY,_L("Add blocker box"));
+            add_enf->SetName("entropy-sla-add-enforcer-box");add_blk->SetName("entropy-sla-add-blocker-box");row->Add(add_enf,1,wxALL|wxEXPAND,FromDIP(4));row->Add(add_blk,1,wxALL|wxEXPAND,FromDIP(4));box->Add(row,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* box_hint=new wxStaticText(&dialog,wxID_ANY,_L("A box covers half of the model in local X and the full local Y/Z. Move or scale its separate region volume in the object list to adjust."));
+            box_hint->Wrap(FromDIP(480));box->Add(box_hint,0,wxEXPAND|wxALL,FromDIP(8));
+            const int enforce_id=add_enf->GetId(),block_id=add_blk->GetId();
+            add_enf->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){dialog.EndModal(enforce_id);});add_blk->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){dialog.EndModal(block_id);});
+            box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));dialog.SetSizer(box);dialog.CentreOnParent();
+            const int action=dialog.ShowModal();
+            if((action!=wxID_OK&&action!=enforce_id&&action!=block_id)||!points_ready()||!m_plater->get_selection().is_from_single_object()||
+               m_plater->get_selection().get_object_idx()!=index||size_t(index)>=objects.size()||objects[size_t(index)]->id()!=id)return;
+            auto& object=*objects[size_t(index)];
+            if(action==wxID_OK){
+                const int selected=mode->GetSelection();if(selected<0||selected>2||selected==current)return;
+                m_plater->take_snapshot("SLA automatic support region mode");
+                if(selected)object.config.set_key_value("support_enforcers_only",new ConfigOptionBool(selected==2));
+                else object.config.erase("support_enforcers_only");
+                m_plater->reslice_SLA_supports(object);return;
+            }
+            const auto bb=object.raw_mesh_bounding_box();const Vec3d sz=bb.size();
+            if(!bb.min.allFinite()||!bb.max.allFinite()||!sz.allFinite()||sz.minCoeff()<=1.e-6)return;
+            auto mesh=make_cube(sz.x()*.5+.25,sz.y()+.5,sz.z()+.5);
+            mesh.translate(float(bb.min.x()-.25),float(bb.min.y()-.25),float(bb.min.z()-.25));
+            m_plater->take_snapshot("Add native SLA support region");
+            auto* modifier=object.add_volume(std::move(mesh),action==enforce_id?ModelVolumeType::SUPPORT_ENFORCER:ModelVolumeType::SUPPORT_BLOCKER,false);
+            modifier->name=into_u8(action==enforce_id?_L("SLA enforcer region"):_L("SLA blocker region"));modifier->source.is_from_builtin_objects=true;
+            object.invalidate_bounding_box();
+            if(auto* object_list=wxGetApp().obj_list())object_list->add_volumes_to_object_in_list(size_t(index));
+            m_plater->changed_object(index);m_plater->reslice_SLA_supports(object);
+        });
         edit_points->Bind(wxEVT_UPDATE_UI, [this, edit_points, workspace, points_ready](wxUpdateUIEvent& event) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
             if (edit_points->IsShown() != visible) {

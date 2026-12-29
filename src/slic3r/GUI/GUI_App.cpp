@@ -4460,7 +4460,7 @@ void GUI_App::post_init()
                             if(isolated_index==isolated_models.end())throw std::runtime_error("Isolated enlargement fixture object lost");
                             *repair_stamp=stamp;*repair_stage=229100;plater_->changed_mesh(int(isolated_index-isolated_models.begin()));plater_->reslice_SLA_supports(*object);return;
                         }
-                        if(*repair_stage>=229100&&*repair_stage<=229106){
+                        if(*repair_stage>=229100&&*repair_stage<=229110){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             if(object->sla_support_points!=*repair_points)throw std::runtime_error("Isolated enlargement changed real support point");
@@ -4562,9 +4562,57 @@ void GUI_App::post_init()
                                 if(!plater_->can_undo())throw std::runtime_error("Native SLA slicing mode not undoable");
                                 plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
                             }
-                            if(*repair_stage!=229106||object->config.has("slicing_mode")||printed->config().slicing_mode.value!=SlicingMode::Regular)
-                                throw std::runtime_error("Native SLA slicing mode undo did not restore inherited regular");
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual per-object SLA slicing mode applied to regenerated geometry and undo restored inheritance";
+                            if(*repair_stage==229106){
+                                if(object->config.has("slicing_mode")||printed->config().slicing_mode.value!=SlicingMode::Regular)
+                                    throw std::runtime_error("Native SLA slicing mode undo did not restore inherited regular");
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual per-object SLA slicing mode applied to regenerated geometry and undo restored inheritance";
+                                if(object->volumes.size()!=1||object->config.has("support_enforcers_only"))
+                                    throw std::runtime_error("Actual support region fixture not at inherited baseline");
+                                plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-support-regions",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                                timer->Stop();auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-regions-dialog"));if(!dialog)return;
+                                    auto* add=wxWindow::FindWindowByName("entropy-sla-add-enforcer-box",dialog);
+                                    if(add&&add->IsEnabled()){wxCommandEvent click(wxEVT_BUTTON,add->GetId());click.SetEventObject(add);add->GetEventHandler()->ProcessEvent(click);*handled=dialog->GetReturnCode()==add->GetId();}
+                                    if(!*handled&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*handled)throw std::runtime_error("Actual SLA enforcer creation dialog unavailable");
+                                *repair_stamp=stamp;*repair_stage=229107;return;
+                            }
+                            if(*repair_stage==229107){
+                                if(object->volumes.size()!=2||!object->volumes.back()->is_support_enforcer())
+                                    throw std::runtime_error("Actual SLA nonprinting enforcer volume not created");
+                                plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-support-regions",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                                timer->Stop();auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-regions-dialog"));if(!dialog)return;
+                                    auto* mode=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-support-region-mode",dialog));
+                                    if(mode&&mode->GetCount()==3&&mode->GetSelection()==0){mode->SetSelection(2);*handled=true;dialog->EndModal(wxID_OK);}
+                                    else dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*handled)throw std::runtime_error("Actual SLA enforced-only selection unavailable");
+                                *repair_stamp=stamp;*repair_stage=229108;return;
+                            }
+                            if(*repair_stage==229108){
+                                const auto* opt=object->config.get().option<ConfigOptionBool>("support_enforcers_only");
+                                if(!opt||!opt->value||!printed->config().support_enforcers_only.value||object->volumes.size()!=2)
+                                    throw std::runtime_error("Actual SLA enforced-only setting did not reach native object");
+                                *repair_stamp=stamp;*repair_stage=229109;if(!plater_->can_undo())throw std::runtime_error("Actual SLA region setting not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
+                            if(*repair_stage==229109){
+                                if(object->config.has("support_enforcers_only")||printed->config().support_enforcers_only.value||object->volumes.size()!=2)
+                                    throw std::runtime_error("Actual SLA region mode undo failed");
+                                *repair_stamp=stamp;*repair_stage=229110;if(!plater_->can_undo())throw std::runtime_error("Actual SLA region addition not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
+                            if(*repair_stage!=229110||object->volumes.size()!=1||object->config.has("support_enforcers_only"))
+                                throw std::runtime_error("Actual SLA region addition undo failed");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA enforcer region and enforced-only mode regenerated manual contacts unchanged and undo restored original";
                             object->config.assign_config(*expansion_fixture_cfg);
                             // Distinct actual current-plate models with a true
                             // vertical gap. A separate closed stand keeps the

@@ -1432,6 +1432,74 @@ TEST_CASE("Native SLA object slicing mode uses the real winding rule and persist
     REQUIRE(old.objects.size()==1);const auto* old_saved=old.objects.front()->config.get().option<ConfigOptionEnum<SlicingMode>>("slicing_mode");REQUIRE(old_saved);CHECK(old_saved->value==SlicingMode::EvenOdd);
 }
 
+TEST_CASE("Native SLA real modifier volumes filter automatic contacts and preserve manual contacts", "[Model][SLA]")
+{
+    Model model;auto* object=model.add_object();
+    object->add_volume(make_cube(40,20,10),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(30.,30.,0.));
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;options.supports_enable.value=true;
+    options.support_object_elevation.value=5.;options.support_points_density_relative.value=100;
+    options.pad_enable.value=false;options.hollowing_enable.value=false;options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;options.display_width.value=120.;options.display_height.value=80.;
+    options.display_pixels_x.value=240;options.display_pixels_y.value=160;options.display_orientation.value=sladoLandscape;
+    options.display_mirror_x.value=false;options.display_mirror_y.value=false;options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;options.slice_closing_radius.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    auto process=[&]{
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        PrintBase::TaskParams task;task.to_object_step=slaposSupportPoints;print.set_task(task);print.process();print.finalize();
+        REQUIRE(print.objects().size()==1);REQUIRE(print.is_step_done(slaposSupportPoints));
+    };
+    process();
+    const auto baseline=print.objects().front()->get_support_points();REQUIRE(baseline.size()>1);
+    const auto inv=print.objects().front()->trafo().inverse().cast<float>();
+    float minx=std::numeric_limits<float>::infinity(),maxx=-minx;
+    for(const auto& point:baseline){const Vec3f local=inv*point.pos;minx=std::min(minx,local.x());maxx=std::max(maxx,local.x());}
+    REQUIRE(maxx-minx>1.f);const double split=(minx+maxx)*.5;
+    const auto raw_box=object->raw_mesh_bounding_box();
+    object->config.set_key_value("support_enforcers_only",new ConfigOptionBool(true));process();
+    CHECK(print.objects().front()->config().support_enforcers_only.value);
+    CHECK(print.objects().front()->get_support_points().empty());
+    auto enforcer=make_cube(split-raw_box.min.x()+1.,raw_box.size().y()+2.,raw_box.size().z()+2.);
+    enforcer.translate(float(raw_box.min.x()-1.),float(raw_box.min.y()-1.),float(raw_box.min.z()-1.));
+    object->add_volume(std::move(enforcer),ModelVolumeType::SUPPORT_ENFORCER,false);process();
+    auto check_enforced=[&]{
+        const auto* printed=print.objects().front();
+        const auto local_inverse=printed->trafo().inverse().cast<float>();
+        const auto points=printed->get_support_points();REQUIRE_FALSE(points.empty());
+        CHECK(points.size()<baseline.size());
+        for(const auto& point:points)CHECK((local_inverse*point.pos).x()<=split+1.e-4);
+        return points.size();
+    };
+    const size_t enforced=check_enforced();
+    auto blocker=make_cube(raw_box.size().x()+2.,raw_box.size().y()+2.,raw_box.size().z()+2.);
+    blocker.translate(float(raw_box.min.x()-1.),float(raw_box.min.y()-1.),float(raw_box.min.z()-1.));
+    object->add_volume(std::move(blocker),ModelVolumeType::SUPPORT_BLOCKER,false);process();
+    CHECK(check_enforced()==enforced);
+    object->config.set_key_value("support_enforcers_only",new ConfigOptionBool(false));process();
+    CHECK(check_enforced()==enforced); // explicit enforcer overrides blocker
+    REQUIRE(object->volumes.size()==3);object->delete_volume(2);process();
+    CHECK(print.objects().front()->get_support_points().size()==baseline.size());
+    auto manual=baseline.back();for(const auto& point:baseline)if((inv*point.pos).x()>split+1.e-4){manual=point;break;}
+    manual.pos=inv*manual.pos;REQUIRE(manual.pos.x()>split);
+    object->sla_support_points={manual};object->sla_points_status=sla::PointsStatus::UserModified;
+    object->config.set_key_value("support_enforcers_only",new ConfigOptionBool(true));process();
+    REQUIRE(print.objects().front()->get_support_points().size()==1);
+    CHECK((print.objects().front()->trafo().inverse().cast<float>()*print.objects().front()->get_support_points().front().pos).isApprox(manual.pos,1.e-5f));
+    ScopedSlic3rTemporaryDir temp("entropy_sla_support_regions_3mf");model.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const auto native=(temp.path()/"native-regions.3mf").string();StoreParams sp;sp.path=native.c_str();sp.model=&model;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==1);const auto* saved=reopened.objects.front()->config.get().option<ConfigOptionBool>("support_enforcers_only");REQUIRE(saved);CHECK(saved->value);
+    REQUIRE(reopened.objects.front()->volumes.size()==2);CHECK(reopened.objects.front()->volumes[1]->is_support_enforcer());
+    const auto legacy=(temp.path()/"legacy-regions.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&model,&config,false));
+    Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));
+    REQUIRE(old.objects.size()==1);const auto* old_saved=old.objects.front()->config.get().option<ConfigOptionBool>("support_enforcers_only");REQUIRE(old_saved);CHECK(old_saved->value);
+    REQUIRE(old.objects.front()->volumes.size()==2);CHECK(old.objects.front()->volumes[1]->is_support_enforcer());
+}
+
 TEST_CASE("Native SLA automatic supports and LCD archive are consistent across reslicing", "[Model][SLA]")
 {
     Model model;

@@ -1685,6 +1685,7 @@ static std::vector<std::string> s_Preset_sla_print_options {
     "support_max_bridge_length",
     "support_max_pillar_link_distance",
     "support_object_elevation",
+    "support_enforcers_only",
     "support_points_density_relative",
     "support_points_minimal_distance",
     "slice_closing_radius",

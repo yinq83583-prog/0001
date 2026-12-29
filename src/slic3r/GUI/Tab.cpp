@@ -10215,6 +10215,7 @@ void TabSLAPrint::build()
         if (m_config->option("support_critical_angle")) optgroup->append_single_option_line("support_critical_angle");
         if (m_config->option("support_max_bridge_length")) optgroup->append_single_option_line("support_max_bridge_length");
         if (m_config->option("support_points_density_relative")) optgroup->append_single_option_line("support_points_density_relative");
+        if (m_config->option("support_enforcers_only")) optgroup->append_single_option_line("support_enforcers_only");
         if (m_config->option("support_points_minimal_distance")) optgroup->append_single_option_line("support_points_minimal_distance");
     }
     page = add_options_page(L("Pad"), "");

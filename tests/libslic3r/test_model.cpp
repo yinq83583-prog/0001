@@ -8826,8 +8826,8 @@ TEST_CASE("Native branching ground adapter meshes real heads and rejects obstruc
 
 TEST_CASE("Native branching model anchors honor real surface and geometric weight limit", "[Model][SLA]")
 {
-    auto elevated=make_cube(20.,20.,4.);elevated.translate(0.,0.,12.);
-    auto platform=make_cube(20.,20.,1.);platform.translate(0.,0.,1.);
+    auto elevated=make_cube(20.,20.,4.);elevated.translate(0.,0.,10.);
+    auto platform=make_cube(20.,20.,1.);platform.translate(0.,0.,.5);
     its_merge(elevated.its,platform.its);
     sla::IndexedMesh model(elevated.its);
     sla::SupportTreeConfig cfg;cfg.object_elevation_mm=10.;cfg.max_bridge_length_mm=10.;
@@ -8835,8 +8835,8 @@ TEST_CASE("Native branching model anchors honor real surface and geometric weigh
     const ExPolygons bed{ExPolygon(Polygon(Points{Point(scaled(-10.),scaled(-10.)),Point(scaled(30.),scaled(-10.)),Point(scaled(30.),scaled(30.)),Point(scaled(-10.),scaled(30.))}))};
     auto prepare=[](sla::SupportTreeBuilder& b){
         b.ground_level=0.;
-        b.add_head(0,.5,.2,1.,.3,Vec3d(0.,0.,-1.),Vec3d(8.,10.,12.));
-        b.add_head(1,.5,.2,1.,.3,Vec3d(12.,10.,12.));
+        b.add_head(0,.5,.2,1.,.3,Vec3d(0.,0.,-1.),Vec3d(7.,10.,10.));
+        b.add_head(1,.5,.2,1.,.3,Vec3d(13.,10.,10.));
     };
     // The full mixed surface search may legitimately produce separate model
     // roots instead of one shared root. Verify actual native geometry and
@@ -8852,6 +8852,14 @@ TEST_CASE("Native branching model anchors honor real surface and geometric weigh
     // leafs merge before the obstructed ground route is attempted. This
     // deterministically exercises a weighted Y subtree and a genuine anchor.
     sla::SupportTreeBuilder anchored;prepare(anchored);
+    const auto jp0=anchored.head(0).junction_point(),jp1=anchored.head(1).junction_point();
+    const auto junction=branchingtree::find_merge_pt(jp0.cast<float>(),jp1.cast<float>(),float(cfg.bridge_slope));
+    REQUIRE(junction);
+    const Vec3d actual_root=junction->cast<double>(),actual_floor(actual_root.x(),actual_root.y(),0.);
+    const double root_r=.5+.05*cfg.pillar_widening_factor*std::max((jp0-actual_root).norm(),(jp1-actual_root).norm());
+    REQUIRE(sla::crossbrace_envelope_clear(model,jp0,actual_root,root_r,cfg.safety_distance_mm));
+    REQUIRE(sla::crossbrace_envelope_clear(model,jp1,actual_root,root_r,cfg.safety_distance_mm));
+    CHECK_FALSE(sla::crossbrace_envelope_clear(model,actual_root,actual_floor,root_r,cfg.safety_distance_mm));
     const auto result=sla::build_branching_supports(anchored,model,cfg,bed,20.,false);
     REQUIRE(result.complete);CHECK(result.heads==2);CHECK(result.anchors==1);CHECK(result.pillars==0);CHECK(result.branches==3);
     REQUIRE(anchored.diffbridges().size()==3);

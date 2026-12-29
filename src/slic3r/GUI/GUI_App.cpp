@@ -3983,7 +3983,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual independent bottom boss height and diameter produced native profile and undo restored ordinary pedestal";
                             *repair_stamp=0;*repair_stage=228001;return;
                         }
-                        if(*repair_stage>=228001&&*repair_stage<=228013){
+                        if(*repair_stage>=228001&&*repair_stage<=228015){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             if(object->sla_support_points!=*repair_points)throw std::runtime_error("Individual head reroute changed the original manual contact");
@@ -4121,8 +4121,46 @@ void GUI_App::post_init()
                                 if(!plater_->can_undo())throw std::runtime_error("Native terminal edit not undoable");
                                 plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
                             }
+                            const double lower=std::floor(individual_head_before->connector_lower_max*.7*1000.)/1000.;
+                            const double upper=std::floor(individual_head_before->connector_upper_max*.8*1000.)/1000.;
+                            if(*repair_stage==228013){
+                                verify(false);
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native cone cylinder and square terminals selected individually and each undo restored round contact";
+                                plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-head-widths",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                                timer->Stop();auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled,lower,upper]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-head-widths-dialog"));if(!dialog)return;
+                                    auto* choice=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-head-choice",dialog));
+                                    auto* lo=dynamic_cast<wxSpinCtrlDouble*>(wxWindow::FindWindowByName("entropy-sla-head-connector-lower",dialog));
+                                    auto* hi=dynamic_cast<wxSpinCtrlDouble*>(wxWindow::FindWindowByName("entropy-sla-head-connector-upper",dialog));
+                                    auto* apply=wxWindow::FindWindowByName("entropy-sla-head-width-apply",dialog);
+                                    if(choice&&choice->GetCount()==1&&lo&&hi&&apply&&lower>=.1&&upper>=.1){
+                                        choice->SetSelection(0);wxCommandEvent sel(wxEVT_CHOICE,choice->GetId());sel.SetEventObject(choice);sel.SetInt(0);choice->GetEventHandler()->ProcessEvent(sel);
+                                        lo->SetValue(lower);hi->SetValue(upper);wxCommandEvent update(wxEVT_TEXT,hi->GetId());update.SetEventObject(hi);hi->GetEventHandler()->ProcessEvent(update);
+                                        if(apply->IsEnabled()){wxCommandEvent click(wxEVT_BUTTON,apply->GetId());click.SetEventObject(apply);apply->GetEventHandler()->ProcessEvent(click);*handled=dialog->GetReturnCode()==wxID_OK;}
+                                    }
+                                    if(!*handled&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*handled)throw std::runtime_error("Actual native independent top connecting diameter editor unavailable");
+                                *repair_stamp=stamp;*repair_stage=228014;return;
+                            }
+                            if(*repair_stage==228014){
+                                const auto found=std::find_if(report.heads.begin(),report.heads.end(),[&](const auto& h){return h.id==individual_head_before->id;});
+                                std::vector<sla::HeadWidthRequest> shape;
+                                if(found==report.heads.end()||!found->contact.isApprox(individual_head_before->contact,1e-7)||found->tip_shape!=0||
+                                   std::abs(found->width-individual_head_before->width)>1e-6||std::abs(found->penetration-individual_head_before->penetration)>1e-6||
+                                   std::abs(found->connector_lower-lower)>1e-6||std::abs(found->connector_upper-upper)>1e-6||
+                                   !sla::parse_head_width_requests(encoded,shape)||encoded.rfind("v4 ",0)!=0||shape.size()!=1||shape.front().width!=-1.||
+                                   report.applied!=1||report.blocked||volume>=*lattice_volume_before-.0001)
+                                    throw std::runtime_error("Actual native independent connecting diameters did not produce the real narrower taper");
+                                *repair_stamp=stamp;*repair_stage=228015;
+                                if(!plater_->can_undo())throw std::runtime_error("Native independent connecting diameters not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
                             verify(false);
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native cone cylinder and square terminals selected individually and each undo restored round contact";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual independent upper and lower native connecting diameters applied and undo restored the original taper";
                             *repair_stamp=0;*repair_stage=229001;return;
                         }
                         if(*repair_stage>=229001&&*repair_stage<=229007){

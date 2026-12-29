@@ -653,17 +653,20 @@ static bool valid_base_size(const CrossbraceAxisKey& key,int diameter,int height
 
 static bool valid_head_width_request(const HeadWidthRequest& r)
 {
-    return r.contact.allFinite()&&r.contact.cwiseAbs().maxCoeff()<=100000.&&std::isfinite(r.width)&&r.tip_shape>=0&&r.tip_shape<=4&&((r.width>=0.&&r.width<=5.)||(r.width==-1.&&r.tip_shape>0));
+    auto diameter_valid=[](double d){return std::isfinite(d)&&(d==0.||(d>=.1&&d<=10.));};
+    return r.contact.allFinite()&&r.contact.cwiseAbs().maxCoeff()<=100000.&&std::isfinite(r.width)&&r.tip_shape>=0&&r.tip_shape<=4&&
+        diameter_valid(r.connector_lower)&&diameter_valid(r.connector_upper)&&
+        ((r.width>=0.&&r.width<=5.)||(r.width==-1.&&(r.tip_shape>0||r.connector_lower>0.||r.connector_upper>0.)));
 }
 
 bool parse_head_width_requests(const std::string& data,std::vector<HeadWidthRequest>& out)
 {
     if(data.empty()){out.clear();return true;}if(data.size()>8192)return false;
     std::istringstream input(data);input.imbue(std::locale::classic());std::string version;size_t count=0;
-    if(!(input>>version>>count)||(version!="v1"&&version!="v2"&&version!="v3")||count>32)return false;
+    if(!(input>>version>>count)||(version!="v1"&&version!="v2"&&version!="v3"&&version!="v4")||count>32)return false;
     std::vector<HeadWidthRequest> parsed;parsed.reserve(count);
     for(size_t i=0;i<count;++i){
-        HeadWidthRequest r;if(!(input>>r.contact.x()>>r.contact.y()>>r.contact.z()>>r.width)||(version!="v1"&&!(input>>r.tip_shape))||(version=="v2"&&r.tip_shape>1)||!valid_head_width_request(r)||
+        HeadWidthRequest r;if(!(input>>r.contact.x()>>r.contact.y()>>r.contact.z()>>r.width)||(version!="v1"&&!(input>>r.tip_shape))||(version=="v2"&&r.tip_shape>1)||(version=="v4"&&!(input>>r.connector_lower>>r.connector_upper))||!valid_head_width_request(r)||
             std::any_of(parsed.begin(),parsed.end(),[&](const auto& p){return (p.contact-r.contact).norm()<.005;}))return false;
         parsed.push_back(r);
     }
@@ -675,8 +678,9 @@ std::string serialize_head_width_requests(const std::vector<HeadWidthRequest>& r
     std::ostringstream out;out.imbue(std::locale::classic());out.precision(std::numeric_limits<double>::max_digits10);
     const bool v2=std::any_of(requests.begin(),requests.end(),[](const auto& r){return r.tip_shape!=0;});
     const bool v3=std::any_of(requests.begin(),requests.end(),[](const auto& r){return r.tip_shape>1;});
-    out<<(v3?"v3 ":v2?"v2 ":"v1 ")<<requests.size();
-    for(const auto& r:requests){if(!valid_head_width_request(r))return {};out<<" "<<r.contact.x()<<" "<<r.contact.y()<<" "<<r.contact.z()<<" "<<r.width;if(v2)out<<" "<<r.tip_shape;}
+    const bool v4=std::any_of(requests.begin(),requests.end(),[](const auto& r){return r.connector_lower>0.||r.connector_upper>0.;});
+    out<<(v4?"v4 ":v3?"v3 ":v2?"v2 ":"v1 ")<<requests.size();
+    for(const auto& r:requests){if(!valid_head_width_request(r))return {};out<<" "<<r.contact.x()<<" "<<r.contact.y()<<" "<<r.contact.z()<<" "<<r.width;if(v2||v4)out<<" "<<r.tip_shape;if(v4)out<<" "<<r.connector_lower<<" "<<r.connector_upper;}
     std::vector<HeadWidthRequest> verified;return parse_head_width_requests(out.str(),verified)?out.str():std::string{};
 }
 
@@ -691,7 +695,25 @@ bool edit_head_shape_request(std::vector<HeadWidthRequest>& requests,const Vec3d
         if(requests.size()>=32)return false;requests.push_back({contact,-1.,shape});
     }else{
         found->contact=contact;found->tip_shape=shape;
-        if(!shape&&found->width<0.)requests.erase(found);
+        if(!shape&&found->width<0.&&!found->connector_lower&&!found->connector_upper)requests.erase(found);
+    }
+    return true;
+}
+
+bool edit_head_connector_request(std::vector<HeadWidthRequest>& requests,const Vec3d& contact,double lower,double upper)
+{
+    auto valid=[](double d){return std::isfinite(d)&&(d==0.||(d>=.1&&d<=10.));};
+    if(!contact.allFinite()||contact.cwiseAbs().maxCoeff()>100000.||!valid(lower)||!valid(upper))return false;
+    auto found=requests.end();size_t count=0;
+    for(auto i=requests.begin();i!=requests.end();++i)if((i->contact-contact).norm()<.005){found=i;++count;}
+    if(count>1)return false;
+    if(found==requests.end()){
+        if(!lower&&!upper)return true;
+        if(requests.size()>=32)return false;
+        HeadWidthRequest value;value.contact=contact;value.width=-1.;value.connector_lower=lower;value.connector_upper=upper;requests.push_back(value);
+    }else{
+        found->contact=contact;found->connector_lower=lower;found->connector_upper=upper;
+        if(!lower&&!upper&&!found->tip_shape&&found->width<0.)requests.erase(found);
     }
     return true;
 }
@@ -702,7 +724,7 @@ bool edit_head_width_request(std::vector<HeadWidthRequest>& requests,const Vec3d
     auto found=requests.end();size_t count=0;
     for(auto i=requests.begin();i!=requests.end();++i)if((i->contact-contact).norm()<.005){found=i;++count;}
     if(count>1)return false;
-    if(!width){if(found!=requests.end()){if(found->tip_shape)found->width=-1.;else requests.erase(found);}return true;}
+    if(!width){if(found!=requests.end()){if(found->tip_shape||found->connector_lower||found->connector_upper)found->width=-1.;else requests.erase(found);}return true;}
     if(found!=requests.end()){found->contact=contact;found->width=*width;return true;}
     if(requests.size()>=32)return false;requests.push_back({contact,*width});return true;
 }

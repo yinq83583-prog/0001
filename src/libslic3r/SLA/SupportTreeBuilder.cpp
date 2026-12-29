@@ -1189,7 +1189,9 @@ HeadWidthReport SupportTreeBuilder::head_width_report() const
         if(!h.is_valid()||!h.pos.allFinite()||!h.dir.allFinite()||!std::isfinite(h.width_mm)||
             !std::isfinite(h.r_pin_mm)||!std::isfinite(h.r_back_mm)||!std::isfinite(h.penetration_mm))continue;
         if(out.heads.size()>=500){out.limited=true;break;}
-        out.heads.push_back({size_t(h.id),h.pos,h.dir,h.width_mm,2.*h.r_pin_mm,2.*h.r_back_mm,h.penetration_mm,h.fullwidth(),h.tip_shape});
+        const auto max_d=head_connector_nominal_diameters(h.r_pin_mm,h.r_back_mm,h.width_mm,m_meshcache_steps);
+        out.heads.push_back({size_t(h.id),h.pos,h.dir,h.width_mm,2.*h.r_pin_mm,2.*h.r_back_mm,h.penetration_mm,h.fullwidth(),h.tip_shape,
+            h.connector_lower>0.?h.connector_lower:max_d[0],h.connector_upper>0.?h.connector_upper:max_d[1],max_d[0],max_d[1]});
     }
     return out;
 }

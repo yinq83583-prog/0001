@@ -3407,6 +3407,67 @@ TEST_CASE("SLA independent native needle contact terminal preserves its centerli
     Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));check_reopened(old);
 }
 
+TEST_CASE("SLA independently dimensioned native top connecting section retains the original terminal and real seam", "[Model][SLA]")
+{
+    const auto maximum=sla::head_connector_nominal_diameters(.3,.5,1.,45);REQUIRE(maximum[0]>.2);REQUIRE(maximum[1]>.2);
+    const double lower=.7*maximum[0],upper=.8*maximum[1];
+    const auto original=sla::pinhead(.3,.5,1.,45,0);
+    const auto shaped=sla::pinhead(.3,.5,1.,45,0,lower,upper);
+    REQUIRE(shaped.vertices.size()==original.vertices.size()+90);REQUIRE(shaped.indices.size()==original.indices.size()+180);
+    for(size_t i=0;i<original.vertices.size();++i)CHECK(shaped.vertices[i].isApprox(original.vertices[i],1.e-7));
+    for(size_t i=0;i<90;++i)CHECK(shaped.vertices[original.vertices.size()+i].head<2>().norm()==Catch::Approx((i<45?lower:upper)/2.).margin(1.e-6));
+    CHECK(std::abs(its_volume(shaped))<std::abs(its_volume(original)));
+    CHECK(sla::pinhead(.3,.5,1.,45,0,maximum[0]+.1,upper).indices.empty());
+    const auto cube=make_cube(20,20,10);
+    const sla::SupportPoints pts{sla::SupportPoint(Vec3f(6,10,0),.3f,false),sla::SupportPoint(Vec3f(12,10,0),.3f,false)};
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=18.;cfg.ground_facing_only=true;
+    cfg.head_front_radius_mm=.3;cfg.head_penetration_mm=.25;cfg.head_width_mm=1.;cfg.head_back_radius_mm=.5;
+    const auto baseline=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(baseline);
+    const auto before=baseline->head_width_report();REQUIRE(before.heads.size()==2);const auto chosen=before.heads.front();
+    const double d0=chosen.connector_lower_max*.7,d1=chosen.connector_upper_max*.8;
+    REQUIRE(d0>=.1);REQUIRE(d1>=.1);REQUIRE(sla::edit_head_connector_request(cfg.manual_head_widths,chosen.contact,d0,d1));
+    const auto encoded=sla::serialize_head_width_requests(cfg.manual_head_widths);REQUIRE(encoded.rfind("v4 ",0)==0);
+    std::vector<sla::HeadWidthRequest> decoded;REQUIRE(sla::parse_head_width_requests(encoded,decoded));REQUIRE(decoded.size()==1);
+    CHECK(decoded.front().width==-1.);CHECK(decoded.front().connector_lower==Catch::Approx(d0));CHECK(decoded.front().connector_upper==Catch::Approx(d1));
+    REQUIRE(sla::edit_head_shape_request(decoded,chosen.contact,1));REQUIRE(sla::edit_head_width_request(decoded,chosen.contact,.5));
+    REQUIRE(sla::edit_head_width_request(decoded,chosen.contact,std::nullopt));REQUIRE(sla::edit_head_shape_request(decoded,chosen.contact,0));REQUIRE(decoded.size()==1);
+    REQUIRE(sla::edit_head_connector_request(decoded,chosen.contact,0.,0.));CHECK(decoded.empty());
+    const auto modified=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(modified);
+    const auto after=modified->head_width_report();REQUIRE(after.applied==1);CHECK_FALSE(after.blocked);REQUIRE(after.heads.size()==2);
+    for(const auto& old:before.heads){
+        const auto found=std::find_if(after.heads.begin(),after.heads.end(),[&](const auto& h){return h.id==old.id;});REQUIRE(found!=after.heads.end());
+        CHECK(found->contact.isApprox(old.contact,1e-7));CHECK(found->direction.isApprox(old.direction,1e-7));
+        CHECK(found->width==Catch::Approx(old.width));CHECK(found->penetration==Catch::Approx(old.penetration));CHECK(found->tip_shape==old.tip_shape);
+        CHECK(found->connector_lower==Catch::Approx(old.id==chosen.id?d0:old.connector_lower));
+        CHECK(found->connector_upper==Catch::Approx(old.id==chosen.id?d1:old.connector_upper));
+    }
+    CHECK(std::abs(its_volume(modified->retrieve_mesh(sla::MeshType::Support)))<std::abs(its_volume(baseline->retrieve_mesh(sla::MeshType::Support))));
+    REQUIRE(sla::edit_head_connector_request(cfg.manual_head_widths,chosen.contact,chosen.connector_lower_max+.1,d1));
+    const auto blocked=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(blocked);
+    CHECK(blocked->head_width_report().blocked);CHECK(blocked->head_width_report().applied==0);
+    CHECK(std::abs(its_volume(blocked->retrieve_mesh(sla::MeshType::Support)))==Catch::Approx(std::abs(its_volume(baseline->retrieve_mesh(sla::MeshType::Support)))).margin(.0001));
+    Model project;auto* object=project.add_object();object->add_volume(cube,false);
+    auto* instance=object->add_instance();instance->set_offset(Vec3d(35,25,0));object->sla_support_points=pts;object->sla_points_status=sla::PointsStatus::UserModified;
+    object->config.set_key_value("support_manual_head_widths",new ConfigOptionString(encoded));
+    const Vec3d world=instance->get_matrix()*chosen.contact;
+    ScopedSlic3rTemporaryDir temp("entropy_connector_3mf");project.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const auto native=(temp.path()/"connector-native.3mf").string();StoreParams sp;sp.path=native.c_str();sp.model=&project;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    auto check_reopened=[&](Model& model){
+        REQUIRE(model.objects.size()==1);const auto* restored=model.objects.front();REQUIRE(restored->instances.size()==1);
+        const auto* value=restored->config.get().option<ConfigOptionString>("support_manual_head_widths");REQUIRE(value);
+        std::vector<sla::HeadWidthRequest> requests;REQUIRE(sla::parse_head_width_requests(value->value,requests));REQUIRE(requests.size()==1);
+        CHECK(requests.front().connector_lower==Catch::Approx(d0));CHECK(requests.front().connector_upper==Catch::Approx(d1));
+        REQUIRE((restored->instances.front()->get_matrix()*requests.front().contact-world).norm()<.001);
+    };
+    check_reopened(reopened);
+    const auto legacy=(temp.path()/"connector-legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&project,&config,false));
+    Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));check_reopened(old);
+}
+
 TEST_CASE("SLA native cone cylindrical and square independent contact terminals have distinct actual geometry and saved physical contact", "[Model][SLA]")
 {
     const auto round=sla::pinhead(.3,.5,1.,45,0);

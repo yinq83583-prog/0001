@@ -166,10 +166,24 @@ indexed_triangle_set cylinder(double r, double h, size_t ssteps, const Vec3d &sp
     return ret;
 }
 
+std::array<double,2> head_connector_nominal_diameters(double r_pin,double r_back,double width,size_t steps)
+{
+    if(!std::isfinite(r_pin)||!std::isfinite(r_back)||!std::isfinite(width)||r_pin<=1.e-6||r_back<=1.e-6||width<0.||steps<3)return {};
+    const double h=r_back+r_pin+width,detail=2.*PI/steps;
+    const double phi=PI/2.-std::acos((r_back-r_pin)/h);
+    const auto first=sphere(r_back,make_portion(0,PI/2.+phi),detail);
+    const auto last=sphere(r_pin,make_portion(PI/2.+phi,PI),detail);
+    if(first.vertices.size()<steps||last.vertices.size()<steps||
+       last.vertices.front().z()+h-first.vertices[first.vertices.size()-steps].z()<=1.e-5)return {};
+    const double r0=first.vertices[first.vertices.size()-steps].head<2>().norm();
+    const double r1=last.vertices.front().head<2>().norm();
+    return {2.*(.85*r0+.15*r1),2.*(.15*r0+.85*r1)};
+}
+
 indexed_triangle_set pinhead(double r_pin,
                              double r_back,
                              double length,
-                             size_t steps,int tip_shape)
+                             size_t steps,int tip_shape,double connector_lower,double connector_upper)
 {
     assert(steps > 0);
     assert(length >= 0.);
@@ -257,6 +271,40 @@ indexed_triangle_set pinhead(double r_pin,
 
     its_merge(mesh, s1);
     its_merge(mesh, s2);
+
+    if(connector_lower>0.||connector_upper>0.){
+        const size_t n=steps;
+        if(s1.vertices.size()<n||s2.vertices.size()<n)return {};
+        const size_t lo=s1.vertices.size()-n,hi=s1.vertices.size();
+        const double z0=mesh.vertices[lo].z(),z1=mesh.vertices[hi].z();
+        const double r0=mesh.vertices[lo].head<2>().norm(),r1=mesh.vertices[hi].head<2>().norm();
+        if(z1-z0<=1.e-5||r0<=1.e-6||r1<=1.e-6)return {};
+        const std::array<double,2> t={.15,.85};
+        const std::array<double,2> requested={connector_lower,connector_upper};
+        std::array<size_t,4> rings={lo,0,0,hi};
+        for(size_t k=0;k<2;++k){
+            const double nominal=(1.-t[k])*r0+t[k]*r1;
+            const double chosen=requested[k]>0.?requested[k]/2.:nominal;
+            // Independent dimensions may not expand beyond the verified
+            // original cone envelope. Any larger value is unverified.
+            if(!std::isfinite(chosen)||chosen<=1.e-6||chosen>nominal+1.e-6)return {};
+            const double radius=std::min(chosen,nominal),z=(1.-t[k])*z0+t[k]*z1;
+            rings[k+1]=mesh.vertices.size();
+            for(size_t i=0;i<n;++i){
+                // Same angular slots as the original seam: keep exact XY
+                // alignment and do not rotate the original terminal.
+                const auto& v=mesh.vertices[lo+i];
+                const double rr=v.head<2>().norm();if(rr<=1.e-6)return {};
+                mesh.vertices.emplace_back(float(v.x()*radius/rr),float(v.y()*radius/rr),float(z));
+            }
+        }
+        for(size_t k=0;k<3;++k)for(size_t i=0;i<n;++i){
+            const size_t j=(i+1)%n;
+            const coord_t a=coord_t(rings[k]+i),b=coord_t(rings[k]+j),c=coord_t(rings[k+1]+i),d=coord_t(rings[k+1]+j);
+            mesh.indices.emplace_back(a,b,d);mesh.indices.emplace_back(a,d,c);
+        }
+        return mesh;
+    }
 
     for (size_t idx1 = s1.vertices.size() - steps, idx2 = s1.vertices.size();
          idx1 < s1.vertices.size() - 1; idx1++, idx2++) {

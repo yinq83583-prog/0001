@@ -40,7 +40,8 @@ indexed_triangle_set cylinder(double       r,
 indexed_triangle_set pinhead(double r_pin,
                              double r_back,
                              double length,
-                             size_t steps = 45,int tip_shape=0);
+                             size_t steps = 45,int tip_shape=0,double connector_lower=0.,double connector_upper=0.);
+std::array<double,2> head_connector_nominal_diameters(double r_pin,double r_back,double width,size_t steps=45);
 
 indexed_triangle_set halfcone(double       baseheight,
                               double       r_bottom,
@@ -50,7 +51,7 @@ indexed_triangle_set halfcone(double       baseheight,
 
 inline indexed_triangle_set get_mesh(const Head &h, size_t steps)
 {
-    indexed_triangle_set mesh = pinhead(h.r_pin_mm, h.r_back_mm, h.width_mm, steps,h.tip_shape);
+    indexed_triangle_set mesh = pinhead(h.r_pin_mm, h.r_back_mm, h.width_mm, steps,h.tip_shape,h.connector_lower,h.connector_upper);
 
     for (auto& p : mesh.vertices) p.z() -= (h.fullwidth() - h.r_back_mm);
 

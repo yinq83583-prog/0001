@@ -117,11 +117,17 @@ SupportTree::UPtr SupportTree::create(const SupportableMesh &sm,
     const auto& oldheads=baseline->actual_completed_heads();
     std::map<long,HeadWidthRequest> desired;
     for(const auto& r:sm.cfg.manual_head_widths){
+        auto diameter_valid=[](double d){return std::isfinite(d)&&(d==0.||(d>=.1&&d<=10.));};
         if(!r.contact.allFinite()||!std::isfinite(r.width)||r.tip_shape<0||r.tip_shape>4||
-           !((r.width>=0.&&r.width<=5.)||(r.width==-1.&&r.tip_shape>0)))return reject();
+           !diameter_valid(r.connector_lower)||!diameter_valid(r.connector_upper)||
+           !((r.width>=0.&&r.width<=5.)||(r.width==-1.&&(r.tip_shape>0||r.connector_lower>0.||r.connector_upper>0.))))return reject();
         const Head* match=nullptr;size_t count=0;
         for(const auto& h:oldheads)if((h.pos-r.contact).norm()<.005){match=&h;++count;}
         if(count!=1||!desired.emplace(match->id,r).second)return reject();
+        if(r.connector_lower>0.||r.connector_upper>0.){
+            const auto limit=head_connector_nominal_diameters(match->r_pin_mm,match->r_back_mm,r.width<0.?match->width_mm:r.width,45);
+            if(r.connector_lower>limit[0]+1.e-6||r.connector_upper>limit[1]+1.e-6)return reject();
+        }
     }
 
     // Validate a complete reroute. The current normal routing remains the
@@ -138,6 +144,13 @@ SupportTree::UPtr SupportTree::create(const SupportableMesh &sm,
         const auto found=actual.find(old.id);
         if(found==actual.end())return reject();
         const auto& next=*found->second;const auto wanted=desired.find(old.id);
+        if(wanted!=desired.end()&&(wanted->second.connector_lower>0.||wanted->second.connector_upper>0.)){
+            const auto max_d=head_connector_nominal_diameters(next.r_pin_mm,next.r_back_mm,next.width_mm,45);
+            if(next.connector_lower>max_d[0]+1.e-6||next.connector_upper>max_d[1]+1.e-6)return reject();
+            const auto selected=pinhead(next.r_pin_mm,next.r_back_mm,next.width_mm,45,next.tip_shape,next.connector_lower,next.connector_upper);
+            const auto old_profile=pinhead(next.r_pin_mm,next.r_back_mm,next.width_mm,45,next.tip_shape);
+            if(selected.indices.empty()||selected.vertices.size()!=old_profile.vertices.size()+90)return reject();
+        }
         if(wanted!=desired.end()&&wanted->second.tip_shape>=2){
             // Validate the actual native profile rather than trusting metadata
             // if an unusually short/degenerate cap cannot realize it.
@@ -161,8 +174,8 @@ SupportTree::UPtr SupportTree::create(const SupportableMesh &sm,
         }
         if(!old.pos.isApprox(next.pos,1e-7)||std::abs(old.r_pin_mm-next.r_pin_mm)>1e-7||
             std::abs(old.r_back_mm-next.r_back_mm)>1e-7||std::abs(old.penetration_mm-next.penetration_mm)>1e-7||
-            (wanted==desired.end()?std::abs(old.width_mm-next.width_mm)>1e-6||!old.dir.isApprox(next.dir,1e-6)||next.tip_shape!=old.tip_shape
-                                  :next.tip_shape!=wanted->second.tip_shape||
+            (wanted==desired.end()?std::abs(old.width_mm-next.width_mm)>1e-6||!old.dir.isApprox(next.dir,1e-6)||next.tip_shape!=old.tip_shape||next.connector_lower!=old.connector_lower||next.connector_upper!=old.connector_upper
+                                  :next.tip_shape!=wanted->second.tip_shape||next.connector_lower!=wanted->second.connector_lower||next.connector_upper!=wanted->second.connector_upper||
                                    (wanted->second.width<0.?std::abs(old.width_mm-next.width_mm)>1e-6||!old.dir.isApprox(next.dir,1e-6):
                                        std::abs(wanted->second.width-next.width_mm)>1e-6)))return reject();
     }

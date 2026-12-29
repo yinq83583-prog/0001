@@ -86,6 +86,7 @@ struct Head: public SupportTreeNode {
     double width_mm = 2;
     double penetration_mm = 0.5;
     int tip_shape=0; // 0 round, 1 needle, 2 cone, 3 cylinder, 4 square
+    double connector_lower=0.,connector_upper=0.; // physical independent lower/upper robe diameters
 
     
     // If there is a pillar connecting to this head, then the id will be set.

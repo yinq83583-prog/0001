@@ -2357,7 +2357,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 !printed->config().support_manual_mini_links.value.empty());
             wxDialog dialog(this,wxID_ANY,_L("Individual native contact head widths"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-head-widths-dialog");auto* layout=new wxBoxSizer(wxVERTICAL);
-            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Edit the connecting width (0–5 mm) and round, needle, cone, cylinder or square terminal of a real manually saved native contact head. Cone and needle are pointed; cylinder and square have conservative flat contact faces. The original seam, centerline and penetration plane are retained. Both complete native trees are compared; unverified changes retain the original tree. Verify printing strength separately."));
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Edit the connecting width (0–5 mm), terminal shape, and independent lower/upper connecting diameters of a real manually saved native contact head. Zero diameter is automatic; the two actual sections must remain within the verified original taper. The original seam, centerline and penetration plane are retained. Unverified changes retain the original tree. Verify printing strength separately."));
             note->Wrap(FromDIP(610));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
             auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Verified generated heads")+wxString::Format(": %llu | %llu/%llu",static_cast<unsigned long long>(contacts.size()),static_cast<unsigned long long>(report.applied),static_cast<unsigned long long>(report.requested))+
                 (report.limited?wxString(" | ")+_L("Review limited"):wxString{})+(report.blocked?wxString(" | ")+_L("Unverified requests retain the complete original tree."):wxString{}));
@@ -2383,6 +2383,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* tip_shape=new wxChoice(&dialog,wxID_ANY);tip_shape->SetName("entropy-sla-head-tip-shape");
             tip_shape->Append(_L("Native round tip"));tip_shape->Append(_L("Native needle tip"));tip_shape->Append(_L("Native cone tip"));tip_shape->Append(_L("Native cylinder tip"));tip_shape->Append(_L("Native square tip"));tip_shape->SetSelection(0);fields->Add(tip_shape,1,wxEXPAND);
             layout->Add(fields,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* profile=new wxFlexGridSizer(2,2,FromDIP(6),FromDIP(8));profile->AddGrowableCol(1);
+            profile->Add(new wxStaticText(&dialog,wxID_ANY,_L("Lower connecting diameter (mm, 0 automatic)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* connector_lower=new wxSpinCtrlDouble(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,0.,10.,0.,.05);connector_lower->SetDigits(3);connector_lower->SetName("entropy-sla-head-connector-lower");profile->Add(connector_lower,1,wxEXPAND);
+            profile->Add(new wxStaticText(&dialog,wxID_ANY,_L("Upper connecting diameter (mm, 0 automatic)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* connector_upper=new wxSpinCtrlDouble(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,0.,10.,0.,.05);connector_upper->SetDigits(3);connector_upper->SetName("entropy-sla-head-connector-upper");profile->Add(connector_upper,1,wxEXPAND);
+            layout->Add(profile,0,wxEXPAND|wxALL,FromDIP(8));
             auto* preview=new wxStaticText(&dialog,wxID_ANY,wxEmptyString);preview->SetName("entropy-sla-head-width-preview");layout->Add(preview,0,wxEXPAND|wxALL,FromDIP(8));
             auto* row=new wxBoxSizer(wxHORIZONTAL);
             auto* apply=new wxButton(&dialog,wxID_ANY,_L("Apply selected head width"));apply->SetName("entropy-sla-head-width-apply");
@@ -2396,12 +2402,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             };
             auto update=[&](){
                 const auto* c=selected();const bool editable=c&&ready&&manual&&metadata_valid&&!conflict;
-                width->Enable(editable);tip_shape->Enable(editable);restore_all->Enable(!original.empty());
+                width->Enable(editable);tip_shape->Enable(editable);connector_lower->Enable(editable);connector_upper->Enable(editable);restore_all->Enable(!original.empty());
                 restore->Enable(c&&metadata_valid&&stored_width(c->local));
                 double w=0.;const bool valid=width->GetValue().ToDouble(&w)&&std::isfinite(w)&&w>=0.&&w<=5.;
                 const auto* saved=c?stored_width(c->local):nullptr;
-                apply->Enable(editable&&valid&&(std::abs(w-(saved&&saved->width>=0.?saved->width:c->head.width))>1e-6||tip_shape->GetSelection()!=(saved?saved->tip_shape:c->head.tip_shape)));
-                if(c&&valid)preview->SetLabel(_L("Requested exposed length (preview only)")+wxString::Format(": %.3f mm",c->head.front_diameter+c->head.back_diameter+w-c->head.penetration));
+                const double lower=connector_lower->GetValue(),upper=connector_upper->GetValue();
+                const bool profile_valid=c&&(lower==0.||(lower>=.1&&lower<=c->head.connector_lower_max+1.e-6))&&(upper==0.||(upper>=.1&&upper<=c->head.connector_upper_max+1.e-6));
+                apply->Enable(editable&&valid&&profile_valid&&(std::abs(w-(saved&&saved->width>=0.?saved->width:c->head.width))>1e-6||tip_shape->GetSelection()!=(saved?saved->tip_shape:c->head.tip_shape)||
+                    std::abs(lower-(saved?saved->connector_lower:0.))>1.e-7||std::abs(upper-(saved?saved->connector_upper:0.))>1.e-7));
+                if(c&&valid&&profile_valid)preview->SetLabel(_L("Requested exposed length (preview only)")+wxString::Format(": %.3f mm | ",c->head.front_diameter+c->head.back_diameter+w-c->head.penetration)+
+                    _L("Requested connecting diameters")+wxString::Format(": %.3f / %.3f mm",lower>0.?lower:c->head.connector_lower_max,upper>0.?upper:c->head.connector_upper_max));
+                else if(c&&valid)preview->SetLabel(_L("Connecting diameter exceeds verified native profile."));
                 else preview->SetLabel(_L("No valid head width preview."));
             };
             auto load=[&](){
@@ -2409,10 +2420,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const auto& h=c->head;
                 actual->SetLabel(_L("Actual generated")+wxString::Format(": Ø %.3f / %.3f mm | ",h.front_diameter,h.back_diameter)+
                     _L("Head connecting width")+wxString::Format(": %.3f mm | ",h.width)+_L("Head penetration")+wxString::Format(": %.3f mm\n",h.penetration)+
-                    _L("Actual exposed head length")+wxString::Format(": %.3f mm | ",h.exposed_length)+(h.tip_shape>=0&&h.tip_shape<int(tip_shape->GetCount())?tip_shape->GetString(h.tip_shape):_L("Native round tip")));
-                const auto* saved=stored_width(c->local);width->ChangeValue(wxString::Format("%.17g",saved&&saved->width>=0.?saved->width:h.width));tip_shape->SetSelection(saved?saved->tip_shape:h.tip_shape);update();
+                    _L("Actual exposed head length")+wxString::Format(": %.3f mm | ",h.exposed_length)+(h.tip_shape>=0&&h.tip_shape<int(tip_shape->GetCount())?tip_shape->GetString(h.tip_shape):_L("Native round tip"))+"\n"+
+                    _L("Actual connecting diameters (maximum)") + wxString::Format(": %.3f / %.3f (%.3f / %.3f) mm",h.connector_lower,h.connector_upper,h.connector_lower_max,h.connector_upper_max));
+                const auto* saved=stored_width(c->local);width->ChangeValue(wxString::Format("%.17g",saved&&saved->width>=0.?saved->width:h.width));tip_shape->SetSelection(saved?saved->tip_shape:h.tip_shape);
+                connector_lower->SetValue(saved?saved->connector_lower:0.);connector_upper->SetValue(saved?saved->connector_upper:0.);update();
             };
             choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){load();});tip_shape->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){update();});width->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update();});
+            connector_lower->Bind(wxEVT_SPINCTRLDOUBLE,[&](wxSpinDoubleEvent&){update();});connector_upper->Bind(wxEVT_SPINCTRLDOUBLE,[&](wxSpinDoubleEvent&){update();});
+            connector_lower->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update();});connector_upper->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update();});
             std::optional<std::string> pending;
             auto finish=[&](std::vector<sla::HeadWidthRequest> next){
                 const auto encoded=sla::serialize_head_width_requests(next);
@@ -2424,10 +2439,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(!c||!ready||!manual||!metadata_valid||conflict||!width->GetValue().ToDouble(&w)||!std::isfinite(w)||w<0.||w>5.)return;
                 auto next=requests;const auto* previous=stored_width(c->local);
                 const std::optional<double> requested_width=(previous&&previous->width>=0.)||std::abs(w-c->head.width)>1e-6?std::optional<double>{w}:std::nullopt;
-                if(sla::edit_head_width_request(next,c->local,requested_width)&&sla::edit_head_shape_request(next,c->local,tip_shape->GetSelection()))finish(std::move(next));
+                const double lower=connector_lower->GetValue(),upper=connector_upper->GetValue();
+                if((lower>0.&&lower>c->head.connector_lower_max+1.e-6)||(upper>0.&&upper>c->head.connector_upper_max+1.e-6))return;
+                if(sla::edit_head_width_request(next,c->local,requested_width)&&sla::edit_head_shape_request(next,c->local,tip_shape->GetSelection())&&sla::edit_head_connector_request(next,c->local,lower,upper))finish(std::move(next));
             });
             restore->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){const auto* c=selected();if(!c||!metadata_valid)return;auto next=requests;
-                if(sla::edit_head_width_request(next,c->local,std::nullopt)&&sla::edit_head_shape_request(next,c->local,0))finish(std::move(next));
+                if(sla::edit_head_width_request(next,c->local,std::nullopt)&&sla::edit_head_shape_request(next,c->local,0)&&sla::edit_head_connector_request(next,c->local,0.,0.))finish(std::move(next));
             });
             restore_all->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!original.empty())finish({});});
             if(choice->GetCount())choice->SetSelection(0);load();

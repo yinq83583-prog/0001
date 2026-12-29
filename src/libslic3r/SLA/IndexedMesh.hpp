@@ -236,16 +236,18 @@ struct PedestalSizeInspection {
     bool actual_square=false;
     double boss_height=0.,boss_diameter=0.;
 };
-struct HeadWidthRequest {Vec3d contact=Vec3d::Zero();double width=0.;int tip_shape=0;}; // v2/v3: -1 width retains original; 1 needle, 2 cone, 3 cylinder, 4 square
+struct HeadWidthRequest {Vec3d contact=Vec3d::Zero();double width=0.;int tip_shape=0;double connector_lower=0.,connector_upper=0.;}; // v4 optional independent connecting section diameters
 struct HeadWidthInspection {
     size_t id=0;Vec3d contact=Vec3d::Zero(),direction=Vec3d::Zero();
     double width=0.,front_diameter=0.,back_diameter=0.,penetration=0.,exposed_length=0.;
     int tip_shape=0;
+    double connector_lower=0.,connector_upper=0.,connector_lower_max=0.,connector_upper_max=0.;
 };
 struct HeadWidthReport {size_t requested=0,applied=0;bool limited=false,blocked=false;std::vector<HeadWidthInspection> heads;};
 bool parse_head_width_requests(const std::string& value,std::vector<HeadWidthRequest>& out);
 std::string serialize_head_width_requests(const std::vector<HeadWidthRequest>& requests);
 bool edit_head_shape_request(std::vector<HeadWidthRequest>& requests,const Vec3d& contact,int shape);
+bool edit_head_connector_request(std::vector<HeadWidthRequest>& requests,const Vec3d& contact,double lower,double upper);
 bool edit_head_width_request(std::vector<HeadWidthRequest>& requests,const Vec3d& contact,std::optional<double> width);
 struct PedestalSizeReport {
     size_t requested=0,applied=0;

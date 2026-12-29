@@ -44769,3 +44769,21 @@ msgstr "请求的凸台"
 
 msgid "Actual generated boss"
 msgstr "实际生成凸台"
+
+msgid "Lower connecting diameter (mm, 0 automatic)"
+msgstr "顶部连接段下端直径（mm，0 自动）"
+
+msgid "Upper connecting diameter (mm, 0 automatic)"
+msgstr "顶部连接段上端直径（mm，0 自动）"
+
+msgid "Requested connecting diameters"
+msgstr "请求连接段直径"
+
+msgid "Actual connecting diameters (maximum)"
+msgstr "实际连接段直径（最大允许值）"
+
+msgid "Connecting diameter exceeds verified native profile."
+msgstr "连接段直径超出已经验证的原生轮廓。"
+
+msgid "Edit the connecting width (0–5 mm), terminal shape, and independent lower/upper connecting diameters of a real manually saved native contact head. Zero diameter is automatic; the two actual sections must remain within the verified original taper. The original seam, centerline and penetration plane are retained. Unverified changes retain the original tree. Verify printing strength separately."
+msgstr "编辑实际手动支撑头的连接宽度（0–5 mm）、接触头形状及独立上下端连接段直径。0 为自动；两处实体截面须位于已验证的原锥形轮廓内。保持原接缝、轴线与嵌入平面，未验证的修改保留原支撑树。实物打印强度需另行验证。"

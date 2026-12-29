@@ -712,17 +712,19 @@ void SupportTreeBuildsteps::filter()
     // connecting length. The completed tree verifies the entire result.
     std::vector<double> requested_width;
     std::vector<int> requested_shape;
+    std::vector<double> requested_lower,requested_upper;
     if(!m_cfg.manual_head_widths.empty()){
         requested_width.assign(m_support_pts.size(),std::numeric_limits<double>::quiet_NaN());
         requested_shape.assign(m_support_pts.size(),0);
+        requested_lower.assign(m_support_pts.size(),0.);requested_upper.assign(m_support_pts.size(),0.);
     }
     for(const auto& request:m_cfg.manual_head_widths){
         size_t match=0,count=0;
         for(size_t i=0;i<m_support_pts.size();++i)if((m_support_pts[i].pos.cast<double>()-request.contact).norm()<.005){match=i;++count;}
-        if(count==1){if(request.width>=0.)requested_width[match]=request.width;requested_shape[match]=request.tip_shape;}
+        if(count==1){if(request.width>=0.)requested_width[match]=request.width;requested_shape[match]=request.tip_shape;requested_lower[match]=request.connector_lower;requested_upper[match]=request.connector_upper;}
     }
     std::function<void(unsigned, size_t, double)> filterfn;
-    filterfn = [this, &nmls, &heads, &filterfn, &requested_width, &requested_shape](unsigned fidx, size_t i, double back_r) {
+    filterfn = [this, &nmls, &heads, &filterfn, &requested_width, &requested_shape, &requested_lower, &requested_upper](unsigned fidx, size_t i, double back_r) {
         m_thr();
 
         auto n = nmls.row(Eigen::Index(i));
@@ -812,6 +814,7 @@ void SupportTreeBuildsteps::filter()
             Head &h = heads[fidx];
             h.id = fidx; h.dir = nn; h.width_mm = lmin; h.r_back_mm = back_r;
             h.tip_shape=requested_shape.empty()?0:requested_shape[fidx];
+            h.connector_lower=requested_lower.empty()?0.:requested_lower[fidx];h.connector_upper=requested_upper.empty()?0.:requested_upper[fidx];
         } else if (back_r > m_cfg.head_fallback_radius_mm) {
             filterfn(fidx, i, m_cfg.head_fallback_radius_mm);
         }

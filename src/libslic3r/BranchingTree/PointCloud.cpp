@@ -7,6 +7,7 @@
 #include <igl/random_points_on_mesh.h> // IWYU pragma: keep
 #include <array>
 #include <limits>
+#include <random>
 
 #include "libslic3r/Tesselate.hpp"
 #include <stdexcept>
@@ -113,7 +114,7 @@ std::vector<Node> sample_mesh(const indexed_triangle_set &its, double radius)
 
     if(!std::isfinite(radius)||radius<=0.)throw std::runtime_error("Invalid branching sampling radius.");
     double surface_area = 0.;
-    for (const Vec3i &face : its.indices) {
+    for (const auto &face : its.indices) {
         for(int k=0;k<3;++k)if(face(k)<0||size_t(face(k))>=its.vertices.size()||!its.vertices[size_t(face(k))].allFinite())
             throw std::runtime_error("Invalid branching topology mesh.");
         std::array<Vec3f, 3> tri = {its.vertices[face(0)],
@@ -134,7 +135,9 @@ std::vector<Node> sample_mesh(const indexed_triangle_set &its, double radius)
     Eigen::MatrixXd V;
     Eigen::MatrixXi F;
     to_eigen_mesh(its, V, F);
-    igl::random_points_on_mesh(N, V, F, B, FI);
+    Eigen::MatrixXd X;
+    std::mt19937 rng(0);
+    igl::random_points_on_mesh(N, V, F, B, FI, X, rng);
 
     ret.reserve(size_t(N));
     for (int i = 0; i < FI.size(); i++) {
@@ -143,7 +146,7 @@ std::vector<Node> sample_mesh(const indexed_triangle_set &its, double radius)
         if (face_id < 0 || face_id >= int(its.indices.size()))
             continue;
 
-        Vec3i face = its.indices[face_id];
+        const auto &face = its.indices[face_id];
 
         if (face(0) >= int(its.vertices.size()) ||
             face(1) >= int(its.vertices.size()) ||

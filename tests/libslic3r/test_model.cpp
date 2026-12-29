@@ -8892,7 +8892,13 @@ TEST_CASE("Native branching zero elevation respects embedded pad ground and actu
     const auto wall=make_cube(4.,20.,11.);
     const auto solid=MeshBoolean::sla_validated_boolean(roof,wall,MeshBoolean::SLABooleanOperation::Union);
     REQUIRE(solid.valid);REQUIRE_FALSE(solid.empty);CHECK(its_num_open_edges(solid.mesh)==0);
-    sla::IndexedMesh model(solid.mesh);model.ground_level_offset(.8);
+    // The validated Boolean API returns its common centered operand
+    // frame. Restore that exact physical origin before constructing the
+    // printer-space support fixture or asserting the actual pad plane.
+    auto physical=solid.mesh;const Vec3d origin=roof.bounding_box().center();
+    for(auto& v:physical.vertices)v=(v.cast<double>()+origin).cast<float>();
+    CHECK(bounding_box(physical).min.z()==Catch::Approx(0.));
+    sla::IndexedMesh model(physical);model.ground_level_offset(.8);
     CHECK(model.ground_level()==Catch::Approx(.8));
     sla::SupportTreeConfig cfg;cfg.object_elevation_mm=0.;cfg.base_radius_mm=1.5;cfg.base_height_mm=1.;
     cfg.pillar_base_safety_distance_mm=.6;cfg.max_bridge_length_mm=10.;cfg.ground_facing_only=true;

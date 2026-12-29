@@ -8767,7 +8767,7 @@ TEST_CASE("Native branching ground adapter meshes real heads and rejects obstruc
     sla::SupportTreeBuilder builder;
     prepare(builder);
     const auto result=sla::build_ground_branching_supports(builder,sla::IndexedMesh(body.its),cfg,bed);
-    REQUIRE(result.complete);CHECK(result.heads==2);CHECK(result.branches==2);CHECK(result.junctions==1);CHECK(result.pillars==1);
+    REQUIRE(result.complete);CHECK(result.heads==2);CHECK(result.branches==2);CHECK(result.junctions==1);CHECK(result.pillars==1);CHECK(result.detours==0);
     REQUIRE(builder.diffbridges().size()==2);REQUIRE(builder.pillars().size()==1);
     CHECK(builder.heads().size()==2);
     CHECK(builder.diffbridges()[0].endp.isApprox(builder.diffbridges()[1].endp,1.e-5));
@@ -8780,6 +8780,22 @@ TEST_CASE("Native branching ground adapter meshes real heads and rejects obstruc
     CHECK(physical.components[size_t(sla::SupportSolidClass::Junction)]==1);
     CHECK(physical.components[size_t(sla::SupportSolidClass::Base)]==1);
     const auto clear_body=body;
+    // A small real obstruction lies under the native Y root. The remaining
+    // bed is available, so require a genuine downward detour, not a dropped
+    // contact or an invented direct pillar through the obstruction.
+    auto dogleg_body=clear_body;auto small_obstruction=make_cube(1.,1.,1.);
+    small_obstruction.translate(9.5,9.5,1.5);its_merge(dogleg_body.its,small_obstruction.its);
+    sla::SupportTreeBuilder detoured;prepare(detoured);
+    const auto detour=sla::build_ground_branching_supports(detoured,sla::IndexedMesh(dogleg_body.its),cfg,bed);
+    REQUIRE(detour.complete);CHECK(detour.heads==2);CHECK(detour.detours==1);CHECK(detour.branches==3);
+    REQUIRE(detoured.pillars().size()==1);REQUIRE(detoured.diffbridges().size()==3);
+    const auto& floor=detoured.pillars().front().endpt;
+    CHECK((floor.head<2>()-Vec2d(10.,10.)).norm()>1.);
+    for(const auto& rod:detoured.diffbridges())
+        CHECK(sla::crossbrace_envelope_clear(sla::IndexedMesh(dogleg_body.its),rod.startp,rod.endp,std::max(rod.r,rod.end_r),cfg.safety_distance_mm));
+    REQUIRE_FALSE(detoured.merge_and_cleanup().indices.empty());
+    const auto detour_mesh=detoured.support_solid_display();
+    CHECK(detour_mesh.complete_match);CHECK(detour_mesh.components[size_t(sla::SupportSolidClass::TaperedBridge)]==3);
     auto obstruction=make_cube(20.,20.,2.);obstruction.translate(0.,0.,2.);
     its_merge(body.its,obstruction.its);
     sla::SupportTreeBuilder blocked;prepare(blocked);

@@ -5,6 +5,7 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -14,6 +15,7 @@ using branchingtree::Node;
 struct Rod {Vec3d a,b;double ar,br;};
 struct Root {Vec3d top,base;double radius,base_radius;int leaf=-1;};
 struct Joint {Vec3d p;double r;};
+struct GroundRoute {Root root;std::optional<Rod> detour;};
 
 // Topology comes from Prusa 2.9.7's native BranchingTree core. This adapter
 // uses the existing native conservative full-envelope BVH checks and builds
@@ -28,10 +30,12 @@ class GroundBuilder final : public branchingtree::Builder {
     double m_ground;
     std::vector<bool> m_routed;
     bool m_failed=false;
+    size_t m_route_attempts=0;
 public:
     std::vector<Rod> rods;
     std::vector<Joint> joints;
     std::vector<Root> roots;
+    size_t detours=0;
     GroundBuilder(branchingtree::PointCloud& cloud,const IndexedMesh& mesh,
         const SupportTreeConfig& cfg,const ExPolygons& bed,const JobController& ctl,
         double ground,size_t leaf_count)
@@ -64,18 +68,55 @@ public:
         // corner checks alone could miss an interior hole in a bed polygon.
         return diff_ex(ExPolygons{ExPolygon(square)},m_bed).empty();
     }
-    bool add_ground_bridge(const Node& from,const Node&) override {
+    std::optional<Root> check_pillar(const Node& node,int leaf) {
         m_ctl.cancelfn();
-        const Vec3d top=from.pos.cast<double>();
-        const double r=radius(from),base_r=std::max(r,m_cfg.base_radius_mm);
+        if(++m_route_attempts>200000){m_failed=true;return {};}
+        const Vec3d top=node.pos.cast<double>();
+        const double r=radius(node),base_r=std::max(r,m_cfg.base_radius_mm);
         const Vec3d base(top.x(),top.y(),m_ground);
         if(!top.allFinite()||!std::isfinite(r)||r<=0.||r>100.||
            top.z()-m_ground<=m_cfg.base_height_mm||!bed_clear(base,base_r)||
            !crossbrace_envelope_clear(m_mesh,top,base,r,m_cfg.safety_distance_mm)||
            !pedestal_envelope_clear(m_mesh,base,base_r,m_cfg.base_height_mm,
-                 m_cfg.pillar_base_safety_distance_mm))return false;
+                 m_cfg.pillar_base_safety_distance_mm))return {};
         for(const auto& old:roots)
-            if((old.base-base).head<2>().norm()<old.base_radius+base_r)return false;
+            if((old.base-base).head<2>().norm()<old.base_radius+base_r)return {};
+        return Root{top,base,r,base_r,leaf};
+    }
+    std::optional<GroundRoute> ground_route(const Node& from) {
+        // Prefer a direct vertical pillar. Otherwise test an actual bounded
+        // downwards slanted connection to an independently clear pedestal.
+        // No speculative rod or junction is added to the native builder.
+        if(auto direct=check_pillar(from,m_cloud.get_leaf_id(size_t(from.id))))return GroundRoute{*direct,{}};
+        const double r=radius(from),slope=m_cfg.bridge_slope;
+        if(!std::isfinite(r)||r<=0.||!from.pos.allFinite())return {};
+        const double available=double(from.pos.z())-m_ground-std::max(m_cfg.base_height_mm,r)-.01;
+        const double max_len=std::min(m_cfg.max_bridge_length_mm,available/std::cos(slope));
+        if(!std::isfinite(max_len)||max_len<.5)return {};
+        const size_t rings=std::min<size_t>(32,std::max<size_t>(1,size_t(std::ceil(max_len/.5))));
+        constexpr size_t directions=16;
+        for(size_t i=1;i<=rings&&is_valid();++i){
+            const double length=max_len*double(i)/double(rings);
+            for(size_t k=0;k<directions&&is_valid();++k){
+                m_ctl.cancelfn();
+                if(++m_route_attempts>200000){m_failed=true;return {};}
+                const double angle=2.*PI*double(k)/double(directions);
+                const Vec3d offset(length*std::sin(slope)*std::cos(angle),
+                    length*std::sin(slope)*std::sin(angle),-length*std::cos(slope));
+                Node away((from.pos.cast<double>()+offset).cast<float>(),from.Rmin);
+                away.weight=from.weight+float(length);
+                if(!clear(from,away))continue;
+                if(auto root=check_pillar(away,-1)){
+                    return GroundRoute{*root,Rod{from.pos.cast<double>(),away.pos.cast<double>(),r,radius(away)}};
+                }
+            }
+        }
+        return {};
+    }
+    bool add_ground_bridge(const Node& from,const Node&) override {
+        m_ctl.cancelfn();
+        const auto route=ground_route(from);
+        if(!route)return false;
         // Earlier topology callbacks were provisional. Recheck every edge
         // at final radii, and retain nothing unless the entire root is valid.
         std::vector<Rod> local_rods;
@@ -99,7 +140,12 @@ public:
         for(int i:local_leafs)m_routed[size_t(i)]=true;
         rods.insert(rods.end(),local_rods.begin(),local_rods.end());
         joints.insert(joints.end(),local_joints.begin(),local_joints.end());
-        roots.push_back({top,base,r,base_r,m_cloud.get_leaf_id(size_t(from.id))});
+        if(route->detour){
+            rods.push_back(*route->detour);
+            joints.push_back({route->root.top,route->root.radius});
+            ++detours;
+        }
+        roots.push_back(route->root);
         return true;
     }
     void report_unroutable(const Node& from) override {
@@ -162,7 +208,7 @@ GroundBranchingResult build_ground_branching_supports(SupportTreeBuilder& builde
             ?builder.add_pillar(ids[size_t(root.leaf)],h):builder.add_pillar(root.base,h,root.radius);
         builder.add_pillar_base(pillar,cfg.base_height_mm,root.base_radius);
     }
-    result.complete=true;result.branches=plan.rods.size();result.junctions=plan.joints.size();result.pillars=plan.roots.size();
+    result.complete=true;result.branches=plan.rods.size();result.junctions=plan.joints.size();result.pillars=plan.roots.size();result.detours=plan.detours;
     return result;
 }
 }}

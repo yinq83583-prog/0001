@@ -11,7 +11,7 @@ struct SupportTreeConfig;
 // pedestal wholly inside the provided physical bed polygon.
 struct GroundBranchingResult {
     bool complete=false;
-    size_t heads=0,branches=0,junctions=0,pillars=0;
+    size_t heads=0,branches=0,junctions=0,pillars=0,detours=0;
 };
 GroundBranchingResult build_ground_branching_supports(
     SupportTreeBuilder& builder,const IndexedMesh& model,

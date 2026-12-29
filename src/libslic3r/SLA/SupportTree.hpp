@@ -35,6 +35,9 @@ enum class PillarConnectionMode
 struct SupportTreeConfig
 {
     bool   enabled = true;
+    bool   native_branching_tree = false;
+    double max_weight_on_model_support = 10.;
+    ExPolygons branching_bed; // actual common instance-local physical LCD footprint
     
     // Radius in mm of the pointing side of the head.
     double head_front_radius_mm = 0.2;

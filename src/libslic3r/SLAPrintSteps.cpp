@@ -556,7 +556,7 @@ void SLAPrint::Steps::support_points(SLAPrintObject &po)
         // the density config value is in percents:
         config.density_relative = float(cfg.support_points_density_relative / 100.f);
         config.minimal_distance = float(cfg.support_points_minimal_distance);
-        config.head_diameter    = float(cfg.support_head_front_diameter);
+        config.head_diameter    = float(sla_support_head_front_diameter(cfg));
 
         // scaling for the sub operations
         double d = objectstep_scale * OBJ_STEP_LEVELS[slaposSupportPoints] / 100.0;
@@ -649,6 +649,32 @@ void SLAPrint::Steps::support_tree(SLAPrintObject &po)
     }
 
     po.m_supportdata->cfg = make_support_cfg(po.m_config);
+    if(po.m_supportdata->cfg.native_branching_tree){
+        const double width=m_print->m_printer_config.display_width.getFloat();
+        const double height=m_print->m_printer_config.display_height.getFloat();
+        if(!std::isfinite(width)||!std::isfinite(height)||width<=.02||height<=.02||width>1.e5||height>1.e5)
+            throw SlicingError("无效的SLA物理LCD尺寸。");
+        const Point origin=m_print->m_plate_origin;
+        const coord_t margin=scaled<coord_t>(.01),ox=origin.x(),oy=origin.y();
+        const coord_t hx=ox+scaled<coord_t>(width)-margin,hy=oy+scaled<coord_t>(height)-margin;
+        const Points global{Point(ox+margin,oy+margin),Point(hx,oy+margin),Point(hx,hy),Point(ox+margin,hy)};
+        ExPolygons common;bool first=true;
+        for(const auto& inst:po.instances()){
+            throw_if_canceled();
+            Polygon local(global);
+            local.translate(Point(-inst.shift.x(),-inst.shift.y()));
+            local.rotate(-double(inst.rotation));
+            if(po.is_left_handed()){
+                for(auto& pt:local.points)pt.x()=-pt.x();
+                std::reverse(local.points.begin(),local.points.end());
+            }
+            ExPolygons one{ExPolygon(local)};
+            common=first?std::move(one):intersection_ex(common,one);first=false;
+            if(common.empty())break;
+        }
+        if(common.empty())throw SlicingError("分支支撑无法确定所有实例的共同物理LCD床位。");
+        po.m_supportdata->cfg.branching_bed=std::move(common);
+    }
     for(auto& mini:po.m_supportdata->cfg.manual_mini_supports)mini.upper=po.trafo()*mini.upper;
     po.m_supportdata->cfg.head_widths_manual_contacts=po.model_object()->sla_points_status==sla::PointsStatus::UserModified;
     const auto point_transform=po.trafo().cast<float>();

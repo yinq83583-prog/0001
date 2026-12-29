@@ -71,6 +71,19 @@ bool is_zero_elevation(const SLAPrintObjectConfig &c)
     return c.pad_enable.getBool() && c.pad_around_object.getBool();
 }
 
+bool sla_branching_tree_selected(const SLAPrintObjectConfig& c)
+{
+    return c.support_tree_type.value==slastBranching;
+}
+double sla_support_head_front_diameter(const SLAPrintObjectConfig& c)
+{
+    return sla_branching_tree_selected(c)?c.branchingsupport_head_front_diameter.getFloat():c.support_head_front_diameter.getFloat();
+}
+double sla_support_object_elevation(const SLAPrintObjectConfig& c)
+{
+    return sla_branching_tree_selected(c)?c.branchingsupport_object_elevation.getFloat():c.support_object_elevation.getFloat();
+}
+
 // Compile the argument for support creation from the static print config.
 sla::SupportTreeConfig make_support_cfg(const SLAPrintObjectConfig& c)
 {
@@ -115,7 +128,33 @@ sla::SupportTreeConfig make_support_cfg(const SLAPrintObjectConfig& c)
             scfg.safety_distance_mm : c.support_base_safety_distance.getFloat();
 
     scfg.max_bridges_on_pillar = unsigned(c.support_max_bridges_on_pillar.getInt());
-
+    scfg.max_weight_on_model_support=c.support_max_weight_on_model.getFloat();
+    scfg.native_branching_tree=sla_branching_tree_selected(c);
+    if(scfg.native_branching_tree){
+        scfg.head_front_radius_mm=.5*c.branchingsupport_head_front_diameter.getFloat();
+        const double r=.5*c.branchingsupport_pillar_diameter.getFloat();
+        scfg.head_back_radius_mm=r;
+        scfg.head_fallback_radius_mm=.01*c.branchingsupport_small_pillar_diameter_percent.getFloat()*r;
+        scfg.head_penetration_mm=c.branchingsupport_head_penetration.getFloat();
+        scfg.head_width_mm=c.branchingsupport_head_width.getFloat();
+        scfg.object_elevation_mm=is_zero_elevation(c)?0.:c.branchingsupport_object_elevation.getFloat();
+        scfg.bridge_slope=c.branchingsupport_critical_angle.getFloat()*PI/180.;
+        scfg.max_bridge_length_mm=c.branchingsupport_max_bridge_length.getFloat();
+        scfg.max_pillar_link_distance_mm=c.branchingsupport_max_pillar_link_distance.getFloat();
+        switch(c.branchingsupport_pillar_connection_mode.getInt()){
+        case slapcmZigZag:scfg.pillar_connection_mode=sla::PillarConnectionMode::zigzag;break;
+        case slapcmCross:scfg.pillar_connection_mode=sla::PillarConnectionMode::cross;break;
+        case slapcmDynamic:scfg.pillar_connection_mode=sla::PillarConnectionMode::dynamic;break;
+        }
+        scfg.ground_facing_only=c.branchingsupport_buildplate_only.getBool();
+        scfg.pillar_widening_factor=c.branchingsupport_pillar_widening_factor.getFloat();
+        scfg.base_radius_mm=.5*c.branchingsupport_base_diameter.getFloat();
+        scfg.base_height_mm=c.branchingsupport_base_height.getFloat();
+        scfg.pillar_base_safety_distance_mm=c.branchingsupport_base_safety_distance.getFloat()<EPSILON?
+            scfg.safety_distance_mm:c.branchingsupport_base_safety_distance.getFloat();
+        scfg.max_bridges_on_pillar=unsigned(c.branchingsupport_max_bridges_on_pillar.getInt());
+        scfg.max_weight_on_model_support=c.branchingsupport_max_weight_on_model.getFloat();
+    }
     return scfg;
 }
 
@@ -244,6 +283,7 @@ bool SLAPrint::set_plate_context(const Point& origin,std::optional<std::vector<O
     // plate before any caller can export them. Native model IDs and original
     // world-space instance transforms are not mutated.
     invalidate_step(slapsMergeSlicesAndEval);
+    if(m_plate_origin!=origin)for(SLAPrintObject* object:m_objects)if(sla_branching_tree_selected(object->config()))object->invalidate_step(slaposSupportTree);
     m_plate_origin=origin;
     m_plate_instance_ids=std::move(instance_ids);
     return true;
@@ -542,6 +582,8 @@ SLAPrint::ApplyStatus SLAPrint::apply(const Model &model, DynamicPrintConfig con
                 if (new_instances != it_print_object_status->print_object->instances()) {
                     // Instances changed.
                     it_print_object_status->print_object->set_instances(new_instances);
+                    if(sla_branching_tree_selected(it_print_object_status->print_object->config()))
+                        update_apply_status(it_print_object_status->print_object->invalidate_step(slaposSupportTree));
                     update_apply_status(this->invalidate_step(slapsMergeSlicesAndEval));
                 }
                 print_objects_new.emplace_back(it_print_object_status->print_object);
@@ -2266,7 +2308,7 @@ SLAIslandSupportPlan SLAPrint::island_support_plan(double min_area_mm2,size_t ma
                     if(target==targets.end()||record.get_slice(soModel).empty())continue;
                     const double z=record.slice_level(),height=record.layer_height();
                     if(!std::isfinite(z)||!(height>0.)||!std::isfinite(height))continue;
-                    const double radius=.5*po->config().support_head_front_diameter.getFloat();
+                    const double radius=.5*sla_support_head_front_diameter(po->config());
                     if(!(radius>0.)||!std::isfinite(radius))continue;
                     for(const auto& inst:po->instances()){
                         if(instance_work>=2000000)return limited();++instance_work;
@@ -3558,6 +3600,8 @@ bool SLAPrint::invalidate_state_by_config_options(const std::vector<t_config_opt
             // Display and exposure/tilt changes invalidate merged statistics
             // and the final rasterization, without regenerating object supports.
             steps.emplace_back(slapsMergeSlicesAndEval);
+            if(opt_key=="display_width"||opt_key=="display_height")for(SLAPrintObject* object:m_objects)
+                if(sla_branching_tree_selected(object->config()))invalidated|=object->invalidate_step(slaposSupportTree);
         } else if (steps_ignore.find(opt_key) != steps_ignore.end()) {
             // These steps have no influence on the output. Just ignore them.
         } else if (steps_full.find(opt_key) != steps_full.end()) {
@@ -3635,6 +3679,8 @@ bool SLAPrintObject::invalidate_state_by_config_options(const std::vector<t_conf
             || opt_key == "pad_wall_thickness"
             || opt_key == "supports_enable"
             || opt_key == "support_object_elevation"
+            || opt_key == "support_tree_type"
+            || opt_key == "branchingsupport_object_elevation"
             || opt_key == "pad_around_object"
             || opt_key == "pad_around_object_everywhere"
             || opt_key == "slice_closing_radius"
@@ -3644,7 +3690,8 @@ bool SLAPrintObject::invalidate_state_by_config_options(const std::vector<t_conf
                opt_key == "support_points_density_relative"
             || opt_key == "support_enforcers_only"
             || opt_key == "support_points_minimal_distance"
-            || opt_key == "support_head_front_diameter") {
+            || opt_key == "support_head_front_diameter"
+            || opt_key == "branchingsupport_head_front_diameter") {
             // Automatic point placement uses the head diameter, not just the tree.
             steps.emplace_back(slaposSupportPoints);
         } else if (
@@ -3669,6 +3716,9 @@ bool SLAPrintObject::invalidate_state_by_config_options(const std::vector<t_conf
             || opt_key == "support_max_bridge_length"
             || opt_key == "support_max_pillar_link_distance"
             || opt_key == "support_base_safety_distance"
+            || opt_key == "support_pillar_widening_factor"
+            || opt_key == "support_max_weight_on_model"
+            || opt_key.rfind("branchingsupport_",0)==0
             ) {
             steps.emplace_back(slaposSupportTree);
         } else if (
@@ -3734,7 +3784,7 @@ double SLAPrintObject::get_elevation() const {
 
     bool en = m_config.supports_enable.getBool();
 
-    double ret = en ? m_config.support_object_elevation.getFloat() : 0.;
+    double ret = en ? sla_support_object_elevation(m_config) : 0.;
 
     if(m_config.pad_enable.getBool()) {
         // Normally the elevation for the pad itself would be the thickness of
@@ -3758,7 +3808,7 @@ double SLAPrintObject::get_current_elevation() const
     if(!has_supports && !has_pad)
         return 0;
     else if(has_supports && !has_pad) {
-        return m_config.support_object_elevation.getFloat();
+        return sla_support_object_elevation(m_config);
     }
 
     return get_elevation();

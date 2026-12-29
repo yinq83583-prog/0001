@@ -109,8 +109,13 @@ public:
            b.z()<m_ground+maxr)return false;
         return crossbrace_envelope_clear(m_mesh,a,b,maxr,m_cfg.safety_distance_mm);
     }
-    bool add_bridge(const Node& a,const Node& b) override {return clear(a,b);}
-    bool add_merger(const Node& a,const Node& b,const Node& m) override {return clear(a,m)&&clear(b,m);}
+    bool add_bridge(const Node& a,const Node& b) override {
+        const unsigned occupied=unsigned(b.left>=0)+unsigned(b.right>=0);
+        return occupied<m_cfg.max_bridges_on_pillar&&clear(a,b);
+    }
+    bool add_merger(const Node& a,const Node& b,const Node& m) override {
+        return m_cfg.max_bridges_on_pillar>=2&&clear(a,m)&&clear(b,m);
+    }
     bool model_anchor_enabled() const {
         return m_model_weight_limit.has_value()&&!m_cfg.ground_facing_only;
     }
@@ -294,7 +299,7 @@ static GroundBranchingResult build_branching_impl(SupportTreeBuilder& builder,
        bed.empty()||!std::isfinite(cfg.object_elevation_mm)||cfg.object_elevation_mm<0.||
        !std::isfinite(cfg.bridge_slope)||cfg.bridge_slope<=0.||cfg.bridge_slope>=PI/2.||
        !std::isfinite(cfg.max_bridge_length_mm)||cfg.max_bridge_length_mm<=0.||cfg.max_bridge_length_mm>100000.||
-       !std::isfinite(cfg.pillar_base_safety_distance_mm)||cfg.pillar_base_safety_distance_mm<0.||
+       !std::isfinite(cfg.pillar_base_safety_distance_mm)||cfg.pillar_base_safety_distance_mm<0.||cfg.max_bridges_on_pillar>50||
        !std::isfinite(builder.ground_level)||!std::isfinite(cfg.pillar_widening_factor)||
        cfg.pillar_widening_factor<0.||cfg.pillar_widening_factor>1.||
        !std::isfinite(cfg.base_radius_mm)||cfg.base_radius_mm<=0.||cfg.base_radius_mm>100.||

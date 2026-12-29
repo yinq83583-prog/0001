@@ -548,6 +548,11 @@ static const t_config_enum_values s_keys_map_SLAPillarConnectionMode = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SLAPillarConnectionMode)
 
+static const t_config_enum_values s_keys_map_SLASupportTreeType = {
+    {"default", slastDefault}, {"branching", slastBranching}
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SLASupportTreeType)
+
 static const t_config_enum_values s_keys_map_SLAMaterialSpeed = {
     {"slow", slamsSlow},
     {"fast", slamsFast}
@@ -9738,6 +9743,136 @@ void PrintConfigDef::init_sla_params()
     def->max = 150; // This is the max height of print on SL1
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(5.0));
+
+    def = this->add("support_tree_type", coEnum);
+    def->label=L("支撑树类型");
+    def->tooltip=L("标准支撑保留现有原生算法；分支支撑使用真实路径及模型净空检查。");
+    def->enum_keys_map=&ConfigOptionEnum<SLASupportTreeType>::get_enum_values();
+    def->enum_values={"default","branching"};
+    def->enum_labels={L("标准支撑"),L("分支支撑（实验）")};
+    def->mode=comSimple;
+    def->set_default_value(new ConfigOptionEnum<SLASupportTreeType>(slastDefault));
+
+    def = this->add("support_max_weight_on_model", coFloat);
+    def->label=L("模型锚点最大几何权重");
+    def->tooltip=L("原版兼容的几何分支长度指标，不能作为材料强度或载荷。");
+    def->sidetext=L("mm");def->min=0;def->max=100000;def->mode=comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(10.));
+
+    def = this->add("branchingsupport_head_front_diameter", coFloat);
+    def->label=L("分支接触尖端直径");def->category=L("Supports");
+    def->tooltip=L("分支模式下独立使用此参数。");def->mode=comAdvanced;
+    def->sidetext=L("mm");
+    def->min=0;def->max=100;
+    def->set_default_value(new ConfigOptionFloat(0.4));
+
+    def = this->add("branchingsupport_head_penetration", coFloat);
+    def->label=L("分支尖端嵌入深度");def->category=L("Supports");
+    def->tooltip=L("分支模式下独立使用此参数。");def->mode=comAdvanced;
+    def->sidetext=L("mm");
+    def->min=0;def->max=20;
+    def->set_default_value(new ConfigOptionFloat(0.2));
+
+    def = this->add("branchingsupport_head_width", coFloat);
+    def->label=L("分支接触头连接宽度");def->category=L("Supports");
+    def->tooltip=L("分支模式下独立使用此参数。");def->mode=comAdvanced;
+    def->sidetext=L("mm");
+    def->min=0;def->max=20;
+    def->set_default_value(new ConfigOptionFloat(1));
+
+    def = this->add("branchingsupport_pillar_diameter", coFloat);
+    def->label=L("分支立柱直径");def->category=L("Supports");
+    def->tooltip=L("分支模式下独立使用此参数。");def->mode=comAdvanced;
+    def->sidetext=L("mm");
+    def->min=0;def->max=15;
+    def->set_default_value(new ConfigOptionFloat(1));
+
+    def = this->add("branchingsupport_small_pillar_diameter_percent", coPercent);
+    def->label=L("分支细柱直径比例");def->category=L("Supports");
+    def->tooltip=L("分支模式下独立使用此参数。");def->mode=comAdvanced;
+    def->sidetext=L("%");
+    def->min=1;def->max=100;
+    def->set_default_value(new ConfigOptionPercent(50));
+
+    def = this->add("branchingsupport_max_bridges_on_pillar", coInt);
+    def->label=L("分支节点最大直接杆数");def->category=L("Supports");
+    def->tooltip=L("限制直接汇合的支撑分支，0 禁止汇合；二叉分支最多两个子节点。");def->mode=comAdvanced;
+    def->min=0;def->max=50;
+    def->set_default_value(new ConfigOptionInt(2));
+
+    def = this->add("branchingsupport_pillar_connection_mode", coEnum);
+    def->label=L("分支立柱交叉连接方式");def->category=L("Supports");
+    def->tooltip=L("分支模式下独立使用此参数。");def->mode=comAdvanced;
+    def->enum_keys_map=&ConfigOptionEnum<SLAPillarConnectionMode>::get_enum_values();
+    def->enum_values={"zigzag","cross","dynamic"};def->enum_labels={L("之字形"),L("交叉"),L("自动")};
+    def->set_default_value(new ConfigOptionEnum<SLAPillarConnectionMode>(slapcmDynamic));
+
+    def = this->add("branchingsupport_buildplate_only", coBool);
+    def->label=L("分支仅平台支撑");def->category=L("Supports");
+    def->tooltip=L("启用后禁止连接真实模型表面的锚点。");def->mode=comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("branchingsupport_max_weight_on_model", coFloat);
+    def->label=L("模型锚点最大分支几何权重");def->category=L("Supports");
+    def->tooltip=L("几何分支路径权重，不代表实际材料承载能力。");def->mode=comAdvanced;
+    def->sidetext=L("mm");
+    def->min=0;def->max=100000;
+    def->set_default_value(new ConfigOptionFloat(10));
+
+    def = this->add("branchingsupport_pillar_widening_factor", coFloat);
+    def->label=L("分支合并增粗系数");def->category=L("Supports");
+    def->tooltip=L("分支模式下独立使用此参数。");def->mode=comAdvanced;
+    def->min=0;def->max=1;
+    def->set_default_value(new ConfigOptionFloat(0.5));
+
+    def = this->add("branchingsupport_base_diameter", coFloat);
+    def->label=L("分支底座直径");def->category=L("Supports");
+    def->tooltip=L("分支模式下独立使用此参数。");def->mode=comAdvanced;
+    def->sidetext=L("mm");
+    def->min=0;def->max=30;
+    def->set_default_value(new ConfigOptionFloat(4));
+
+    def = this->add("branchingsupport_base_height", coFloat);
+    def->label=L("分支底座高度");def->category=L("Supports");
+    def->tooltip=L("分支模式下独立使用此参数。");def->mode=comAdvanced;
+    def->sidetext=L("mm");
+    def->min=0;def->max=100;
+    def->set_default_value(new ConfigOptionFloat(1));
+
+    def = this->add("branchingsupport_base_safety_distance", coFloat);
+    def->label=L("分支底座模型安全间隙");def->category=L("Supports");
+    def->tooltip=L("分支模式下独立使用此参数。");def->mode=comAdvanced;
+    def->sidetext=L("mm");
+    def->min=0;def->max=10;
+    def->set_default_value(new ConfigOptionFloat(1));
+
+    def = this->add("branchingsupport_critical_angle", coFloat);
+    def->label=L("分支临界角");def->category=L("Supports");
+    def->tooltip=L("分支模式下独立使用此参数。");def->mode=comAdvanced;
+    def->sidetext=L("°");
+    def->min=0;def->max=90;
+    def->set_default_value(new ConfigOptionFloat(45));
+
+    def = this->add("branchingsupport_max_bridge_length", coFloat);
+    def->label=L("分支最大连接杆长度");def->category=L("Supports");
+    def->tooltip=L("分支模式下独立使用此参数。");def->mode=comAdvanced;
+    def->sidetext=L("mm");
+    def->min=0;def->max=100000;
+    def->set_default_value(new ConfigOptionFloat(5));
+
+    def = this->add("branchingsupport_max_pillar_link_distance", coFloat);
+    def->label=L("分支立柱最大交叉连接间距");def->category=L("Supports");
+    def->tooltip=L("允许真实立柱之间的连接间距，0 禁止自动交叉连接。");def->mode=comAdvanced;
+    def->sidetext=L("mm");
+    def->min=0;def->max=100000;
+    def->set_default_value(new ConfigOptionFloat(10));
+
+    def = this->add("branchingsupport_object_elevation", coFloat);
+    def->label=L("分支模型抬高距离");def->category=L("Supports");
+    def->tooltip=L("模型抬高距离；启用包围模型底筏时由实际底筏平面决定。");def->mode=comAdvanced;
+    def->sidetext=L("mm");
+    def->min=0;def->max=150;
+    def->set_default_value(new ConfigOptionFloat(5));
 
     def = this->add("support_enforcers_only", coBool);
     def->label = L("Support only in enforced regions");

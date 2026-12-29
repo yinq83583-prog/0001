@@ -1,5 +1,6 @@
 #include "libslic3r/Optimize/Optimizer.hpp"
 #include "libslic3r/SLA/SupportTree.hpp"
+#include "libslic3r/SLA/BranchingGroundSLA.hpp"
 #include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/SLA/SupportTreeBuilder.hpp"
 #include "libslic3r/SLA/SupportPoint.hpp"
@@ -91,6 +92,39 @@ bool SupportTreeBuildsteps::execute(SupportTreeBuilder &   builder,
     SupportTreeBuildsteps alg(builder, sm);
     if(sm.pts.empty()){
         alg.append_manual_mini_supports();builder.merged_mesh();return true;
+    }
+    if(sm.cfg.native_branching_tree){
+        if(sm.cfg.branching_bed.empty())throw SlicingError("SLA分支支撑缺少已验证的物理LCD床位。");
+        builder.ctl().statuscb(5,"SLA分支支撑接触检查");
+        alg.filter();
+        alg.add_pinheads();
+        builder.ctl().cancelfn();
+        if(builder.ctl().stopcondition())return false;
+        if(builder.heads().empty())throw SlicingError("SLA分支支撑没有可验证的真实接触头。");
+        builder.ctl().statuscb(30,"SLA分支支撑路径生成");
+        const auto result=build_branching_supports(builder,sm.emesh,sm.cfg,sm.cfg.branching_bed,sm.cfg.max_weight_on_model_support);
+        if(!result.complete){
+            builder.ctl().cancelfn();
+            throw SlicingError("SLA分支支撑无法为所有有效接触头建立已验证路径。请调整支撑区域、角度或床位。");
+        }
+        // Reuse native cross/pattern geometry for the actual routed ground
+        // pillars, with stronger full-envelope clearance on this mode.
+        // Do not create extra inferred tall pillars or an unverified bed.
+        if(sm.cfg.max_pillar_link_distance_mm>EPSILON){
+            const size_t count=builder.pillars().size();
+            if(count>500)throw SlicingError("SLA分支支撑交叉连接超过已验证规模。关闭立柱连接或减少支撑数量。");
+            for(size_t a=0;a<count;++a)for(size_t b=a+1;b<count;++b){
+                builder.ctl().cancelfn();
+                const auto& first=builder.pillars()[a];const auto& second=builder.pillars()[b];
+                if(first.links>=sm.cfg.pillar_cascade_neighbors||second.links>=sm.cfg.pillar_cascade_neighbors)continue;
+                if((first.endpoint()-second.endpoint()).head<2>().norm()>sm.cfg.max_pillar_link_distance_mm)continue;
+                if(alg.interconnect(first,second)){builder.increment_links(first);builder.increment_links(second);}
+            }
+        }
+        builder.ctl().statuscb(80,"SLA分支支撑实体合并");
+        alg.merge_result();
+        builder.ctl().statuscb(100,"SLA分支支撑完成");
+        return true;
     }
 
     // Let's define the individual steps of the processing. We can experiment
@@ -389,6 +423,7 @@ bool SupportTreeBuildsteps::interconnect(const Pillar &pillar,
     // clearance both accept it. Otherwise retain the original crossbrace.
     auto add_clear_crossbrace=[&](const Vec3d& from,const Vec3d& to) {
         if(!(bridge_mesh_distance(from,dirv(from,to),pillar.r)>=bridge_distance))return false;
+        if(m_cfg.native_branching_tree&&!crossbrace_envelope_clear(m_mesh,from,to,pillar.r,m_cfg.safety_distance_mm))return false;
         double radius=pillar.r;
         int percent=m_cfg.crossbrace_diameter_percent;
         if(!m_cfg.crossbrace_width_overrides.empty())if(const auto key=crossbrace_axis_key(from,to)) {
@@ -409,7 +444,9 @@ bool SupportTreeBuildsteps::interconnect(const Pillar &pillar,
         return true;
     };
     // TODO: This is a workaround to not have a faulty last bridge
+    size_t branch_cycles=0;
     while(ej(Z) >= eupper(Z) /*endz*/) {
+        if(m_cfg.native_branching_tree&&++branch_cycles>10000)throw SlicingError("分支立柱连接数量超过已验证限值。") ;
         if(add_clear_crossbrace(sj,ej))was_connected=true;
 
         // double bridging: (crosses)

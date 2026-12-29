@@ -29,6 +29,7 @@
 #include <boost/optional/optional.hpp>
 #include <cassert>
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <cstdio>
 #include <iomanip>
@@ -2147,6 +2148,42 @@ ModelVolumeType type_from_string(const std::string &s)
                 add_error("Invalid saved SLA member or pedestal size metadata");return false;
             }
         }
+        const std::array<const char*,19> sla_branch_object_keys={
+            "support_tree_type","support_max_weight_on_model",
+            "branchingsupport_head_front_diameter",
+            "branchingsupport_head_penetration",
+            "branchingsupport_head_width",
+            "branchingsupport_pillar_diameter",
+            "branchingsupport_small_pillar_diameter_percent",
+            "branchingsupport_max_bridges_on_pillar",
+            "branchingsupport_pillar_connection_mode",
+            "branchingsupport_buildplate_only",
+            "branchingsupport_max_weight_on_model",
+            "branchingsupport_pillar_widening_factor",
+            "branchingsupport_base_diameter",
+            "branchingsupport_base_height",
+            "branchingsupport_base_safety_distance",
+            "branchingsupport_critical_angle",
+            "branchingsupport_max_bridge_length",
+            "branchingsupport_max_pillar_link_distance",
+            "branchingsupport_object_elevation"
+        };
+        const bool sla_branch_object_record=type==OBJECT_TYPE&&std::any_of(sla_branch_object_keys.begin(),sla_branch_object_keys.end(),[&](const char* name){return key==name;});
+        if(sla_branch_object_record){
+            bool valid=false;
+            if(key=="support_tree_type")valid=value=="default"||value=="branching";
+            else if(key=="branchingsupport_pillar_connection_mode")valid=value=="zigzag"||value=="cross"||value=="dynamic";
+            else if(key=="branchingsupport_buildplate_only")valid=value=="0"||value=="1";
+            else try{
+                std::string numeric=value;
+                if(key=="branchingsupport_small_pillar_diameter_percent"&&!numeric.empty()&&numeric.back()=='%')numeric.pop_back();
+                size_t used=0;const double v=std::stod(numeric,&used);
+                const auto* def=print_config_def.get(key);
+                valid=def&&used==numeric.size()&&std::isfinite(v)&&v>=def->min&&v<=def->max;
+                if(key=="branchingsupport_max_bridges_on_pillar")valid=valid&&std::floor(v)==v;
+            }catch(...){valid=false;}
+            if(!valid){add_error("Invalid saved SLA branching support object parameter");return false;}
+        }
         const bool sla_enforcers_only_object_record=type==OBJECT_TYPE&&key=="support_enforcers_only";
         if(sla_enforcers_only_object_record&&value!="0"&&value!="1"){
             add_error("Invalid saved SLA enforced-only support setting");return false;
@@ -2182,7 +2219,7 @@ ModelVolumeType type_from_string(const std::string &s)
             }
         }
         auto itor = std::find(valid_keys.begin(), valid_keys.end(), key);
-        if (itor == valid_keys.end() && !miniature_object_record && !member_size_object_record && !head_width_object_record && !default_style_object_record && !default_shape_object_record && !sla_slice_mode_object_record && !sla_enforcers_only_object_record && !cross_mini_identity_record && !cross_mini_links_record && !(type == VOLUME_TYPE && boost::starts_with(key, PRECISE_SEAM_CONFIG_PREFIX))) {
+        if (itor == valid_keys.end() && !miniature_object_record && !member_size_object_record && !head_width_object_record && !default_style_object_record && !default_shape_object_record && !sla_slice_mode_object_record && !sla_enforcers_only_object_record && !sla_branch_object_record && !cross_mini_identity_record && !cross_mini_links_record && !(type == VOLUME_TYPE && boost::starts_with(key, PRECISE_SEAM_CONFIG_PREFIX))) {
             // do nothing if not valid keys
             return true;
         }

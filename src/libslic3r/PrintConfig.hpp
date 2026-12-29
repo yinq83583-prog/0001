@@ -446,6 +446,8 @@ enum SLADisplayOrientation {
     sladoPortrait
 };
 
+enum SLASupportTreeType { slastDefault, slastBranching };
+
 enum SLAPillarConnectionMode {
     slapcmZigZag,
     slapcmCross,
@@ -816,6 +818,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamPosition)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamScarfType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLADisplayOrientation)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLAPillarConnectionMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLASupportTreeType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TimelapseType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BedType)
@@ -2228,6 +2231,25 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     // Enabling or disabling support creation
     ((ConfigOptionBool,  supports_enable))
+    ((ConfigOptionEnum<SLASupportTreeType>, support_tree_type))
+    ((ConfigOptionFloat, support_max_weight_on_model))
+    ((ConfigOptionFloat, branchingsupport_head_front_diameter))
+    ((ConfigOptionFloat, branchingsupport_head_penetration))
+    ((ConfigOptionFloat, branchingsupport_head_width))
+    ((ConfigOptionFloat, branchingsupport_pillar_diameter))
+    ((ConfigOptionPercent, branchingsupport_small_pillar_diameter_percent))
+    ((ConfigOptionInt, branchingsupport_max_bridges_on_pillar))
+    ((ConfigOptionEnum<SLAPillarConnectionMode>, branchingsupport_pillar_connection_mode))
+    ((ConfigOptionBool, branchingsupport_buildplate_only))
+    ((ConfigOptionFloat, branchingsupport_max_weight_on_model))
+    ((ConfigOptionFloat, branchingsupport_pillar_widening_factor))
+    ((ConfigOptionFloat, branchingsupport_base_diameter))
+    ((ConfigOptionFloat, branchingsupport_base_height))
+    ((ConfigOptionFloat, branchingsupport_base_safety_distance))
+    ((ConfigOptionFloat, branchingsupport_critical_angle))
+    ((ConfigOptionFloat, branchingsupport_max_bridge_length))
+    ((ConfigOptionFloat, branchingsupport_max_pillar_link_distance))
+    ((ConfigOptionFloat, branchingsupport_object_elevation))
 
     // Diameter in mm of the pointing side of the head.
     ((ConfigOptionFloat, support_head_front_diameter))/*= 0.2*/

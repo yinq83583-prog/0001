@@ -8928,3 +8928,110 @@ TEST_CASE("Native branching zero elevation respects embedded pad ground and actu
     CHECK_FALSE(sla::build_ground_branching_supports(mismatched,model,cfg,bed).complete);
     CHECK(mismatched.pillars().empty());CHECK(mismatched.diffbridges().empty());
 }
+
+TEST_CASE("Native SLA branching object profile selects real support tree and independent physical settings", "[Model][SLA]")
+{
+    Model model;auto* object=model.add_object();
+    object->add_volume(make_cube(20.,20.,4.),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(30.,30.,0.));
+    object->sla_support_points={sla::SupportPoint(Vec3f(7,10,0),.2f),sla::SupportPoint(Vec3f(13,10,0),.2f)};
+    object->sla_points_status=sla::PointsStatus::UserModified;
+    auto& oc=object->config;
+    oc.set_key_value("support_tree_type",new ConfigOptionEnum<SLASupportTreeType>(slastBranching));
+    oc.set_key_value("support_max_weight_on_model",new ConfigOptionFloat(11.));
+    oc.set_key_value("branchingsupport_head_front_diameter",new ConfigOptionFloat(.4));
+    oc.set_key_value("branchingsupport_head_penetration",new ConfigOptionFloat(.3));
+    oc.set_key_value("branchingsupport_head_width",new ConfigOptionFloat(1.));
+    oc.set_key_value("branchingsupport_pillar_diameter",new ConfigOptionFloat(1.));
+    oc.set_key_value("branchingsupport_small_pillar_diameter_percent",new ConfigOptionPercent(50));
+    oc.set_key_value("branchingsupport_max_bridges_on_pillar",new ConfigOptionInt(2));
+    oc.set_key_value("branchingsupport_pillar_connection_mode",new ConfigOptionEnum<SLAPillarConnectionMode>(slapcmCross));
+    oc.set_key_value("branchingsupport_buildplate_only",new ConfigOptionBool(true));
+    oc.set_key_value("branchingsupport_max_weight_on_model",new ConfigOptionFloat(20.));
+    oc.set_key_value("branchingsupport_pillar_widening_factor",new ConfigOptionFloat(.5));
+    oc.set_key_value("branchingsupport_base_diameter",new ConfigOptionFloat(3.));
+    oc.set_key_value("branchingsupport_base_height",new ConfigOptionFloat(1.));
+    oc.set_key_value("branchingsupport_base_safety_distance",new ConfigOptionFloat(.5));
+    oc.set_key_value("branchingsupport_critical_angle",new ConfigOptionFloat(45.));
+    oc.set_key_value("branchingsupport_max_bridge_length",new ConfigOptionFloat(10.));
+    oc.set_key_value("branchingsupport_max_pillar_link_distance",new ConfigOptionFloat(0.));
+    oc.set_key_value("branchingsupport_object_elevation",new ConfigOptionFloat(10.));
+    oc.set_key_value("support_object_elevation",new ConfigOptionFloat(5.));
+    oc.set_key_value("support_head_front_diameter",new ConfigOptionFloat(.6));
+    oc.set_key_value("supports_enable",new ConfigOptionBool(true));
+    oc.set_key_value("pad_enable",new ConfigOptionBool(false));
+    oc.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;
+    options.display_width.value=120.;options.display_height.value=80.;
+    options.display_pixels_x.value=240;options.display_pixels_y.value=160;options.display_orientation.value=sladoLandscape;
+    options.display_mirror_x.value=false;options.display_mirror_y.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    auto process=[&](){
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        PrintBase::TaskParams task;task.to_object_step=slaposSupportTree;print.set_task(task);print.process();print.finalize();
+        REQUIRE(print.objects().size()==1);REQUIRE(print.is_step_done(slaposSupportTree));
+        auto* po=print.objects().front();REQUIRE_FALSE(po->support_mesh().empty());
+        const auto display=po->support_solid_display();REQUIRE(display.complete_match);
+        return display;
+    };
+    const auto branched=process();const auto& cfg=print.objects().front()->config();
+    CHECK(sla_branching_tree_selected(cfg));CHECK(sla_support_head_front_diameter(cfg)==Catch::Approx(.4));
+    CHECK(sla_support_object_elevation(cfg)==Catch::Approx(10.));CHECK(print.objects().front()->get_elevation()==Catch::Approx(10.));
+    const auto mapped=make_support_cfg(cfg);CHECK(mapped.native_branching_tree);CHECK(mapped.head_front_radius_mm==Catch::Approx(.2));
+    CHECK(mapped.head_penetration_mm==Catch::Approx(.3));CHECK(mapped.head_width_mm==Catch::Approx(1.));CHECK(mapped.head_back_radius_mm==Catch::Approx(.5));
+    CHECK(mapped.head_fallback_radius_mm==Catch::Approx(.25));CHECK(mapped.max_bridges_on_pillar==2);
+    CHECK(mapped.pillar_connection_mode==sla::PillarConnectionMode::cross);CHECK(mapped.ground_facing_only);
+    CHECK(mapped.max_weight_on_model_support==Catch::Approx(20.));CHECK(mapped.pillar_widening_factor==Catch::Approx(.5));
+    CHECK(mapped.base_radius_mm==Catch::Approx(1.5));CHECK(mapped.base_height_mm==Catch::Approx(1.));CHECK(mapped.pillar_base_safety_distance_mm==Catch::Approx(.5));
+    CHECK(mapped.bridge_slope==Catch::Approx(PI/4.));CHECK(mapped.max_bridge_length_mm==Catch::Approx(10.));CHECK(mapped.max_pillar_link_distance_mm==Catch::Approx(0.));
+    CHECK(branched.components[size_t(sla::SupportSolidClass::TaperedBridge)]==2);
+    CHECK(branched.components[size_t(sla::SupportSolidClass::Pillar)]==1);
+    CHECK(branched.components[size_t(sla::SupportSolidClass::AutomaticCrossbrace)]==0);
+    oc.set_key_value("branchingsupport_max_bridges_on_pillar",new ConfigOptionInt(0));
+    oc.set_key_value("branchingsupport_max_pillar_link_distance",new ConfigOptionFloat(10.));
+    const auto linked=process();
+    CHECK(linked.components[size_t(sla::SupportSolidClass::Pillar)]==2);
+    CHECK(linked.components[size_t(sla::SupportSolidClass::AutomaticCrossbrace)]>=2);
+    oc.set_key_value("branchingsupport_max_pillar_link_distance",new ConfigOptionFloat(0.));
+    const auto unlinked=process();CHECK(unlinked.components[size_t(sla::SupportSolidClass::AutomaticCrossbrace)]==0);
+    auto ordinary=print.objects().front()->config();ordinary.support_tree_type.value=slastDefault;
+    CHECK_FALSE(sla_branching_tree_selected(ordinary));CHECK(sla_support_head_front_diameter(ordinary)==Catch::Approx(.6));
+    CHECK(sla_support_object_elevation(ordinary)==Catch::Approx(5.));CHECK(make_support_cfg(ordinary).max_weight_on_model_support==Catch::Approx(11.));
+    ScopedSlic3rTemporaryDir temp("entropy_sla_branching_profile");model.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const std::vector<std::string> keys{
+        "support_tree_type",
+        "support_max_weight_on_model",
+        "branchingsupport_head_front_diameter",
+        "branchingsupport_head_penetration",
+        "branchingsupport_head_width",
+        "branchingsupport_pillar_diameter",
+        "branchingsupport_small_pillar_diameter_percent",
+        "branchingsupport_max_bridges_on_pillar",
+        "branchingsupport_pillar_connection_mode",
+        "branchingsupport_buildplate_only",
+        "branchingsupport_max_weight_on_model",
+        "branchingsupport_pillar_widening_factor",
+        "branchingsupport_base_diameter",
+        "branchingsupport_base_height",
+        "branchingsupport_base_safety_distance",
+        "branchingsupport_critical_angle",
+        "branchingsupport_max_bridge_length",
+        "branchingsupport_max_pillar_link_distance",
+        "branchingsupport_object_elevation"
+    };
+    const auto native=(temp.path()/"native-branching.3mf").string();StoreParams sp;sp.path=native.c_str();sp.model=&model;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==1);
+    const auto legacy=(temp.path()/"legacy-branching.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&model,&config,false));
+    Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));
+    REQUIRE(old.objects.size()==1);
+    for(const auto& key:keys){
+        const auto* v=oc.get().option(key),*b=reopened.objects.front()->config.get().option(key),*l=old.objects.front()->config.get().option(key);
+        REQUIRE(v);REQUIRE(b);REQUIRE(l);CHECK(b->serialize()==v->serialize());CHECK(l->serialize()==v->serialize());
+    }
+}

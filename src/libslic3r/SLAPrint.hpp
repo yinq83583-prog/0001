@@ -1117,6 +1117,9 @@ private:
 // Helper functions:
 
 bool is_zero_elevation(const SLAPrintObjectConfig &c);
+bool sla_branching_tree_selected(const SLAPrintObjectConfig &c);
+double sla_support_head_front_diameter(const SLAPrintObjectConfig &c);
+double sla_support_object_elevation(const SLAPrintObjectConfig &c);
 
 sla::SupportTreeConfig make_support_cfg(const SLAPrintObjectConfig& c);
 

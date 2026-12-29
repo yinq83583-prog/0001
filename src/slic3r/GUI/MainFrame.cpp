@@ -1723,7 +1723,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto invalid=[&](const wxString& field){wxMessageBox(_L("Invalid support parameters")+": "+field,_L("SLA branching support profile"),wxOK|wxICON_WARNING,this);};
             for(const auto& f:fields){
                 std::unique_ptr<ConfigOption> value;
-                if(f.override->GetValue()){
+                if(f.override_box->GetValue()){
                     if(f.spec.kind==Boolean)value=std::make_unique<ConfigOptionBool>(f.choice->GetSelection()==1);
                     else if(f.spec.kind==Connection){
                         const int n=f.choice->GetSelection();if(n<0||n>2){invalid(wxString::FromUTF8(f.spec.label));return;}

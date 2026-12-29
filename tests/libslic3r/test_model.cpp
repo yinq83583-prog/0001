@@ -3526,15 +3526,29 @@ TEST_CASE("SLA native expanded connecting section requires real model and compon
     double added_volume=0.;
     for(auto shell:shells){its_merge_vertices(shell);its_remove_degenerate_faces(shell);REQUIRE_FALSE(shell.indices.empty());added_volume+=std::abs(its_volume(shell));}
     CHECK(added_volume==Catch::Approx(std::abs(its_volume(expanded_head))-std::abs(its_volume(original_head))).margin(.0001));
-    const auto cube=make_cube(20,20,10);const sla::SupportPoints pts{sla::SupportPoint(Vec3f(6,10,0),.3f,false),sla::SupportPoint(Vec3f(12,10,0),.3f,false)};
+    const auto cube=make_cube(20,20,10);
     sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=18.;cfg.ground_facing_only=true;
     cfg.head_front_radius_mm=.3;cfg.head_penetration_mm=.25;cfg.head_width_mm=1.;cfg.head_back_radius_mm=.5;
+    // The original two-head fixture creates an actual neighboring straight
+    // brace. The expanded material intersects it, and must be rejected.
+    const sla::SupportPoints crowded{sla::SupportPoint(Vec3f(6,10,0),.3f,false),sla::SupportPoint(Vec3f(12,10,0),.3f,false)};
+    const auto crowded_base=sla::SupportTree::create(sla::SupportableMesh(cube.its,crowded,cfg));REQUIRE(crowded_base);
+    const auto crowded_heads=crowded_base->head_width_report();REQUIRE(crowded_heads.heads.size()==2);
+    const auto crowd_head=crowded_heads.heads.front();
+    REQUIRE(sla::edit_head_connector_request(cfg.manual_head_widths,crowd_head.contact,1.2*crowd_head.connector_lower_max,1.15*crowd_head.connector_upper_max));
+    const auto crowded_rejected=sla::SupportTree::create(sla::SupportableMesh(cube.its,crowded,cfg));REQUIRE(crowded_rejected);
+    CHECK(crowded_rejected->head_width_report().blocked);CHECK(crowded_rejected->head_width_report().applied==0);
+    CHECK(std::abs(its_volume(crowded_rejected->retrieve_mesh(sla::MeshType::Support)))==Catch::Approx(std::abs(its_volume(crowded_base->retrieve_mesh(sla::MeshType::Support)))).margin(.0001));
+    // Separately prove an unobstructed, actual single direct head accepts
+    // enlargement, with the same real geometry/obstacle review.
+    cfg.manual_head_widths.clear();
+    const sla::SupportPoints pts{sla::SupportPoint(Vec3f(6,10,0),.3f,false)};
     const auto baseline=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(baseline);
-    const auto before=baseline->head_width_report();REQUIRE(before.heads.size()==2);const auto chosen=before.heads.front();
+    const auto before=baseline->head_width_report();REQUIRE(before.heads.size()==1);const auto chosen=before.heads.front();
     const double d0=chosen.connector_lower_max*1.2,d1=chosen.connector_upper_max*1.15;
     REQUIRE(sla::edit_head_connector_request(cfg.manual_head_widths,chosen.contact,d0,d1));
     const auto modified=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(modified);
-    const auto report=modified->head_width_report();REQUIRE(report.applied==1);CHECK_FALSE(report.blocked);REQUIRE(report.heads.size()==2);
+    const auto report=modified->head_width_report();REQUIRE(report.applied==1);CHECK_FALSE(report.blocked);REQUIRE(report.heads.size()==1);
     for(const auto& h:report.heads)if(h.id==chosen.id){
         CHECK(h.contact.isApprox(chosen.contact,1.e-7));CHECK(h.direction.isApprox(chosen.direction,1.e-7));
         CHECK(h.width==Catch::Approx(chosen.width));CHECK(h.penetration==Catch::Approx(chosen.penetration));

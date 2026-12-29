@@ -1307,6 +1307,7 @@ void GUI_App::post_init()
         auto repair_stamp = std::make_shared<size_t>(0);
         auto repair_before = std::make_shared<size_t>(0);
         auto lattice_volume_before=std::make_shared<double>(0.);
+        auto expansion_fixture_cfg=std::make_shared<DynamicPrintConfig>();
         auto lattice_area_before=std::make_shared<double>(0.);
         auto repair_points = std::make_shared<sla::SupportPoints>();
         auto original_drain_edit = std::make_shared<sla::DrainHoles>();
@@ -1331,7 +1332,7 @@ void GUI_App::post_init()
             delete timer;
             return;
         }
-        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, mini_manage_before, mini_manage_edited, mini_manage_volume, mini_manage_edited_volume, individual_base_before, individual_base_edited, individual_head_before, individual_head_edited, individual_head_requested, shrink_pillar_axis, shrink_pillar_radius, cross_mini_lower_uid, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
+        mainframe->Bind(wxEVT_TIMER, [this, timer, count, expected, wait_count, two_plates, model_wait_ticks, raster_ready_ticks, repair_stage, mini_slope_phase, mini_asymmetric_phase, mini_manage_before, mini_manage_edited, mini_manage_volume, mini_manage_edited_volume, individual_base_before, individual_base_edited, individual_head_before, individual_head_edited, individual_head_requested, shrink_pillar_axis, shrink_pillar_radius, cross_mini_lower_uid, diagram_original, diagram_replacement, diagram_hash, diagram_wait, center_before, center_layer, repair_stamp, repair_before, lattice_volume_before, lattice_area_before, expansion_fixture_cfg, repair_points, repair_object_id, original_drain_edit, tilted_taper_before, drain_surface_outward, through_depth, individual_brace_axis, sl1_preview_bytes, face_pose_before, orientation_sibling_before, dependency_original, dependency_expected, subtree_expected, reparent_expected, dependency_old_axis, dependency_new_axis](wxTimerEvent&) {
             if (!plater_ || !mainframe)
                 return;
             auto* canvas = plater_->canvas3D();
@@ -4189,16 +4190,17 @@ void GUI_App::post_init()
                                 std::vector<sla::HeadWidthRequest> shape;
                                 if(found==report.heads.end()||!found->contact.isApprox(individual_head_before->contact,1e-7)||found->tip_shape!=0||
                                    std::abs(found->width-individual_head_before->width)>1e-6||std::abs(found->penetration-individual_head_before->penetration)>1e-6||
-                                   std::abs(found->connector_lower-expand_lower)>1e-6||std::abs(found->connector_upper-expand_upper)>1e-6||
+                                   std::abs(found->connector_lower-individual_head_before->connector_lower)>1e-6||std::abs(found->connector_upper-individual_head_before->connector_upper)>1e-6||
                                    !sla::parse_head_width_requests(encoded,shape)||encoded.rfind("v4 ",0)!=0||shape.size()!=1||shape.front().width!=-1.||
-                                   report.applied!=1||report.blocked||volume<=*lattice_volume_before+.0001)
-                                    throw std::runtime_error("Actual enlarged native connecting section did not pass real clearance or increase mesh volume");
+                                   std::abs(shape.front().connector_lower-expand_lower)>1e-6||std::abs(shape.front().connector_upper-expand_upper)>1e-6||
+                                   report.applied!=0||!report.blocked||std::abs(volume-*lattice_volume_before)>.01)
+                                    throw std::runtime_error("Actual congested model expansion did not retain original support after real collision");
                                 *repair_stamp=stamp;*repair_stage=228017;
                                 if(!plater_->can_undo())throw std::runtime_error("Native enlarged connecting section not undoable");
                                 plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
                             }
                             verify(false);
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual enlarged upper and lower native connecting diameters passed component clearance and undo restored original taper";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual expanded connector colliding with real model was rejected and undo cleared its request";
                             *repair_stamp=0;*repair_stage=229001;return;
                         }
                         if(*repair_stage>=229001&&*repair_stage<=229011){
@@ -4374,6 +4376,78 @@ void GUI_App::post_init()
                                 *repair_stamp=stamp;++*repair_stage;return;
                             }
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native tapered and fine needle shaft styles used the physical contact radius and each undo restored nominal shaft";
+                            // The earlier two-slab GUI fixture correctly
+                            // rejected real model interference. Exercise an
+                            // independently clear closed cube with one actual
+                            // short direct support before the next fixture.
+                            *expansion_fixture_cfg=object->config.get();
+                            auto* isolated=object->volumes.front();isolated->set_mesh(make_cube(20,20,10));
+                            isolated->set_transformation(Geometry::Transformation(Transform3d::Identity()));isolated->set_new_unique_id();isolated->calculate_convex_hull();isolated->invalidate_convex_hull_2d();object->invalidate_bounding_box();
+                            object->name="Actual isolated connector enlargement fixture";
+                            *repair_points={sla::SupportPoint(Vec3f(6,10,0),.3f,false)};object->replace_sla_support_points(*repair_points);
+                            object->sla_drain_holes.clear();object->config.set_key_value("supports_enable",new ConfigOptionBool(true));
+                            object->config.set_key_value("pad_enable",new ConfigOptionBool(false));object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+                            object->config.set_key_value("support_buildplate_only",new ConfigOptionBool(true));object->config.set_key_value("support_object_elevation",new ConfigOptionFloat(5.));
+                            object->config.set_key_value("support_head_front_diameter",new ConfigOptionFloat(.6));object->config.set_key_value("support_head_penetration",new ConfigOptionFloat(.25));
+                            object->config.set_key_value("support_head_width",new ConfigOptionFloat(1.));object->config.set_key_value("support_pillar_diameter",new ConfigOptionFloat(1.));
+                            object->config.set_key_value("support_base_diameter",new ConfigOptionFloat(4.));object->config.set_key_value("support_base_height",new ConfigOptionFloat(1.5));
+                            for(const char* key:{"support_crossbrace_width_overrides","support_crossbrace_suppressions","support_manual_crossbrace_links","support_manual_mini_links","support_manual_head_widths"})object->config.set_key_value(key,new ConfigOptionString(""));
+                            auto& isolated_models=plater_->model().objects;const auto isolated_index=std::find(isolated_models.begin(),isolated_models.end(),object);
+                            if(isolated_index==isolated_models.end())throw std::runtime_error("Isolated enlargement fixture object lost");
+                            *repair_stamp=stamp;*repair_stage=229100;plater_->changed_mesh(int(isolated_index-isolated_models.begin()));plater_->reslice_SLA_supports(*object);return;
+                        }
+                        if(*repair_stage>=229100&&*repair_stage<=229102){
+                            auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
+                            if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
+                            if(object->sla_support_points!=*repair_points)throw std::runtime_error("Isolated enlargement changed real support point");
+                            const auto report=printed->head_width_report();const auto members=printed->support_quality().member_clearance;
+                            const double volume=std::abs(double(its_volume(printed->support_mesh().its)));
+                            const auto* saved=object->config.get().option<ConfigOptionString>("support_manual_head_widths");const std::string encoded=saved?saved->value:std::string{};
+                            const auto stamp=printed->step_state_with_timestamp(slaposSupportTree).timestamp;
+                            if(report.heads.size()!=1||members.members!=1||members.pillars!=1)throw std::runtime_error("Actual isolated enlargement fixture did not produce exactly one real straight pillar");
+                            if(*repair_stage==229100){
+                                if(!encoded.empty())throw std::runtime_error("Isolated expanded fixture metadata not clear");
+                                *individual_head_before=report.heads.front();*lattice_volume_before=volume;
+                                const double expand_lower=std::floor(individual_head_before->connector_lower_max*1.2*1000.)/1000.;
+                                const double expand_upper=std::floor(individual_head_before->connector_upper_max*1.15*1000.)/1000.;
+                                plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-head-widths",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                                timer->Stop();auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled,expand_lower,expand_upper]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-head-widths-dialog"));if(!dialog)return;
+                                    auto* choice=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-head-choice",dialog));
+                                    auto* lo=dynamic_cast<wxSpinCtrlDouble*>(wxWindow::FindWindowByName("entropy-sla-head-connector-lower",dialog));
+                                    auto* hi=dynamic_cast<wxSpinCtrlDouble*>(wxWindow::FindWindowByName("entropy-sla-head-connector-upper",dialog));
+                                    auto* apply=wxWindow::FindWindowByName("entropy-sla-head-width-apply",dialog);
+                                    if(choice&&choice->GetCount()==1&&lo&&hi&&apply){
+                                        choice->SetSelection(0);wxCommandEvent sel(wxEVT_CHOICE,choice->GetId());sel.SetEventObject(choice);sel.SetInt(0);choice->GetEventHandler()->ProcessEvent(sel);
+                                        lo->SetValue(expand_lower);hi->SetValue(expand_upper);wxCommandEvent update(wxEVT_TEXT,hi->GetId());update.SetEventObject(hi);hi->GetEventHandler()->ProcessEvent(update);
+                                        if(apply->IsEnabled()){wxCommandEvent click(wxEVT_BUTTON,apply->GetId());click.SetEventObject(apply);apply->GetEventHandler()->ProcessEvent(click);*handled=dialog->GetReturnCode()==wxID_OK;}
+                                    }
+                                    if(!*handled&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*handled)throw std::runtime_error("Actual isolated enlarged native connecting diameter editor unavailable");
+                                *repair_stamp=stamp;*repair_stage=229101;return;
+                            }
+                            const auto& h=report.heads.front();const auto& old=*individual_head_before;
+                            if(!h.contact.isApprox(old.contact,1e-7)||h.tip_shape!=old.tip_shape||std::abs(h.width-old.width)>1e-6||std::abs(h.penetration-old.penetration)>1e-6)
+                                throw std::runtime_error("Isolated expansion changed original head route");
+                            if(*repair_stage==229101){
+                                const double expand_lower=std::floor(old.connector_lower_max*1.2*1000.)/1000.,expand_upper=std::floor(old.connector_upper_max*1.15*1000.)/1000.;
+                                std::vector<sla::HeadWidthRequest> shape;
+                                if(std::abs(h.connector_lower-expand_lower)>1e-6||std::abs(h.connector_upper-expand_upper)>1e-6||
+                                   !sla::parse_head_width_requests(encoded,shape)||encoded.rfind("v4 ",0)!=0||shape.size()!=1||shape.front().width!=-1.||
+                                   report.applied!=1||report.blocked||volume<=*lattice_volume_before+.0001)
+                                    throw std::runtime_error("Isolated actual enlarged connecting section didn't pass clearance/volume");
+                                *repair_stamp=stamp;*repair_stage=229102;
+                                if(!plater_->can_undo())throw std::runtime_error("Isolated native enlarged connecting section not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
+                            if(!encoded.empty()||report.requested||report.applied||std::abs(h.connector_lower-old.connector_lower)>1e-6||std::abs(h.connector_upper-old.connector_upper)>1e-6||std::abs(volume-*lattice_volume_before)>.01)
+                                throw std::runtime_error("Isolated enlargement undo did not restore native original taper");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual enlarged upper and lower native connecting diameters passed component clearance and undo restored original taper";
+                            object->config.assign_config(*expansion_fixture_cfg);
                             // Distinct actual current-plate models with a true
                             // vertical gap. A separate closed stand keeps the
                             // upper model's original physical bed frame.

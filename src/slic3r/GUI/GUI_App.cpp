@@ -10107,6 +10107,75 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual density stack differs from native merged geometry");
                     }
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual geometric 50 percent fill density effective spacing preview CSV and ZIP matched merged layers";
+                    const auto short_plan=plater_->sla_print().laser_vector_layer(ring_layer,.5,0.,false,1,.4,false,100.,100.);
+                    if(!short_plan.short_fill_segments)
+                        throw std::runtime_error("Actual merged layer unsuitable for short fill review");
+                    const auto short_output=into_path(model_path).parent_path()/"workspace-laser-vector-short.csv";
+                    const auto short_stack_output=into_path(model_path).parent_path()/"workspace-laser-vector-short.zip";
+                    if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT",from_path(short_output))||
+                       !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_STACK_OUTPUT",from_path(short_stack_output)))
+                        throw std::runtime_error("Cannot set short fill GUI output paths");
+                    auto short_checked=std::make_shared<bool>(false);
+                    CallAfter([short_checked,ring_layer,n=short_plan.short_fill_segments]{
+                        auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-laser-dialog"));
+                        if(!dialog)return;
+                        auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-layer",dialog));
+                        auto* threshold=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-short-threshold",dialog));
+                        auto* calculate=wxWindow::FindWindowByName("entropy-sla-laser-calculate",dialog);
+                        auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-laser-preview",dialog));
+                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-detail",dialog));
+                        auto* save=wxWindow::FindWindowByName("entropy-sla-laser-save",dialog);
+                        auto* stack=wxWindow::FindWindowByName("entropy-sla-laser-stack-save",dialog);
+                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-laser-status",dialog));
+                        if(layer&&threshold&&calculate&&preview&&detail&&save&&stack&&status){
+                            layer->SetValue(int(ring_layer+1));threshold->SetValue("100");
+                            const bool stale=!save->IsEnabled();
+                            auto click=[](wxWindow* button){wxCommandEvent e(wxEVT_BUTTON,button->GetId());e.SetEventObject(button);button->GetEventHandler()->ProcessEvent(e);};
+                            click(calculate);
+                            bool orange=false,yellow=false;
+                            if(preview->GetBitmap().IsOk()){
+                                const auto img=preview->GetBitmap().ConvertToImage();
+                                for(int y=0;y<img.GetHeight()&&!(orange&&yellow);++y)for(int x=0;x<img.GetWidth();++x){
+                                    const auto r=img.GetRed(x,y),g=img.GetGreen(x,y),b=img.GetBlue(x,y);
+                                    orange|=r>220&&g>80&&g<150&&b<120;yellow|=r>200&&g>150&&b<100;
+                                }
+                            }
+                            if(stale&&orange&&yellow&&save->IsEnabled()&&
+                               detail->GetValue().Contains(_L("Short fill segments / length")+wxString::Format(": %llu",static_cast<unsigned long long>(n)))){
+                                click(save);
+                                if(status->GetLabel().Contains(_L("Vector analysis CSV saved. Not a printer job."))){
+                                    click(stack);*short_checked=status->GetLabel().Contains(_L("Complete vector analysis ZIP saved. Not a printer job."));
+                                }
+                            }
+                        }
+                        dialog->EndModal(*short_checked?wxID_OK:wxID_CANCEL);
+                    });
+                    wxCommandEvent short_click(wxEVT_BUTTON,vector_button->GetId());short_click.SetEventObject(vector_button);
+                    vector_button->GetEventHandler()->ProcessEvent(short_click);
+                    if(!*short_checked||file_bytes(short_output)!=short_plan.csv())
+                        throw std::runtime_error("Actual short fill classification preview or CSV mismatch");
+                    {
+                        struct Reader {mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+                        if(!open_zip_reader(&reader.zip,short_stack_output.string())||
+                           mz_zip_reader_get_num_files(&reader.zip)!=report.layers.size()+2)
+                            throw std::runtime_error("Actual short fill stack missing layers");
+                        auto extract=[&](const std::string& name){
+                            const int idx=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);
+                            mz_zip_archive_file_stat st{};
+                            if(idx<0||!mz_zip_reader_file_stat(&reader.zip,mz_uint(idx),&st)||st.m_uncomp_size>50000000)
+                                throw std::runtime_error("Actual short fill stack invalid entry");
+                            std::string out(size_t(st.m_uncomp_size),'\0');
+                            if(!mz_zip_reader_extract_to_mem(&reader.zip,mz_uint(idx),out.data(),out.size(),0))
+                                throw std::runtime_error("Cannot read actual short fill stack");
+                            return out;
+                        };
+                        if(extract("manifest.csv").find("short_fill_threshold_mm,short_fill_segments,short_fill_length_mm")==std::string::npos)
+                            throw std::runtime_error("Short fill classification absent from stack manifest");
+                        for(size_t k=0;k<report.layers.size();++k)
+                            if(extract(sla_laser_vector_entry_name(k))!=plater_->sla_print().laser_vector_layer(k,.5,0.,false,1,.4,false,100.,100.).csv())
+                                throw std::runtime_error("Actual short fill stack differs from native merged geometry");
+                    }
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual short fill length classification orange preview CSV and ZIP matched merged layers without changing geometry";
                     timer->Start(1800);
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: LCD exposure ZIP completed, layers=" <<
                         plater_->sla_print().print_layers().size();

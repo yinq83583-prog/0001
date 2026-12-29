@@ -44931,3 +44931,12 @@ msgstr "有效几何线距＝基础线距×100／密度。不是树脂或设备�
 
 msgid "Base / effective spacing and fill density"
 msgstr "基础／有效线距及填充密度"
+
+msgid "Short fill threshold (mm, zero disables)"
+msgstr "短填充线段阈值（mm，0关闭）"
+
+msgid "Orange-red: actual fill segments strictly shorter than the threshold (0–100 mm). Contours remain distinct. Geometry only."
+msgstr "橙红色标识实际长度严格小于阈值（0–100 mm）的填充线段，轮廓颜色不变。仅作几何分析。"
+
+msgid "Short fill segments / length"
+msgstr "短填充线段数量／总长"

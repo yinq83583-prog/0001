@@ -2220,6 +2220,43 @@ TEST_CASE("SLA neutral fill density uses the effective geometric pitch in all fi
     CHECK_THROWS_AS(plan_sla_laser_section(section,1.,0.,false,1,.4,false,std::numeric_limits<double>::quiet_NaN()),SlicingError);
 }
 
+TEST_CASE("SLA neutral short fill classification measures actual segments without changing geometry", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+            Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    auto ring=rect(0,0,10,10);Polygon hole=rect(3,3,4,4).contour;hole.reverse();ring.holes.push_back(hole);
+    const ExPolygons section{ring,rect(12,2,2,2)};
+    const auto normal=plan_sla_laser_section(section,1.,0.);
+    const auto disabled=plan_sla_laser_section(section,1.,0.,false,1,.4,false,100.,0.);
+    CHECK(disabled.csv()==normal.csv());CHECK(disabled.short_fill_segments==0);
+    const auto short_plan=plan_sla_laser_section(section,1.,0.,false,1,.4,false,100.,4.);
+    CHECK(short_plan.short_fill_segments==10);CHECK(short_plan.short_fill_length_mm==Catch::Approx(28.));
+    CHECK(short_plan.hatches.size()==normal.hatches.size());CHECK(short_plan.hatch_length_mm==normal.hatch_length_mm);
+    CHECK(short_plan.contour_length_mm==normal.contour_length_mm);
+    for(size_t k=0;k<normal.hatches.size();++k){
+        CHECK((short_plan.hatches[k].start-normal.hatches[k].start).norm()==0.);
+        CHECK((short_plan.hatches[k].end-normal.hatches[k].end).norm()==0.);
+    }
+    std::istringstream csv(short_plan.csv());std::string line;size_t classified=0;
+    while(std::getline(csv,line)){
+        if(line.find(",hatch,")!=std::string::npos && line.size()>=2 && line.substr(line.size()-2)==",1")++classified;
+        if(line.find(",contour,")!=std::string::npos)CHECK(line.substr(line.size()-2)==",0");
+    }
+    CHECK(classified==10);
+    CHECK(short_plan.csv().find("segment_length_mm,short_fill")!=std::string::npos);
+    const auto strict=plan_sla_laser_section(section,1.,0.,false,1,.4,false,100.,3.);
+    CHECK(strict.short_fill_segments==2);CHECK(strict.short_fill_length_mm==Catch::Approx(4.));
+    const auto grid=plan_sla_laser_section(section,1.,0.,false,1,.4,true,100.,4.);
+    CHECK(grid.short_fill_segments==20);CHECK(grid.short_fill_length_mm==Catch::Approx(56.));
+    const auto rings=plan_sla_laser_section({rect(0,0,10,10)},1.,0.,true,1,.4,false,100.,5.);
+    CHECK(rings.short_fill_segments==8);CHECK(rings.short_fill_length_mm==Catch::Approx(24.));
+    CHECK_THROWS_AS(plan_sla_laser_section(section,1.,0.,false,1,.4,false,100.,-.01),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section(section,1.,0.,false,1,.4,false,100.,100.01),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section(section,1.,0.,false,1,.4,false,100.,std::numeric_limits<double>::quiet_NaN()),SlicingError);
+}
+
 TEST_CASE("Native SLA islands distinguish positive overlap, holes, touch and unsupported layers", "[Model][SLA]")
 {
     auto rect = [](double x, double y, double w, double h) {

@@ -224,6 +224,8 @@ struct SLALaserVectorPlan {
     size_t layer_index=0;
     double z_mm=0.,spacing_mm=0.,angle_degrees=0.,area_mm2=0.;
     double base_spacing_mm=0.,density_percent=100.;
+    double short_fill_threshold_mm=0.,short_fill_length_mm=0.;
+    size_t short_fill_segments=0;
     double contour_length_mm=0.,hatch_length_mm=0.;
     bool concentric=false,grid=false;
     size_t grid_primary_segments=0;
@@ -231,14 +233,15 @@ struct SLALaserVectorPlan {
     double contour_gap_mm=.4;
     // In concentric mode, hatches stores independent closed inward-offset ring segments.
     std::vector<SLALaserVectorSegment> contours,hatches;
+    bool is_short_fill(const SLALaserVectorSegment& seg) const {return short_fill_threshold_mm>0.&&(seg.end-seg.start).norm()<short_fill_threshold_mm;}
     std::string csv() const;
 };
-SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spacing_mm,double angle_degrees,bool concentric=false,size_t contour_passes=1,double contour_gap_mm=.4,bool grid=false,double density_percent=100.);
+SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spacing_mm,double angle_degrees,bool concentric=false,size_t contour_passes=1,double contour_gap_mm=.4,bool grid=false,double density_percent=100.,double short_fill_threshold_mm=0.);
 double sla_laser_vector_angle(double base_angle_degrees,bool alternate,size_t layer_index);
 std::string sla_laser_vector_entry_name(size_t layer_index);
 struct SLALaserVectorStackSummary {
-    size_t layers=0,contour_segments=0,hatch_segments=0;
-    double contour_length_mm=0.,hatch_length_mm=0.,peak_area_mm2=0.;
+    size_t layers=0,contour_segments=0,hatch_segments=0,short_fill_segments=0;
+    double contour_length_mm=0.,hatch_length_mm=0.,peak_area_mm2=0.,short_fill_length_mm=0.;
     bool complete=false;
 };
 
@@ -1033,9 +1036,9 @@ public:
     SLALayerContactReport layer_contact_report(double minimum_ratio=.20,double min_area_mm2=.01) const;
     ExPolygons weak_contact_layer_polygons(size_t layer,double minimum_ratio=.20,double min_area_mm2=.01) const;
     SLAPrintReport print_report(double min_area_mm2 = 0.01) const;
-    SLALaserVectorPlan laser_vector_layer(size_t index,double spacing_mm,double angle_degrees,bool concentric=false,size_t contour_passes=1,double contour_gap_mm=.4,bool grid=false,double density_percent=100.) const;
+    SLALaserVectorPlan laser_vector_layer(size_t index,double spacing_mm,double angle_degrees,bool concentric=false,size_t contour_passes=1,double contour_gap_mm=.4,bool grid=false,double density_percent=100.,double short_fill_threshold_mm=0.) const;
     SLALaserVectorStackSummary export_laser_vector_stack(Zipper& zip,double spacing_mm,double base_angle_degrees,
-        bool alternate,const std::function<bool(size_t,size_t)>& progress={},bool concentric=false,size_t contour_passes=1,double contour_gap_mm=.4,bool grid=false,double density_percent=100.) const;
+        bool alternate,const std::function<bool(size_t,size_t)>& progress={},bool concentric=false,size_t contour_passes=1,double contour_gap_mm=.4,bool grid=false,double density_percent=100.,double short_fill_threshold_mm=0.) const;
     // Exact disconnected polygons for a completed exposure layer, in merged scene XY.
     ExPolygons island_layer_polygons(size_t layer, double min_area_mm2 = 0.01) const;
     // Idle, completed stack only. Propose at most one contact per disconnected region.

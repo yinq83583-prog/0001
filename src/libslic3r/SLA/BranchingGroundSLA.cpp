@@ -1,5 +1,6 @@
 #include "BranchingGroundSLA.hpp"
 #include "SupportTreeBuilder.hpp"
+#include "SupportTreeMesher.hpp"
 #include "IndexedMesh.hpp"
 #include "libslic3r/BranchingTree/PointCloud.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -30,16 +31,19 @@ class GroundBuilder final : public branchingtree::Builder {
     double m_ground;
     std::vector<bool> m_routed;
     bool m_failed=false;
-    size_t m_route_attempts=0;
+    size_t m_route_attempts=0,m_anchor_attempts=0;
+    std::optional<double> m_model_weight_limit;
 public:
     std::vector<Rod> rods;
     std::vector<Joint> joints;
     std::vector<Root> roots;
     size_t detours=0;
+    std::vector<Anchor> anchors;
     GroundBuilder(branchingtree::PointCloud& cloud,const IndexedMesh& mesh,
         const SupportTreeConfig& cfg,const ExPolygons& bed,const JobController& ctl,
-        double ground,size_t leaf_count)
-        :m_cloud(cloud),m_mesh(mesh),m_cfg(cfg),m_bed(bed),m_ctl(ctl),m_ground(ground),m_routed(leaf_count,false){}
+        double ground,size_t leaf_count,std::optional<double> model_weight_limit)
+        :m_cloud(cloud),m_mesh(mesh),m_cfg(cfg),m_bed(bed),m_ctl(ctl),m_ground(ground),
+         m_routed(leaf_count,false),m_model_weight_limit(model_weight_limit){}
     double radius(const Node& n) const {
         // Same widening coefficient as the official adapter; weight is a
         // geometric route metric, not a load or strength calculation.
@@ -58,7 +62,53 @@ public:
     }
     bool add_bridge(const Node& a,const Node& b) override {return clear(a,b);}
     bool add_merger(const Node& a,const Node& b,const Node& m) override {return clear(a,m)&&clear(b,m);}
-    bool add_mesh_bridge(const Node&,const Node&) override {return false;}
+    bool model_anchor_enabled() const {
+        return m_model_weight_limit.has_value()&&!m_cfg.ground_facing_only;
+    }
+    bool add_mesh_bridge(const Node& from,const Node& to) override {
+        if(!is_valid()||!model_anchor_enabled()||!std::isfinite(from.weight)||
+           from.weight<0.f||double(from.weight)>*m_model_weight_limit)return false;
+        m_ctl.cancelfn();
+        if(++m_anchor_attempts>256)return false;
+        // The hint is not an assumed contact: recover its real face and
+        // physical normal, and only accept a sufficiently upward-facing patch.
+        int face=-1;Vec3d contact;
+        const double sq=m_mesh.squared_distance(to.pos.cast<double>(),face,contact);
+        if(face<0||!std::isfinite(sq)||sq>1.e-6||!contact.allFinite())return false;
+        Vec3d n=m_mesh.normal_by_face_id(face);
+        if(!n.allFinite()||n.norm()<1.e-8)return false;
+        n.normalize();
+        if(n.z()<.5)return false;
+        const double r=radius(from),pin=m_cfg.head_front_radius_mm,penetr=m_cfg.head_penetration_mm,
+            width=m_cfg.head_width_mm;
+        if(!std::isfinite(r)||r<=0.||r>100.||!std::isfinite(pin)||pin<=0.||pin>r||
+           !std::isfinite(width)||width<0.||!std::isfinite(penetr)||penetr<=0.)return false;
+        for(const Anchor& old:anchors)
+            if((old.pos-contact).norm()<2.*std::max(old.r_back_mm,r))return false;
+        Anchor anchor(r,pin,width,penetr,n,contact);
+        const Vec3d junction=anchor.junction_point(),begin=from.pos.cast<double>();
+        // The actual body-to-junction connector is independently checked;
+        // only the small intended anchor tip may touch the model.
+        const Vec3d delta=begin-junction;
+        if(delta.z()<=1.e-5||std::atan2(delta.head<2>().norm(),delta.z())>m_cfg.bridge_slope+1.e-5)return false;
+        Node target(junction.cast<float>(),float(r));
+        if(!clear(from,target))return false;
+        auto mesh=get_mesh(anchor,45);its_merge_vertices(mesh);its_remove_degenerate_faces(mesh);
+        if(mesh.indices.empty()||mesh.vertices.empty())return false;
+        const SupportPoints tip{SupportPoint(contact.cast<float>(),float(pin))};
+        const auto surface=assess_support_mesh_intersections(m_mesh,tip,mesh,penetr,100000);
+        if(!surface.evaluated||surface.limited||surface.invalid_faces||
+           surface.reviewed_faces!=surface.support_faces||!surface.near_tip_pairs||surface.outside_tip_pairs)return false;
+        const auto solid=assess_support_containment(m_mesh,tip,mesh,penetr,100000);
+        const auto clean=[](const SupportContainmentDirection& v) {
+            return v.evaluated&&!v.limited&&!v.invalid&&!v.ambiguous&&!v.outside_tip&&v.reviewed==v.vertices;
+        };
+        if(solid.reverse_unavailable||!clean(solid.support_in_model)||!clean(solid.model_in_support))return false;
+        if(!add_subtree(from))return false;
+        rods.push_back({begin,junction,r,r});
+        anchors.push_back(anchor);
+        return true;
+    }
     bool bed_clear(const Vec3d& base,double r) const {
         const double p=r+m_cfg.pillar_base_safety_distance_mm;
         if(!std::isfinite(p)||p<=0.||p>100.||base.cwiseAbs().maxCoeff()>1.e6)return false;
@@ -113,10 +163,7 @@ public:
         }
         return {};
     }
-    bool add_ground_bridge(const Node& from,const Node&) override {
-        m_ctl.cancelfn();
-        const auto route=ground_route(from);
-        if(!route)return false;
+    bool add_subtree(const Node& from) {
         // Earlier topology callbacks were provisional. Recheck every edge
         // at final radii, and retain nothing unless the entire root is valid.
         std::vector<Rod> local_rods;
@@ -140,6 +187,12 @@ public:
         for(int i:local_leafs)m_routed[size_t(i)]=true;
         rods.insert(rods.end(),local_rods.begin(),local_rods.end());
         joints.insert(joints.end(),local_joints.begin(),local_joints.end());
+        return true;
+    }
+    bool add_ground_bridge(const Node& from,const Node&) override {
+        m_ctl.cancelfn();
+        const auto route=ground_route(from);
+        if(!route||!add_subtree(from))return false;
         if(route->detour){
             rods.push_back(*route->detour);
             joints.push_back({route->root.top,route->root.radius});
@@ -150,21 +203,31 @@ public:
     }
     void report_unroutable(const Node& from) override {
         Node floor(Vec3f(from.pos.x(),from.pos.y(),float(m_ground)));
-        if(!add_ground_bridge(from,floor))m_failed=true;
+        if(add_ground_bridge(from,floor))return;
+        if(model_anchor_enabled()&&is_valid()){
+            const auto hit=m_mesh.query_ray_hit(from.pos.cast<double>(),Vec3d(0.,0.,-1.));
+            if(hit.is_hit()&&!hit.is_inside()&&hit.position().allFinite()){
+                Node candidate(hit.position().cast<float>());
+                if(add_mesh_bridge(from,candidate))return;
+            }
+        }
+        m_failed=true;
     }
     bool complete() const {
-        return is_valid()&&!roots.empty()&&std::all_of(m_routed.begin(),m_routed.end(),[](bool b){return b;});
+        return is_valid()&&(!roots.empty()||!anchors.empty())&&std::all_of(m_routed.begin(),m_routed.end(),[](bool b){return b;});
     }
 };
 }
 
-GroundBranchingResult build_ground_branching_supports(SupportTreeBuilder& builder,
-    const IndexedMesh& model,const SupportTreeConfig& cfg,const ExPolygons& bed)
+static GroundBranchingResult build_branching_impl(SupportTreeBuilder& builder,
+    const IndexedMesh& model,const SupportTreeConfig& cfg,const ExPolygons& bed,
+    std::optional<double> model_weight_limit)
 {
     GroundBranchingResult result;
     // Require a pre-routing builder. Never replace locally modified geometry
     // or turn a partial/failed routing plan into detached printable heads.
-    if(bed.empty()||!std::isfinite(cfg.object_elevation_mm)||cfg.object_elevation_mm<=EPSILON||
+    if((model_weight_limit&&(!std::isfinite(*model_weight_limit)||*model_weight_limit<0.))||
+       bed.empty()||!std::isfinite(cfg.object_elevation_mm)||cfg.object_elevation_mm<=EPSILON||
        !std::isfinite(cfg.bridge_slope)||cfg.bridge_slope<=0.||cfg.bridge_slope>=PI/2.||
        !std::isfinite(cfg.max_bridge_length_mm)||cfg.max_bridge_length_mm<=0.||cfg.max_bridge_length_mm>100000.||
        !std::isfinite(cfg.pillar_base_safety_distance_mm)||cfg.pillar_base_safety_distance_mm<0.||
@@ -193,8 +256,10 @@ GroundBranchingResult build_ground_branching_supports(SupportTreeBuilder& builde
     branchingtree::Properties props;
     props.ground_level(builder.ground_level).max_slope(cfg.bridge_slope)
         .max_branch_length(cfg.max_bridge_length_mm).bed_shape(bed);
-    branchingtree::PointCloud cloud({},std::move(ground),std::move(leafs),props);
-    GroundBuilder plan(cloud,model,cfg,bed,builder.ctl(),builder.ground_level,ids.size());
+    auto mesh_points=model_weight_limit&&!cfg.ground_facing_only?
+        branchingtree::sample_mesh(*mesh,props.sampling_radius()):std::vector<Node>{};
+    branchingtree::PointCloud cloud(std::move(mesh_points),std::move(ground),std::move(leafs),props);
+    GroundBuilder plan(cloud,model,cfg,bed,builder.ctl(),builder.ground_level,ids.size(),model_weight_limit);
     branchingtree::build_tree(cloud,plan);
     if(!plan.complete())return result;
     builder.ctl().cancelfn();
@@ -208,7 +273,18 @@ GroundBranchingResult build_ground_branching_supports(SupportTreeBuilder& builde
             ?builder.add_pillar(ids[size_t(root.leaf)],h):builder.add_pillar(root.base,h,root.radius);
         builder.add_pillar_base(pillar,cfg.base_height_mm,root.base_radius);
     }
-    result.complete=true;result.branches=plan.rods.size();result.junctions=plan.joints.size();result.pillars=plan.roots.size();result.detours=plan.detours;
+    for(const Anchor& anchor:plan.anchors)builder.add_anchor(anchor);
+    result.complete=true;result.branches=plan.rods.size();result.junctions=plan.joints.size();result.pillars=plan.roots.size();result.detours=plan.detours;result.anchors=plan.anchors.size();
     return result;
+}
+GroundBranchingResult build_ground_branching_supports(SupportTreeBuilder& builder,
+    const IndexedMesh& model,const SupportTreeConfig& cfg,const ExPolygons& bed)
+{
+    return build_branching_impl(builder,model,cfg,bed,{});
+}
+GroundBranchingResult build_branching_supports(SupportTreeBuilder& builder,
+    const IndexedMesh& model,const SupportTreeConfig& cfg,const ExPolygons& bed,double max_weight_on_model)
+{
+    return build_branching_impl(builder,model,cfg,bed,max_weight_on_model);
 }
 }}

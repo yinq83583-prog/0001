@@ -8823,3 +8823,37 @@ TEST_CASE("Native branching ground adapter meshes real heads and rejects obstruc
     CHECK_FALSE(sla::build_ground_branching_supports(outside,sla::IndexedMesh(clear_body.its),cfg,tiny).complete);
     CHECK(outside.pillars().empty());CHECK(outside.diffbridges().empty());
 }
+
+TEST_CASE("Native branching model anchors honor real surface and geometric weight limit", "[Model][SLA]")
+{
+    auto elevated=make_cube(20.,20.,4.);elevated.translate(0.,0.,12.);
+    auto platform=make_cube(20.,20.,1.);platform.translate(0.,0.,1.);
+    its_merge(elevated.its,platform.its);
+    sla::IndexedMesh model(elevated.its);
+    sla::SupportTreeConfig cfg;cfg.object_elevation_mm=10.;cfg.max_bridge_length_mm=10.;
+    cfg.base_radius_mm=1.5;cfg.base_height_mm=1.;cfg.head_penetration_mm=.3;cfg.pillar_widening_factor=.5;
+    const ExPolygons bed{ExPolygon(Polygon(Points{Point(scaled(-10.),scaled(-10.)),Point(scaled(30.),scaled(-10.)),Point(scaled(30.),scaled(30.)),Point(scaled(-10.),scaled(30.))}))};
+    auto prepare=[](sla::SupportTreeBuilder& b){
+        b.ground_level=0.;
+        b.add_head(0,.5,.2,1.,.3,Vec3d(0.,0.,-1.),Vec3d(8.,10.,12.));
+        b.add_head(1,.5,.2,1.,.3,Vec3d(12.,10.,12.));
+    };
+    sla::SupportTreeBuilder anchored;prepare(anchored);
+    const auto result=sla::build_branching_supports(anchored,model,cfg,bed,20.);
+    REQUIRE(result.complete);CHECK(result.heads==2);CHECK(result.anchors==1);CHECK(result.pillars==0);CHECK(result.branches==3);
+    REQUIRE(anchored.diffbridges().size()==3);
+    for(const auto& rod:anchored.diffbridges())
+        CHECK(sla::crossbrace_envelope_clear(model,rod.startp,rod.endp,std::max(rod.r,rod.end_r),cfg.safety_distance_mm));
+    REQUIRE_FALSE(anchored.merge_and_cleanup().indices.empty());
+    const auto actual=anchored.support_solid_display();REQUIRE(actual.complete_match);
+    CHECK(actual.components[size_t(sla::SupportSolidClass::Anchor)]==1);
+    CHECK(actual.components[size_t(sla::SupportSolidClass::Pillar)]==0);
+    CHECK(actual.components[size_t(sla::SupportSolidClass::TaperedBridge)]==3);
+    sla::SupportTreeBuilder too_heavy;prepare(too_heavy);
+    CHECK_FALSE(sla::build_branching_supports(too_heavy,model,cfg,bed,0.).complete);
+    CHECK(too_heavy.diffbridges().empty());CHECK(too_heavy.pillars().empty());CHECK(too_heavy.heads().size()==2);
+    cfg.ground_facing_only=true;
+    sla::SupportTreeBuilder ground_only;prepare(ground_only);
+    CHECK_FALSE(sla::build_branching_supports(ground_only,model,cfg,bed,20.).complete);
+    CHECK(ground_only.diffbridges().empty());CHECK(ground_only.pillars().empty());
+}

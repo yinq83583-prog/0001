@@ -11,9 +11,14 @@ struct SupportTreeConfig;
 // pedestal wholly inside the provided physical bed polygon.
 struct GroundBranchingResult {
     bool complete=false;
-    size_t heads=0,branches=0,junctions=0,pillars=0,detours=0;
+    size_t heads=0,branches=0,junctions=0,pillars=0,detours=0,anchors=0;
 };
 GroundBranchingResult build_ground_branching_supports(
     SupportTreeBuilder& builder,const IndexedMesh& model,
     const SupportTreeConfig& cfg,const ExPolygons& bed);
+// Internal model-anchoring stage. The limit is the original geometric
+// branch-weight metric, not a material or load rating.
+GroundBranchingResult build_branching_supports(SupportTreeBuilder& builder,
+    const IndexedMesh& model,const SupportTreeConfig& cfg,const ExPolygons& bed,
+    double max_weight_on_model);
 }}

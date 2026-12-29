@@ -408,8 +408,8 @@ ModelVolumeType type_from_string(const std::string &s)
     if (s == "ModelPart") return ModelVolumeType::MODEL_PART;
     if (s == "NegativeVolume") return ModelVolumeType::NEGATIVE_VOLUME;
     if (s == "ParameterModifier") return ModelVolumeType::PARAMETER_MODIFIER;
-    if (s == "SupportEnforcer") return ModelVolumeType::SUPPORT_ENFORCER;
-    if (s == "SupportBlocker") return ModelVolumeType::SUPPORT_BLOCKER;
+    if (s == "SupportEnforcer" || s == "support_enforcer") return ModelVolumeType::SUPPORT_ENFORCER;
+    if (s == "SupportBlocker" || s == "support_blocker") return ModelVolumeType::SUPPORT_BLOCKER;
     // Precise Seam types (snake_case strings from ModelVolume::type_to_string)
     if (s == "precise_seam_center")   return ModelVolumeType::PRECISE_SEAM_CENTER;
     if (s == "precise_seam_left")     return ModelVolumeType::PRECISE_SEAM_LEFT;
@@ -3310,8 +3310,9 @@ ModelVolumeType type_from_string(const std::string &s)
                             // The base type overrides the legacy flag, so it must also be backward-compatible.
                             // Use the same spelling for ordinary modifiers, including a downgraded seam helper.
                             const bool store_as_modifier = volume->is_modifier() || volume->is_precise_seam();
+                            const std::string legacy_type = store_as_modifier ? "ParameterModifier" : volume->is_support_enforcer() ? "SupportEnforcer" : volume->is_support_blocker() ? "SupportBlocker" : ModelVolume::type_to_string(volume->type());
                             stream << "   <" << METADATA_TAG << " " << TYPE_ATTR << "=\"" << VOLUME_TYPE << "\" " << KEY_ATTR << "=\"" << VOLUME_TYPE_KEY << "\" " <<
-                                VALUE_ATTR << "=\"" << (store_as_modifier ? "ParameterModifier" : ModelVolume::type_to_string(volume->type())) << "\"/>\n";
+                                VALUE_ATTR << "=\"" << legacy_type << "\"/>\n";
                             if (volume->is_precise_seam())
                                 stream << "   <" << METADATA_TAG << " " << TYPE_ATTR << "=\"" << VOLUME_TYPE << "\" " << KEY_ATTR << "=\"" << PRECISE_SEAM_TYPE_KEY << "\" " <<
                                     VALUE_ATTR << "=\"" << ModelVolume::type_to_string(volume->type()) << "\"/>\n";

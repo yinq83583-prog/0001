@@ -9770,6 +9770,91 @@ void GUI_App::post_init()
                         }
                     }
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA laser vector stack ZIP matched all native layers, alternating=90";
+                    // Exercise the new real modal, file exports, and exact native
+                    // concentric geometry while preserving the previous hatch checks.
+                    size_t ring_layer=0;
+                    SLALaserVectorPlan ring_plan;
+                    for(;ring_layer<report.layers.size();++ring_layer){
+                        ring_plan=plater_->sla_print().laser_vector_layer(ring_layer,.5,0.,true);
+                        if(!ring_plan.hatches.empty())break;
+                    }
+                    if(ring_layer>=report.layers.size())
+                        throw std::runtime_error("No actual merged layer with concentric inset geometry");
+                    const auto ring_output=into_path(model_path).parent_path()/"workspace-laser-vector-concentric.csv";
+                    const auto ring_stack_output=into_path(model_path).parent_path()/"workspace-laser-vector-concentric.zip";
+                    if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT",from_path(ring_output))||
+                       !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_STACK_OUTPUT",from_path(ring_stack_output)))
+                        throw std::runtime_error("Cannot set concentric GUI output path");
+                    auto ring_checked=std::make_shared<bool>(false);
+                    CallAfter([ring_checked,ring_layer,n=ring_plan.hatches.size()]{
+                        auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-laser-dialog"));
+                        if(!dialog)return;
+                        auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-layer",dialog));
+                        auto* angle=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-angle",dialog));
+                        auto* alternate=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-laser-alternate",dialog));
+                        auto* concentric=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-laser-concentric",dialog));
+                        auto* calculate=wxWindow::FindWindowByName("entropy-sla-laser-calculate",dialog);
+                        auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-laser-preview",dialog));
+                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-detail",dialog));
+                        auto* save=wxWindow::FindWindowByName("entropy-sla-laser-save",dialog);
+                        auto* stack=wxWindow::FindWindowByName("entropy-sla-laser-stack-save",dialog);
+                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-laser-status",dialog));
+                        if(layer&&angle&&alternate&&concentric&&calculate&&preview&&detail&&save&&stack&&status){
+                            layer->SetValue(int(ring_layer+1));angle->SetValue("30");alternate->SetValue(true);
+                            concentric->SetValue(true);
+                            wxCommandEvent toggle(wxEVT_CHECKBOX,concentric->GetId());toggle.SetEventObject(concentric);toggle.SetInt(1);
+                            concentric->GetEventHandler()->ProcessEvent(toggle);
+                            const bool stale=!save->IsEnabled()&&!angle->IsEnabled()&&!alternate->IsEnabled();
+                            wxCommandEvent refresh(wxEVT_BUTTON,calculate->GetId());refresh.SetEventObject(calculate);
+                            calculate->GetEventHandler()->ProcessEvent(refresh);
+                            if(stale&&preview->GetBitmap().IsOk()&&save->IsEnabled()&&
+                               detail->GetValue().Contains(_L("Concentric segments")+wxString::Format(": %llu",static_cast<unsigned long long>(n)))){
+                                const auto img=preview->GetBitmap().ConvertToImage();
+                                bool cyan=false;
+                                for(int y=0;y<img.GetHeight()&&!cyan;++y)for(int x=0;x<img.GetWidth();++x)
+                                    cyan|=img.GetRed(x,y)<100&&img.GetGreen(x,y)>175&&img.GetBlue(x,y)>175;
+                                if(cyan){
+                                    wxCommandEvent click(wxEVT_BUTTON,save->GetId());click.SetEventObject(save);
+                                    save->GetEventHandler()->ProcessEvent(click);
+                                    if(status->GetLabel().Contains(_L("Vector analysis CSV saved. Not a printer job."))){
+                                        wxCommandEvent export_stack(wxEVT_BUTTON,stack->GetId());export_stack.SetEventObject(stack);
+                                        stack->GetEventHandler()->ProcessEvent(export_stack);
+                                        *ring_checked=status->GetLabel().Contains(_L("Complete vector analysis ZIP saved. Not a printer job."));
+                                    }
+                                }
+                            }
+                        }
+                        dialog->EndModal(*ring_checked?wxID_OK:wxID_CANCEL);
+                    });
+                    wxCommandEvent ring_click(wxEVT_BUTTON,vector_button->GetId());ring_click.SetEventObject(vector_button);
+                    vector_button->GetEventHandler()->ProcessEvent(ring_click);
+                    std::ifstream ring_file(std::filesystem::u8path(ring_output.string()),std::ios::binary);
+                    const std::string ring_bytes((std::istreambuf_iterator<char>(ring_file)),std::istreambuf_iterator<char>());
+                    if(!*ring_checked||ring_bytes!=ring_plan.csv())
+                        throw std::runtime_error("Actual concentric geometry GUI preview and CSV mismatch");
+                    {
+                        struct Reader {mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+                        if(!open_zip_reader(&reader.zip,ring_stack_output.string())||
+                           mz_zip_reader_get_num_files(&reader.zip)!=report.layers.size()+2)
+                            throw std::runtime_error("Actual concentric vector stack missing layers");
+                        auto extract=[&](const std::string& name){
+                            const int idx=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);
+                            mz_zip_archive_file_stat st{};
+                            if(idx<0||!mz_zip_reader_file_stat(&reader.zip,mz_uint(idx),&st)||st.m_uncomp_size>50000000)
+                                throw std::runtime_error("Actual concentric vector stack invalid entry");
+                            std::string out(size_t(st.m_uncomp_size),'\0');
+                            if(!mz_zip_reader_extract_to_mem(&reader.zip,mz_uint(idx),out.data(),out.size(),0))
+                                throw std::runtime_error("Cannot read actual concentric vector stack");
+                            return out;
+                        };
+                        if(extract("README.txt").find("angle not applicable")==std::string::npos||
+                           extract("manifest.csv").find("concentric_segments")==std::string::npos)
+                            throw std::runtime_error("Concentric mode archive metadata missing");
+                        for(size_t k=0;k<report.layers.size();++k)
+                            if(extract(sla_laser_vector_entry_name(k))!=plater_->sla_print().laser_vector_layer(k,.5,0.,true).csv())
+                                throw std::runtime_error("Actual concentric stack differs from native merged geometry");
+                    }
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual concentric neutral geometry preview and CSV ZIP matched native merged layers";
                     timer->Start(1800);
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: LCD exposure ZIP completed, layers=" <<
                         plater_->sla_print().print_layers().size();

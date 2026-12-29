@@ -2073,6 +2073,37 @@ TEST_CASE("SLA neutral laser vector hatch clips real contours holes and separate
     CHECK_THROWS_AS(plan_sla_laser_section({rect(0,0,2000,2000)},.05,0.),SlicingError);
 }
 
+TEST_CASE("SLA neutral concentric inward rings preserve holes and disappear without crossing gaps", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+            Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    auto ring=rect(0,0,10,10);Polygon hole=rect(3,3,4,4).contour;hole.reverse();ring.holes.push_back(hole);
+    const ExPolygons section{ring,rect(12,2,2,2)};
+    const auto plan=plan_sla_laser_section(section,1.,0.,true);
+    CHECK(plan.concentric);CHECK(plan.angle_degrees==0.);
+    CHECK(plan.area_mm2==Catch::Approx(88.));CHECK(plan.contour_length_mm==Catch::Approx(64.));
+    REQUIRE(plan.hatches.size()==8);CHECK(plan.hatch_length_mm==Catch::Approx(56.));
+    for(const auto& seg:plan.hatches)for(double t:{.2,.5,.8}){
+        const Vec2d point=seg.start+t*(seg.end-seg.start);
+        const Point p(scaled(point.x()),scaled(point.y()));
+        CHECK(std::any_of(section.begin(),section.end(),[&](const auto& poly){return poly.contains(p,true);}));
+        CHECK_FALSE(point.x()>10.);
+    }
+    const auto square=plan_sla_laser_section({rect(0,0,10,10)},1.,0.,true);
+    CHECK(square.hatches.size()==16);CHECK(square.hatch_length_mm==Catch::Approx(80.));
+    const auto fine=plan_sla_laser_section({rect(0,0,1,1)},.005,0.,true);
+    CHECK(fine.hatches.size()==396);CHECK(fine.hatch_length_mm==Catch::Approx(198.));
+    CHECK(plan_sla_laser_section({rect(0,0,.1,.1)},1.,0.,true).hatches.empty());
+    CHECK(plan_sla_laser_section({},1.,0.,true).hatches.empty());
+    CHECK_THROWS_AS(plan_sla_laser_section(section,.004,0.,true),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section({rect(0,0,2000,2000)},.005,0.,true),SlicingError);
+    CHECK(plan.csv().find(",concentric,")!=std::string::npos);
+    CHECK(plan.csv().find(",hatch,")==std::string::npos);
+    CHECK(plan.csv().find("angle not applicable")!=std::string::npos);
+}
+
 TEST_CASE("Native SLA islands distinguish positive overlap, holes, touch and unsupported layers", "[Model][SLA]")
 {
     auto rect = [](double x, double y, double w, double h) {

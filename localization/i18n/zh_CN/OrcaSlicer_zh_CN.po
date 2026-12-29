@@ -44883,3 +44883,15 @@ msgstr "应用默认接触形状"
 
 msgid "Applies on regeneration to actual generated heads, including automatic supports; individually saved settings take precedence. Existing structural edits or unverified contact retain the original tree."
 msgstr "重新生成时应用于真实接触头，包括自动支撑；独立保存的设置优先。存在结构编辑或未验证接触时保留原支撑树。"
+
+msgid "Concentric inward-offset geometry"
+msgstr "同心内缩填充几何"
+
+msgid "Generate closed inward rings from actual regions and holes until empty. Geometric spacing 0.005–5 mm; no device commands."
+msgstr "基于真实区域和孔洞逐圈内缩生成闭合线，直到区域消失。几何间距 0.005–5 mm，不含设备指令。"
+
+msgid "Concentric segments"
+msgstr "同心线段"
+
+msgid "Native merged model/support/pad geometry in scene coordinates. Yellow contours and cyan fill lines or concentric rings respect holes and separate regions. Geometric analysis only: no laser power, speed, beam compensation or device commands."
+msgstr "原生合并模型、支撑及底筏的场景几何。黄色为轮廓，青色为填充线或同心环，保留孔洞与独立区域。仅供几何分析，不含激光功率、速度、光斑补偿或设备指令。"

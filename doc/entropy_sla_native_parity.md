@@ -525,3 +525,7 @@ A separate native object process setting recreates standard, tapered or fine-nee
 ### Persistent default native contact head shape
 
 The object-level round, needle, cone, cylinder and square terminal setting now applies on native regeneration to real automatic and manual support heads without persistent per-point records. The original tree is generated first, including verified explicit individual head profile requests; the candidate excludes those individually saved contacts, verifies every actual head identity, centerline, width, radius, penetration and all actual straight-member coordinates and radii, checks terminal mesh and flat-tip spacing, and compares full native model triangle screening. Any uncertain geometry, pre-existing axis-bound structural edits, invalid/unapplied individual metadata or review limits retains the original tree and reports blocked counts. Native tests exercise all four altered shapes, individual explicit round exception, structural preservation and BBS/legacy save; Windows GUI applies needle default without individual metadata and undoes. No actual printer strength or device-specific format claim.
+
+### Build 247 — 原生激光 SLA 中性同心几何填充
+
+对照旧软件独立激光扫描流程的同心填充几何：当前真实合并模型/支撑/底筏层，以原始 ExPolygons 为基准直接内缩整数偏移，外环缩小、孔洞扩展、区域可分裂或消失，按真实环生成独立闭合线段，不接跨区域空隙。支持 0.005–5 mm 同心几何间距；有独立轮廓/同心线长度和数量、真实层预览、单层 CSV、整盘 ZIP，明确角度不适用并禁用交替角度；保留默认原有交叉线填充及旧 CSV/ZIP 字段。逐层与全盘工作量/输出容量上限、取消、工程变化拦截保留；不包含设备坐标、运动、激光功率、光斑补偿或打印指令。本次 native 已知孔洞/独立岛、消失、0.005 mm 细间距与拒绝超限测试及真实 GUI 预览/逐字节整盘 ZIP 新验收等待 CI。未实现原软件的机器专用输出或实机验证。

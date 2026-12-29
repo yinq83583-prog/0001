@@ -8783,10 +8783,27 @@ TEST_CASE("Native branching ground adapter meshes real heads and rejects obstruc
     // A small real obstruction lies under the native Y root. The remaining
     // bed is available, so require a genuine downward detour, not a dropped
     // contact or an invented direct pillar through the obstruction.
-    auto dogleg_body=clear_body;auto small_obstruction=make_cube(1.,1.,1.);
+    auto dogleg_body=clear_body;dogleg_body.translate(0.,0.,5.);
+    auto small_obstruction=make_cube(1.,1.,1.);
     small_obstruction.translate(9.5,9.5,1.5);its_merge(dogleg_body.its,small_obstruction.its);
     sla::SupportTreeBuilder detoured;prepare(detoured);
-    const auto detour=sla::build_ground_branching_supports(detoured,sla::IndexedMesh(dogleg_body.its),cfg,bed);
+    detoured.head(0).pos.z()+=5.;detoured.head(1).pos.z()+=5.;
+    const sla::IndexedMesh dogleg_model(dogleg_body.its);
+    // Demonstrate that the physical fixture really has a clear route with
+    // the same conservative native envelope, rather than assuming a short
+    // root has enough clearance above the obstruction and pedestal.
+    const auto merge=branchingtree::find_merge_pt(detoured.head(0).junction_point().cast<float>(),
+        detoured.head(1).junction_point().cast<float>(),float(cfg.bridge_slope));
+    REQUIRE(merge);
+    const Vec3d upper=merge->cast<double>(),direct_floor(upper.x(),upper.y(),0.);
+    const Vec3d clear_top=upper+Vec3d(4.,0.,-4.),clear_floor(clear_top.x(),clear_top.y(),0.);
+    const double root_radius=.5+.05*cfg.pillar_widening_factor*(upper-detoured.head(0).junction_point()).norm();
+    const double away_radius=root_radius+.05*cfg.pillar_widening_factor*(clear_top-upper).norm();
+    CHECK_FALSE(sla::crossbrace_envelope_clear(dogleg_model,upper,direct_floor,root_radius,cfg.safety_distance_mm));
+    REQUIRE(sla::crossbrace_envelope_clear(dogleg_model,upper,clear_top,away_radius,cfg.safety_distance_mm));
+    REQUIRE(sla::crossbrace_envelope_clear(dogleg_model,clear_top,clear_floor,away_radius,cfg.safety_distance_mm));
+    REQUIRE(sla::pedestal_envelope_clear(dogleg_model,clear_floor,cfg.base_radius_mm,cfg.base_height_mm,cfg.pillar_base_safety_distance_mm));
+    const auto detour=sla::build_ground_branching_supports(detoured,dogleg_model,cfg,bed);
     REQUIRE(detour.complete);CHECK(detour.heads==2);CHECK(detour.detours==1);CHECK(detour.branches==3);
     REQUIRE(detoured.pillars().size()==1);REQUIRE(detoured.diffbridges().size()==3);
     const auto& floor=detoured.pillars().front().endpt;

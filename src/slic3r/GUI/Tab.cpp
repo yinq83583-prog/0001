@@ -9848,6 +9848,12 @@ void TabSLAMaterial::update()
 
 // Native process setting illustration, not a generated support mesh. It reads
 // the same edited resin preset as the actual fields on this page.
+static bool sla_parameter_profile_is_branching(const DynamicPrintConfig* cfg)
+{
+    const auto* type=cfg?cfg->option<ConfigOptionEnum<SLASupportTreeType>>("support_tree_type"):nullptr;
+    return type&&type->value==slastBranching;
+}
+
 class SlaSupportParameterDiagram final : public wxStaticBitmap
 {
 public:
@@ -9866,14 +9872,16 @@ private:
     std::function<const DynamicPrintConfig*()> config_;
     wxTimer timer_;
     Values from_{},shown_{},target_{};
-    bool known_=false,animating_=false;
+    bool known_=false,animating_=false,branching_=false;
     std::chrono::steady_clock::time_point start_;
     wxSize drawn_size_;
-    static const std::array<const char*,7>& keys()
+    static const std::array<const char*,7>& keys(bool branching)
     {
         static const std::array<const char*,7> value={"support_head_front_diameter","support_head_penetration",
             "support_head_width","support_pillar_diameter","support_base_diameter","support_base_height","support_object_elevation"};
-        return value;
+        static const std::array<const char*,7> branch={"branchingsupport_head_front_diameter","branchingsupport_head_penetration",
+            "branchingsupport_head_width","branchingsupport_pillar_diameter","branchingsupport_base_diameter","branchingsupport_base_height","branchingsupport_object_elevation"};
+        return branching?branch:value;
     }
     static std::array<wxString,7> labels()
     {
@@ -9884,10 +9892,12 @@ private:
     {
         if(!force&&!IsShownOnScreen())return;
         const auto* cfg=config_();
+        const bool branching=sla_parameter_profile_is_branching(cfg);
+        if(branching_!=branching){branching_=branching;force=true;}
         Values next{};
         bool valid=cfg!=nullptr;
         if(valid)for(size_t i=0;i<next.size();++i){
-            const auto* v=cfg->option<ConfigOptionFloat>(keys()[i]);
+            const auto* v=cfg->option<ConfigOptionFloat>(keys(branching_)[i]);
             if(!v||!std::isfinite(v->value)||v->value<0.){valid=false;break;}
             next[i]=v->value;
         }
@@ -9907,7 +9917,7 @@ private:
             from_=shown_;target_=next;start_=now;animating_=true;force=true;
         }
         if(force){
-            wxString tip=_L("Illustrative support profile; actual geometry comes from the native support engine.");
+            wxString tip=branching_?_L("Branching support profile (illustrative); actual geometry comes from the native support engine."):_L("Illustrative support profile; actual geometry comes from the native support engine.");
             const auto names=labels();
             for(size_t i=0;i<target_.size();++i)tip+="\n"+names[i]+wxString::Format(": %.2f mm",target_[i]);
             SetToolTip(tip);
@@ -9952,6 +9962,11 @@ private:
             circle(x,back,pr);circle(x,front,sr);
             if(pr>0.)dc.DrawRectangle(pixel(x-pr),pixel(back),std::max(1,pixel(2.*pr)),std::max(1,pixel(base_top-back)));
             polygon({point(x-wr,bottom),point(x-pr,base_top),point(x+pr,base_top),point(x+wr,bottom)});
+            if(branching_){
+                const double merge=back+(base_top-back)*.35,side=x+23.;
+                polygon({point(x-pr,merge),point(side-sr,front),point(side+sr,front),point(x+pr,merge)});
+                circle(side,front,sr);
+            }
             dc.SetPen(wxPen(fg,std::max(1,pixel(1)),wxPENSTYLE_SHORT_DASH));
             const double surface=std::min(base_top,top+shown_[1]*scale);
             line(11,surface,95,surface);line(11,bottom,95,bottom);
@@ -10047,11 +10062,13 @@ private:
         auto* plater=wxGetApp().plater();
         return plater&&plater->printer_technology()==ptSLA?wxGetApp().get_tab(Preset::TYPE_SLA_PRINT):nullptr;
     }
-    static const std::array<const char*,8>& keys()
+    static const std::array<const char*,8>& keys(bool branching)
     {
         static const std::array<const char*,8> value={"support_head_front_diameter","support_head_penetration","support_head_width",
             "support_pillar_diameter","support_base_diameter","support_base_height","support_object_elevation","support_points_minimal_distance"};
-        return value;
+        static const std::array<const char*,8> branch={"branchingsupport_head_front_diameter","branchingsupport_head_penetration","branchingsupport_head_width",
+            "branchingsupport_pillar_diameter","branchingsupport_base_diameter","branchingsupport_base_height","branchingsupport_object_elevation","support_points_minimal_distance"};
+        return branching?branch:value;
     }
     static std::array<wxString,8> labels()
     {
@@ -10062,12 +10079,13 @@ private:
     {
         if(!tab||!tab->get_config()||!tab->get_presets())return false;
         const auto* cfg=tab->get_config();
+        const bool branching=sla_parameter_profile_is_branching(cfg);
         for(size_t i=0;i<values.size();++i){
-            const auto* value=cfg->option<ConfigOptionFloat>(keys()[i]);
+            const auto* value=cfg->option<ConfigOptionFloat>(keys(branching)[i]);
             if(!value||!std::isfinite(value->value))return false;
             values[i]=value->value;
         }
-        name=tab->get_presets()->get_edited_preset().name;
+        name=tab->get_presets()->get_edited_preset().name+(branching?"|branching":"|default");
         return true;
     }
     void populate(const Values& values)
@@ -10108,8 +10126,9 @@ private:
     bool read_fields(Values& next) const
     {
         auto* tab=live_tab();if(!tab||!tab->get_config()||!tab->get_config()->def())return false;
+        const bool branching=sla_parameter_profile_is_branching(tab->get_config());
         for(size_t i=0;i<next.size();++i){
-            const auto* def=tab->get_config()->def()->get(keys()[i]);
+            const auto* def=tab->get_config()->def()->get(keys(branching)[i]);
             if(!def||!fields_[i]->GetValue().ToDouble(&next[i])||!std::isfinite(next[i])||next[i]<def->min||next[i]>def->max)return false;
         }
         // The native rounded head must have a positive exposed axial length.
@@ -10125,7 +10144,7 @@ private:
         if(stale_){valid_=false;controls(true);status_->SetLabel(_L("Native preset changed. Reload before applying pending edits."));return;}
         if(!read_fields(next)){valid_=false;controls(true);status_->SetLabel(_L("Invalid support parameters. Previous valid preview retained."));return;}
         preview_=next;valid_=true;dirty_=next!=baseline_;preview_active_=dirty_;
-        scratch_=*tab->get_config();for(size_t i=0;i<keys().size();++i)scratch_.set_key_value(keys()[i],new ConfigOptionFloat(next[i]));
+        scratch_=*tab->get_config();const auto& active=keys(sla_parameter_profile_is_branching(tab->get_config()));for(size_t i=0;i<active.size();++i)scratch_.set_key_value(active[i],new ConfigOptionFloat(next[i]));
         controls(true);status_->SetLabel(dirty_?_L("Pending preview only. Apply to the native SLA process."): _L("Showing current native preset. Edits are preview-only until applied."));
     }
     void choose_profile(size_t index)
@@ -10156,7 +10175,8 @@ private:
         }
         if(!dirty_||!valid_||!read_fields(next))return;
         std::vector<std::pair<std::string,std::string>> changes;
-        for(size_t i=0;i<next.size();++i)if(next[i]!=baseline_[i])changes.emplace_back(keys()[i],ConfigOptionFloat(next[i]).serialize());
+        const auto& active=keys(sla_parameter_profile_is_branching(tab->get_config()));
+        for(size_t i=0;i<next.size();++i)if(next[i]!=baseline_[i])changes.emplace_back(active[i],ConfigOptionFloat(next[i]).serialize());
         try{tab->apply_preset_config_values(changes);}
         catch(const std::exception& e){status_->SetLabel(_L("Native support setting update rejected")+": "+from_u8(e.what()));return;}
         reload_from_live(false);status_->SetLabel(_L("Applied actual native support settings."));
@@ -10188,6 +10208,7 @@ void TabSLAPrint::build()
     {
         auto optgroup = page->new_optgroup(L("Support head"));
         if (m_config->option("supports_enable")) optgroup->append_single_option_line("supports_enable");
+        if (m_config->option("support_tree_type")) optgroup->append_single_option_line("support_tree_type");
         if (m_config->option("support_head_front_diameter")) optgroup->append_single_option_line("support_head_front_diameter");
         if (m_config->option("support_head_penetration")) optgroup->append_single_option_line("support_head_penetration");
         if (m_config->option("support_head_width")) optgroup->append_single_option_line("support_head_width");
@@ -10217,6 +10238,27 @@ void TabSLAPrint::build()
         if (m_config->option("support_points_density_relative")) optgroup->append_single_option_line("support_points_density_relative");
         if (m_config->option("support_enforcers_only")) optgroup->append_single_option_line("support_enforcers_only");
         if (m_config->option("support_points_minimal_distance")) optgroup->append_single_option_line("support_points_minimal_distance");
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Branching support profile"));
+        if(m_config->option("branchingsupport_head_front_diameter"))optgroup->append_single_option_line("branchingsupport_head_front_diameter");
+        if(m_config->option("branchingsupport_head_penetration"))optgroup->append_single_option_line("branchingsupport_head_penetration");
+        if(m_config->option("branchingsupport_head_width"))optgroup->append_single_option_line("branchingsupport_head_width");
+        if(m_config->option("branchingsupport_pillar_diameter"))optgroup->append_single_option_line("branchingsupport_pillar_diameter");
+        if(m_config->option("branchingsupport_small_pillar_diameter_percent"))optgroup->append_single_option_line("branchingsupport_small_pillar_diameter_percent");
+        if(m_config->option("branchingsupport_max_bridges_on_pillar"))optgroup->append_single_option_line("branchingsupport_max_bridges_on_pillar");
+        if(m_config->option("branchingsupport_pillar_connection_mode"))optgroup->append_single_option_line("branchingsupport_pillar_connection_mode");
+        if(m_config->option("branchingsupport_buildplate_only"))optgroup->append_single_option_line("branchingsupport_buildplate_only");
+        if(m_config->option("branchingsupport_max_weight_on_model"))optgroup->append_single_option_line("branchingsupport_max_weight_on_model");
+        if(m_config->option("branchingsupport_pillar_widening_factor"))optgroup->append_single_option_line("branchingsupport_pillar_widening_factor");
+        if(m_config->option("branchingsupport_base_diameter"))optgroup->append_single_option_line("branchingsupport_base_diameter");
+        if(m_config->option("branchingsupport_base_height"))optgroup->append_single_option_line("branchingsupport_base_height");
+        if(m_config->option("branchingsupport_base_safety_distance"))optgroup->append_single_option_line("branchingsupport_base_safety_distance");
+        if(m_config->option("branchingsupport_critical_angle"))optgroup->append_single_option_line("branchingsupport_critical_angle");
+        if(m_config->option("branchingsupport_max_bridge_length"))optgroup->append_single_option_line("branchingsupport_max_bridge_length");
+        if(m_config->option("branchingsupport_max_pillar_link_distance"))optgroup->append_single_option_line("branchingsupport_max_pillar_link_distance");
+        if(m_config->option("branchingsupport_object_elevation"))optgroup->append_single_option_line("branchingsupport_object_elevation");
+        if(m_config->option("support_max_weight_on_model"))optgroup->append_single_option_line("support_max_weight_on_model");
     }
     page = add_options_page(L("Pad"), "");
     {

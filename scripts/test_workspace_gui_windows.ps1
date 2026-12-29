@@ -255,6 +255,7 @@ try {
                 $log -notmatch 'Workspace smoke: actual first layer geometric repeat workload and ordinary layer unchanged CSV ZIP matched merged layers' -or
                 $log -notmatch 'Workspace smoke: actual per-object SLA slicing mode applied to regenerated geometry and undo restored inheritance' -or
                 $log -notmatch 'Workspace smoke: actual SLA enforcer region and enforced-only mode regenerated manual contacts unchanged and undo restored original' -or
+                $log -notmatch 'Workspace smoke: actual SLA object branching profile regenerated requested physical base and undo restored inherited standard' -or
                 $log -notmatch 'Workspace smoke: real SLA wall thickness dialog recalculated samples=[1-9].*, measured=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA wall risk points presented, markers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: stale SLA wall risk points cleared after drilling' -or

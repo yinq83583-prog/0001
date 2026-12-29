@@ -44994,3 +44994,42 @@ msgstr "SLA强制支撑区域"
 
 msgid "SLA blocker region"
 msgstr "SLA阻止支撑区域"
+
+msgid "SLA branching support profile"
+msgstr "SLA 分支支撑参数"
+
+msgid "Branching support profile"
+msgstr "分支支撑参数"
+
+msgid "Standard supports"
+msgstr "标准支撑"
+
+msgid "Branching supports (experimental)"
+msgstr "分支支撑（实验）"
+
+msgid "Current effective support tree"
+msgstr "当前生效支撑树"
+
+msgid "Check an object override to edit its independent value. Unchecked values inherit the print profile. Model anchor weight is a geometric length metric, not material strength. All changes regenerate native supports."
+msgstr "勾选对象覆盖可独立修改该参数，未勾选则继承工艺预设。模型锚点权重表示几何路径长度，并非材料承载能力。所有修改均重新生成原生支撑。"
+
+msgid "Clear all object branching overrides"
+msgstr "恢复全部对象分支参数继承"
+
+msgid "Branching support diameter, width, base and angle"
+msgstr "分支支撑直径、连接宽度、底座及角度"
+
+msgid "Branching support profile (illustrative); actual geometry comes from the native support engine."
+msgstr "分支支撑参数示意；实际几何由原生支撑引擎生成。"
+
+msgid "Zig-Zag"
+msgstr "之字形"
+
+msgid "Cross"
+msgstr "交叉"
+
+msgid "Dynamic"
+msgstr "自动"
+
+msgid "Invalid support parameters"
+msgstr "支撑参数无效"

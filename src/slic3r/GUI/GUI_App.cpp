@@ -4460,7 +4460,7 @@ void GUI_App::post_init()
                             if(isolated_index==isolated_models.end())throw std::runtime_error("Isolated enlargement fixture object lost");
                             *repair_stamp=stamp;*repair_stage=229100;plater_->changed_mesh(int(isolated_index-isolated_models.begin()));plater_->reslice_SLA_supports(*object);return;
                         }
-                        if(*repair_stage>=229100&&*repair_stage<=229110){
+                        if(*repair_stage>=229100&&*repair_stage<=229112){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             if(object->sla_support_points!=*repair_points)throw std::runtime_error("Isolated enlargement changed real support point");
@@ -4610,9 +4610,67 @@ void GUI_App::post_init()
                                 *repair_stamp=stamp;*repair_stage=229110;if(!plater_->can_undo())throw std::runtime_error("Actual SLA region addition not undoable");
                                 plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
                             }
-                            if(*repair_stage!=229110||object->volumes.size()!=1||object->config.has("support_enforcers_only"))
-                                throw std::runtime_error("Actual SLA region addition undo failed");
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA enforcer region and enforced-only mode regenerated manual contacts unchanged and undo restored original";
+                            if(*repair_stage==229110){
+                                if(object->volumes.size()!=1||object->config.has("support_enforcers_only"))
+                                    throw std::runtime_error("Actual SLA region addition undo failed");
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA enforcer region and enforced-only mode regenerated manual contacts unchanged and undo restored original";
+                                if(object->config.has("support_tree_type"))throw std::runtime_error("Actual SLA branch profile fixture must begin inherited");
+                                const std::vector<std::pair<std::string,double>> values={
+                                    {"branchingsupport_head_front_diameter",old.front_diameter},
+                                    {"branchingsupport_head_penetration",old.penetration},
+                                    {"branchingsupport_head_width",old.width},
+                                    {"branchingsupport_pillar_diameter",old.back_diameter},
+                                    {"branchingsupport_object_elevation",printed->config().support_object_elevation.getFloat()},
+                                    {"branchingsupport_base_height",printed->config().support_base_height.getFloat()},
+                                    {"branchingsupport_base_diameter",4.5},
+                                    {"branchingsupport_max_pillar_link_distance",0.}
+                                };
+                                plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-branch-profile",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                                timer->Stop();auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled,values]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-branch-profile-dialog"));if(!dialog)return;
+                                    auto* mode=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-branch-profile-mode",dialog));
+                                    if(!mode||mode->GetCount()!=3||mode->GetSelection()!=0){dialog->EndModal(wxID_CANCEL);return;}
+                                    mode->SetSelection(2);
+                                    auto enable=[&](const std::string& name){
+                                        auto* check=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName(from_u8("entropy-sla-branch-override-"+name),dialog));
+                                        if(!check)return false;
+                                        check->SetValue(true);wxCommandEvent ev(wxEVT_CHECKBOX,check->GetId());ev.SetEventObject(check);ev.SetInt(1);check->GetEventHandler()->ProcessEvent(ev);return true;
+                                    };
+                                    for(const auto& [name,value]:values){
+                                        if(!enable(name)){dialog->EndModal(wxID_CANCEL);return;}
+                                        auto* field=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName(from_u8("entropy-sla-branch-value-"+name),dialog));
+                                        if(!field||!field->IsEnabled()){dialog->EndModal(wxID_CANCEL);return;}
+                                        field->SetValue(from_u8(ConfigOptionFloat(value).serialize()));
+                                    }
+                                    const std::string only="branchingsupport_buildplate_only";
+                                    if(!enable(only)){dialog->EndModal(wxID_CANCEL);return;}
+                                    auto* choice=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName(from_u8("entropy-sla-branch-value-"+only),dialog));
+                                    if(!choice||!choice->IsEnabled()){dialog->EndModal(wxID_CANCEL);return;}
+                                    choice->SetSelection(1);*handled=true;dialog->EndModal(wxID_OK);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*handled)throw std::runtime_error("Actual SLA branching object profile dialog unavailable");
+                                *repair_stamp=stamp;*repair_stage=229111;return;
+                            }
+                            if(*repair_stage==229111){
+                                const auto* type=object->config.get().option<ConfigOptionEnum<SLASupportTreeType>>("support_tree_type");
+                                const auto* diameter=object->config.get().option<ConfigOptionFloat>("branchingsupport_base_diameter");
+                                const auto physical=printed->pedestal_size_report();
+                                const auto solids=printed->support_solid_display();
+                                if(!type||type->value!=slastBranching||!diameter||std::abs(diameter->value-4.5)>1.e-6||
+                                   printed->config().support_tree_type.value!=slastBranching||!solids.complete_match||
+                                   solids.components[size_t(sla::SupportSolidClass::Pillar)]!=1||solids.components[size_t(sla::SupportSolidClass::Base)]!=1||
+                                   physical.bases.size()!=1||std::abs(physical.bases.front().actual_diameter-4.5)>1.e-5)
+                                    throw std::runtime_error("Actual SLA branching profile did not generate requested native physical base");
+                                *repair_stamp=stamp;*repair_stage=229112;if(!plater_->can_undo())throw std::runtime_error("Actual SLA branch profile not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
+                            if(*repair_stage!=229112||object->config.has("support_tree_type")||object->config.has("branchingsupport_base_diameter")||
+                               printed->config().support_tree_type.value!=slastDefault)
+                                throw std::runtime_error("Actual SLA branching profile undo failed to restore standard inheritance");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA object branching profile regenerated requested physical base and undo restored inherited standard";
                             object->config.assign_config(*expansion_fixture_cfg);
                             // Distinct actual current-plate models with a true
                             // vertical gap. A separate closed stand keeps the

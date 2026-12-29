@@ -1380,8 +1380,11 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
 void ConfigManipulation::update_print_sla_config(DynamicPrintConfig* config, const bool is_global_config/* = false*/)
 {
-    double head_penetration = config->opt_float("support_head_penetration");
-    double head_width = config->opt_float("support_head_width");
+    const auto* type=config->option<ConfigOptionEnum<SLASupportTreeType>>("support_tree_type");
+    const bool branching=type&&type->value==slastBranching;
+    const std::string prefix=branching?"branching":"";
+    double head_penetration = config->opt_float(prefix+"support_head_penetration");
+    double head_width = config->opt_float(prefix+"support_head_width");
     if (head_penetration > head_width) {
         //wxString msg_text = _(L("Head penetration should not be greater than the head width."));
         wxString msg_text = "Head penetration should not be greater than the head width.";
@@ -1390,13 +1393,13 @@ void ConfigManipulation::update_print_sla_config(DynamicPrintConfig* config, con
         MessageDialog dialog(m_msg_dlg_parent, msg_text, "Invalid Head penetration", wxICON_WARNING | wxOK);
         DynamicPrintConfig new_conf = *config;
         if (dialog.ShowModal() == wxID_OK) {
-            new_conf.set_key_value("support_head_penetration", new ConfigOptionFloat(head_width));
+            new_conf.set_key_value(prefix+"support_head_penetration", new ConfigOptionFloat(head_width));
             apply(config, &new_conf);
         }
     }
 
-    double pinhead_d = config->opt_float("support_head_front_diameter");
-    double pillar_d = config->opt_float("support_pillar_diameter");
+    double pinhead_d = config->opt_float(prefix+"support_head_front_diameter");
+    double pillar_d = config->opt_float(prefix+"support_pillar_diameter");
     if (pinhead_d > pillar_d) {
         //wxString msg_text = _(L("Pinhead diameter should be smaller than the pillar diameter."));
         wxString msg_text = "Pinhead diameter should be smaller than the pillar diameter.";
@@ -1406,7 +1409,7 @@ void ConfigManipulation::update_print_sla_config(DynamicPrintConfig* config, con
 
         DynamicPrintConfig new_conf = *config;
         if (dialog.ShowModal() == wxID_OK) {
-            new_conf.set_key_value("support_head_front_diameter", new ConfigOptionFloat(pillar_d / 2.0));
+            new_conf.set_key_value(prefix+"support_head_front_diameter", new ConfigOptionFloat(pillar_d / 2.0));
             apply(config, &new_conf);
         }
     }
@@ -1416,24 +1419,46 @@ void ConfigManipulation::toggle_print_sla_options(DynamicPrintConfig* config)
 {
     bool supports_en = config->opt_bool("supports_enable");
     const wxString support_reason = _L("Enable support to edit this setting.");
+    const auto* tree=config->option<ConfigOptionEnum<SLASupportTreeType>>("support_tree_type");
+    const bool branching=tree&&tree->value==slastBranching;
+    toggle_field("support_tree_type",supports_en,-1,support_reason);
+    const bool ordinary_en=supports_en&&!branching;
+    const bool branching_en=supports_en&&branching;
 
-    toggle_field("support_head_front_diameter", supports_en, -1, support_reason);
-    toggle_field("support_head_penetration", supports_en, -1, support_reason);
-    toggle_field("support_head_width", supports_en, -1, support_reason);
-    toggle_field("support_pillar_diameter", supports_en, -1, support_reason);
-    toggle_field("support_small_pillar_diameter_percent", supports_en, -1, support_reason);
-    toggle_field("support_max_bridges_on_pillar", supports_en, -1, support_reason);
-    toggle_field("support_pillar_connection_mode", supports_en, -1, support_reason);
-    toggle_field("support_buildplate_only", supports_en, -1, support_reason);
-    toggle_field("support_base_diameter", supports_en, -1, support_reason);
-    toggle_field("support_base_height", supports_en, -1, support_reason);
-    toggle_field("support_base_safety_distance", supports_en, -1, support_reason);
-    toggle_field("support_critical_angle", supports_en, -1, support_reason);
-    toggle_field("support_max_bridge_length", supports_en, -1, support_reason);
-    toggle_field("support_max_pillar_link_distance", supports_en, -1, support_reason);
+    toggle_field("support_head_front_diameter", ordinary_en, -1, support_reason);
+    toggle_field("support_head_penetration", ordinary_en, -1, support_reason);
+    toggle_field("support_head_width", ordinary_en, -1, support_reason);
+    toggle_field("support_pillar_diameter", ordinary_en, -1, support_reason);
+    toggle_field("support_small_pillar_diameter_percent", ordinary_en, -1, support_reason);
+    toggle_field("support_max_bridges_on_pillar", ordinary_en, -1, support_reason);
+    toggle_field("support_pillar_connection_mode", ordinary_en, -1, support_reason);
+    toggle_field("support_buildplate_only", ordinary_en, -1, support_reason);
+    toggle_field("support_base_diameter", ordinary_en, -1, support_reason);
+    toggle_field("support_base_height", ordinary_en, -1, support_reason);
+    toggle_field("support_base_safety_distance", ordinary_en, -1, support_reason);
+    toggle_field("support_critical_angle", ordinary_en, -1, support_reason);
+    toggle_field("support_max_bridge_length", ordinary_en, -1, support_reason);
+    toggle_field("support_max_pillar_link_distance", ordinary_en, -1, support_reason);
     toggle_field("support_points_density_relative", supports_en, -1, support_reason);
     toggle_field("support_points_minimal_distance", supports_en, -1, support_reason);
 
+    toggle_field("branchingsupport_head_front_diameter",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_head_penetration",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_head_width",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_pillar_diameter",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_small_pillar_diameter_percent",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_max_bridges_on_pillar",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_pillar_connection_mode",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_buildplate_only",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_max_weight_on_model",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_pillar_widening_factor",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_base_diameter",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_base_height",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_base_safety_distance",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_critical_angle",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_max_bridge_length",branching_en,-1,support_reason);
+    toggle_field("branchingsupport_max_pillar_link_distance",branching_en,-1,support_reason);
+    toggle_field("support_max_weight_on_model",ordinary_en,-1,support_reason);
     bool pad_en = config->opt_bool("pad_enable");
     const wxString pad_reason = _L("Enable the pad to edit this setting.");
 
@@ -1449,7 +1474,8 @@ void ConfigManipulation::toggle_print_sla_options(DynamicPrintConfig* config)
     bool zero_elev = config->opt_bool("pad_around_object") && pad_en;
     const wxString pad_around_object_reason = _L("Enable the pad around the object to edit this setting.");
 
-    toggle_field("support_object_elevation", supports_en && !zero_elev, -1, _L("Enable support and disable the pad around the object to edit object elevation."));
+    toggle_field("support_object_elevation", ordinary_en && !zero_elev, -1, _L("Enable support and disable the pad around the object to edit object elevation."));
+    toggle_field("branchingsupport_object_elevation",branching_en&&!zero_elev,-1,_L("Enable support and disable the pad around the object to edit object elevation."));
     toggle_field("pad_object_gap", zero_elev, -1, pad_around_object_reason);
     toggle_field("pad_around_object_everywhere", zero_elev, -1, pad_around_object_reason);
     toggle_field("pad_object_connector_stride", zero_elev, -1, pad_around_object_reason);

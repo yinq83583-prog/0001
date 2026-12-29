@@ -1628,6 +1628,150 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             else object.config.erase("slicing_mode");
             m_plater->reslice_SLA_supports(object);
         });
+        auto* branch_profile=new wxButton(workspace,wxID_ANY,_L("SLA branching support profile"));
+        branch_profile->SetName("entropy-sla-branch-profile");
+        workspace_sizer->Add(branch_profile,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        branch_profile->Bind(wxEVT_UPDATE_UI,[this,branch_profile,workspace,points_ready](wxUpdateUIEvent& e){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(branch_profile->IsShown()!=visible){branch_profile->Show(visible);workspace->Layout();}
+            e.Enable(points_ready()&&m_plater->get_selection().is_from_single_object());
+        });
+        branch_profile->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
+            if(!points_ready()||!m_plater->get_selection().is_from_single_object())return;
+            const int index=m_plater->get_selection().get_object_idx();auto& objects=m_plater->model().objects;
+            if(index<0||size_t(index)>=objects.size())return;
+            auto& target=*objects[size_t(index)];const auto id=target.id();
+            const auto full=wxGetApp().preset_bundle->full_config();
+            const auto* local_mode=target.config.get().option<ConfigOptionEnum<SLASupportTreeType>>("support_tree_type");
+            const auto* global_mode=full.option<ConfigOptionEnum<SLASupportTreeType>>("support_tree_type");
+            const int current_mode=local_mode?1+int(local_mode->value):0;
+            if(current_mode<0||current_mode>2)return;
+            wxDialog dialog(this,wxID_ANY,_L("SLA branching support profile"),wxDefaultPosition,FromDIP(wxSize(630,720)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-branch-profile-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* mode=new wxChoice(&dialog,wxID_ANY);mode->SetName("entropy-sla-branch-profile-mode");
+            mode->Append(_L("Inherit print profile"));mode->Append(_L("Standard supports"));mode->Append(_L("Branching supports (experimental)"));mode->SetSelection(current_mode);
+            layout->Add(mode,0,wxEXPAND|wxALL,FromDIP(10));
+            const bool effective=local_mode?local_mode->value==slastBranching:global_mode&&global_mode->value==slastBranching;
+            layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Current effective support tree")+": "+(effective?_L("Branching supports (experimental)"):_L("Standard supports"))),0,wxALL,FromDIP(6));
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Check an object override to edit its independent value. Unchecked values inherit the print profile. Model anchor weight is a geometric length metric, not material strength. All changes regenerate native supports."));
+            note->Wrap(FromDIP(580));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
+            enum Kind{Number,Integer,Percent,Boolean,Connection};
+            struct Spec{const char* key;Kind kind;const char* label;};
+            const std::array<Spec,18> specs={{
+                {"support_max_weight_on_model",Number,"标准模型锚点几何权重"},
+                {"branchingsupport_head_front_diameter",Number,"分支接触尖端直径"},
+                {"branchingsupport_head_penetration",Number,"分支尖端嵌入深度"},
+                {"branchingsupport_head_width",Number,"分支接触头连接宽度"},
+                {"branchingsupport_pillar_diameter",Number,"分支立柱直径"},
+                {"branchingsupport_small_pillar_diameter_percent",Percent,"分支细柱直径比例"},
+                {"branchingsupport_max_bridges_on_pillar",Integer,"分支节点最大直接杆数"},
+                {"branchingsupport_pillar_connection_mode",Connection,"分支立柱交叉连接方式"},
+                {"branchingsupport_buildplate_only",Boolean,"分支仅平台支撑"},
+                {"branchingsupport_max_weight_on_model",Number,"模型锚点最大分支几何权重"},
+                {"branchingsupport_pillar_widening_factor",Number,"分支合并增粗系数"},
+                {"branchingsupport_base_diameter",Number,"分支底座直径"},
+                {"branchingsupport_base_height",Number,"分支底座高度"},
+                {"branchingsupport_base_safety_distance",Number,"分支底座模型安全间隙"},
+                {"branchingsupport_critical_angle",Number,"分支临界角"},
+                {"branchingsupport_max_bridge_length",Number,"分支最大连接杆长度"},
+                {"branchingsupport_max_pillar_link_distance",Number,"分支立柱最大交叉连接间距"},
+                {"branchingsupport_object_elevation",Number,"分支模型抬高距离"}
+            }};
+            struct Field{Spec spec;const ConfigOptionDef* def;wxCheckBox* override_box;wxTextCtrl* text=nullptr;wxChoice* choice=nullptr;};
+            std::vector<Field> fields;fields.reserve(specs.size());
+            auto* scroll=new wxScrolledWindow(&dialog,wxID_ANY);scroll->SetScrollRate(0,FromDIP(12));
+            auto* grid=new wxFlexGridSizer(0,3,FromDIP(7),FromDIP(12));grid->AddGrowableCol(2,1);
+            for(const auto& spec:specs){
+                const auto* def=print_config_def.get(spec.key);
+                const auto* local=target.config.get().option(spec.key);
+                const auto* value=local?local:full.option(spec.key);
+                if(!value&&def)value=def->default_value.get();
+                if(!def||!value)return;
+                auto* check=new wxCheckBox(scroll,wxID_ANY,_L("Override"));
+                check->SetName("entropy-sla-branch-override-"+wxString::FromUTF8(spec.key));check->SetValue(local!=nullptr);
+                grid->Add(check,0,wxALIGN_CENTER_VERTICAL);
+                wxString label=wxString::FromUTF8(spec.label);
+                if(!def->sidetext.empty())label+=" ("+from_u8(def->sidetext)+")";
+                grid->Add(new wxStaticText(scroll,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL);
+                Field f{spec,def,check};
+                if(spec.kind==Boolean||spec.kind==Connection){
+                    f.choice=new wxChoice(scroll,wxID_ANY);
+                    const auto token=value->serialize();
+                    if(spec.kind==Boolean){f.choice->Append(_L("No"));f.choice->Append(_L("Yes"));f.choice->SetSelection(value->getBool()?1:0);}
+                    else {f.choice->Append(_L("Zig-Zag"));f.choice->Append(_L("Cross"));f.choice->Append(_L("Dynamic"));f.choice->SetSelection(token=="zigzag"?0:token=="cross"?1:2);}
+                    f.choice->SetName("entropy-sla-branch-value-"+wxString::FromUTF8(spec.key));f.choice->Enable(check->GetValue());grid->Add(f.choice,1,wxEXPAND);
+                    check->Bind(wxEVT_CHECKBOX,[choice=f.choice,check](wxCommandEvent&){choice->Enable(check->GetValue());});
+                }else{
+                    wxString shown=spec.kind==Percent?from_u8(ConfigOptionFloat(value->getFloat()).serialize()):from_u8(value->serialize());
+                    f.text=new wxTextCtrl(scroll,wxID_ANY,shown);
+                    f.text->SetName("entropy-sla-branch-value-"+wxString::FromUTF8(spec.key));f.text->Enable(check->GetValue());grid->Add(f.text,1,wxEXPAND);
+                    check->Bind(wxEVT_CHECKBOX,[text=f.text,check](wxCommandEvent&){text->Enable(check->GetValue());});
+                }
+                fields.push_back(f);
+            }
+            scroll->SetSizer(grid);scroll->FitInside();scroll->SetMinSize(FromDIP(wxSize(570,440)));
+            layout->Add(scroll,1,wxALL|wxEXPAND,FromDIP(10));
+            auto* inherit=new wxButton(&dialog,wxID_ANY,_L("Clear all object branching overrides"));inherit->SetName("entropy-sla-branch-inherit-all");
+            inherit->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){mode->SetSelection(0);for(auto& f:fields){f.override_box->SetValue(false);if(f.text)f.text->Enable(false);if(f.choice)f.choice->Enable(false);}});
+            layout->Add(inherit,0,wxALL,FromDIP(8));layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
+            dialog.SetSizer(layout);dialog.CentreOnParent();
+            if(dialog.ShowModal()!=wxID_OK||!points_ready()||!m_plater->get_selection().is_from_single_object()||
+               m_plater->get_selection().get_object_idx()!=index||size_t(index)>=objects.size()||objects[size_t(index)]->id()!=id)return;
+            const int selected=mode->GetSelection();if(selected<0||selected>2)return;
+            std::vector<std::unique_ptr<ConfigOption>> values;values.reserve(fields.size());
+            auto invalid=[&](const wxString& field){wxMessageBox(_L("Invalid support parameters")+": "+field,_L("SLA branching support profile"),wxOK|wxICON_WARNING,this);};
+            for(const auto& f:fields){
+                std::unique_ptr<ConfigOption> value;
+                if(f.override->GetValue()){
+                    if(f.spec.kind==Boolean)value=std::make_unique<ConfigOptionBool>(f.choice->GetSelection()==1);
+                    else if(f.spec.kind==Connection){
+                        const int n=f.choice->GetSelection();if(n<0||n>2){invalid(wxString::FromUTF8(f.spec.label));return;}
+                        value=std::make_unique<ConfigOptionEnum<SLAPillarConnectionMode>>(SLAPillarConnectionMode(n));
+                    }else {
+                        double v=0.;if(!f.text->GetValue().ToDouble(&v)||!std::isfinite(v)||v<f.def->min||v>f.def->max||
+                           (f.spec.kind==Integer&&std::floor(v)!=v)){invalid(wxString::FromUTF8(f.spec.label));return;}
+                        if(f.spec.kind==Integer)value=std::make_unique<ConfigOptionInt>(int(v));
+                        else if(f.spec.kind==Percent)value=std::make_unique<ConfigOptionPercent>(v);
+                        else value=std::make_unique<ConfigOptionFloat>(v);
+                    }
+                }
+                values.emplace_back(std::move(value));
+            }
+            const bool branch_selected=selected==2||(selected==0&&global_mode&&global_mode->value==slastBranching);
+            if(branch_selected){
+                auto number=[&](const char* key){
+                    for(size_t i=0;i<fields.size();++i)if(std::string(fields[i].spec.key)==key){
+                        const ConfigOption* opt=values[i]?values[i].get():full.option(key);
+                        if(!opt)opt=fields[i].def->default_value.get();
+                        return opt?opt->getFloat():0.;
+                    }
+                    return 0.;
+                };
+                const double tip=number("branchingsupport_head_front_diameter"),pillar=number("branchingsupport_pillar_diameter"),
+                    pen=number("branchingsupport_head_penetration"),width=number("branchingsupport_head_width"),
+                    angle=number("branchingsupport_critical_angle");
+                if(tip<=0.||pillar<tip||pen>width||tip+width+pillar-pen<=0.||
+                   number("branchingsupport_base_diameter")<=0.||number("branchingsupport_base_height")<=0.||
+                   number("branchingsupport_max_bridge_length")<=0.||angle<=0.||angle>=90.){
+                    invalid(_L("Branching support diameter, width, base and angle"));return;
+                }
+            }
+            auto& object=*objects[size_t(index)];bool changed=selected!=current_mode;
+            for(size_t i=0;i<fields.size();++i){
+                const auto* old=object.config.get().option(fields[i].spec.key);
+                if(bool(old)!=bool(values[i])||(old&&values[i]&&old->serialize()!=values[i]->serialize()))changed=true;
+            }
+            if(!changed)return;
+            m_plater->take_snapshot("SLA object branching support profile");
+            if(selected)object.config.set_key_value("support_tree_type",new ConfigOptionEnum<SLASupportTreeType>(SLASupportTreeType(selected-1)));
+            else object.config.erase("support_tree_type");
+            for(size_t i=0;i<fields.size();++i){
+                if(values[i])object.config.set_key_value(fields[i].spec.key,values[i].release());
+                else object.config.erase(fields[i].spec.key);
+            }
+            m_plater->reslice_SLA_supports(object);
+        });
         auto* support_regions=new wxButton(workspace,wxID_ANY,_L("Automatic support regions"));
         support_regions->SetName("entropy-sla-support-regions");workspace_sizer->Add(support_regions,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         support_regions->Bind(wxEVT_UPDATE_UI,[this,support_regions,workspace,points_ready](wxUpdateUIEvent& e){

@@ -1896,7 +1896,7 @@ bool GLCanvas3D::place_sla_mini_support(const Vec2d& screen)
     const sla::IndexedMesh model(po->get_mesh_to_print().its);
     const auto& cfg=po->config();
     const bool around=cfg.pad_enable.getBool()&&cfg.pad_around_object.getBool();
-    const double ground=model.ground_level()+(around?cfg.pad_wall_thickness.getFloat():-cfg.support_object_elevation.getFloat());
+    const double ground=model.ground_level()+(around?cfg.pad_wall_thickness.getFloat():-sla_support_object_elevation(cfg));
     const auto plan=sla::plan_mini_support(model,request,ground);if(!plan)return false;
     if(!po->support_mesh().empty()){
         if(po->support_mesh().its.indices.size()>1000000)return false;
@@ -6293,7 +6293,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 notify(_u8L("A support point already exists near this position."), true);
                 return;
             }
-            const float radius = static_cast<float>(0.5 * printed->config().support_head_front_diameter.getFloat());
+            const float radius = static_cast<float>(0.5 * sla_support_head_front_diameter(printed->config()));
             if (!std::isfinite(radius) || radius <= 0.f)
                 return;
             points.emplace_back(model_pos.cast<float>(), radius, false);

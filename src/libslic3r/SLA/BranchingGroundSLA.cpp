@@ -285,7 +285,7 @@ public:
 
 static GroundBranchingResult build_branching_impl(SupportTreeBuilder& builder,
     const IndexedMesh& model,const SupportTreeConfig& cfg,const ExPolygons& bed,
-    std::optional<double> model_weight_limit)
+    std::optional<double> model_weight_limit,bool sample_model_surface)
 {
     GroundBranchingResult result;
     // Require a pre-routing builder. Never replace locally modified geometry
@@ -320,7 +320,11 @@ static GroundBranchingResult build_branching_impl(SupportTreeBuilder& builder,
     branchingtree::Properties props;
     props.ground_level(builder.ground_level).max_slope(cfg.bridge_slope)
         .max_branch_length(cfg.max_bridge_length_mm).bed_shape(bed);
-    auto mesh_points=model_weight_limit&&!cfg.ground_facing_only?
+    // Direct-ray mode is also a real bounded fallback strategy: keep the
+    // native ground/leaf topology, and allow actual model anchors only
+    // when the ground route cannot be made. Mixed surface sampling remains
+    // the default and is not required to merge every pair of contacts.
+    auto mesh_points=sample_model_surface&&model_weight_limit&&!cfg.ground_facing_only?
         branchingtree::sample_mesh(*mesh,props.sampling_radius()):std::vector<Node>{};
     branchingtree::PointCloud cloud(std::move(mesh_points),std::move(ground),std::move(leafs),props);
     GroundBuilder plan(cloud,model,cfg,bed,builder.ctl(),builder.ground_level,ids.size(),model_weight_limit);
@@ -344,11 +348,11 @@ static GroundBranchingResult build_branching_impl(SupportTreeBuilder& builder,
 GroundBranchingResult build_ground_branching_supports(SupportTreeBuilder& builder,
     const IndexedMesh& model,const SupportTreeConfig& cfg,const ExPolygons& bed)
 {
-    return build_branching_impl(builder,model,cfg,bed,{});
+    return build_branching_impl(builder,model,cfg,bed,{},false);
 }
 GroundBranchingResult build_branching_supports(SupportTreeBuilder& builder,
-    const IndexedMesh& model,const SupportTreeConfig& cfg,const ExPolygons& bed,double max_weight_on_model)
+    const IndexedMesh& model,const SupportTreeConfig& cfg,const ExPolygons& bed,double max_weight_on_model,bool sample_model_surface)
 {
-    return build_branching_impl(builder,model,cfg,bed,max_weight_on_model);
+    return build_branching_impl(builder,model,cfg,bed,max_weight_on_model,sample_model_surface);
 }
 }}

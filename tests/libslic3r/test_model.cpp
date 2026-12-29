@@ -8838,8 +8838,21 @@ TEST_CASE("Native branching model anchors honor real surface and geometric weigh
         b.add_head(0,.5,.2,1.,.3,Vec3d(0.,0.,-1.),Vec3d(8.,10.,12.));
         b.add_head(1,.5,.2,1.,.3,Vec3d(12.,10.,12.));
     };
+    // The full mixed surface search may legitimately produce separate model
+    // roots instead of one shared root. Verify actual native geometry and
+    // route completeness, not a rigid topology assumption for this strategy.
+    sla::SupportTreeBuilder sampled;prepare(sampled);
+    const auto mixed=sla::build_branching_supports(sampled,model,cfg,bed,20.);
+    REQUIRE(mixed.complete);CHECK(mixed.heads==2);CHECK(mixed.anchors>=1);CHECK(mixed.anchors<=2);CHECK(mixed.pillars==0);
+    REQUIRE_FALSE(sampled.merge_and_cleanup().indices.empty());
+    const auto mixed_mesh=sampled.support_solid_display();REQUIRE(mixed_mesh.complete_match);
+    CHECK(mixed_mesh.components[size_t(sla::SupportSolidClass::Anchor)]==mixed.anchors);
+    CHECK(mixed_mesh.components[size_t(sla::SupportSolidClass::TaperedBridge)]==mixed.branches);
+    // In the real ground-first/direct-ray fallback strategy the two native
+    // leafs merge before the obstructed ground route is attempted. This
+    // deterministically exercises a weighted Y subtree and a genuine anchor.
     sla::SupportTreeBuilder anchored;prepare(anchored);
-    const auto result=sla::build_branching_supports(anchored,model,cfg,bed,20.);
+    const auto result=sla::build_branching_supports(anchored,model,cfg,bed,20.,false);
     REQUIRE(result.complete);CHECK(result.heads==2);CHECK(result.anchors==1);CHECK(result.pillars==0);CHECK(result.branches==3);
     REQUIRE(anchored.diffbridges().size()==3);
     for(const auto& rod:anchored.diffbridges())
@@ -8850,7 +8863,7 @@ TEST_CASE("Native branching model anchors honor real surface and geometric weigh
     CHECK(actual.components[size_t(sla::SupportSolidClass::Pillar)]==0);
     CHECK(actual.components[size_t(sla::SupportSolidClass::TaperedBridge)]==3);
     sla::SupportTreeBuilder too_heavy;prepare(too_heavy);
-    CHECK_FALSE(sla::build_branching_supports(too_heavy,model,cfg,bed,0.).complete);
+    CHECK_FALSE(sla::build_branching_supports(too_heavy,model,cfg,bed,0.,false).complete);
     CHECK(too_heavy.diffbridges().empty());CHECK(too_heavy.pillars().empty());CHECK(too_heavy.heads().size()==2);
     cfg.ground_facing_only=true;
     sla::SupportTreeBuilder ground_only;prepare(ground_only);

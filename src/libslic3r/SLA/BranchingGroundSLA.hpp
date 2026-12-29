@@ -20,5 +20,5 @@ GroundBranchingResult build_ground_branching_supports(
 // branch-weight metric, not a material or load rating.
 GroundBranchingResult build_branching_supports(SupportTreeBuilder& builder,
     const IndexedMesh& model,const SupportTreeConfig& cfg,const ExPolygons& bed,
-    double max_weight_on_model);
+    double max_weight_on_model,bool sample_model_surface=true);
 }}

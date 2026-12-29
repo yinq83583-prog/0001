@@ -9956,6 +9956,94 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual multiple contour stack differs from native merged geometry");
                     }
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: zero and multiple neutral contour passes actual preview CSV and stack matched merged layers";
+                    const auto grid_plan=plater_->sla_print().laser_vector_layer(ring_layer,.5,30.,false,1,.4,true);
+                    const auto fine_plan=plater_->sla_print().laser_vector_layer(ring_layer,.005,30.);
+                    if(!grid_plan.grid_primary_segments||grid_plan.grid_primary_segments>=grid_plan.hatches.size()||fine_plan.hatches.empty())
+                        throw std::runtime_error("Actual merged layer unsuitable for fine or cross-grid review");
+                    const auto grid_output=into_path(model_path).parent_path()/"workspace-laser-vector-grid.csv";
+                    const auto grid_stack_output=into_path(model_path).parent_path()/"workspace-laser-vector-grid.zip";
+                    if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT",from_path(grid_output))||
+                       !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_STACK_OUTPUT",from_path(grid_stack_output)))
+                        throw std::runtime_error("Cannot set cross-grid GUI output paths");
+                    auto grid_checked=std::make_shared<bool>(false);
+                    CallAfter([grid_checked,ring_layer,grid_segments=grid_plan.hatches.size(),fine_segments=fine_plan.hatches.size()]{
+                        auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-laser-dialog"));
+                        if(!dialog)return;
+                        auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-layer",dialog));
+                        auto* angle=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-angle",dialog));
+                        auto* spacing=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-spacing",dialog));
+                        auto* alternate=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-laser-alternate",dialog));
+                        auto* concentric=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-laser-concentric",dialog));
+                        auto* grid=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-laser-grid",dialog));
+                        auto* calculate=wxWindow::FindWindowByName("entropy-sla-laser-calculate",dialog);
+                        auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-laser-preview",dialog));
+                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-detail",dialog));
+                        auto* save=wxWindow::FindWindowByName("entropy-sla-laser-save",dialog);
+                        auto* stack=wxWindow::FindWindowByName("entropy-sla-laser-stack-save",dialog);
+                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-laser-status",dialog));
+                        if(layer&&angle&&spacing&&alternate&&concentric&&grid&&calculate&&preview&&detail&&save&&stack&&status){
+                            layer->SetValue(int(ring_layer+1));angle->SetValue("30");
+                            auto toggle=[](wxCheckBox* box,bool state){
+                                box->SetValue(state);wxCommandEvent e(wxEVT_CHECKBOX,box->GetId());e.SetEventObject(box);e.SetInt(state?1:0);
+                                box->GetEventHandler()->ProcessEvent(e);
+                            };
+                            auto click=[](wxWindow* button){
+                                wxCommandEvent e(wxEVT_BUTTON,button->GetId());e.SetEventObject(button);button->GetEventHandler()->ProcessEvent(e);
+                            };
+                            alternate->SetValue(true);toggle(concentric,true);toggle(grid,true);
+                            const bool grid_stale=!save->IsEnabled()&&!concentric->GetValue()&&!alternate->IsEnabled()&&angle->IsEnabled();
+                            click(calculate);
+                            bool cyan=false,magenta=false;
+                            if(preview->GetBitmap().IsOk()){
+                                const auto img=preview->GetBitmap().ConvertToImage();
+                                for(int y=0;y<img.GetHeight()&&!(cyan&&magenta);++y)for(int x=0;x<img.GetWidth();++x){
+                                    const auto r=img.GetRed(x,y),g=img.GetGreen(x,y),b=img.GetBlue(x,y);
+                                    cyan|=r<100&&g>175&&b>175;magenta|=r>200&&g<150&&b>170;
+                                }
+                            }
+                            if(grid_stale&&cyan&&magenta&&save->IsEnabled()&&
+                                detail->GetValue().Contains(_L("Cross-grid angles")+wxString::Format(": %.3f° / %.3f°",30.,120.))&&
+                                detail->GetValue().Contains(_L("Cross-grid segments")+wxString::Format(": %llu",static_cast<unsigned long long>(grid_segments)))){
+                                click(save);
+                                if(status->GetLabel().Contains(_L("Vector analysis CSV saved. Not a printer job."))){
+                                    click(stack);
+                                    if(status->GetLabel().Contains(_L("Complete vector analysis ZIP saved. Not a printer job."))){
+                                        toggle(grid,false);toggle(alternate,false);spacing->SetValue("0.005");
+                                        const bool fine_stale=!save->IsEnabled();click(calculate);
+                                        *grid_checked=fine_stale&&preview->GetBitmap().IsOk()&&save->IsEnabled()&&
+                                            detail->GetValue().Contains(_L("Hatch segments")+wxString::Format(": %llu",static_cast<unsigned long long>(fine_segments)));
+                                    }
+                                }
+                            }
+                        }
+                        dialog->EndModal(*grid_checked?wxID_OK:wxID_CANCEL);
+                    });
+                    wxCommandEvent grid_click(wxEVT_BUTTON,vector_button->GetId());grid_click.SetEventObject(vector_button);
+                    vector_button->GetEventHandler()->ProcessEvent(grid_click);
+                    if(!*grid_checked||file_bytes(grid_output)!=grid_plan.csv())
+                        throw std::runtime_error("Actual cross-grid preview or CSV and fine spacing mismatch");
+                    {
+                        struct Reader {mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+                        if(!open_zip_reader(&reader.zip,grid_stack_output.string())||
+                           mz_zip_reader_get_num_files(&reader.zip)!=report.layers.size()+2)
+                            throw std::runtime_error("Actual cross-grid stack missing layers");
+                        auto extract=[&](const std::string& name){
+                            const int idx=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);
+                            mz_zip_archive_file_stat st{};
+                            if(idx<0||!mz_zip_reader_file_stat(&reader.zip,mz_uint(idx),&st)||st.m_uncomp_size>50000000)
+                                throw std::runtime_error("Actual cross-grid stack invalid entry");
+                            std::string out(size_t(st.m_uncomp_size),'\0');
+                            if(!mz_zip_reader_extract_to_mem(&reader.zip,mz_uint(idx),out.data(),out.size(),0))
+                                throw std::runtime_error("Cannot read actual cross-grid stack");
+                            return out;
+                        };
+                        if(extract("manifest.csv").find("grid_primary_segments,grid_cross_segments,grid_cross_angle_degrees")==std::string::npos)
+                            throw std::runtime_error("Actual cross-grid directions absent from manifest");
+                        for(size_t k=0;k<report.layers.size();++k)
+                            if(extract(sla_laser_vector_entry_name(k))!=plater_->sla_print().laser_vector_layer(k,.5,30.,false,1,.4,true).csv())
+                                throw std::runtime_error("Actual cross-grid stack differs from native merged geometry");
+                    }
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual cross-grid dual-color preview CSV ZIP and 0.005 mm fine linear geometry matched merged layers";
                     timer->Start(1800);
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: LCD exposure ZIP completed, layers=" <<
                         plater_->sla_print().print_layers().size();

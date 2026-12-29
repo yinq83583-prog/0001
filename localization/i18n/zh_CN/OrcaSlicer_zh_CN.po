@@ -44904,3 +44904,21 @@ msgstr "轮廓间距（mm）"
 
 msgid "Requested / applied contour passes"
 msgstr "计划／实际轮廓道数"
+
+msgid "Cross-grid fill"
+msgstr "交叉网格填充"
+
+msgid "Two independent clipped fill sets at perpendicular angles."
+msgstr "两个垂直方向的填充线独立裁切。"
+
+msgid "Geometric spacing 0.005–5 mm, subject to actual layer work and segment limits."
+msgstr "几何间距 0.005–5 mm，受实际层运算与线段限额约束。"
+
+msgid "Cross-grid angles"
+msgstr "交叉网格角度"
+
+msgid "Cross-grid segments"
+msgstr "交叉网格线段"
+
+msgid "Native merged model/support/pad geometry in scene coordinates. Yellow contours, cyan fill lines or concentric rings, and magenta cross-grid lines respect holes and separate regions. Geometric analysis only: no laser power, speed, beam compensation or device commands."
+msgstr "原生合并模型、支撑及底筏的场景几何。黄色轮廓、青色填充线或同心环、品红色交叉网格线保留孔洞及独立区域。仅供几何分析，不含激光功率、速度、光斑补偿或设备指令。"

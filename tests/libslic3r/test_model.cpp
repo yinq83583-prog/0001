@@ -2064,13 +2064,14 @@ TEST_CASE("SLA neutral laser vector hatch clips real contours holes and separate
     CHECK(csv.find("Geometry analysis only; not a printer job")!=std::string::npos);
     CHECK(csv.find(",contour,")!=std::string::npos);CHECK(csv.find(",hatch,")!=std::string::npos);
     CHECK(plan_sla_laser_section({},1.,0.).hatches.empty());
-    CHECK_THROWS_AS(plan_sla_laser_section(section,.01,0.),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section(section,.004,0.),SlicingError);
+    CHECK_FALSE(plan_sla_laser_section(section,.01,0.).hatches.empty());
     CHECK_THROWS_AS(plan_sla_laser_section(section,1.,180.),SlicingError);
     CHECK(sla_laser_vector_angle(135.,true,1)==Catch::Approx(45.));
     CHECK(sla_laser_vector_angle(135.,true,2)==Catch::Approx(135.));
     CHECK(sla_laser_vector_angle(135.,false,1)==Catch::Approx(135.));
     CHECK_THROWS_AS(sla_laser_vector_angle(180.,true,1),SlicingError);
-    CHECK_THROWS_AS(plan_sla_laser_section({rect(0,0,2000,2000)},.05,0.),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section({rect(0,0,2000,2000)},.005,0.),SlicingError);
 }
 
 TEST_CASE("SLA neutral concentric inward rings preserve holes and disappear without crossing gaps", "[Model][SLA]")
@@ -2145,6 +2146,51 @@ TEST_CASE("SLA neutral contour passes support zero and multiple offsets with las
     CHECK_THROWS_AS(plan_sla_laser_section(square,1.,0.,false,11,.4),SlicingError);
     CHECK_THROWS_AS(plan_sla_laser_section(square,1.,0.,false,2,.009),SlicingError);
     CHECK_THROWS_AS(plan_sla_laser_section(square,1.,0.,false,2,3.01),SlicingError);
+}
+
+TEST_CASE("SLA neutral fine linear and cross-grid fills clip independently with exact directions", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+            Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    const auto fine=plan_sla_laser_section({rect(0,0,1,1)},.005,0.);
+    CHECK(fine.hatches.size()==200);CHECK(fine.hatch_length_mm==Catch::Approx(200.));
+    for(size_t k=0;k<fine.hatches.size();++k){
+        CHECK(fine.hatches[k].start.y()==Catch::Approx((double(k)+.5)*.005));
+        CHECK(fine.hatches[k].end.y()==Catch::Approx((double(k)+.5)*.005));
+    }
+    // Full-width moderate work well above the old 20,000 row limit.
+    const auto wide=plan_sla_laser_section({rect(0,0,1,101)},.005,0.);
+    CHECK(wide.hatches.size()==20200);CHECK(wide.hatch_length_mm==Catch::Approx(20200.));
+    const ExPolygons square{rect(0,0,10,10)};
+    const auto grid=plan_sla_laser_section(square,1.,0.,false,1,.4,true);
+    CHECK(grid.grid);CHECK_FALSE(grid.concentric);CHECK(grid.grid_primary_segments==10);
+    REQUIRE(grid.hatches.size()==20);CHECK(grid.hatch_length_mm==Catch::Approx(200.));
+    CHECK(grid.contours.size()==4);CHECK(grid.contour_length_mm==Catch::Approx(40.));
+    for(size_t i=0;i<grid.hatches.size();++i){
+        const auto& q=grid.hatches[i];const auto delta=q.end-q.start;
+        if(i<grid.grid_primary_segments)CHECK(std::abs(delta.y())<1.e-5);
+        else CHECK(std::abs(delta.x())<1.e-5);
+    }
+    const auto csv=grid.csv();
+    CHECK(csv.find(",0.000000,grid-primary,")!=std::string::npos);
+    CHECK(csv.find(",90.000000,grid-cross,")!=std::string::npos);
+    auto ring=rect(0,0,10,10);Polygon hole=rect(3,3,4,4).contour;hole.reverse();ring.holes.push_back(hole);
+    const ExPolygons regions{ring,rect(12,2,2,2)};
+    const auto holed=plan_sla_laser_section(regions,1.,0.,false,1,.4,true);
+    CHECK(holed.grid_primary_segments==16);CHECK(holed.hatch_length_mm==Catch::Approx(176.));
+    for(const auto& seg:holed.hatches)for(double t:{.2,.5,.8}){
+        const Vec2d q=seg.start+t*(seg.end-seg.start);const Point p(scaled(q.x()),scaled(q.y()));
+        CHECK(std::any_of(regions.begin(),regions.end(),[&](const auto& poly){return poly.contains(p,true);}));
+    }
+    const auto angled=plan_sla_laser_section(square,1.,135.,false,0,.4,true);
+    CHECK(angled.contours.empty());CHECK(angled.csv().find(",135.000000,grid-primary,")!=std::string::npos);
+    CHECK(angled.csv().find(",45.000000,grid-cross,")!=std::string::npos);
+    CHECK_THROWS_AS(plan_sla_laser_section(square,.004,0.,false,1,.4,true),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section(square,1.,0.,true,1,.4,true),SlicingError);
+    // Two individually valid sets must still reject a combined segment excess.
+    CHECK_THROWS_AS(plan_sla_laser_section({rect(0,0,550,550)},.005,0.,false,1,.4,true),SlicingError);
 }
 
 TEST_CASE("Native SLA islands distinguish positive overlap, holes, touch and unsupported layers", "[Model][SLA]")

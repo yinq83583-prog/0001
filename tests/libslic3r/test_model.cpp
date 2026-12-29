@@ -1391,7 +1391,7 @@ TEST_CASE("Native SLA object slicing mode uses the real winding rule and persist
     auto outer=make_cube(20,20,10);auto inner=make_cube(10,10,6);
     inner.translate(5.f,5.f,2.f);outer.merge(inner); // nested same-orientation closed shells
     Model model;auto* object=model.add_object();
-    object->add_volume(outer,ModelVolumeType::MODEL_PART,false);object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    object->add_volume(std::move(outer),ModelVolumeType::MODEL_PART,false);object->add_instance()->set_offset(Vec3d(25.,25.,0.));
     SLAFullPrintConfig options;options.printer_technology.value=ptSLA;options.supports_enable.value=false;
     options.pad_enable.value=false;options.hollowing_enable.value=false;options.layer_height.value=.5;
     options.initial_layer_height.value=.5;options.display_width.value=100.;options.display_height.value=80.;

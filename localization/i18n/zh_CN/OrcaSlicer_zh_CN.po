@@ -44823,3 +44823,18 @@ msgstr "实际连接段直径（名义值）"
 
 msgid "Edit the connecting width (0–5 mm), terminal shape, and independent lower/upper connecting diameters of a real manually saved native contact head. Zero is automatic. Enlargement up to 150% of nominal is allowed only after verifying real model and other support components are clear. The original seam, centerline and penetration plane are retained. Unverified changes retain the original tree. Verify printing strength separately."
 msgstr "编辑实际手动支撑头的连接宽度（0–5 mm）、接触形状及独立上下端连接直径。0 为自动。直径可扩大至名义值的 150%，但须先验证实际模型与其他支撑构件无冲突。保持原接缝、轴线及嵌入平面。未验证修改保留原支撑树。实物打印强度须另行验证。"
+
+msgid "Apply style to all verified direct-head pillars in this model"
+msgstr "批量应用样式到当前模型已验证的直连支撑柱"
+
+msgid "Restore custom / nominal profile"
+msgstr "恢复自定义／名义轮廓"
+
+msgid "Eligible / changed requests / preserved custom / indirect / ambiguous"
+msgstr "符合条件／修改请求／保留自定义／间接柱／歧义轴"
+
+msgid "Stored request limit reached; nothing changed."
+msgstr "达到保存请求上限，未修改任何支撑柱。"
+
+msgid "Complete component list unavailable; nothing changed."
+msgstr "完整构件列表不可用，未修改任何支撑柱。"

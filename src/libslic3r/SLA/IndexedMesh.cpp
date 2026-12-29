@@ -889,6 +889,34 @@ bool edit_pillar_style_override(std::vector<CrossbraceWidthOverride>& entries,co
     return true;
 }
 
+PillarStyleBatchPlan plan_pillar_style_batch(const std::vector<SupportMember>& members,const std::vector<CrossbraceWidthOverride>& existing,int style)
+{
+    PillarStyleBatchPlan out;out.requests=existing;
+    if(style<0||style>3||members.size()>50000||existing.size()>64)return out;
+    if(!existing.empty()&&serialize_crossbrace_width_overrides(existing).empty())return out;
+    std::map<CrossbraceAxisKey,std::vector<const SupportMember*>> grouped;
+    for(const auto& m:members)if(m.kind==SupportMemberKind::Pillar){
+        const auto key=crossbrace_axis_key(m.start,m.end);
+        if(!key||(*key)[0]!=(*key)[3]||(*key)[1]!=(*key)[4]||(*key)[2]>=(*key)[5]){++out.ambiguous;continue;}
+        grouped[*key].push_back(&m);
+    }
+    std::vector<CrossbraceAxisKey> changes;
+    for(const auto& group:grouped){
+        if(group.second.size()!=1){out.ambiguous+=group.second.size();continue;}
+        const auto& m=*group.second.front();
+        if(!std::isfinite(m.direct_tip_radius)||m.direct_tip_radius<=0.){++out.indirect;continue;}
+        const auto e=std::find_if(existing.begin(),existing.end(),[&](const auto& r){return r.axis==group.first;});
+        if(e!=existing.end()&&(e->percent||e->pillar_bottom_percent)){++out.preserved_custom;continue;}
+        ++out.eligible;
+        if((e==existing.end()?0:e->pillar_style)==style)continue;
+        changes.push_back(group.first);
+    }
+    for(const auto& axis:changes)if(!edit_pillar_style_override(out.requests,axis,style)){
+        out.requests=existing;out.changed=0;out.limited=true;return out;
+    }
+    out.changed=changes.size();out.valid=true;return out;
+}
+
 bool add_crossbrace_suppression(std::vector<CrossbraceAxisKey>& entries,const CrossbraceAxisKey& key)
 {
     const std::array<int,3> a{key[0],key[1],key[2]}, b{key[3],key[4],key[5]};

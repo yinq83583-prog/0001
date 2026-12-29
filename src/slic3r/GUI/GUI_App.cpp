@@ -4203,7 +4203,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual expanded connector colliding with real model was rejected and undo cleared its request";
                             *repair_stamp=0;*repair_stage=229001;return;
                         }
-                        if(*repair_stage>=229001&&*repair_stage<=229011){
+                        if(*repair_stage>=229001&&*repair_stage<=229013){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             if(object->sla_support_points!=*repair_points)throw std::runtime_error("Individual pillar reduction changed original support contacts");
@@ -4295,6 +4295,18 @@ void GUI_App::post_init()
                                 if(!plater_->can_undo())throw std::runtime_error("Native shaft style is not undoable");
                                 plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
                             }
+                            if(*repair_stage==229012){
+                                const double tip=heads.heads.front().front_diameter/2.,nominal=*shrink_pillar_radius;
+                                const double upper=std::min(nominal,std::max(tip,.65*nominal));
+                                std::vector<sla::CrossbraceWidthOverride> styles;
+                                if(found->member.square||found->member.direct_tip_radius<=0.||std::abs(found->member.start_radius-upper)>1e-6||
+                                   std::abs(found->member.end_radius-nominal)>1e-6||!sla::parse_crossbrace_width_overrides(encoded,styles)||
+                                   styles.size()!=1||styles.front().pillar_style!=2||report.pillar_styles_requested!=1||report.pillar_styles_applied!=1||volume>=*lattice_volume_before-.01)
+                                    throw std::runtime_error("Actual batch style editor did not rebuild the real eligible direct-head shaft");
+                                *repair_stamp=stamp;*repair_stage=229013;
+                                if(!plater_->can_undo())throw std::runtime_error("Native batch shaft style not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
                             if(!encoded.empty()||report.pillar_width_overrides_requested||report.pillar_width_overrides_applied||
                                 report.pillar_shape_overrides_requested||report.pillar_shape_overrides_applied||found->member.square||
                                 report.pillar_bottom_overrides_requested||report.pillar_bottom_overrides_applied||report.pillar_styles_requested||report.pillar_styles_applied||
@@ -4375,7 +4387,27 @@ void GUI_App::post_init()
                                 timer->Start(1800);if(!*checked)throw std::runtime_error("Actual native pillar style editor unavailable");
                                 *repair_stamp=stamp;++*repair_stage;return;
                             }
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native tapered and fine needle shaft styles used the physical contact radius and each undo restored nominal shaft";
+                            if(*repair_stage==229011){
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native tapered and fine needle shaft styles used the physical contact radius and each undo restored nominal shaft";
+                                plater_->select_all();auto* quality=wxWindow::FindWindowByName("entropy-sla-support-quality",mainframe);
+                                if(quality)quality->UpdateWindowUI();if(!quality||!quality->IsEnabled())return;
+                                timer->Stop();auto checked=std::make_shared<bool>(false);
+                                CallAfter([checked]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));if(!dialog)return;
+                                    auto* apply=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-batch-pillar-style-apply",dialog));
+                                    auto* style=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-batch-pillar-style",dialog));
+                                    auto* preview=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-batch-pillar-style-preview",dialog));
+                                    if(apply&&style&&preview&&style->IsEnabled()){
+                                        style->SetSelection(2);wxCommandEvent pick(wxEVT_CHOICE,style->GetId());pick.SetEventObject(style);pick.SetInt(2);style->GetEventHandler()->ProcessEvent(pick);
+                                        if(apply->IsEnabled()&&preview->GetLabel().Contains("1 / 1")){apply->SetValue(true);*checked=true;}
+                                    }
+                                    dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,quality->GetId());click.SetEventObject(quality);quality->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*checked)throw std::runtime_error("Actual batch pillar style editor unavailable");
+                                *repair_stamp=stamp;*repair_stage=229012;return;
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual direct-head batch shaft style applied through real eligibility preview and undo restored nominal geometry";
                             // The earlier two-slab GUI fixture correctly
                             // rejected real model interference. Exercise an
                             // independently clear closed cube with one actual

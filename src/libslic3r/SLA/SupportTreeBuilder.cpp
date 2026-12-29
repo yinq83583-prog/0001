@@ -745,9 +745,20 @@ const indexed_triangle_set &SupportTreeBuilder::merge_and_cleanup()
         m_completed_pedestals=m_pedestals;
         m_completed_anchors=m_anchors;
         m_completed_members.reserve(m_pillars.size()+m_bridges.size()+m_crossbridges.size()+m_diffbridges.size());
-        for (const auto& member : m_pillars)
+        std::map<long,const Head*> unique_heads;
+        for(const auto& head:m_completed_heads){
+            auto [it,inserted]=unique_heads.emplace(head.id,&head);if(!inserted)it->second=nullptr;
+        }
+        for (const auto& member : m_pillars){
+            double tip=0.;
+            if(member.starts_from_head){
+                const auto it=unique_heads.find(member.start_junction_id);
+                if(it!=unique_heads.end()&&it->second&&std::isfinite(it->second->r_pin_mm)&&it->second->r_pin_mm>0.&&
+                    (it->second->junction_point()-member.startpoint()).norm()<.001)tip=it->second->r_pin_mm;
+            }
             m_completed_members.push_back({member.startpoint(),member.endpoint(),
-                member.height > EPSILON ? member.r : 0.,member.bottom_radius(),SupportMemberKind::Pillar,member.square});
+                member.height > EPSILON ? member.r : 0.,member.bottom_radius(),SupportMemberKind::Pillar,member.square,tip});
+        }
         for (const auto& member : m_bridges)
             m_completed_members.push_back({member.startp,member.endp,member.r,member.r,SupportMemberKind::Bridge});
         for (const auto& member : m_crossbridges)

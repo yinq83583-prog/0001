@@ -200,6 +200,7 @@ struct SupportMember {
     double start_radius = 0., end_radius = 0.;
     SupportMemberKind kind = SupportMemberKind::Pillar;
     bool square=false; // native vertical square side = 2 * radius
+    double direct_tip_radius=0.; // actual unique directly connected head, zero not verified
 };
 // Snapshot of one real generated straight member. IDs are local to the
 // current support tree revision and are not persistent object IDs.
@@ -262,6 +263,12 @@ bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entrie
 bool edit_pillar_bottom_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int percent);
 bool edit_pillar_shape_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int shape);
 bool edit_pillar_style_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int style);
+struct PillarStyleBatchPlan {
+    bool valid=false,limited=false;
+    size_t eligible=0,changed=0,preserved_custom=0,indirect=0,ambiguous=0;
+    std::vector<CrossbraceWidthOverride> requests;
+};
+PillarStyleBatchPlan plan_pillar_style_batch(const std::vector<SupportMember>& members,const std::vector<CrossbraceWidthOverride>& existing,int style);
 bool edit_pedestal_size_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int diameter_percent,int height_percent,int shape=0);
 bool edit_pedestal_boss_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int height_cmm,int diameter_cmm);
 // Enlarges a single generated vertical pillar without moving its endpoint

@@ -3515,6 +3515,25 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const bool suppressions_valid=sla::parse_crossbrace_suppressions(original_suppressions,suppressions);
             std::vector<sla::SupportMember> inspected_members;
             for(const auto& item:members.inspections) inspected_members.push_back(item.member);
+            auto* batch_style_apply=new wxCheckBox(&dialog,wxID_ANY,_L("Apply style to all verified direct-head pillars in this model"));batch_style_apply->SetName("entropy-sla-batch-pillar-style-apply");
+            auto* batch_style=new wxChoice(&dialog,wxID_ANY);batch_style->SetName("entropy-sla-batch-pillar-style");
+            batch_style->Append(_L("Restore custom / nominal profile"));batch_style->Append(_L("Standard shaft"));batch_style->Append(_L("Tapered shaft style"));batch_style->Append(_L("Fine needle shaft style"));batch_style->SetSelection(2);
+            const bool batch_complete=!members.limited&&members.members==inspected_members.size();
+            batch_style->Enable(can_overlay&&overrides_valid&&batch_complete);
+            auto* batch_row=new wxBoxSizer(wxHORIZONTAL);batch_row->Add(batch_style_apply,0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(6));batch_row->Add(batch_style,1,wxEXPAND);
+            layout->Add(batch_row,0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
+            auto* batch_preview=new wxStaticText(&dialog,wxID_ANY,wxEmptyString);batch_preview->SetName("entropy-sla-batch-pillar-style-preview");layout->Add(batch_preview,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto update_batch=[&](){
+                const auto plan=sla::plan_pillar_style_batch(inspected_members,overrides,batch_style->GetSelection());
+                batch_preview->SetLabel(_L("Eligible / changed requests / preserved custom / indirect / ambiguous")+
+                    wxString::Format(": %llu / %llu / %llu / %llu / %llu",static_cast<unsigned long long>(plan.eligible),static_cast<unsigned long long>(plan.changed),
+                    static_cast<unsigned long long>(plan.preserved_custom),static_cast<unsigned long long>(plan.indirect),static_cast<unsigned long long>(plan.ambiguous))+
+                    (plan.limited?wxString(" | ")+_L("Stored request limit reached; nothing changed."):wxString{}));
+                if(!batch_complete)batch_preview->SetLabel(_L("Complete component list unavailable; nothing changed."));
+                batch_style_apply->Enable(can_overlay&&overrides_valid&&batch_complete&&plan.valid&&plan.changed>0);
+                if(!batch_style_apply->IsEnabled())batch_style_apply->SetValue(false);
+            };
+            batch_style->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){update_batch();});update_batch();
             auto* remove_brace=new wxCheckBox(&dialog,wxID_ANY,_L("Remove selected redundant crossbrace"));
             remove_brace->SetName("entropy-sla-brace-remove");
             remove_brace->SetToolTip(_L("Only uniquely matched automatic crossbraces with another original connection between the same pillars can be removed. Verify strength after rebuilding."));
@@ -4169,6 +4188,19 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto* current=m_plater->sla_print().get_print_object_by_model_object_id(object_id);
             if(!current || !current->is_step_done(slaposSupportTree) ||
                 current->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp)return;
+            if(batch_style_apply->GetValue()){
+                if(apply_repair->GetValue()||pending_links||apply_braces->GetValue()||one_apply->GetValue()||remove_brace->GetValue()||restore_braces->GetValue()||
+                   !overrides_valid||!batch_complete||current->config().support_crossbrace_width_overrides.value!=original_overrides){
+                    wxMessageBox(_L("Apply one support edit at a time."),_L("Support quality check"),wxOK|wxICON_WARNING,this);return;
+                }
+                const auto plan=sla::plan_pillar_style_batch(inspected_members,overrides,batch_style->GetSelection());
+                if(!plan.valid||!plan.changed)return;
+                const auto encoded=sla::serialize_crossbrace_width_overrides(plan.requests);
+                if((!plan.requests.empty()&&encoded.empty())||encoded==original_overrides)return;
+                auto* target=objects[size_t(index)];m_plater->take_snapshot("SLA verified direct-head pillar style batch");
+                target->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(encoded));
+                view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();m_plater->reslice_SLA_supports(*target);return;
+            }
             if(apply_repair->GetValue()){
                 if(!model_repair_plan||model_repair_plan->recommended.empty()||pending_links||apply_braces->GetValue()||one_apply->GetValue()||
                    remove_brace->GetValue()||restore_braces->GetValue()||!suppressions_valid){

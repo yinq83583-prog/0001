@@ -3407,6 +3407,41 @@ TEST_CASE("SLA independent native needle contact terminal preserves its centerli
     Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));check_reopened(old);
 }
 
+TEST_CASE("SLA native direct-head batch style preserves independent dimensions and verifies actual multi-pillar rebuild", "[Model][SLA]")
+{
+    const auto cube=make_cube(80,20,10);const sla::SupportPoints pts{sla::SupportPoint(Vec3f(15,10,0),.3f,false),sla::SupportPoint(Vec3f(65,10,0),.3f,false)};
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=18.;cfg.ground_facing_only=true;
+    cfg.head_front_radius_mm=.3;cfg.head_penetration_mm=.25;cfg.head_width_mm=1.;cfg.head_back_radius_mm=.5;
+    const auto baseline=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(baseline);
+    const auto before=baseline->member_clearance_report();std::vector<sla::SupportMember> members;
+    for(const auto& row:before.inspections)members.push_back(row.member);
+    const auto plan=sla::plan_pillar_style_batch(members,{},2);REQUIRE(plan.valid);REQUIRE(plan.eligible==2);REQUIRE(plan.changed==2);REQUIRE(plan.requests.size()==2);
+    for(const auto& req:plan.requests)CHECK(req.pillar_style==2);
+    const auto first=plan.requests.front().axis;
+    std::vector<sla::CrossbraceWidthOverride> custom;
+    REQUIRE(sla::edit_crossbrace_width_override(custom,first,75));REQUIRE(sla::edit_pedestal_boss_override(custom,first,50,200));
+    const auto preserve=sla::plan_pillar_style_batch(members,custom,3);REQUIRE(preserve.valid);CHECK(preserve.preserved_custom==1);CHECK(preserve.changed==1);REQUIRE(preserve.requests.size()==2);
+    const auto found=std::find_if(preserve.requests.begin(),preserve.requests.end(),[&](const auto& r){return r.axis==first;});REQUIRE(found!=preserve.requests.end());
+    CHECK(found->percent==75);CHECK(found->boss_height_cmm==50);CHECK(found->boss_diameter_cmm==200);CHECK(found->pillar_style==0);
+    const auto reset=sla::plan_pillar_style_batch(members,plan.requests,0);REQUIRE(reset.valid);CHECK(reset.changed==2);CHECK(reset.requests.empty());
+    cfg.crossbrace_width_overrides=plan.requests;
+    const auto modified=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(modified);
+    const auto after=modified->member_clearance_report();REQUIRE(after.pillar_styles_requested==2);REQUIRE(after.pillar_styles_applied==2);
+    size_t actual=0;
+    for(const auto& row:after.inspections)if(row.member.kind==sla::SupportMemberKind::Pillar&&row.member.direct_tip_radius>0.){
+        CHECK(row.member.start_radius==Catch::Approx(std::min(row.member.end_radius,std::max(row.member.direct_tip_radius,.65*row.member.end_radius))));
+        CHECK(row.member.start_radius<row.member.end_radius);++actual;
+    }
+    CHECK(actual==2);CHECK(std::abs(its_volume(modified->retrieve_mesh(sla::MeshType::Support)))<std::abs(its_volume(baseline->retrieve_mesh(sla::MeshType::Support))));
+    // A repeated real physical axis is deliberately ambiguous.
+    auto duplicate=members;const auto direct=std::find_if(members.begin(),members.end(),[](const auto& m){return m.kind==sla::SupportMemberKind::Pillar&&m.direct_tip_radius>0.;});REQUIRE(direct!=members.end());duplicate.push_back(*direct);
+    const auto ambiguous=sla::plan_pillar_style_batch(duplicate,{},3);REQUIRE(ambiguous.valid);CHECK(ambiguous.ambiguous>=2);CHECK(ambiguous.changed==1);
+    // The existing bound is atomic, never silently select only the first 64.
+    std::vector<sla::SupportMember> large;
+    for(int i=0;i<65;++i)large.push_back({Vec3d(i*2.,0,10),Vec3d(i*2.,0,0),.5,.5,sla::SupportMemberKind::Pillar,false,.3});
+    const auto limited=sla::plan_pillar_style_batch(large,{},2);CHECK_FALSE(limited.valid);CHECK(limited.limited);CHECK(limited.eligible==65);CHECK(limited.requests.empty());CHECK(limited.changed==0);
+}
+
 TEST_CASE("SLA original native shaft styles use the actual contact radius and preserve original pillar connections", "[Model][SLA]")
 {
     const auto cube=make_cube(20,20,10);

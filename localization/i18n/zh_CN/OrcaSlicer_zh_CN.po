@@ -44895,3 +44895,12 @@ msgstr "同心线段"
 
 msgid "Native merged model/support/pad geometry in scene coordinates. Yellow contours and cyan fill lines or concentric rings respect holes and separate regions. Geometric analysis only: no laser power, speed, beam compensation or device commands."
 msgstr "原生合并模型、支撑及底筏的场景几何。黄色为轮廓，青色为填充线或同心环，保留孔洞与独立区域。仅供几何分析，不含激光功率、速度、光斑补偿或设备指令。"
+
+msgid "Contour passes (0–10)"
+msgstr "轮廓道数（0–10）"
+
+msgid "Contour gap (mm)"
+msgstr "轮廓间距（mm）"
+
+msgid "Requested / applied contour passes"
+msgstr "计划／实际轮廓道数"

@@ -9855,6 +9855,107 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual concentric stack differs from native merged geometry");
                     }
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual concentric neutral geometry preview and CSV ZIP matched native merged layers";
+                    const auto zero_plan=plater_->sla_print().laser_vector_layer(ring_layer,.5,0.,true,0,.4);
+                    const auto multi_plan=plater_->sla_print().laser_vector_layer(ring_layer,.5,0.,false,3,.1);
+                    if(!zero_plan.contours.empty()||zero_plan.hatches.empty()||multi_plan.applied_contour_passes<2)
+                        throw std::runtime_error("Actual merged layer unsuitable for contour pass review");
+                    const auto zero_output=into_path(model_path).parent_path()/"workspace-laser-vector-zero-contour.csv";
+                    const auto multi_output=into_path(model_path).parent_path()/"workspace-laser-vector-multi-contour.csv";
+                    const auto multi_stack_output=into_path(model_path).parent_path()/"workspace-laser-vector-multi-contour.zip";
+                    if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT",from_path(zero_output))||
+                       !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_STACK_OUTPUT",from_path(multi_stack_output)))
+                        throw std::runtime_error("Cannot set contour GUI output paths");
+                    auto contour_checked=std::make_shared<bool>(false);
+                    CallAfter([contour_checked,ring_layer,multi_output,applied=multi_plan.applied_contour_passes]{
+                        auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-laser-dialog"));
+                        if(!dialog)return;
+                        auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-layer",dialog));
+                        auto* concentric=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-laser-concentric",dialog));
+                        auto* passes=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-contour-passes",dialog));
+                        auto* gap=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-contour-gap",dialog));
+                        auto* calculate=wxWindow::FindWindowByName("entropy-sla-laser-calculate",dialog);
+                        auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-laser-preview",dialog));
+                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-detail",dialog));
+                        auto* save=wxWindow::FindWindowByName("entropy-sla-laser-save",dialog);
+                        auto* stack=wxWindow::FindWindowByName("entropy-sla-laser-stack-save",dialog);
+                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-laser-status",dialog));
+                        if(layer&&concentric&&passes&&gap&&calculate&&preview&&detail&&save&&stack&&status){
+                            layer->SetValue(int(ring_layer+1));
+                            auto change_mode=[&](bool mode){
+                                concentric->SetValue(mode);wxCommandEvent toggle(wxEVT_CHECKBOX,concentric->GetId());
+                                toggle.SetEventObject(concentric);toggle.SetInt(mode?1:0);concentric->GetEventHandler()->ProcessEvent(toggle);
+                            };
+                            auto change_passes=[&](int n){
+                                passes->SetValue(n);wxSpinEvent event(wxEVT_SPINCTRL,passes->GetId());event.SetEventObject(passes);
+                                passes->GetEventHandler()->ProcessEvent(event);
+                            };
+                            auto click=[](wxWindow* button){
+                                wxCommandEvent e(wxEVT_BUTTON,button->GetId());e.SetEventObject(button);button->GetEventHandler()->ProcessEvent(e);
+                            };
+                            change_mode(true);change_passes(0);
+                            const bool zero_stale=!save->IsEnabled()&&!gap->IsEnabled();
+                            click(calculate);
+                            bool zero_cyan=false,zero_yellow=false;
+                            if(preview->GetBitmap().IsOk()){
+                                const auto img=preview->GetBitmap().ConvertToImage();
+                                for(int y=0;y<img.GetHeight();++y)for(int x=0;x<img.GetWidth();++x){
+                                    const auto r=img.GetRed(x,y),g=img.GetGreen(x,y),b=img.GetBlue(x,y);
+                                    zero_cyan|=r<100&&g>175&&b>175;zero_yellow|=r>200&&g>150&&b<100;
+                                }
+                            }
+                            if(zero_stale&&zero_cyan&&!zero_yellow&&save->IsEnabled()&&
+                               detail->GetValue().Contains(_L("Requested / applied contour passes")+": 0 / 0")&&
+                               detail->GetValue().Contains(_L("Contour segments")+": 0,")){
+                                click(save);
+                                if(status->GetLabel().Contains(_L("Vector analysis CSV saved. Not a printer job."))&&
+                                   wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT",from_path(multi_output))){
+                                    change_mode(false);change_passes(3);gap->SetValue("0.1");
+                                    const bool multi_stale=!save->IsEnabled()&&gap->IsEnabled();
+                                    click(calculate);
+                                    if(multi_stale&&preview->GetBitmap().IsOk()&&save->IsEnabled()&&
+                                       detail->GetValue().Contains(_L("Requested / applied contour passes")+
+                                           wxString::Format(": 3 / %llu",static_cast<unsigned long long>(applied)))){
+                                        click(save);
+                                        if(status->GetLabel().Contains(_L("Vector analysis CSV saved. Not a printer job."))){
+                                            click(stack);
+                                            *contour_checked=status->GetLabel().Contains(_L("Complete vector analysis ZIP saved. Not a printer job."));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        dialog->EndModal(*contour_checked?wxID_OK:wxID_CANCEL);
+                    });
+                    wxCommandEvent contour_click(wxEVT_BUTTON,vector_button->GetId());contour_click.SetEventObject(vector_button);
+                    vector_button->GetEventHandler()->ProcessEvent(contour_click);
+                    auto file_bytes=[](const boost::filesystem::path& path){
+                        std::ifstream in(std::filesystem::u8path(path.string()),std::ios::binary);
+                        return std::string((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+                    };
+                    if(!*contour_checked||file_bytes(zero_output)!=zero_plan.csv()||file_bytes(multi_output)!=multi_plan.csv())
+                        throw std::runtime_error("Actual zero or multiple contour GUI geometry/export mismatch");
+                    {
+                        struct Reader {mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+                        if(!open_zip_reader(&reader.zip,multi_stack_output.string())||
+                           mz_zip_reader_get_num_files(&reader.zip)!=report.layers.size()+2)
+                            throw std::runtime_error("Actual multiple contour stack missing layers");
+                        auto extract=[&](const std::string& name){
+                            const int idx=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);
+                            mz_zip_archive_file_stat st{};
+                            if(idx<0||!mz_zip_reader_file_stat(&reader.zip,mz_uint(idx),&st)||st.m_uncomp_size>50000000)
+                                throw std::runtime_error("Actual multiple contour stack invalid entry");
+                            std::string out(size_t(st.m_uncomp_size),'\0');
+                            if(!mz_zip_reader_extract_to_mem(&reader.zip,mz_uint(idx),out.data(),out.size(),0))
+                                throw std::runtime_error("Cannot read actual multiple contour stack");
+                            return out;
+                        };
+                        if(extract("manifest.csv").find("requested_contour_passes,applied_contour_passes,contour_gap_mm")==std::string::npos)
+                            throw std::runtime_error("Actual contour counts absent from stack manifest");
+                        for(size_t k=0;k<report.layers.size();++k)
+                            if(extract(sla_laser_vector_entry_name(k))!=plater_->sla_print().laser_vector_layer(k,.5,0.,false,3,.1).csv())
+                                throw std::runtime_error("Actual multiple contour stack differs from native merged geometry");
+                    }
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: zero and multiple neutral contour passes actual preview CSV and stack matched merged layers";
                     timer->Start(1800);
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: LCD exposure ZIP completed, layers=" <<
                         plater_->sla_print().print_layers().size();

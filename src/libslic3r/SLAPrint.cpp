@@ -991,19 +991,22 @@ SLAIslandReport SLAPrint::island_report(double min_area_mm2) const
     return report;
 }
 
-SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spacing_mm,double angle_degrees,bool concentric)
+SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spacing_mm,double angle_degrees,bool concentric,size_t contour_passes,double contour_gap_mm)
 {
+    if(contour_passes>10||!std::isfinite(contour_gap_mm)||contour_gap_mm<.01||contour_gap_mm>3.)
+        throw SlicingError("Invalid geometric contour count or spacing.");
     if(!std::isfinite(spacing_mm)||spacing_mm<(concentric?.005:.05)||spacing_mm>5.||
        !std::isfinite(angle_degrees)||angle_degrees<0.||angle_degrees>=180.)
         throw SlicingError("Invalid laser vector spacing or angle.");
     constexpr size_t max_vertices=2000000,max_segments=200000,max_rows=20000;
     SLALaserVectorPlan result;result.spacing_mm=spacing_mm;result.angle_degrees=concentric?0.:angle_degrees;result.concentric=concentric;
+    result.requested_contour_passes=contour_passes;result.contour_gap_mm=contour_gap_mm;
     if(section.empty())return result;
     const double angle=(concentric?0.:angle_degrees)*std::acos(-1.)/180.;
     const Vec2d tangent(std::cos(angle),std::sin(angle)),normal(-std::sin(angle),std::cos(angle));
     double lo=std::numeric_limits<double>::infinity(),hi=-lo,xlo=lo,xhi=-lo;
     size_t vertices=0;
-    auto ring=[&](const Polygon& p){
+    auto ring=[&](const Polygon& p,bool emit){
         if(p.points.size()<3 || p.points.size()>max_vertices-vertices)
             throw SlicingError("Invalid or oversized laser vector contour.");
         vertices+=p.points.size();
@@ -1016,7 +1019,7 @@ SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spaci
             lo=std::min(lo,normal.dot(u));hi=std::max(hi,normal.dot(u));
             xlo=std::min(xlo,tangent.dot(u));xhi=std::max(xhi,tangent.dot(u));
             const double len=(v-u).norm();
-            if(len<=1.e-9)continue;
+            if(len<=1.e-9||!emit)continue;
             if(result.contours.size()>=max_segments)throw SlicingError("Laser vector contour analysis exceeds segment limit.");
             result.contours.push_back({u,v});result.contour_length_mm+=len;
         }
@@ -1025,9 +1028,24 @@ SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spaci
         const double area=p.area()*SCALING_FACTOR*SCALING_FACTOR;
         if(!std::isfinite(area)||area<=0.)throw SlicingError("Invalid merged SLA section for laser vector analysis.");
         result.area_mm2+=area;
-        ring(p.contour);for(const auto& hole:p.holes)ring(hole);
+        ring(p.contour,contour_passes>0);for(const auto& hole:p.holes)ring(hole,contour_passes>0);
     }
     if(!std::isfinite(lo)||!std::isfinite(hi)||hi<=lo||xhi<=xlo)return result;
+    // Keep the last actual nonempty offset as the fill region. Zero
+    // contours emits no outline; all fill remains within the original section.
+    ExPolygons inner;
+    const ExPolygons* fill=&section;
+    double fill_area=result.area_mm2;
+    result.applied_contour_passes=contour_passes?1:0;
+    for(size_t pass=1;pass<contour_passes;++pass){
+        auto next=offset_ex(section,-float(scaled(double(pass)*contour_gap_mm)));
+        if(next.empty())break;
+        double area=0.;for(const auto& p:next)area+=p.area()*SCALING_FACTOR*SCALING_FACTOR;
+        if(!std::isfinite(area)||area<=0.||area>=fill_area)
+            throw SlicingError("Invalid non-decreasing contour offset region.");
+        for(const auto& p:next){ring(p.contour,true);for(const auto& hole:p.holes)ring(hole,true);}
+        inner=std::move(next);fill=&inner;fill_area=area;++result.applied_contour_passes;
+    }
     if(concentric){
         // Geometry only. Offset the original merged polygons, not a rounded
         // previous ring, so small offsets never accumulate raster drift.
@@ -1036,14 +1054,16 @@ SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spaci
         const double possible=std::ceil(extent/(2.*spacing_mm))+1.;
         if(!std::isfinite(possible)||possible>20000.||possible*double(vertices)>20000000.)
             throw SlicingError("Concentric vector layer exceeds analysis work limit. Increase spacing.");
-        double previous_area=result.area_mm2;
+        double previous_area=fill_area;
         size_t work=0;
-        for(size_t k=1;k<=size_t(possible);++k){
-            const auto inset=offset_ex(section,-float(scaled(double(k)*spacing_mm)));
+        // With zero contours the outer ring belongs to fill, not contour.
+        // With contours, omit their last coincident ring from the fill.
+        for(size_t k=contour_passes?1:0;k<=size_t(possible);++k){
+            const auto inset=k?offset_ex(*fill,-float(scaled(double(k)*spacing_mm))):*fill;
             if(inset.empty())return result;
             double area=0.;
             for(const auto& p:inset)area+=p.area()*SCALING_FACTOR*SCALING_FACTOR;
-            if(!std::isfinite(area)||area<=0.||area>=previous_area)
+            if(!std::isfinite(area)||area<=0.||(k&&area>=previous_area))
                 throw SlicingError("Invalid non-decreasing concentric vector region.");
             previous_area=area;
             auto add_ring=[&](const Polygon& polygon){
@@ -1081,7 +1101,7 @@ SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spaci
     }
     // Exact native integer open-line clipping against actual merged
     // polygons, including holes/disconnected islands. Never connect gaps.
-    const Polylines clipped=intersection_pl(scan,section);
+    const Polylines clipped=intersection_pl(scan,*fill);
     struct Hatch{int64_t row;double left;SLALaserVectorSegment segment;};
     std::vector<Hatch> ordered;
     for(const auto& line:clipped)for(size_t i=1;i<line.points.size();++i){
@@ -1117,13 +1137,13 @@ std::string sla_laser_vector_entry_name(size_t layer_index)
     std::ostringstream out;out.imbue(std::locale::classic());
     out<<"layer_"<<std::setw(6)<<std::setfill('0')<<layer_index+1<<".csv";return out.str();
 }
-SLALaserVectorPlan SLAPrint::laser_vector_layer(size_t index,double spacing_mm,double angle_degrees,bool concentric) const
+SLALaserVectorPlan SLAPrint::laser_vector_layer(size_t index,double spacing_mm,double angle_degrees,bool concentric,size_t contour_passes,double contour_gap_mm) const
 {
     if(!exposure_stack_ready() || index>=m_printer_input.size())
         throw SlicingError(L("SLA layer images are incomplete. Slice the entire plate before exporting."));
     const auto& layer=m_printer_input[index];
     if(layer.slices().empty())throw SlicingError("Invalid merged SLA laser vector layer.");
-    auto result=plan_sla_laser_section(layer.transformed_slices(),spacing_mm,angle_degrees,concentric);
+    auto result=plan_sla_laser_section(layer.transformed_slices(),spacing_mm,angle_degrees,concentric,contour_passes,contour_gap_mm);
     result.layer_index=index;
     result.z_mm=unscaled<double>(layer.level())-.5*layer.slices().front().get().layer_height();
     return result;
@@ -1134,6 +1154,8 @@ std::string SLALaserVectorPlan::csv() const
     out<<"# Geometry analysis only; not a printer job. No laser power, hardware timing or travel commands.\n";
     out<<"# Coordinates: native merged scene millimeters. No target-device transformation.\n";
     if(concentric)out<<"# Inward concentric rings; angle not applicable (recorded as zero).\n";
+    if(requested_contour_passes!=1||contour_gap_mm!=.4)
+        out<<"# Contour passes requested/applied: "<<requested_contour_passes<<'/'<<applied_contour_passes<<"; contour gap mm: "<<contour_gap_mm<<"\n";
     out<<"layer,z_mm,spacing_mm,angle_degrees,kind,x0_mm,y0_mm,x1_mm,y1_mm\n";
     auto emit=[&](const std::vector<SLALaserVectorSegment>& segments,const char* kind){
         for(const auto& segment:segments)out<<layer_index+1<<','<<z_mm<<','<<spacing_mm<<','<<angle_degrees<<','<<kind<<','
@@ -1143,13 +1165,16 @@ std::string SLALaserVectorPlan::csv() const
 }
 
 SLALaserVectorStackSummary SLAPrint::export_laser_vector_stack(Zipper& zip,double spacing_mm,double base_angle_degrees,
-    bool alternate,const std::function<bool(size_t,size_t)>& progress,bool concentric) const
+    bool alternate,const std::function<bool(size_t,size_t)>& progress,bool concentric,size_t contour_passes,double contour_gap_mm) const
 {
     if(!exposure_stack_ready() || m_printer_input.empty() || m_printer_input.size()>20000)
         throw SlicingError("SLA exposure stack is incomplete or exceeds vector analysis layer limit.");
     if(!std::isfinite(spacing_mm)||spacing_mm<(concentric?.005:.05)||spacing_mm>5.)
         throw SlicingError("Invalid laser vector spacing.");
     sla_laser_vector_angle(base_angle_degrees,alternate,0);
+    if(contour_passes>10||!std::isfinite(contour_gap_mm)||contour_gap_mm<.01||contour_gap_mm>3.)
+        throw SlicingError("Invalid geometric contour count or spacing.");
+    const bool custom_contours=contour_passes!=1||contour_gap_mm!=.4;
     const auto stamp=step_state_with_timestamp(slapsRasterize).timestamp;
     const size_t count=m_printer_input.size();
     auto unchanged=[&]{
@@ -1158,20 +1183,24 @@ SLALaserVectorStackSummary SLAPrint::export_laser_vector_stack(Zipper& zip,doubl
     };
     SLALaserVectorStackSummary summary;
     std::ostringstream manifest;manifest.imbue(std::locale::classic());manifest<<std::fixed<<std::setprecision(6);
-    manifest<<(concentric?"layer,z_mm,spacing_mm,angle_degrees,area_mm2,contour_segments,concentric_segments,contour_length_mm,concentric_length_mm,file\n":"layer,z_mm,spacing_mm,angle_degrees,area_mm2,contour_segments,hatch_segments,contour_length_mm,hatch_length_mm,file\n");
+    manifest<<(concentric?"layer,z_mm,spacing_mm,angle_degrees,area_mm2,contour_segments,concentric_segments,contour_length_mm,concentric_length_mm,file":"layer,z_mm,spacing_mm,angle_degrees,area_mm2,contour_segments,hatch_segments,contour_length_mm,hatch_length_mm,file");
+    if(custom_contours)manifest<<",requested_contour_passes,applied_contour_passes,contour_gap_mm";
+    manifest<<'\n';
     constexpr size_t segment_limit=2000000;
     uint64_t output_bytes=0;
     for(size_t i=0;i<count;++i){
         if(progress && !progress(i,count))return summary;
         if(!unchanged())throw SlicingError("SLA geometry changed during laser vector export.");
-        const auto plan=laser_vector_layer(i,spacing_mm,concentric?0.:sla_laser_vector_angle(base_angle_degrees,alternate,i),concentric);
+        const auto plan=laser_vector_layer(i,spacing_mm,concentric?0.:sla_laser_vector_angle(base_angle_degrees,alternate,i),concentric,contour_passes,contour_gap_mm);
         if(plan.contours.size()+plan.hatches.size()>segment_limit-summary.contour_segments-summary.hatch_segments)
             throw SlicingError("Laser vector stack exceeds total segment limit. Increase spacing or use individual layers.");
         const std::string name=sla_laser_vector_entry_name(i),bytes=plan.csv();
         output_bytes+=bytes.size();if(output_bytes>500ULL*1024*1024)throw SlicingError("Laser vector ZIP exceeds analysis output limit.");
         zip.add_entry(name,bytes.data(),bytes.size());
         manifest<<i+1<<','<<plan.z_mm<<','<<plan.spacing_mm<<','<<plan.angle_degrees<<','<<plan.area_mm2<<','
-                <<plan.contours.size()<<','<<plan.hatches.size()<<','<<plan.contour_length_mm<<','<<plan.hatch_length_mm<<','<<name<<'\n';
+                <<plan.contours.size()<<','<<plan.hatches.size()<<','<<plan.contour_length_mm<<','<<plan.hatch_length_mm<<','<<name;
+        if(custom_contours)manifest<<','<<plan.requested_contour_passes<<','<<plan.applied_contour_passes<<','<<plan.contour_gap_mm;
+        manifest<<'\n';
         ++summary.layers;summary.contour_segments+=plan.contours.size();summary.hatch_segments+=plan.hatches.size();
         summary.contour_length_mm+=plan.contour_length_mm;summary.hatch_length_mm+=plan.hatch_length_mm;
         summary.peak_area_mm2=std::max(summary.peak_area_mm2,plan.area_mm2);
@@ -1190,6 +1219,7 @@ SLALaserVectorStackSummary SLAPrint::export_laser_vector_stack(Zipper& zip,doubl
         <<"\nHatch spacing (mm): "<<spacing_mm;
     readme<<"\nContour length (mm): "<<summary.contour_length_mm
         <<(concentric?"\nConcentric length (mm): ":"\nHatch length (mm): ")<<summary.hatch_length_mm<<"\nPeak area (mm2): "<<summary.peak_area_mm2<<"\n";
+    if(custom_contours)readme<<"Requested contour passes: "<<contour_passes<<"\nContour gap (mm): "<<contour_gap_mm<<"\nApplied counts per layer are in manifest.csv. Empty offsets retain the last nonempty fill region.\n";
     const std::string note=readme.str();zip.add_entry("README.txt",note.data(),note.size());
     summary.complete=true;return summary;
 }

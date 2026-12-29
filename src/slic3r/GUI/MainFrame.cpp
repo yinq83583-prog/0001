@@ -6665,11 +6665,19 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             row->Add(calculate,0,wxALL,FromDIP(4));layout->Add(row,0,wxALL|wxEXPAND,FromDIP(4));
             auto* alternate=new wxCheckBox(&dialog,wxID_ANY,_L("Alternate hatch orientation by 90° each layer"));
             alternate->SetName("entropy-sla-laser-alternate");alternate->SetValue(false);
-            layout->Add(alternate,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            auto* modes=new wxBoxSizer(wxHORIZONTAL);modes->Add(alternate,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
             auto* concentric=new wxCheckBox(&dialog,wxID_ANY,_L("Concentric inward-offset geometry"));
             concentric->SetName("entropy-sla-laser-concentric");concentric->SetValue(false);
             concentric->SetToolTip(_L("Generate closed inward rings from actual regions and holes until empty. Geometric spacing 0.005–5 mm; no device commands."));
-            layout->Add(concentric,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
+            modes->Add(concentric,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));layout->Add(modes,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
+            auto* contour_row=new wxBoxSizer(wxHORIZONTAL);
+            contour_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Contour passes (0–10)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            auto* contour_passes=new wxSpinCtrl(&dialog,wxID_ANY,"1",wxDefaultPosition,FromDIP(wxSize(80,-1)),wxSP_ARROW_KEYS,0,10,1);
+            contour_passes->SetName("entropy-sla-laser-contour-passes");contour_row->Add(contour_passes,0,wxALL,FromDIP(4));
+            contour_row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Contour gap (mm)")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+            auto* contour_gap=new wxTextCtrl(&dialog,wxID_ANY,"0.4",wxDefaultPosition,FromDIP(wxSize(85,-1)));
+            contour_gap->SetName("entropy-sla-laser-contour-gap");contour_gap->Enable(false);contour_row->Add(contour_gap,0,wxALL,FromDIP(4));
+            layout->Add(contour_row,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(4));
             auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-laser-preview");
             layout->Add(preview,0,wxALIGN_CENTER|wxALL,FromDIP(6));
             auto* detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(720,105)),wxTE_MULTILINE|wxTE_READONLY);
@@ -6686,8 +6694,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto refresh=[&] {
                 plan.reset();save->Enable(false);status->SetLabel("");
                 try {
-                    double pitch=0.,degrees=0.;
-                    if(!spacing->GetValue().ToDouble(&pitch)||(!concentric->GetValue()&&!angle->GetValue().ToDouble(&degrees)))
+                    double pitch=0.,degrees=0.,gap=.4;
+                    const size_t passes=size_t(contour_passes->GetValue());
+                    if(!spacing->GetValue().ToDouble(&pitch)||(!concentric->GetValue()&&!angle->GetValue().ToDouble(&degrees))||(passes>1&&!contour_gap->GetValue().ToDouble(&gap)))
                         throw std::runtime_error("Invalid laser vector settings.");
                     if(!exposure_ready() || plate!=m_plater->get_partplate_list().get_curr_plate_index() ||
                        stamp!=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp)
@@ -6695,9 +6704,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxBusyCursor busy;
                     const size_t selected=size_t(layer->GetValue()-1);
                     auto calculated=m_plater->sla_print().laser_vector_layer(selected,pitch,
-                        concentric->GetValue()?0.:sla_laser_vector_angle(degrees,alternate->GetValue(),selected),concentric->GetValue());
+                        concentric->GetValue()?0.:sla_laser_vector_angle(degrees,alternate->GetValue(),selected),concentric->GetValue(),passes,gap);
                     double lo_x=std::numeric_limits<double>::infinity(),hi_x=-lo_x,lo_y=lo_x,hi_y=-lo_x;
-                    for(const auto& seg:calculated.contours)for(const auto& p:{seg.start,seg.end}) {
+                    for(const auto* group:{&calculated.contours,&calculated.hatches})for(const auto& seg:*group)for(const auto& p:{seg.start,seg.end}) {
                         lo_x=std::min(lo_x,p.x());hi_x=std::max(hi_x,p.x());lo_y=std::min(lo_y,p.y());hi_y=std::max(hi_y,p.y());
                     }
                     constexpr int w=680,h=380;
@@ -6705,8 +6714,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(!bmp.IsOk())throw std::runtime_error("Cannot allocate vector preview.");
                     {
                         wxMemoryDC dc(bmp);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
-                        if(!calculated.contours.empty() && hi_x>lo_x && hi_y>lo_y) {
-                            const double scale=std::min((w-32.)/(hi_x-lo_x),(h-32.)/(hi_y-lo_y));
+                        if((!calculated.contours.empty()||!calculated.hatches.empty()) && std::isfinite(lo_x)&&std::isfinite(lo_y)&&hi_x>=lo_x&&hi_y>=lo_y) {
+                            const double scale=std::min((w-32.)/std::max(hi_x-lo_x,1.e-6),(h-32.)/std::max(hi_y-lo_y,1.e-6));
                             auto draw=[&](const std::vector<SLALaserVectorSegment>& segments,const wxColour& color){
                                 dc.SetPen(wxPen(color,1));
                                 for(const auto& q:segments) {
@@ -6725,6 +6734,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     detail->SetValue(_L("Analyzed layer")+wxString::Format(": %llu, Z %.4f mm\n",static_cast<unsigned long long>(calculated.layer_index+1),calculated.z_mm)+
                         (calculated.concentric?_L("Concentric inward-offset geometry")+"\n":_L("Effective hatch angle")+wxString::Format(": %.3f°\n",calculated.angle_degrees))+
                         _L("Merged section area")+wxString::Format(": %.4f mm²\n",calculated.area_mm2)+
+                        _L("Requested / applied contour passes")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(calculated.requested_contour_passes),static_cast<unsigned long long>(calculated.applied_contour_passes))+
                         _L("Contour segments")+wxString::Format(": %llu, %.4f mm\n",static_cast<unsigned long long>(calculated.contours.size()),calculated.contour_length_mm)+
                         (calculated.concentric?_L("Concentric segments"):_L("Hatch segments"))+wxString::Format(": %llu, %.4f mm",static_cast<unsigned long long>(calculated.hatches.size()),calculated.hatch_length_mm));
                     plan=std::move(calculated);save->Enable(true);dialog.Layout();
@@ -6732,6 +6742,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             };
             auto stale=[&](wxCommandEvent&){plan.reset();save->Enable(false);status->SetLabel(_L("Recalculate vector geometry after changing settings."));};
             concentric->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent& event){angle->Enable(!concentric->GetValue());alternate->Enable(!concentric->GetValue());stale(event);});
+            contour_passes->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){contour_gap->Enable(contour_passes->GetValue()>1);plan.reset();save->Enable(false);status->SetLabel(_L("Recalculate vector geometry after changing settings."));});
+            contour_passes->Bind(wxEVT_TEXT,[&](wxCommandEvent& event){contour_gap->Enable(contour_passes->GetValue()>1);stale(event);});contour_gap->Bind(wxEVT_TEXT,stale);
             spacing->Bind(wxEVT_TEXT,stale);angle->Bind(wxEVT_TEXT,stale);alternate->Bind(wxEVT_CHECKBOX,stale);layer->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){plan.reset();save->Enable(false);status->SetLabel(_L("Recalculate vector geometry after changing settings."));});
             calculate->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){refresh();});
             save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
@@ -6743,7 +6755,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                    wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)) {
                     wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT");
                     const auto path=into_path(requested);
-                    if(path.parent_path()==into_path(model).parent_path()&&(path.filename()=="workspace-laser-vector-analysis.csv"||path.filename()=="workspace-laser-vector-concentric.csv"))
+                    if(path.parent_path()==into_path(model).parent_path()&&(path.filename()=="workspace-laser-vector-analysis.csv"||path.filename()=="workspace-laser-vector-concentric.csv"||path.filename()=="workspace-laser-vector-zero-contour.csv"||path.filename()=="workspace-laser-vector-multi-contour.csv"))
                         destination=into_u8(requested);
                 }
                 if(destination.empty()){
@@ -6772,13 +6784,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                    wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)) {
                     wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_STACK_OUTPUT");
                     const auto path=into_path(requested);
-                    if(path.parent_path()==into_path(model).parent_path()&&(path.filename()=="workspace-laser-vector-stack.zip"||path.filename()=="workspace-laser-vector-concentric.zip")){
+                    if(path.parent_path()==into_path(model).parent_path()&&(path.filename()=="workspace-laser-vector-stack.zip"||path.filename()=="workspace-laser-vector-concentric.zip"||path.filename()=="workspace-laser-vector-multi-contour.zip")){
                         destination=into_u8(requested);smoke_mode=true;
                     }
                 }
-                double pitch=0.,degrees=0.;
-                const bool ring_mode=concentric->GetValue();
-                if(!spacing->GetValue().ToDouble(&pitch)||(!ring_mode&&!angle->GetValue().ToDouble(&degrees))){
+                double pitch=0.,degrees=0.,gap=.4;
+                const bool ring_mode=concentric->GetValue();const size_t passes=size_t(contour_passes->GetValue());
+                if(!spacing->GetValue().ToDouble(&pitch)||(!ring_mode&&!angle->GetValue().ToDouble(&degrees))||(passes>1&&!contour_gap->GetValue().ToDouble(&gap))){
                     status->SetLabel(_L("Invalid vector analysis settings."));return;
                 }
                 if(destination.empty()){
@@ -6796,7 +6808,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     SLALaserVectorStackSummary report;
                     {
                         Zipper zip(temp.string(),Zipper::FAST_COMPRESSION);
-                        if(smoke_mode)report=m_plater->sla_print().export_laser_vector_stack(zip,pitch,degrees,!ring_mode&&alternate->GetValue(),{},ring_mode);
+                        if(smoke_mode)report=m_plater->sla_print().export_laser_vector_stack(zip,pitch,degrees,!ring_mode&&alternate->GetValue(),{},ring_mode,passes,gap);
                         else {
                             wxProgressDialog progress(_L("Export all layers vector ZIP"),_L("Clipping real layer polygons and writing vector analysis..."),
                                 100,&dialog,wxPD_APP_MODAL|wxPD_AUTO_HIDE|wxPD_CAN_ABORT);
@@ -6804,7 +6816,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                 [&](size_t done,size_t count){
                                     if(!unchanged())throw std::runtime_error("SLA geometry changed during export.");
                                     return progress.Update(int(100*done/count));
-                                },ring_mode);
+                                },ring_mode,passes,gap);
                         }
                         if(report.complete)zip.finalize();
                     }

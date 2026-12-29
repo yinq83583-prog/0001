@@ -2104,6 +2104,49 @@ TEST_CASE("SLA neutral concentric inward rings preserve holes and disappear with
     CHECK(plan.csv().find("angle not applicable")!=std::string::npos);
 }
 
+TEST_CASE("SLA neutral contour passes support zero and multiple offsets with last valid fill region", "[Model][SLA]")
+{
+    auto rect=[](double x,double y,double w,double h){
+        return ExPolygon{Point(scaled(x),scaled(y)),Point(scaled(x+w),scaled(y)),
+            Point(scaled(x+w),scaled(y+h)),Point(scaled(x),scaled(y+h))};
+    };
+    const ExPolygons square{rect(0,0,10,10)};
+    const auto zero=plan_sla_laser_section(square,1.,0.,false,0,.4);
+    CHECK(zero.requested_contour_passes==0);CHECK(zero.applied_contour_passes==0);CHECK(zero.contours.empty());
+    CHECK(zero.hatches.size()==10);CHECK(zero.hatch_length_mm==Catch::Approx(100.));
+    CHECK(zero.csv().find(",contour,")==std::string::npos);
+    CHECK(zero.csv().find("requested/applied: 0/0")!=std::string::npos);
+    const auto zero_ring=plan_sla_laser_section(square,1.,0.,true,0,.4);
+    CHECK(zero_ring.contours.empty());CHECK(zero_ring.hatches.size()==20);
+    CHECK(zero_ring.hatch_length_mm==Catch::Approx(120.));
+    REQUIRE_FALSE(zero_ring.hatches.empty());
+    CHECK(zero_ring.csv().find(",concentric,")!=std::string::npos);
+    const auto multi=plan_sla_laser_section(square,1.,0.,false,3,1.);
+    CHECK(multi.area_mm2==Catch::Approx(100.));
+    CHECK(multi.requested_contour_passes==3);CHECK(multi.applied_contour_passes==3);
+    CHECK(multi.contours.size()==12);CHECK(multi.contour_length_mm==Catch::Approx(96.));
+    CHECK(multi.hatches.size()==6);CHECK(multi.hatch_length_mm==Catch::Approx(36.));
+    for(const auto& seg:multi.hatches)for(const auto& p:{seg.start,seg.end}){
+        CHECK(p.x()>=2.);CHECK(p.x()<=8.);CHECK(p.y()>=2.);CHECK(p.y()<=8.);
+    }
+    const auto multi_ring=plan_sla_laser_section(square,1.,0.,true,3,1.);
+    CHECK(multi_ring.contour_length_mm==Catch::Approx(96.));
+    CHECK(multi_ring.hatches.size()==8);CHECK(multi_ring.hatch_length_mm==Catch::Approx(24.));
+    const auto exhausted=plan_sla_laser_section({rect(0,0,2,2)},1.,0.,false,5,1.);
+    CHECK(exhausted.requested_contour_passes==5);CHECK(exhausted.applied_contour_passes==1);
+    CHECK(exhausted.contours.size()==4);CHECK(exhausted.hatch_length_mm==Catch::Approx(4.));
+    auto ring=rect(0,0,10,10);Polygon hole=rect(3,3,4,4).contour;hole.reverse();ring.holes.push_back(hole);
+    const auto holed=plan_sla_laser_section({ring},.5,0.,false,2,1.);
+    CHECK(holed.applied_contour_passes==2);CHECK(holed.contour_length_mm==Catch::Approx(112.));
+    for(const auto& seg:holed.hatches)for(double t:{.2,.5,.8}){
+        const Vec2d q=seg.start+t*(seg.end-seg.start);
+        CHECK_FALSE(q.x()>2.&&q.x()<8.&&q.y()>2.&&q.y()<8.);
+    }
+    CHECK_THROWS_AS(plan_sla_laser_section(square,1.,0.,false,11,.4),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section(square,1.,0.,false,2,.009),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section(square,1.,0.,false,2,3.01),SlicingError);
+}
+
 TEST_CASE("Native SLA islands distinguish positive overlap, holes, touch and unsupported layers", "[Model][SLA]")
 {
     auto rect = [](double x, double y, double w, double h) {

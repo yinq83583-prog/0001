@@ -8885,3 +8885,39 @@ TEST_CASE("Native branching model anchors honor real surface and geometric weigh
     CHECK_FALSE(sla::build_branching_supports(ground_only,model,cfg,bed,20.).complete);
     CHECK(ground_only.diffbridges().empty());CHECK(ground_only.pillars().empty());
 }
+
+TEST_CASE("Native branching zero elevation respects embedded pad ground and actual model side clearance", "[Model][SLA]")
+{
+    auto roof=make_cube(20.,20.,4.);roof.translate(0.,0.,10.);
+    const auto wall=make_cube(4.,20.,11.);
+    const auto solid=MeshBoolean::sla_validated_boolean(roof,wall,MeshBoolean::SLABooleanOperation::Union);
+    REQUIRE(solid.valid);REQUIRE_FALSE(solid.empty);CHECK(its_num_open_edges(solid.mesh)==0);
+    sla::IndexedMesh model(solid.mesh);model.ground_level_offset(.8);
+    CHECK(model.ground_level()==Catch::Approx(.8));
+    sla::SupportTreeConfig cfg;cfg.object_elevation_mm=0.;cfg.base_radius_mm=1.5;cfg.base_height_mm=1.;
+    cfg.pillar_base_safety_distance_mm=.6;cfg.max_bridge_length_mm=10.;cfg.ground_facing_only=true;
+    const ExPolygons bed{ExPolygon(Polygon(Points{Point(scaled(-10.),scaled(-10.)),Point(scaled(30.),scaled(-10.)),Point(scaled(30.),scaled(30.)),Point(scaled(-10.),scaled(30.))}))};
+    auto prepare=[&](sla::SupportTreeBuilder& b){
+        b.ground_level=model.ground_level();
+        b.add_head(0,.5,.2,1.,.3,Vec3d(0.,0.,-1.),Vec3d(5.2,10.,10.));
+        b.add_head(1,.5,.2,1.,.3,Vec3d(6.4,10.,10.));
+    };
+    sla::SupportTreeBuilder tree;prepare(tree);
+    const auto root=branchingtree::find_merge_pt(tree.head(0).junction_point().cast<float>(),
+             tree.head(1).junction_point().cast<float>(),float(cfg.bridge_slope));REQUIRE(root);
+    const Vec3d old_foot(root->x(),root->y(),model.ground_level());
+    CHECK_FALSE(sla::pedestal_envelope_clear(model,old_foot,cfg.base_radius_mm,cfg.base_height_mm,cfg.pillar_base_safety_distance_mm));
+    const auto result=sla::build_ground_branching_supports(tree,model,cfg,bed);
+    REQUIRE(result.complete);CHECK(result.heads==2);CHECK(result.detours==1);CHECK(result.pillars==1);CHECK(result.branches==3);
+    REQUIRE(tree.pillars().size()==1);
+    const auto& floor=tree.pillars().front().endpt;
+    CHECK(floor.z()==Catch::Approx(.8));CHECK_FALSE(floor.isApprox(old_foot,1.e-5));
+    CHECK(sla::pedestal_envelope_clear(model,floor,cfg.base_radius_mm,cfg.base_height_mm,cfg.pillar_base_safety_distance_mm));
+    REQUIRE_FALSE(tree.merge_and_cleanup().indices.empty());
+    const auto display=tree.support_solid_display();REQUIRE(display.complete_match);
+    CHECK(display.components[size_t(sla::SupportSolidClass::TaperedBridge)]==3);
+    CHECK(display.components[size_t(sla::SupportSolidClass::Base)]==1);
+    sla::SupportTreeBuilder mismatched;prepare(mismatched);mismatched.ground_level=0.;
+    CHECK_FALSE(sla::build_ground_branching_supports(mismatched,model,cfg,bed).complete);
+    CHECK(mismatched.pillars().empty());CHECK(mismatched.diffbridges().empty());
+}

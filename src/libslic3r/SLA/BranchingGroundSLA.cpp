@@ -291,7 +291,7 @@ static GroundBranchingResult build_branching_impl(SupportTreeBuilder& builder,
     // Require a pre-routing builder. Never replace locally modified geometry
     // or turn a partial/failed routing plan into detached printable heads.
     if((model_weight_limit&&(!std::isfinite(*model_weight_limit)||*model_weight_limit<0.))||
-       bed.empty()||!std::isfinite(cfg.object_elevation_mm)||cfg.object_elevation_mm<=EPSILON||
+       bed.empty()||!std::isfinite(cfg.object_elevation_mm)||cfg.object_elevation_mm<0.||
        !std::isfinite(cfg.bridge_slope)||cfg.bridge_slope<=0.||cfg.bridge_slope>=PI/2.||
        !std::isfinite(cfg.max_bridge_length_mm)||cfg.max_bridge_length_mm<=0.||cfg.max_bridge_length_mm>100000.||
        !std::isfinite(cfg.pillar_base_safety_distance_mm)||cfg.pillar_base_safety_distance_mm<0.||
@@ -303,6 +303,11 @@ static GroundBranchingResult build_branching_impl(SupportTreeBuilder& builder,
        !builder.crossbridges().empty()||!builder.diffbridges().empty())return result;
     const auto* mesh=model.get_triangle_mesh();
     if(!mesh||mesh->indices.empty())return result;
+    // In embedded-pad/zero-elevation mode, use the native physical pad
+    // offset ground plane, not a guessed Z=0 or the raw model minimum.
+    // Each pedestal remains subject to the actual full-gap BVH checks.
+    if(cfg.object_elevation_mm<EPSILON&&
+       std::abs(builder.ground_level-model.ground_level())>1.e-6)return result;
     std::vector<Node> leafs,ground;
     std::vector<long> ids;
     std::set<long> unique_ids;

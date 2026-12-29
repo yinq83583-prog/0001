@@ -3407,6 +3407,50 @@ TEST_CASE("SLA independent native needle contact terminal preserves its centerli
     Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));check_reopened(old);
 }
 
+TEST_CASE("SLA default native head shapes regenerate actual automatic contacts and preserve independent manual settings", "[Model][SLA]")
+{
+    const auto cube=make_cube(40,20,10);const sla::SupportPoints pts{sla::SupportPoint(Vec3f(6,10,0),.3f,false),sla::SupportPoint(Vec3f(30,10,0),.3f,false)};
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=5.;cfg.ground_facing_only=true;
+    cfg.head_front_radius_mm=.3;cfg.head_penetration_mm=.25;cfg.head_width_mm=1.;cfg.head_back_radius_mm=.5;
+    cfg.head_widths_manual_contacts=false;
+    const auto baseline=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(baseline);
+    const auto before=baseline->head_width_report();REQUIRE(before.heads.size()==2);
+    const auto members=baseline->member_clearance_report();REQUIRE(members.members==2);
+    for(int shape=1;shape<=4;++shape){
+        cfg.native_head_shape=shape;
+        const auto changed=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(changed);
+        const auto report=changed->head_width_report();REQUIRE(report.default_shape_requested==2);REQUIRE(report.default_shape_applied==2);
+        CHECK_FALSE(report.default_shape_blocked);CHECK_FALSE(report.default_shape_limited);CHECK(report.default_shape_excluded==0);CHECK(report.requested==0);
+        REQUIRE(report.heads.size()==before.heads.size());
+        for(const auto& old:before.heads){const auto found=std::find_if(report.heads.begin(),report.heads.end(),[&](const auto& h){return h.id==old.id;});REQUIRE(found!=report.heads.end());
+            CHECK(found->tip_shape==shape);CHECK(found->contact.isApprox(old.contact,1.e-7));CHECK(found->direction.isApprox(old.direction,1.e-7));CHECK(found->penetration==Catch::Approx(old.penetration));CHECK(found->width==Catch::Approx(old.width));}
+        CHECK(std::abs(its_volume(changed->retrieve_mesh(sla::MeshType::Support))-its_volume(baseline->retrieve_mesh(sla::MeshType::Support)))>1.e-5);
+    }
+    cfg.head_widths_manual_contacts=true;cfg.native_head_shape=1;const auto selected=before.heads.front();
+    REQUIRE(sla::edit_head_width_request(cfg.manual_head_widths,selected.contact,selected.width));
+    const auto mixed=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(mixed);
+    const auto mix=mixed->head_width_report();REQUIRE(mix.default_shape_applied==1);CHECK(mix.default_shape_excluded==1);CHECK(mix.applied==1);CHECK_FALSE(mix.default_shape_blocked);
+    for(const auto& h:mix.heads)CHECK(h.tip_shape==(h.id==selected.id?0:1));
+    cfg.manual_head_widths.clear();
+    const auto key=sla::crossbrace_axis_key(members.inspections.front().member.start,members.inspections.front().member.end);REQUIRE(key);
+    REQUIRE(sla::edit_crossbrace_width_override(cfg.crossbrace_width_overrides,*key,100));
+    const auto protected_tree=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(protected_tree);
+    const auto protected_report=protected_tree->head_width_report();CHECK(protected_report.default_shape_blocked);CHECK(protected_report.default_shape_applied==0);
+    for(const auto& h:protected_report.heads)CHECK(h.tip_shape==0);
+    Model project;auto* object=project.add_object();object->add_volume(cube,false);object->add_instance();
+    object->config.set_key_value("support_native_head_shape",new ConfigOptionInt(4));
+    ScopedSlic3rTemporaryDir temp("entropy_default_head_shape_3mf");project.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const auto native=(temp.path()/"native-shape.3mf").string();StoreParams sp;sp.path=native.c_str();sp.model=&project;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==1);const auto* saved=reopened.objects.front()->config.get().option<ConfigOptionInt>("support_native_head_shape");REQUIRE(saved);CHECK(saved->value==4);
+    const auto legacy=(temp.path()/"legacy-shape.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&project,&config,false));
+    Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));
+    REQUIRE(old.objects.size()==1);const auto* old_saved=old.objects.front()->config.get().option<ConfigOptionInt>("support_native_head_shape");REQUIRE(old_saved);CHECK(old_saved->value==4);
+}
+
 TEST_CASE("SLA object default native pillar style regenerates actual supports and respects individual exceptions without per-axis storage", "[Model][SLA]")
 {
     const auto cube=make_cube(80,20,10);const sla::SupportPoints pts{sla::SupportPoint(Vec3f(15,10,0),.3f,false),sla::SupportPoint(Vec3f(65,10,0),.3f,false)};

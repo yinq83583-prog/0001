@@ -4460,7 +4460,7 @@ void GUI_App::post_init()
                             if(isolated_index==isolated_models.end())throw std::runtime_error("Isolated enlargement fixture object lost");
                             *repair_stamp=stamp;*repair_stage=229100;plater_->changed_mesh(int(isolated_index-isolated_models.begin()));plater_->reslice_SLA_supports(*object);return;
                         }
-                        if(*repair_stage>=229100&&*repair_stage<=229102){
+                        if(*repair_stage>=229100&&*repair_stage<=229104){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             if(object->sla_support_points!=*repair_points)throw std::runtime_error("Isolated enlargement changed real support point");
@@ -4495,7 +4495,7 @@ void GUI_App::post_init()
                                 *repair_stamp=stamp;*repair_stage=229101;return;
                             }
                             const auto& h=report.heads.front();const auto& old=*individual_head_before;
-                            if(!h.contact.isApprox(old.contact,1e-7)||h.tip_shape!=old.tip_shape||std::abs(h.width-old.width)>1e-6||std::abs(h.penetration-old.penetration)>1e-6)
+                            if(!h.contact.isApprox(old.contact,1e-7)||(*repair_stage!=229103&&h.tip_shape!=old.tip_shape)||std::abs(h.width-old.width)>1e-6||std::abs(h.penetration-old.penetration)>1e-6)
                                 throw std::runtime_error("Isolated expansion changed original head route");
                             if(*repair_stage==229101){
                                 const double expand_lower=std::floor(old.connector_lower_max*1.2*1000.)/1000.,expand_upper=std::floor(old.connector_upper_max*1.15*1000.)/1000.;
@@ -4508,9 +4508,36 @@ void GUI_App::post_init()
                                 if(!plater_->can_undo())throw std::runtime_error("Isolated native enlarged connecting section not undoable");
                                 plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
                             }
-                            if(!encoded.empty()||report.requested||report.applied||std::abs(h.connector_lower-old.connector_lower)>1e-6||std::abs(h.connector_upper-old.connector_upper)>1e-6||std::abs(volume-*lattice_volume_before)>.01)
-                                throw std::runtime_error("Isolated enlargement undo did not restore native original taper");
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual enlarged upper and lower native connecting diameters passed component clearance and undo restored original taper";
+                            if(*repair_stage==229103){
+                                const auto* shape=object->config.get().option<ConfigOptionInt>("support_native_head_shape");
+                                if(!shape||shape->value!=1||!encoded.empty()||report.requested||report.applied||
+                                   report.default_shape_requested!=1||report.default_shape_applied!=1||report.default_shape_blocked||h.tip_shape!=1||volume>=*lattice_volume_before-.0001)
+                                    throw std::runtime_error("Actual default contact shape did not regenerate native head without individual metadata");
+                                *repair_stamp=stamp;*repair_stage=229104;
+                                if(!plater_->can_undo())throw std::runtime_error("Native default head shape not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
+                            if(!encoded.empty()||report.requested||report.applied||report.default_shape_requested||report.default_shape_applied||
+                               std::abs(h.connector_lower-old.connector_lower)>1e-6||std::abs(h.connector_upper-old.connector_upper)>1e-6||std::abs(volume-*lattice_volume_before)>.01)
+                                throw std::runtime_error("Isolated enlargement or default shape undo did not restore native original taper");
+                            if(*repair_stage==229102){
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual enlarged upper and lower native connecting diameters passed component clearance and undo restored original taper";
+                                plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-head-widths",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                                timer->Stop();auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-head-widths-dialog"));if(!dialog)return;
+                                    auto* shape=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-default-head-shape",dialog));
+                                    auto* apply=wxWindow::FindWindowByName("entropy-sla-default-head-shape-apply",dialog);
+                                    if(shape&&shape->IsEnabled()&&apply){shape->SetSelection(1);wxCommandEvent pick(wxEVT_CHOICE,shape->GetId());pick.SetEventObject(shape);pick.SetInt(1);shape->GetEventHandler()->ProcessEvent(pick);
+                                        if(apply->IsEnabled()){wxCommandEvent click(wxEVT_BUTTON,apply->GetId());click.SetEventObject(apply);apply->GetEventHandler()->ProcessEvent(click);*handled=dialog->GetReturnCode()==wxID_OK;}}
+                                    if(!*handled&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*handled)throw std::runtime_error("Actual object default head shape editor unavailable");
+                                *repair_stamp=stamp;*repair_stage=229103;return;
+                            }
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual object default contact head shape regenerated native needle without individual metadata and undo restored round";
                             object->config.assign_config(*expansion_fixture_cfg);
                             // Distinct actual current-plate models with a true
                             // vertical gap. A separate closed stand keeps the

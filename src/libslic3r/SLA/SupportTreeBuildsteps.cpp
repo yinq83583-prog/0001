@@ -713,9 +713,9 @@ void SupportTreeBuildsteps::filter()
     std::vector<double> requested_width;
     std::vector<int> requested_shape;
     std::vector<double> requested_lower,requested_upper;
-    if(!m_cfg.manual_head_widths.empty()){
+    if(!m_cfg.manual_head_widths.empty()||m_cfg.native_head_shape>0){
         requested_width.assign(m_support_pts.size(),std::numeric_limits<double>::quiet_NaN());
-        requested_shape.assign(m_support_pts.size(),0);
+        requested_shape.assign(m_support_pts.size(),m_cfg.native_head_shape);
         requested_lower.assign(m_support_pts.size(),0.);requested_upper.assign(m_support_pts.size(),0.);
     }
     for(const auto& request:m_cfg.manual_head_widths){

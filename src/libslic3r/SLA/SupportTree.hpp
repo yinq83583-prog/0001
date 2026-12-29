@@ -58,6 +58,7 @@ struct SupportTreeConfig
     int crossbrace_diameter_percent = 100;
     std::vector<CrossbraceWidthOverride> crossbrace_width_overrides;
     int native_pillar_style=0; // object-level automatic style, individual requests take precedence
+    int native_head_shape=0; // object-level actual terminal shape, 0 native round
     std::vector<ManualCrossbraceLink> manual_crossbrace_links;
     std::vector<MiniSupportRequest> manual_mini_supports;
     std::vector<HeadWidthRequest> manual_head_widths;

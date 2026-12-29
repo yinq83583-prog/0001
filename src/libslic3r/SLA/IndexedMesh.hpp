@@ -245,7 +245,8 @@ struct HeadWidthInspection {
     int tip_shape=0;
     double connector_lower=0.,connector_upper=0.,connector_lower_max=0.,connector_upper_max=0.; // actual and nominal, expansion limit 150% subject to clearance
 };
-struct HeadWidthReport {size_t requested=0,applied=0;bool limited=false,blocked=false;std::vector<HeadWidthInspection> heads;};
+struct HeadWidthReport {size_t requested=0,applied=0;bool limited=false,blocked=false;std::vector<HeadWidthInspection> heads;
+    size_t default_shape_requested=0,default_shape_applied=0,default_shape_excluded=0;bool default_shape_limited=false,default_shape_blocked=false;};
 bool parse_head_width_requests(const std::string& value,std::vector<HeadWidthRequest>& out);
 std::string serialize_head_width_requests(const std::vector<HeadWidthRequest>& requests);
 bool edit_head_shape_request(std::vector<HeadWidthRequest>& requests,const Vec3d& contact,int shape);

@@ -91,6 +91,7 @@ sla::SupportTreeConfig make_support_cfg(const SLAPrintObjectConfig& c)
     scfg.max_pillar_link_distance_mm = c.support_max_pillar_link_distance.getFloat();
     scfg.crossbrace_diameter_percent = std::clamp(c.support_crossbrace_diameter_percent.getInt(),100,150);
     const int style=c.support_native_pillar_style.getInt();scfg.native_pillar_style=style>=0&&style<=3?style:0;
+    const int head_shape=c.support_native_head_shape.getInt();scfg.native_head_shape=head_shape>=0&&head_shape<=4?head_shape:0;
     // Invalid or old-version metadata never partially changes the tree.
     sla::parse_crossbrace_width_overrides(c.support_crossbrace_width_overrides.value,scfg.crossbrace_width_overrides);
     sla::parse_manual_crossbrace_links(c.support_manual_crossbrace_links.value,scfg.manual_crossbrace_links);
@@ -3514,6 +3515,7 @@ bool SLAPrintObject::invalidate_state_by_config_options(const std::vector<t_conf
             || opt_key == "support_crossbrace_diameter_percent"
             || opt_key == "support_crossbrace_width_overrides"
             || opt_key == "support_native_pillar_style"
+            || opt_key == "support_native_head_shape"
             || opt_key == "support_manual_crossbrace_links"
             || opt_key == "support_manual_mini_links"
             || opt_key == "support_manual_head_widths"

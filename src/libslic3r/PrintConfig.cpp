@@ -9615,6 +9615,12 @@ void PrintConfigDef::init_sla_params()
     def->min = 0;def->max = 3;def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(0));
 
+    def = this->add("support_native_head_shape", coInt);
+    def->label = L("Default native contact head shape");
+    def->tooltip = L("Verified native terminal shape for generated heads; individually saved contact settings take precedence.");
+    def->min = 0;def->max = 4;def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(0));
+
     def = this->add("support_crossbrace_width_overrides", coString);
     def->label = L("Individual support-member diameter overrides");
     def->mode = comAdvanced;

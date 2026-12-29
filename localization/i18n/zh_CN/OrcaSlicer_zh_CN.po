@@ -44865,3 +44865,21 @@ msgstr "原始自动几何"
 
 msgid "This model setting is reapplied to genuine direct-head pillars on every regeneration; individual dimensions and styles take precedence. Other or unverified members remain nominal."
 msgstr "此模型设置每次生成时均应用于真实直连支撑柱，独立尺寸和样式优先。其他或未验证构件保留原轮廓。"
+
+msgid "Default native contact head shape"
+msgstr "原生默认接触头形状"
+
+msgid "Verified native terminal shape for generated heads; individually saved contact settings take precedence."
+msgstr "生成真实接触头时使用已验证的原生形状，独立保存的接触头设置优先。"
+
+msgid "Default head requests / applied / individual exceptions"
+msgstr "默认接触头请求／实际应用／独立例外"
+
+msgid "Unverified default shape retains original tree."
+msgstr "未验证的默认接触形状保留原支撑树。"
+
+msgid "Apply default contact shape"
+msgstr "应用默认接触形状"
+
+msgid "Applies on regeneration to actual generated heads, including automatic supports; individually saved settings take precedence. Existing structural edits or unverified contact retain the original tree."
+msgstr "重新生成时应用于真实接触头，包括自动支撑；独立保存的设置优先。存在结构编辑或未验证接触时保留原支撑树。"

@@ -224,6 +224,7 @@ try {
                 $log -notmatch 'Workspace smoke: actual native cone cylinder and square terminals selected individually and each undo restored round contact' -or
                 $log -notmatch 'Workspace smoke: actual independent upper and lower native connecting diameters applied and undo restored the original taper' -or
                 $log -notmatch 'Workspace smoke: actual enlarged upper and lower native connecting diameters passed component clearance and undo restored original taper' -or
+                $log -notmatch 'Workspace smoke: actual object default contact head shape regenerated native needle without individual metadata and undo restored round' -or
                 $log -notmatch 'Workspace smoke: actual expanded connector colliding with real model was rejected and undo cleared its request' -or
                 $log -notmatch 'Workspace smoke: actual connected native pillar diameter reduced through real member editor and undo restored ordinary support' -or
                 $log -notmatch 'Workspace smoke: actual selected native square shaft retained physical side and connections and undo restored round pillar' -or

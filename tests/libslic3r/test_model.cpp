@@ -8826,8 +8826,8 @@ TEST_CASE("Native branching ground adapter meshes real heads and rejects obstruc
 
 TEST_CASE("Native branching model anchors honor real surface and geometric weight limit", "[Model][SLA]")
 {
-    auto elevated=make_cube(20.,20.,4.);elevated.translate(0.,0.,10.);
-    auto platform=make_cube(20.,20.,1.);platform.translate(0.,0.,.5);
+    auto elevated=make_cube(20.,20.,4.);elevated.translate(0.,0.,12.);
+    auto platform=make_cube(20.,20.,1.);platform.translate(0.,0.,1.);
     its_merge(elevated.its,platform.its);
     sla::IndexedMesh model(elevated.its);
     sla::SupportTreeConfig cfg;cfg.object_elevation_mm=10.;cfg.max_bridge_length_mm=10.;
@@ -8835,8 +8835,8 @@ TEST_CASE("Native branching model anchors honor real surface and geometric weigh
     const ExPolygons bed{ExPolygon(Polygon(Points{Point(scaled(-10.),scaled(-10.)),Point(scaled(30.),scaled(-10.)),Point(scaled(30.),scaled(30.)),Point(scaled(-10.),scaled(30.))}))};
     auto prepare=[](sla::SupportTreeBuilder& b){
         b.ground_level=0.;
-        b.add_head(0,.5,.2,1.,.3,Vec3d(0.,0.,-1.),Vec3d(7.,10.,10.));
-        b.add_head(1,.5,.2,1.,.3,Vec3d(13.,10.,10.));
+        b.add_head(0,.5,.2,1.,.3,Vec3d(0.,0.,-1.),Vec3d(8.,10.,12.));
+        b.add_head(1,.5,.2,1.,.3,Vec3d(0.,0.,-1.),Vec3d(12.,10.,12.));
     };
     // The full mixed surface search may legitimately produce separate model
     // roots instead of one shared root. Verify actual native geometry and
@@ -8852,6 +8852,7 @@ TEST_CASE("Native branching model anchors honor real surface and geometric weigh
     // leafs merge before the obstructed ground route is attempted. This
     // deterministically exercises a weighted Y subtree and a genuine anchor.
     sla::SupportTreeBuilder anchored;prepare(anchored);
+    for(const auto& head:anchored.heads()){CHECK(head.dir.norm()==Catch::Approx(1.));CHECK(model.squared_distance(head.pos)<1.e-8);}
     const auto jp0=anchored.head(0).junction_point(),jp1=anchored.head(1).junction_point();
     const auto junction=branchingtree::find_merge_pt(jp0.cast<float>(),jp1.cast<float>(),float(cfg.bridge_slope));
     REQUIRE(junction);
@@ -8873,6 +8874,12 @@ TEST_CASE("Native branching model anchors honor real surface and geometric weigh
     sla::SupportTreeBuilder too_heavy;prepare(too_heavy);
     CHECK_FALSE(sla::build_branching_supports(too_heavy,model,cfg,bed,0.,false).complete);
     CHECK(too_heavy.diffbridges().empty());CHECK(too_heavy.pillars().empty());CHECK(too_heavy.heads().size()==2);
+    sla::SupportTreeBuilder malformed;prepare(malformed);malformed.head(1).dir=Vec3d(12.,10.,12.);
+    CHECK_FALSE(sla::build_branching_supports(malformed,model,cfg,bed,20.).complete);
+    CHECK(malformed.diffbridges().empty());CHECK(malformed.pillars().empty());
+    sla::SupportTreeBuilder detached;prepare(detached);detached.head(1).pos.z()+=1.;
+    CHECK_FALSE(sla::build_branching_supports(detached,model,cfg,bed,20.).complete);
+    CHECK(detached.diffbridges().empty());CHECK(detached.pillars().empty());
     cfg.ground_facing_only=true;
     sla::SupportTreeBuilder ground_only;prepare(ground_only);
     CHECK_FALSE(sla::build_branching_supports(ground_only,model,cfg,bed,20.).complete);

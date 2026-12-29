@@ -305,8 +305,17 @@ static GroundBranchingResult build_branching_impl(SupportTreeBuilder& builder,
     if(!mesh||mesh->indices.empty())return result;
     std::vector<Node> leafs,ground;
     std::vector<long> ids;
+    std::set<long> unique_ids;
     for(const Head& head:builder.heads()){
         if(!head.is_valid())continue;
+        // A malformed pre-routed head must not produce a detached support.
+        // Normal native placement may tilt the pinhead, but its direction
+        // is unit length and its contact must be on the real model surface.
+        if(!head.pos.allFinite()||!head.dir.allFinite()||std::abs(head.dir.norm()-1.)>1.e-5||
+           !std::isfinite(head.r_pin_mm)||head.r_pin_mm<=0.||!std::isfinite(head.width_mm)||head.width_mm<0.||
+           !std::isfinite(head.penetration_mm)||head.penetration_mm<0.||!unique_ids.insert(head.id).second)return result;
+        const double contact_distance_sq=model.squared_distance(head.pos);
+        if(!std::isfinite(contact_distance_sq)||contact_distance_sq>.0004)return result;
         const Vec3d pos=head.junction_point();
         if(!pos.allFinite()||!std::isfinite(head.r_back_mm)||head.r_back_mm<=0.||
            pos.z()<=builder.ground_level+head.r_back_mm||head.bridge_id>=0||

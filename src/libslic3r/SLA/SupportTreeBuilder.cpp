@@ -1223,6 +1223,32 @@ bool SupportTreeBuilder::verify_head_connector_expansion(const IndexedMesh& mode
     };
     size_t components=0,faces=0,near_pairs=0;
     const SupportPoints no_tips;
+    // A directly routed head owns one native pillar. The original rear
+    // sphere and its tangent cone physically overlap that pillar at the
+    // original joint. Only exempt this exact identity, after validating
+    // the real unchanged head mesh and true pillar mesh already touch.
+    std::optional<size_t> intended_pillar;
+    if(selected.pillar_id>=0&&size_t(selected.pillar_id)<m_completed_members.size()){
+        const size_t index=size_t(selected.pillar_id);const auto& m=m_completed_members[index];
+        size_t matching=0;
+        for(const auto& candidate:m_completed_members)if(candidate.kind==SupportMemberKind::Pillar&&
+            (candidate.start-selected.junction_point()).norm()<.001)++matching;
+        if(m.kind==SupportMemberKind::Pillar&&matching==1&&(m.start-selected.junction_point()).norm()<.001){
+            Head original=selected;original.connector_lower=original.connector_upper=0.;
+            auto old_head=get_mesh(original,m_meshcache_steps),actual_pillar=native_member_mesh(m,m_meshcache_steps);
+            if(prepare(old_head)&&prepare(actual_pillar)){
+                const IndexedMesh other(actual_pillar);
+                const auto contact=assess_support_mesh_intersections(other,no_tips,old_head,0.,100000);
+                if(contact.evaluated&&!contact.limited&&!contact.invalid_faces&&contact.intersection_pairs>0)intended_pillar=index;
+                else try{
+                    const TriangleMesh first(std::move(old_head)),second(std::move(actual_pillar));
+                    auto exact=MeshBoolean::sla_validated_boolean(first,second,MeshBoolean::SLABooleanOperation::Intersection);
+                    if(!exact.valid)exact=MeshBoolean::sla_exact_construction_intersection_volume(first,second);
+                    if(exact.valid&&std::isfinite(exact.result_volume)&&exact.result_volume>1.e-8)intended_pillar=index;
+                }catch(const std::exception&){}
+            }
+        }
+    }
     for(auto& raw:additions){
         if(!prepare(raw))return reject("invalid added shell");
         const double volume=its_volume(raw);if(!std::isfinite(volume)||std::abs(volume)<=1.e-10)return reject("nonpositive added volume");
@@ -1258,7 +1284,13 @@ bool SupportTreeBuilder::verify_head_connector_expansion(const IndexedMesh& mode
         // Check the newly added positive radial material itself, not the
         // original connecting cone, against every actual other component.
         if(!clear(*source,"model"))return false;
-        for(const auto& m:m_completed_members)if(!clear(native_member_mesh(m,m_meshcache_steps),"straight member"))return false;
+        for(size_t index=0;index<m_completed_members.size();++index){
+            if(intended_pillar&&index==*intended_pillar)continue;
+            if(!clear(native_member_mesh(m_completed_members[index],m_meshcache_steps),"unrelated straight member")){
+                BOOST_LOG_TRIVIAL(warning)<<"SLA connector rejected member index="<<index<<" own pillar id="<<selected.pillar_id<<" verified own pillar="<<bool(intended_pillar);
+                return false;
+            }
+        }
         for(const auto& h:m_completed_heads)if(h.id!=selected.id&&!clear(get_mesh(h,m_meshcache_steps),"other head"))return false;
         for(const auto& j:m_completed_junctions)if(!clear(get_mesh(j,m_meshcache_steps),"junction"))return false;
         for(const auto& b:m_completed_pedestals)if(!clear(get_mesh(b,m_meshcache_steps),"pedestal"))return false;

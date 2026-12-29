@@ -3543,6 +3543,10 @@ TEST_CASE("SLA native expanded connecting section requires real model and compon
     CHECK(std::abs(its_volume(modified->retrieve_mesh(sla::MeshType::Support)))>std::abs(its_volume(baseline->retrieve_mesh(sla::MeshType::Support))));
     auto* builder=dynamic_cast<sla::SupportTreeBuilder*>(modified.get());REQUIRE(builder);
     const auto& heads=builder->actual_completed_heads();const auto actual=std::find_if(heads.begin(),heads.end(),[&](const auto& h){return size_t(h.id)==chosen.id;});REQUIRE(actual!=heads.end());
+    REQUIRE(actual->pillar_id>=0);
+    const auto direct=builder->member_clearance_report();
+    const auto linked=std::find_if(direct.inspections.begin(),direct.inspections.end(),[&](const auto& row){return row.member.kind==sla::SupportMemberKind::Pillar&&(row.member.start-actual->junction_point()).norm()<.001;});
+    REQUIRE(linked!=direct.inspections.end());
     const auto connector=sla::head_connector_solid(*actual);REQUIRE(connector.vertices.size()==180);REQUIRE(connector.indices.size()==356);
     CHECK(builder->verify_head_connector_expansion(sla::IndexedMesh(cube.its),*actual));
     // An actual small solid at the real expanded outer ring is not a

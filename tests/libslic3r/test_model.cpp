@@ -9059,7 +9059,13 @@ TEST_CASE("Native SLA resin Z exposure compensation intersects real model sectio
         print.apply(model,config);
         PrintBase::TaskParams task;task.to_object_step=slaposObjectSlice;print.set_task(task);print.process();print.finalize();
         REQUIRE(print.objects().size()==1);REQUIRE(print.is_step_done(slaposObjectSlice));
-        return print.objects().front()->get_model_slices();
+        std::vector<ExPolygons> sections;
+        for(const auto& rec:print.objects().front()->get_slice_index()){
+            if(rec.get_slice_idx(soModel)==size_t(-1))continue;
+            REQUIRE(rec.get_slice_idx(soModel)==sections.size());
+            sections.push_back(rec.get_slice(soModel));
+        }
+        return sections;
     };
     const auto original=process();REQUIRE(original.size()>=5);
     const auto measure=[](const ExPolygons& polys){double a=0.;for(const auto& p:polys)a+=p.area()*SCALING_FACTOR*SCALING_FACTOR;return a;};

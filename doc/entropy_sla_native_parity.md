@@ -564,3 +564,9 @@ The object-level round, needle, cone, cylinder and square terminal setting now a
 | 激光SLA中性几何 | 已验收线裁切、同心、交叉网格、0–10道轮廓、细线距、密度、真实层及全盘矢量CSV ZIP；短段/首层计数候选须完成CI。此为分析，不是设备打印作业 |
 
 **真实未完成/受外部条件限制：**（1）具体激光SLA机型的固件解释、设备坐标、功率/速度/曝光、首层/层前/回落/刮板/液位/延迟等完整协议与实际机型校准、实机安全验收；旧软件自身实验输出也未等价实机认证。（2）其余加密/专有LCD格式和具体机型参数的合法规范、原文件及目标测试，不能把已验证少数模板扩大为全部厂商兼容。（3）用户Intel UHD630真实Windows GPU/显示与工作区切换；CI使用Mesa软件渲染不是Intel实测。（4）实际LCD/SLA设备校准、材料条件和实体打印。没有这些资料或本人硬件操作时，应交付已验证的软件、列明限制并停止猜测设备工艺，而不是把分析输出冒充设备作业或无目的无限增加边缘功能。
+
+## Build 253 — 原始LCD对象参数作用域再次对照及切片模式迁移
+
+原版 SUPPORT-MERGE 说明使用PrusaSlicer 2.9.7原生 SLAPrintObjectConfig 58项对象键；本次把原始授权清单与252的真实 C++ 类逐项核对，37项存在同名声明（声明并非功能通过），21项缺同名对象键。缺口是17项 branchingsupport_*、support_tree_type、support_enforcers_only、support_max_weight_on_model、slicing_mode。已经具备的真实手工多级支撑或单柱编辑不能等同于Prusa自动分支树生成算法/独立参数；必须继续实际迁移。不能因此宣称剩余仅设备或实机问题，更新上一阶段验收矩阵。
+
+本次从官方 PrusaSlicer version_2.9.7 的 SLAPrintSteps.cpp 对照当前分支实际被注释掉的环绕规则，恢复SLA对象级 slicing_mode（Regular、EvenOdd、CloseHoles对应原生NonZero、EvenOdd、Positive规则）；全局SLA预设及对象独立覆盖/继承真实接入，变化使对象切片步骤失效并重建；默认Regular不改变旧行为，镂空内部和排液孔仍独立减法。不改变FDM切片模式行为。Native实际嵌套同向闭合壳Regular/EvenOdd面积差、CloseHoles恢复、删除覆盖继承，以及BBS/legacy 3MF保存读取；GUI实际本对象模式应用、重切和撤销恢复继承待CI。后续20项仍须源码迁移及验收，不能只加配置名字或静默忽略不支持的几何字段。既有普通支撑树安全检查及四个外部实机/专有阻塞仍有效。

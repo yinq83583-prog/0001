@@ -4460,7 +4460,7 @@ void GUI_App::post_init()
                             if(isolated_index==isolated_models.end())throw std::runtime_error("Isolated enlargement fixture object lost");
                             *repair_stamp=stamp;*repair_stage=229100;plater_->changed_mesh(int(isolated_index-isolated_models.begin()));plater_->reslice_SLA_supports(*object);return;
                         }
-                        if(*repair_stage>=229100&&*repair_stage<=229104){
+                        if(*repair_stage>=229100&&*repair_stage<=229106){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             if(object->sla_support_points!=*repair_points)throw std::runtime_error("Isolated enlargement changed real support point");
@@ -4537,7 +4537,34 @@ void GUI_App::post_init()
                                 timer->Start(1800);if(!*handled)throw std::runtime_error("Actual object default head shape editor unavailable");
                                 *repair_stamp=stamp;*repair_stage=229103;return;
                             }
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual object default contact head shape regenerated native needle without individual metadata and undo restored round";
+                            if(*repair_stage==229104){
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual object default contact head shape regenerated native needle without individual metadata and undo restored round";
+                                if(object->config.has("slicing_mode")||printed->config().slicing_mode.value!=SlicingMode::Regular)
+                                    throw std::runtime_error("SLA slicing mode fixture not inherited regular");
+                                plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-slice-mode",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                                timer->Stop();auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-slice-mode-dialog"));if(!dialog)return;
+                                    auto* mode=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-slice-mode-choice",dialog));
+                                    if(mode&&mode->GetCount()==4&&mode->GetSelection()==0){mode->SetSelection(2);*handled=true;dialog->EndModal(wxID_OK);}
+                                    else dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*handled)throw std::runtime_error("Actual per-object SLA slicing mode dialog unavailable");
+                                *repair_stamp=stamp;*repair_stage=229105;return;
+                            }
+                            if(*repair_stage==229105){
+                                const auto* mode=object->config.get().option<ConfigOptionEnum<SlicingMode>>("slicing_mode");
+                                if(!mode||mode->value!=SlicingMode::EvenOdd||printed->config().slicing_mode.value!=SlicingMode::EvenOdd)
+                                    throw std::runtime_error("Native SLA object slicing mode did not reach resliced object");
+                                *repair_stamp=stamp;*repair_stage=229106;
+                                if(!plater_->can_undo())throw std::runtime_error("Native SLA slicing mode not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
+                            if(*repair_stage!=229106||object->config.has("slicing_mode")||printed->config().slicing_mode.value!=SlicingMode::Regular)
+                                throw std::runtime_error("Native SLA slicing mode undo did not restore inherited regular");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual per-object SLA slicing mode applied to regenerated geometry and undo restored inheritance";
                             object->config.assign_config(*expansion_fixture_cfg);
                             // Distinct actual current-plate models with a true
                             // vertical gap. A separate closed stand keeps the

@@ -1386,6 +1386,52 @@ TEST_CASE("SLA printer preset transition has no FDM extruder variant options", "
 }
 
 
+TEST_CASE("Native SLA object slicing mode uses the real winding rule and persists independent override", "[Model][SLA]")
+{
+    auto outer=make_cube(20,20,10);auto inner=make_cube(10,10,6);
+    inner.translate(5.f,5.f,2.f);outer.merge(inner); // nested same-orientation closed shells
+    Model model;auto* object=model.add_object();
+    object->add_volume(outer,ModelVolumeType::MODEL_PART,false);object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;options.supports_enable.value=false;
+    options.pad_enable.value=false;options.hollowing_enable.value=false;options.layer_height.value=.5;
+    options.initial_layer_height.value=.5;options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;options.display_orientation.value=sladoLandscape;
+    options.display_mirror_x.value=false;options.display_mirror_y.value=false;options.absolute_correction.value=0.;
+    options.elefant_foot_compensation.value=0.;options.slice_closing_radius.value=0.;options.slicing_mode.value=SlicingMode::Regular;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    auto process=[&]{
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        PrintBase::TaskParams task;task.to_object_step=slaposObjectSlice;print.set_task(task);print.process();print.finalize();
+        REQUIRE(print.objects().size()==1);REQUIRE(print.is_step_done(slaposObjectSlice));
+        double total=0.;for(const auto& record:print.objects().front()->get_slice_index()){
+            for(const auto& poly:record.get_slice(soModel))total+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+        }
+        return total;
+    };
+    const double regular=process();REQUIRE(regular>0.);
+    CHECK(print.objects().front()->config().slicing_mode.value==SlicingMode::Regular);
+    object->config.set_key_value("slicing_mode",new ConfigOptionEnum<SlicingMode>(SlicingMode::EvenOdd));
+    const double alternate=process();
+    CHECK(print.objects().front()->config().slicing_mode.value==SlicingMode::EvenOdd);
+    CHECK(alternate<regular-100.);
+    CHECK(options.slicing_mode.value==SlicingMode::Regular); // only local override
+    object->config.set_key_value("slicing_mode",new ConfigOptionEnum<SlicingMode>(SlicingMode::CloseHoles));
+    CHECK(process()==Catch::Approx(regular));CHECK(print.objects().front()->config().slicing_mode.value==SlicingMode::CloseHoles);
+    REQUIRE(object->config.erase("slicing_mode"));CHECK(process()==Catch::Approx(regular));
+    CHECK(print.objects().front()->config().slicing_mode.value==SlicingMode::Regular);
+    object->config.set_key_value("slicing_mode",new ConfigOptionEnum<SlicingMode>(SlicingMode::EvenOdd));
+    ScopedSlic3rTemporaryDir temp("entropy_sla_slice_mode_3mf");model.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const auto native=(temp.path()/"native-mode.3mf").string();StoreParams sp;sp.path=native.c_str();sp.model=&model;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==1);const auto* saved=reopened.objects.front()->config.get().option<ConfigOptionEnum<SlicingMode>>("slicing_mode");REQUIRE(saved);CHECK(saved->value==SlicingMode::EvenOdd);
+    const auto legacy=(temp.path()/"legacy-mode.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&model,&config,false));
+    Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));
+    REQUIRE(old.objects.size()==1);const auto* old_saved=old.objects.front()->config.get().option<ConfigOptionEnum<SlicingMode>>("slicing_mode");REQUIRE(old_saved);CHECK(old_saved->value==SlicingMode::EvenOdd);
+}
+
 TEST_CASE("Native SLA automatic supports and LCD archive are consistent across reslicing", "[Model][SLA]")
 {
     Model model;

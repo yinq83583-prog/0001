@@ -10182,6 +10182,7 @@ void TabSLAPrint::build()
         auto optgroup = page->new_optgroup(L("Layers"));
         if (m_config->option("layer_height")) optgroup->append_single_option_line("layer_height");
         if (m_config->option("faded_layers")) optgroup->append_single_option_line("faded_layers");
+        if (m_config->option("slicing_mode")) optgroup->append_single_option_line("slicing_mode");
     }
     page = add_options_page(L("Supports"), "");
     {

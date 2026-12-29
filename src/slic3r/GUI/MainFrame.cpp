@@ -1588,6 +1588,46 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }
             m_plater->reslice_SLA_hollowing(object);
         });
+        // Actual native object-local slice winding mode, independent of FDM
+        // UI and global profile. Inherit clears the object override.
+        auto* sla_slice_mode=new wxButton(workspace,wxID_ANY,_L("Object SLA slicing mode"));
+        sla_slice_mode->SetName("entropy-sla-slice-mode");workspace_sizer->Add(sla_slice_mode,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        sla_slice_mode->Bind(wxEVT_UPDATE_UI,[this,sla_slice_mode,workspace,points_ready](wxUpdateUIEvent& e){
+            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(sla_slice_mode->IsShown()!=visible){sla_slice_mode->Show(visible);workspace->Layout();}
+            e.Enable(points_ready()&&m_plater->get_selection().is_from_single_object());
+        });
+        sla_slice_mode->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
+            if(!points_ready()||!m_plater->get_selection().is_from_single_object())return;
+            const int index=m_plater->get_selection().get_object_idx();
+            auto& objects=m_plater->model().objects;
+            if(index<0||size_t(index)>=objects.size())return;
+            const auto id=objects[size_t(index)]->id();
+            const auto* original=objects[size_t(index)]->config.get().option<ConfigOptionEnum<SlicingMode>>("slicing_mode");
+            const auto full=wxGetApp().preset_bundle->full_config();
+            const auto* global=full.option<ConfigOptionEnum<SlicingMode>>("slicing_mode");
+            const auto effective=original?original->value:(global?global->value:SlicingMode::Regular);
+            const int current=original?1+int(original->value):0;
+            if(current<0||current>3||int(effective)<0||int(effective)>2)return;
+            wxDialog dialog(this,wxID_ANY,_L("Object SLA slicing mode"),wxDefaultPosition,FromDIP(wxSize(480,270)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-slice-mode-dialog");
+            auto* box=new wxBoxSizer(wxVERTICAL);
+            auto* mode=new wxChoice(&dialog,wxID_ANY);mode->SetName("entropy-sla-slice-mode-choice");
+            mode->Append(_L("Inherit print profile"));mode->Append(_L("Regular"));mode->Append(_L("Even-odd"));mode->Append(_L("Close holes"));mode->SetSelection(current);
+            box->Add(mode,0,wxEXPAND|wxALL,FromDIP(10));
+            wxString effective_name=effective==SlicingMode::Regular?_L("Regular"):effective==SlicingMode::EvenOdd?_L("Even-odd"):_L("Close holes");
+            box->Add(new wxStaticText(&dialog,wxID_ANY,_L("Current effective slicing mode")+": "+effective_name),0,wxALL,FromDIP(10));
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Controls slice polygon winding for this object and all its instances. Hollowing interior and drain geometry retain their own subtraction rules. Reslicing may change layer geometry; review before printing."));
+            note->Wrap(FromDIP(445));box->Add(note,0,wxEXPAND|wxALL,FromDIP(10));
+            box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(10));dialog.SetSizer(box);dialog.CentreOnParent();
+            if(dialog.ShowModal()!=wxID_OK||!points_ready()||!m_plater->get_selection().is_from_single_object()||
+               m_plater->get_selection().get_object_idx()!=index||size_t(index)>=objects.size()||objects[size_t(index)]->id()!=id)return;
+            const int selected=mode->GetSelection();if(selected<0||selected>3||selected==current)return;
+            auto& object=*objects[size_t(index)];m_plater->take_snapshot("SLA object slicing mode");
+            if(selected)object.config.set_key_value("slicing_mode",new ConfigOptionEnum<SlicingMode>(SlicingMode(selected-1)));
+            else object.config.erase("slicing_mode");
+            m_plater->reslice_SLA_supports(object);
+        });
         edit_points->Bind(wxEVT_UPDATE_UI, [this, edit_points, workspace, points_ready](wxUpdateUIEvent& event) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
             if (edit_points->IsShown() != visible) {

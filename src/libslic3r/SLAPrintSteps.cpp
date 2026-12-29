@@ -472,13 +472,13 @@ void SLAPrint::Steps::slice_model(SLAPrintObject &po)
     po.m_model_slices.clear();
     MeshSlicingParamsEx params;
     params.closing_radius = float(po.config().slice_closing_radius.value);
-    //BBS: always regular mode
-    //switch (po.config().slicing_mode.value) {
-    //case SlicingMode::Regular:    params.mode = MeshSlicingParams::SlicingMode::Regular; break;
-    //case SlicingMode::EvenOdd:    params.mode = MeshSlicingParams::SlicingMode::EvenOdd; break;
-    //case SlicingMode::CloseHoles: params.mode = MeshSlicingParams::SlicingMode::Positive; break;
-    //}
-    params.mode = MeshSlicingParams::SlicingMode::Regular;
+    // Restore the native object-level SLA slicing rule from PrusaSlicer.
+    switch (po.config().slicing_mode.value) {
+    case SlicingMode::Regular:    params.mode = MeshSlicingParams::SlicingMode::Regular; break;
+    case SlicingMode::EvenOdd:    params.mode = MeshSlicingParams::SlicingMode::EvenOdd; break;
+    case SlicingMode::CloseHoles: params.mode = MeshSlicingParams::SlicingMode::Positive; break;
+    default: throw SlicingError("Unsupported SLA object slicing mode.");
+    }
     auto  thr        = [this]() { m_print->throw_if_canceled(); };
     auto &slice_grid = po.m_model_height_levels;
     po.m_model_slices = slice_mesh_ex(mesh.its, slice_grid, params, thr);

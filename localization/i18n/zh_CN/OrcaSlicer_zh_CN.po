@@ -44949,3 +44949,15 @@ msgstr "仅加权实际首层几何长度，普通层保持一次。不重复坐
 
 msgid "Layer geometric passes / weighted length"
 msgstr "本层几何次数／加权长度"
+
+msgid "Object SLA slicing mode"
+msgstr "对象独立 SLA 切片模式"
+
+msgid "Inherit print profile"
+msgstr "继承打印工艺"
+
+msgid "Current effective slicing mode"
+msgstr "当前实际切片模式"
+
+msgid "Controls slice polygon winding for this object and all its instances. Hollowing interior and drain geometry retain their own subtraction rules. Reslicing may change layer geometry; review before printing."
+msgstr "控制此对象及全部实例的层截面环绕规则。镂空内部和排液几何保持独立减法规则。重新切片可能改变截面，打印前请检查。"

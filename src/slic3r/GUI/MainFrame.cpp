@@ -2348,7 +2348,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 !printed->config().support_manual_mini_links.value.empty());
             wxDialog dialog(this,wxID_ANY,_L("Individual native contact head widths"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-head-widths-dialog");auto* layout=new wxBoxSizer(wxVERTICAL);
-            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Edit the connecting width (0–5 mm) and round or needle terminal shape of a real manually saved native contact head. Needle narrows the actual spherical front while retaining the original seam, centerline and penetration. Both complete native trees are compared; any unverified change retains the original tree. Verify printing strength separately."));
+            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Edit the connecting width (0–5 mm) and round, needle, cone, cylinder or square terminal of a real manually saved native contact head. Cone and needle are pointed; cylinder and square have conservative flat contact faces. The original seam, centerline and penetration plane are retained. Both complete native trees are compared; unverified changes retain the original tree. Verify printing strength separately."));
             note->Wrap(FromDIP(610));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
             auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Verified generated heads")+wxString::Format(": %llu | %llu/%llu",static_cast<unsigned long long>(contacts.size()),static_cast<unsigned long long>(report.applied),static_cast<unsigned long long>(report.requested))+
                 (report.limited?wxString(" | ")+_L("Review limited"):wxString{})+(report.blocked?wxString(" | ")+_L("Unverified requests retain the complete original tree."):wxString{}));
@@ -2372,7 +2372,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* width=new wxTextCtrl(&dialog,wxID_ANY,wxEmptyString,wxDefaultPosition,FromDIP(wxSize(100,-1)));width->SetName("entropy-sla-head-width");fields->Add(width,0);
             fields->Add(new wxStaticText(&dialog,wxID_ANY,_L("Native contact tip shape")),0,wxALIGN_CENTER_VERTICAL|wxLEFT|wxRIGHT,FromDIP(8));
             auto* tip_shape=new wxChoice(&dialog,wxID_ANY);tip_shape->SetName("entropy-sla-head-tip-shape");
-            tip_shape->Append(_L("Native round tip"));tip_shape->Append(_L("Native needle tip"));tip_shape->SetSelection(0);fields->Add(tip_shape,1,wxEXPAND);
+            tip_shape->Append(_L("Native round tip"));tip_shape->Append(_L("Native needle tip"));tip_shape->Append(_L("Native cone tip"));tip_shape->Append(_L("Native cylinder tip"));tip_shape->Append(_L("Native square tip"));tip_shape->SetSelection(0);fields->Add(tip_shape,1,wxEXPAND);
             layout->Add(fields,0,wxEXPAND|wxALL,FromDIP(8));
             auto* preview=new wxStaticText(&dialog,wxID_ANY,wxEmptyString);preview->SetName("entropy-sla-head-width-preview");layout->Add(preview,0,wxEXPAND|wxALL,FromDIP(8));
             auto* row=new wxBoxSizer(wxHORIZONTAL);
@@ -2400,7 +2400,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const auto& h=c->head;
                 actual->SetLabel(_L("Actual generated")+wxString::Format(": Ø %.3f / %.3f mm | ",h.front_diameter,h.back_diameter)+
                     _L("Head connecting width")+wxString::Format(": %.3f mm | ",h.width)+_L("Head penetration")+wxString::Format(": %.3f mm\n",h.penetration)+
-                    _L("Actual exposed head length")+wxString::Format(": %.3f mm | ",h.exposed_length)+(h.tip_shape?_L("Native needle tip"):_L("Native round tip")));
+                    _L("Actual exposed head length")+wxString::Format(": %.3f mm | ",h.exposed_length)+(h.tip_shape>=0&&h.tip_shape<int(tip_shape->GetCount())?tip_shape->GetString(h.tip_shape):_L("Native round tip")));
                 const auto* saved=stored_width(c->local);width->ChangeValue(wxString::Format("%.17g",saved&&saved->width>=0.?saved->width:h.width));tip_shape->SetSelection(saved?saved->tip_shape:h.tip_shape);update();
             };
             choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){load();});tip_shape->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){update();});width->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update();});

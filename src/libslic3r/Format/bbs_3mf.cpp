@@ -2487,7 +2487,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 // object-local contact coordinates, so preserve them
                 // through the same native origin normalization.
                 const auto* heads=object->config.get().option<ConfigOptionString>("support_manual_head_widths");
-                if(heads&&heads->value.rfind("v2 ",0)==0){
+                if(heads&&(heads->value.rfind("v2 ",0)==0||heads->value.rfind("v3 ",0)==0)){
                     std::vector<sla::HeadWidthRequest> requests;
                     if(!sla::parse_head_width_requests(heads->value,requests)){add_error("Invalid saved SLA head configuration");return false;}
                     for(auto& request:requests)request.contact-=origin_shift;

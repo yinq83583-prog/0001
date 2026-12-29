@@ -44745,3 +44745,15 @@ msgstr "原生针端"
 
 msgid "Edit the connecting width (0–5 mm) and round or needle terminal shape of a real manually saved native contact head. Needle narrows the actual spherical front while retaining the original seam, centerline and penetration. Both complete native trees are compared; any unverified change retains the original tree. Verify printing strength separately."
 msgstr "编辑实际手动保存的原生接触头连接宽度（0–5 mm）及圆端/针端形状。针端缩窄真实球形前端并保留原接缝、轴心和嵌入深度。对比两棵实际原生支撑树，未验证的改动保留原树。打印强度需单独验证。"
+
+msgid "Native cone tip"
+msgstr "原生锥形尖端"
+
+msgid "Native cylinder tip"
+msgstr "原生圆柱尖端"
+
+msgid "Native square tip"
+msgstr "原生方形尖端"
+
+msgid "Edit the connecting width (0–5 mm) and round, needle, cone, cylinder or square terminal of a real manually saved native contact head. Cone and needle are pointed; cylinder and square have conservative flat contact faces. The original seam, centerline and penetration plane are retained. Both complete native trees are compared; unverified changes retain the original tree. Verify printing strength separately."
+msgstr "编辑实际手动保存原生支撑头的连接宽度（0–5 mm）及圆端、针端、锥端、圆柱端或方形端形状。锥端和针端为尖头；圆柱端和方形端具有保守尺寸的实际平面接触面。保留原接缝、中心线和嵌入平面。比较完整原生支撑树，无法验证时保留原树。实际打印强度需另行验证。"

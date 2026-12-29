@@ -1,5 +1,6 @@
 #include "SupportTreeMesher.hpp"
 #include <algorithm>
+#include <array>
 #include "libslic3r/libslic3r.h"
 #include <cmath>
 #include <vector>
@@ -213,6 +214,43 @@ indexed_triangle_set pinhead(double r_pin,
             const float t=std::clamp((p.z()-z0)/(z1-z0),0.f,1.f);
             const float scale=1.f-.55f*t;
             p.x()*=scale;p.y()*=scale;
+        }
+    }
+    // True straight conical terminal, preserving the original seam and apex.
+    if(tip_shape==2&&!s2.vertices.empty()){
+        const float z0=s2.vertices.front().z(),z1=s2.vertices.back().z();
+        const float r0=s2.vertices.front().head<2>().norm();
+        if(z1>z0)for(auto& p:s2.vertices){
+            const float r=p.head<2>().norm();
+            const float t=std::clamp((p.z()-z0)/(z1-z0),0.f,1.f);
+            if(r>1.e-7f){const float scale=r0*(1.f-t)/r;p.x()*=scale;p.y()*=scale;}
+        }
+    }
+    // Real flat cylindrical or square terminal with a conservative section:
+    // keep the circular rear seam, transition to a constant section using
+    // the smallest existing nonzero ring radius as its circumradius, and
+    // close the flat end at the original apex plane.
+    if((tip_shape==3||tip_shape==4)&&steps>=8&&s2.vertices.size()>=2*steps+1&&
+       (s2.vertices.size()-1)%steps==0){
+        const size_t rings=(s2.vertices.size()-1)/steps;
+        const float z1=s2.vertices.back().z();
+        float r=s2.vertices.front().head<2>().norm();
+        for(size_t k=1;k<rings;++k)r=std::min(r,s2.vertices[k*steps].head<2>().norm());
+        if(r>1.e-7f){
+            const std::array<Vec2f,4> square{Vec2f(0,r),Vec2f(-r,0),Vec2f(0,-r),Vec2f(r,0)};
+            for(size_t k=1;k<rings;++k)for(size_t i=0;i<steps;++i){
+                auto& p=s2.vertices[k*steps+i];
+                if(tip_shape==3){
+                    const float old=p.head<2>().norm();if(old>1.e-7f){p.x()*=r/old;p.y()*=r/old;}
+                }else{
+                    size_t edge=0;while(edge<3&&i>=(edge+1)*steps/4)++edge;
+                    const size_t begin=edge*steps/4,end=(edge+1)*steps/4;
+                    const float t=float(i-begin)/float(end-begin);
+                    const Vec2f q=(1.f-t)*square[edge]+t*square[(edge+1)%4];
+                    p.x()=q.x();p.y()=q.y();
+                }
+                if(k+1==rings)p.z()=z1;
+            }
         }
     }
     for (auto &p : s2.vertices) p.z() += h;

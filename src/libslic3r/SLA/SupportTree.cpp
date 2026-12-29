@@ -13,6 +13,7 @@
 #include <libslic3r/SLA/SupportTree.hpp>
 #include <libslic3r/SLA/SupportTreeBuilder.hpp>
 #include <libslic3r/SLA/SupportTreeBuildsteps.hpp>
+#include <libslic3r/SLA/SupportTreeMesher.hpp>
 
 #include <libslic3r/TriangleMeshSlicer.hpp>
 
@@ -116,8 +117,8 @@ SupportTree::UPtr SupportTree::create(const SupportableMesh &sm,
     const auto& oldheads=baseline->actual_completed_heads();
     std::map<long,HeadWidthRequest> desired;
     for(const auto& r:sm.cfg.manual_head_widths){
-        if(!r.contact.allFinite()||!std::isfinite(r.width)||r.tip_shape<0||r.tip_shape>1||
-           !((r.width>=0.&&r.width<=5.)||(r.width==-1.&&r.tip_shape==1)))return reject();
+        if(!r.contact.allFinite()||!std::isfinite(r.width)||r.tip_shape<0||r.tip_shape>4||
+           !((r.width>=0.&&r.width<=5.)||(r.width==-1.&&r.tip_shape>0)))return reject();
         const Head* match=nullptr;size_t count=0;
         for(const auto& h:oldheads)if((h.pos-r.contact).norm()<.005){match=&h;++count;}
         if(count!=1||!desired.emplace(match->id,r).second)return reject();
@@ -137,6 +138,27 @@ SupportTree::UPtr SupportTree::create(const SupportableMesh &sm,
         const auto found=actual.find(old.id);
         if(found==actual.end())return reject();
         const auto& next=*found->second;const auto wanted=desired.find(old.id);
+        if(wanted!=desired.end()&&wanted->second.tip_shape>=2){
+            // Validate the actual native profile rather than trusting metadata
+            // if an unusually short/degenerate cap cannot realize it.
+            const auto selected=pinhead(next.r_pin_mm,next.r_back_mm,next.width_mm,45,next.tip_shape);
+            const auto round=pinhead(next.r_pin_mm,next.r_back_mm,next.width_mm,45,0);
+            if(selected.vertices.size()!=round.vertices.size()||selected.indices.empty()||
+               selected.vertices.empty()||std::abs(its_volume(selected)-its_volume(round))<1.e-8)return reject();
+            if(next.tip_shape>=3){
+                if(selected.vertices.size()<46||!selected.vertices.back().isApprox(round.vertices.back(),1.e-6))return reject();
+                const float z=selected.vertices.back().z();float radius=0.f;
+                for(size_t i=selected.vertices.size()-46;i+1<selected.vertices.size();++i){
+                    if(std::abs(selected.vertices[i].z()-z)>1.e-6f)return reject();
+                    radius=std::max(radius,selected.vertices[i].head<2>().norm());
+                }
+                if(radius<=1.e-7f)return reject();
+                // The small flat contact is allowed only in the intended
+                // contact neighborhood, never overlapping another manual tip.
+                for(const auto& other:oldheads)if(other.id!=old.id&&
+                    (other.pos-next.pos).norm()<2.*(next.r_pin_mm+other.r_pin_mm))return reject();
+            }
+        }
         if(!old.pos.isApprox(next.pos,1e-7)||std::abs(old.r_pin_mm-next.r_pin_mm)>1e-7||
             std::abs(old.r_back_mm-next.r_back_mm)>1e-7||std::abs(old.penetration_mm-next.penetration_mm)>1e-7||
             (wanted==desired.end()?std::abs(old.width_mm-next.width_mm)>1e-6||!old.dir.isApprox(next.dir,1e-6)||next.tip_shape!=old.tip_shape

@@ -3963,7 +3963,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual square pedestal shape applied with nominal side and undo restored original native round base";
                             *repair_stamp=0;*repair_stage=228001;return;
                         }
-                        if(*repair_stage>=228001&&*repair_stage<=228007){
+                        if(*repair_stage>=228001&&*repair_stage<=228013){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             if(object->sla_support_points!=*repair_points)throw std::runtime_error("Individual head reroute changed the original manual contact");
@@ -4064,8 +4064,45 @@ void GUI_App::post_init()
                                 if(!plater_->can_undo())throw std::runtime_error("Native needle terminal edit not undoable");
                                 plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
                             }
+                            if(*repair_stage==228007||*repair_stage==228009||*repair_stage==228011){
+                                verify(false);
+                                if(*repair_stage==228007)
+                                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native needle terminal narrowed real head and undo restored round contact";
+                                const int terminal=2+(*repair_stage-228007)/2;
+                                plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-head-widths",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                                timer->Stop();auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled,terminal]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-head-widths-dialog"));if(!dialog)return;
+                                    auto* choice=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-head-choice",dialog));
+                                    auto* shape=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-head-tip-shape",dialog));
+                                    auto* apply=wxWindow::FindWindowByName("entropy-sla-head-width-apply",dialog);
+                                    if(choice&&choice->GetCount()==1&&shape&&shape->GetCount()==5&&apply){
+                                        choice->SetSelection(0);wxCommandEvent sel(wxEVT_CHOICE,choice->GetId());sel.SetEventObject(choice);sel.SetInt(0);choice->GetEventHandler()->ProcessEvent(sel);
+                                        shape->SetSelection(terminal);wxCommandEvent pick(wxEVT_CHOICE,shape->GetId());pick.SetEventObject(shape);pick.SetInt(terminal);shape->GetEventHandler()->ProcessEvent(pick);
+                                        if(apply->IsEnabled()){wxCommandEvent click(wxEVT_BUTTON,apply->GetId());click.SetEventObject(apply);apply->GetEventHandler()->ProcessEvent(click);*handled=dialog->GetReturnCode()==wxID_OK;}
+                                    }
+                                    if(!*handled&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*handled)throw std::runtime_error("Actual native cone, cylinder or square terminal editor unavailable");
+                                *repair_stamp=stamp;++*repair_stage;return;
+                            }
+                            if(*repair_stage==228008||*repair_stage==228010||*repair_stage==228012){
+                                const int terminal=2+(*repair_stage-228008)/2;
+                                const auto found=std::find_if(report.heads.begin(),report.heads.end(),[&](const auto& h){return h.id==individual_head_before->id;});
+                                std::vector<sla::HeadWidthRequest> shape;
+                                if(found==report.heads.end()||found->tip_shape!=terminal||!found->contact.isApprox(individual_head_before->contact,1e-7)||
+                                   std::abs(found->width-individual_head_before->width)>1e-6||std::abs(found->penetration-individual_head_before->penetration)>1e-6||
+                                   !sla::parse_head_width_requests(encoded,shape)||encoded.rfind("v3 ",0)!=0||shape.size()!=1||shape.front().tip_shape!=terminal||shape.front().width!=-1.||
+                                   report.applied!=1||report.blocked||std::abs(volume-*lattice_volume_before)<.0001)
+                                    throw std::runtime_error("Actual native cone, cylinder or square terminal missing or changed original contact");
+                                *repair_stamp=stamp;++*repair_stage;
+                                if(!plater_->can_undo())throw std::runtime_error("Native terminal edit not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
                             verify(false);
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native needle terminal narrowed real head and undo restored round contact";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native cone cylinder and square terminals selected individually and each undo restored round contact";
                             *repair_stamp=0;*repair_stage=229001;return;
                         }
                         if(*repair_stage>=229001&&*repair_stage<=229007){

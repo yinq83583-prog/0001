@@ -234,7 +234,7 @@ struct PedestalSizeInspection {
         top_diameter=0.,pillar_diameter=0.;
     bool actual_square=false;
 };
-struct HeadWidthRequest {Vec3d contact=Vec3d::Zero();double width=0.;int tip_shape=0;}; // v2: -1 width retains original, 1 native needle
+struct HeadWidthRequest {Vec3d contact=Vec3d::Zero();double width=0.;int tip_shape=0;}; // v2/v3: -1 width retains original; 1 needle, 2 cone, 3 cylinder, 4 square
 struct HeadWidthInspection {
     size_t id=0;Vec3d contact=Vec3d::Zero(),direction=Vec3d::Zero();
     double width=0.,front_diameter=0.,back_diameter=0.,penetration=0.,exposed_length=0.;

@@ -1516,6 +1516,50 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
         CHECK(summary.contour_segments==n_contour);CHECK(summary.hatch_segments==n_hatch);
         CHECK(read_text("manifest.csv").find("contour_segments,hatch_segments")!=std::string::npos);
         CHECK(read_text("README.txt").find("NOT A PRINTER JOB")!=std::string::npos);
+        // Optional first-layer geometric repetition counts only actual
+        // coordinate lengths; no duplicate segments or machine instructions.
+        REQUIRE(summary.layers>1);
+        const auto first_original=print.laser_vector_layer(0,1.,30.);
+        const auto first_weighted=print.laser_vector_layer(0,1.,30.,false,1,.4,false,100.,0.,3);
+        CHECK(first_weighted.geometry_passes==3);CHECK(first_weighted.first_layer_passes_requested==3);
+        CHECK(first_weighted.contours.size()==first_original.contours.size());
+        CHECK(first_weighted.hatches.size()==first_original.hatches.size());
+        CHECK(first_weighted.contour_length_mm==first_original.contour_length_mm);
+        CHECK(first_weighted.hatch_length_mm==first_original.hatch_length_mm);
+        CHECK(first_weighted.weighted_contour_length_mm()==Catch::Approx(first_original.contour_length_mm*3.));
+        CHECK(first_weighted.weighted_fill_length_mm()==Catch::Approx(first_original.hatch_length_mm*3.));
+        CHECK(print.laser_vector_layer(1,1.,120.,false,1,.4,false,100.,0.,3).geometry_passes==1);
+        CHECK_THROWS_AS(print.laser_vector_layer(0,1.,30.,false,1,.4,false,100.,0.,0),SlicingError);
+        CHECK_THROWS_AS(print.laser_vector_layer(0,1.,30.,false,1,.4,false,100.,0.,11),SlicingError);
+        ScopedTemporaryFile repeated(".zip");
+        SLALaserVectorStackSummary repeated_summary;
+        {
+            Zipper zip(repeated.string(),Zipper::NO_COMPRESSION);
+            repeated_summary=print.export_laser_vector_stack(zip,1.,30.,true,{},false,1,.4,false,100.,0.,3);
+            REQUIRE(repeated_summary.complete);zip.finalize();
+        }
+        CHECK(repeated_summary.layers==summary.layers);
+        CHECK(repeated_summary.contour_segments==summary.contour_segments);CHECK(repeated_summary.hatch_segments==summary.hatch_segments);
+        CHECK(repeated_summary.contour_length_mm==Catch::Approx(summary.contour_length_mm));
+        CHECK(repeated_summary.hatch_length_mm==Catch::Approx(summary.hatch_length_mm));
+        CHECK(repeated_summary.weighted_contour_length_mm==Catch::Approx(summary.contour_length_mm+2.*first_original.contour_length_mm));
+        CHECK(repeated_summary.weighted_fill_length_mm==Catch::Approx(summary.hatch_length_mm+2.*first_original.hatch_length_mm));
+        {
+            VectorReader repeated_reader;REQUIRE(open_zip_reader(&repeated_reader.zip,repeated.string()));
+            REQUIRE(mz_zip_reader_get_num_files(&repeated_reader.zip)==summary.layers+2);
+            auto repeat_text=[&](const std::string& name){
+                const int id=mz_zip_reader_locate_file(&repeated_reader.zip,name.c_str(),nullptr,0);REQUIRE(id>=0);
+                mz_zip_archive_file_stat st{};REQUIRE(mz_zip_reader_file_stat(&repeated_reader.zip,mz_uint(id),&st));
+                std::string bytes(size_t(st.m_uncomp_size),'\0');
+                REQUIRE(mz_zip_reader_extract_to_mem(&repeated_reader.zip,mz_uint(id),bytes.data(),bytes.size(),0));return bytes;
+            };
+            CHECK(repeat_text("manifest.csv").find("geometry_passes,weighted_contour_length_mm,weighted_fill_length_mm")!=std::string::npos);
+            for(size_t i=0;i<summary.layers;++i){
+                const auto plan=print.laser_vector_layer(i,1.,i%2?120.:30.,false,1,.4,false,100.,0.,3);
+                CHECK(repeat_text(sla_laser_vector_entry_name(i))==plan.csv());
+            }
+        }
+
         ScopedTemporaryFile canceled(".zip");
         {
             Zipper zip(canceled.string(),Zipper::NO_COMPRESSION);

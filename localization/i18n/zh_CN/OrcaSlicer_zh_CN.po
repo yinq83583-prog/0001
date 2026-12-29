@@ -44940,3 +44940,12 @@ msgstr "橙红色标识实际长度严格小于阈值（0–100 mm）的填充�
 
 msgid "Short fill segments / length"
 msgstr "短填充线段数量／总长"
+
+msgid "First layer geometric passes (1–10)"
+msgstr "首层几何分析重复次数（1–10）"
+
+msgid "Weights actual first layer geometry length only; ordinary layers remain one pass. No duplicated segments, device timing or commands."
+msgstr "仅加权实际首层几何长度，普通层保持一次。不重复坐标，不包含设备时间或控制指令。"
+
+msgid "Layer geometric passes / weighted length"
+msgstr "本层几何次数／加权长度"

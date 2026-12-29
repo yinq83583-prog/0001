@@ -1167,14 +1167,15 @@ std::string sla_laser_vector_entry_name(size_t layer_index)
     std::ostringstream out;out.imbue(std::locale::classic());
     out<<"layer_"<<std::setw(6)<<std::setfill('0')<<layer_index+1<<".csv";return out.str();
 }
-SLALaserVectorPlan SLAPrint::laser_vector_layer(size_t index,double spacing_mm,double angle_degrees,bool concentric,size_t contour_passes,double contour_gap_mm,bool grid,double density_percent,double short_fill_threshold_mm) const
+SLALaserVectorPlan SLAPrint::laser_vector_layer(size_t index,double spacing_mm,double angle_degrees,bool concentric,size_t contour_passes,double contour_gap_mm,bool grid,double density_percent,double short_fill_threshold_mm,size_t first_layer_passes) const
 {
+    if(first_layer_passes<1||first_layer_passes>10)throw SlicingError("Invalid first layer geometric repetition count.");
     if(!exposure_stack_ready() || index>=m_printer_input.size())
         throw SlicingError(L("SLA layer images are incomplete. Slice the entire plate before exporting."));
     const auto& layer=m_printer_input[index];
     if(layer.slices().empty())throw SlicingError("Invalid merged SLA laser vector layer.");
     auto result=plan_sla_laser_section(layer.transformed_slices(),spacing_mm,angle_degrees,concentric,contour_passes,contour_gap_mm,grid,density_percent,short_fill_threshold_mm);
-    result.layer_index=index;
+    result.layer_index=index;result.first_layer_passes_requested=first_layer_passes;result.geometry_passes=index==0?first_layer_passes:1;
     result.z_mm=unscaled<double>(layer.level())-.5*layer.slices().front().get().layer_height();
     return result;
 }
@@ -1189,6 +1190,7 @@ std::string SLALaserVectorPlan::csv() const
     if(requested_contour_passes!=1||contour_gap_mm!=.4)
         out<<"# Contour passes requested/applied: "<<requested_contour_passes<<'/'<<applied_contour_passes<<"; contour gap mm: "<<contour_gap_mm<<"\n";
     if(short_fill_threshold_mm>0.)out<<"# Short fill classification threshold mm: "<<short_fill_threshold_mm<<"; strict length below threshold; contours excluded.\n";
+    if(first_layer_passes_requested!=1)out<<"# Geometric repetition only; requested first layer passes: "<<first_layer_passes_requested<<"; this layer: "<<geometry_passes<<"; weighted contour/fill/short lengths mm: "<<weighted_contour_length_mm()<<'/'<<weighted_fill_length_mm()<<'/'<<weighted_short_fill_length_mm()<<"; no duplicate coordinate records.\n";
     out<<"layer,z_mm,spacing_mm,angle_degrees,kind,x0_mm,y0_mm,x1_mm,y1_mm";
     if(short_fill_threshold_mm>0.)out<<",segment_length_mm,short_fill";
     out<<'\n';
@@ -1208,8 +1210,9 @@ std::string SLALaserVectorPlan::csv() const
 }
 
 SLALaserVectorStackSummary SLAPrint::export_laser_vector_stack(Zipper& zip,double spacing_mm,double base_angle_degrees,
-    bool alternate,const std::function<bool(size_t,size_t)>& progress,bool concentric,size_t contour_passes,double contour_gap_mm,bool grid,double density_percent,double short_fill_threshold_mm) const
+    bool alternate,const std::function<bool(size_t,size_t)>& progress,bool concentric,size_t contour_passes,double contour_gap_mm,bool grid,double density_percent,double short_fill_threshold_mm,size_t first_layer_passes) const
 {
+    if(first_layer_passes<1||first_layer_passes>10)throw SlicingError("Invalid first layer geometric repetition count.");
     if(!std::isfinite(short_fill_threshold_mm)||short_fill_threshold_mm<0.||short_fill_threshold_mm>100.)
         throw SlicingError("Invalid short fill segment geometry threshold.");
     if(!std::isfinite(density_percent)||density_percent<5.||density_percent>100.)
@@ -1236,13 +1239,14 @@ SLALaserVectorStackSummary SLAPrint::export_laser_vector_stack(Zipper& zip,doubl
     if(grid)manifest<<",grid_primary_segments,grid_cross_segments,grid_cross_angle_degrees";
     if(density_percent!=100.)manifest<<",base_spacing_mm,density_percent";
     if(short_fill_threshold_mm>0.)manifest<<",short_fill_threshold_mm,short_fill_segments,short_fill_length_mm";
+    if(first_layer_passes!=1)manifest<<",geometry_passes,weighted_contour_length_mm,weighted_fill_length_mm,weighted_short_fill_length_mm";
     manifest<<'\n';
     constexpr size_t segment_limit=2000000;
     uint64_t output_bytes=0;
     for(size_t i=0;i<count;++i){
         if(progress && !progress(i,count))return summary;
         if(!unchanged())throw SlicingError("SLA geometry changed during laser vector export.");
-        const auto plan=laser_vector_layer(i,spacing_mm,concentric?0.:sla_laser_vector_angle(base_angle_degrees,alternate,i),concentric,contour_passes,contour_gap_mm,grid,density_percent,short_fill_threshold_mm);
+        const auto plan=laser_vector_layer(i,spacing_mm,concentric?0.:sla_laser_vector_angle(base_angle_degrees,alternate,i),concentric,contour_passes,contour_gap_mm,grid,density_percent,short_fill_threshold_mm,first_layer_passes);
         if(plan.contours.size()+plan.hatches.size()>segment_limit-summary.contour_segments-summary.hatch_segments)
             throw SlicingError("Laser vector stack exceeds total segment limit. Increase spacing or use individual layers.");
         const std::string name=sla_laser_vector_entry_name(i),bytes=plan.csv();
@@ -1254,10 +1258,12 @@ SLALaserVectorStackSummary SLAPrint::export_laser_vector_stack(Zipper& zip,doubl
         if(grid)manifest<<','<<plan.grid_primary_segments<<','<<plan.hatches.size()-plan.grid_primary_segments<<','<<std::fmod(plan.angle_degrees+90.,180.);
         if(density_percent!=100.)manifest<<','<<plan.base_spacing_mm<<','<<plan.density_percent;
         if(short_fill_threshold_mm>0.)manifest<<','<<plan.short_fill_threshold_mm<<','<<plan.short_fill_segments<<','<<plan.short_fill_length_mm;
+        if(first_layer_passes!=1)manifest<<','<<plan.geometry_passes<<','<<plan.weighted_contour_length_mm()<<','<<plan.weighted_fill_length_mm()<<','<<plan.weighted_short_fill_length_mm();
         manifest<<'\n';
         ++summary.layers;summary.contour_segments+=plan.contours.size();summary.hatch_segments+=plan.hatches.size();
         summary.contour_length_mm+=plan.contour_length_mm;summary.hatch_length_mm+=plan.hatch_length_mm;
         summary.short_fill_segments+=plan.short_fill_segments;summary.short_fill_length_mm+=plan.short_fill_length_mm;
+        summary.weighted_contour_length_mm+=plan.weighted_contour_length_mm();summary.weighted_fill_length_mm+=plan.weighted_fill_length_mm();summary.weighted_short_fill_length_mm+=plan.weighted_short_fill_length_mm();
         summary.peak_area_mm2=std::max(summary.peak_area_mm2,plan.area_mm2);
     }
     if(progress && !progress(count,count))return summary;
@@ -1277,6 +1283,7 @@ SLALaserVectorStackSummary SLAPrint::export_laser_vector_stack(Zipper& zip,doubl
     if(grid)readme<<"Mode: cross-grid independent clipped fill sets; cross angle (deg): "<<std::fmod(base_angle_degrees+90.,180.)<<"\n";
     if(density_percent!=100.)readme<<"Base spacing (mm): "<<spacing_mm<<"\nGeometric fill density (percent): "<<density_percent<<"\nEffective spacing (mm): "<<spacing_mm*(100./density_percent)<<"\n";
     if(short_fill_threshold_mm>0.)readme<<"Short fill threshold (mm): "<<short_fill_threshold_mm<<"\nShort fill segments: "<<summary.short_fill_segments<<"\nShort fill length (mm): "<<summary.short_fill_length_mm<<"\nClassification only; no speed, power or device settings.\n";
+    if(first_layer_passes!=1)readme<<"Geometric first-layer repetition only: "<<first_layer_passes<<"\nOrdinary layers: 1\nWeighted contour length (mm): "<<summary.weighted_contour_length_mm<<"\nWeighted fill length (mm): "<<summary.weighted_fill_length_mm<<"\nWeighted short fill length (mm): "<<summary.weighted_short_fill_length_mm<<"\nNo duplicated coordinate records or device timing/commands.\n";
     if(custom_contours)readme<<"Requested contour passes: "<<contour_passes<<"\nContour gap (mm): "<<contour_gap_mm<<"\nApplied counts per layer are in manifest.csv. Empty offsets retain the last nonempty fill region.\n";
     const std::string note=readme.str();zip.add_entry("README.txt",note.data(),note.size());
     summary.complete=true;return summary;

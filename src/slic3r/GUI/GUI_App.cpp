@@ -10176,6 +10176,76 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual short fill stack differs from native merged geometry");
                     }
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual short fill length classification orange preview CSV and ZIP matched merged layers without changing geometry";
+                    if(report.layers.size()<2)throw std::runtime_error("Actual merged stack lacks ordinary layer");
+                    const auto repeated_first=plater_->sla_print().laser_vector_layer(0,.5,0.,false,1,.4,false,100.,0.,3);
+                    const auto repeated_normal=plater_->sla_print().laser_vector_layer(1,.5,0.,false,1,.4,false,100.,0.,3);
+                    if(repeated_first.geometry_passes!=3||repeated_normal.geometry_passes!=1||
+                       repeated_first.contour_length_mm+repeated_first.hatch_length_mm<=0.)
+                        throw std::runtime_error("Actual first layer geometric repeat fixture unsuitable");
+                    const auto repeated_output=into_path(model_path).parent_path()/"workspace-laser-vector-first-pass.csv";
+                    const auto repeated_stack_output=into_path(model_path).parent_path()/"workspace-laser-vector-first-pass.zip";
+                    if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT",from_path(repeated_output))||
+                       !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_STACK_OUTPUT",from_path(repeated_stack_output)))
+                        throw std::runtime_error("Cannot set first pass GUI output paths");
+                    auto repeated_checked=std::make_shared<bool>(false);
+                    CallAfter([repeated_checked,first_length=repeated_first.weighted_contour_length_mm()+repeated_first.weighted_fill_length_mm(),normal_length=repeated_normal.weighted_contour_length_mm()+repeated_normal.weighted_fill_length_mm()]{
+                        auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-laser-dialog"));
+                        if(!dialog)return;
+                        auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-layer",dialog));
+                        auto* passes=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-first-passes",dialog));
+                        auto* calculate=wxWindow::FindWindowByName("entropy-sla-laser-calculate",dialog);
+                        auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-laser-preview",dialog));
+                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-detail",dialog));
+                        auto* save=wxWindow::FindWindowByName("entropy-sla-laser-save",dialog);
+                        auto* stack=wxWindow::FindWindowByName("entropy-sla-laser-stack-save",dialog);
+                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-laser-status",dialog));
+                        if(layer&&passes&&calculate&&preview&&detail&&save&&stack&&status){
+                            layer->SetValue(1);passes->SetValue(3);
+                            wxSpinEvent event(wxEVT_SPINCTRL,passes->GetId());event.SetEventObject(passes);passes->GetEventHandler()->ProcessEvent(event);
+                            const bool stale=!save->IsEnabled();
+                            auto click=[](wxWindow* button){wxCommandEvent e(wxEVT_BUTTON,button->GetId());e.SetEventObject(button);button->GetEventHandler()->ProcessEvent(e);};
+                            click(calculate);
+                            const bool first_ok=stale&&preview->GetBitmap().IsOk()&&save->IsEnabled()&&
+                                detail->GetValue().Contains(_L("Layer geometric passes / weighted length")+wxString::Format(": 3, %.4f mm",first_length));
+                            layer->SetValue(2);click(calculate);
+                            const bool ordinary_ok=preview->GetBitmap().IsOk()&&save->IsEnabled()&&
+                                detail->GetValue().Contains(_L("Layer geometric passes / weighted length")+wxString::Format(": 1, %.4f mm",normal_length));
+                            layer->SetValue(1);click(calculate);
+                            if(first_ok&&ordinary_ok&&save->IsEnabled()){
+                                click(save);
+                                if(status->GetLabel().Contains(_L("Vector analysis CSV saved. Not a printer job."))){
+                                    click(stack);*repeated_checked=status->GetLabel().Contains(_L("Complete vector analysis ZIP saved. Not a printer job."));
+                                }
+                            }
+                        }
+                        dialog->EndModal(*repeated_checked?wxID_OK:wxID_CANCEL);
+                    });
+                    wxCommandEvent repeated_click(wxEVT_BUTTON,vector_button->GetId());repeated_click.SetEventObject(vector_button);
+                    vector_button->GetEventHandler()->ProcessEvent(repeated_click);
+                    if(!*repeated_checked||file_bytes(repeated_output)!=repeated_first.csv())
+                        throw std::runtime_error("Actual first layer weighted geometry preview or CSV mismatch");
+                    {
+                        struct Reader {mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+                        if(!open_zip_reader(&reader.zip,repeated_stack_output.string())||
+                           mz_zip_reader_get_num_files(&reader.zip)!=report.layers.size()+2)
+                            throw std::runtime_error("Actual first layer weighted stack missing layers");
+                        auto extract=[&](const std::string& name){
+                            const int idx=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);
+                            mz_zip_archive_file_stat st{};
+                            if(idx<0||!mz_zip_reader_file_stat(&reader.zip,mz_uint(idx),&st)||st.m_uncomp_size>50000000)
+                                throw std::runtime_error("Actual weighted stack invalid entry");
+                            std::string out(size_t(st.m_uncomp_size),'\0');
+                            if(!mz_zip_reader_extract_to_mem(&reader.zip,mz_uint(idx),out.data(),out.size(),0))
+                                throw std::runtime_error("Cannot read actual weighted stack");
+                            return out;
+                        };
+                        if(extract("manifest.csv").find("geometry_passes,weighted_contour_length_mm,weighted_fill_length_mm")==std::string::npos)
+                            throw std::runtime_error("Weighted first layer geometry absent from stack manifest");
+                        for(size_t k=0;k<report.layers.size();++k)
+                            if(extract(sla_laser_vector_entry_name(k))!=plater_->sla_print().laser_vector_layer(k,.5,0.,false,1,.4,false,100.,0.,3).csv())
+                                throw std::runtime_error("Actual weighted stack differs from native merged geometry");
+                    }
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual first layer geometric repeat workload and ordinary layer unchanged CSV ZIP matched merged layers";
                     timer->Start(1800);
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: LCD exposure ZIP completed, layers=" <<
                         plater_->sla_print().print_layers().size();

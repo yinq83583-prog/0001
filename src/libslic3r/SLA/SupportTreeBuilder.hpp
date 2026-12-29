@@ -259,6 +259,7 @@ class SupportTreeBuilder: public SupportTree {
     size_t m_pillar_width_requested=0,m_pillar_width_applied=0;
     size_t m_pillar_shape_requested=0,m_pillar_shape_applied=0;
     size_t m_pillar_bottom_requested=0,m_pillar_bottom_applied=0;
+    size_t m_pillar_styles_requested=0,m_pillar_styles_applied=0;
     PedestalSizeReport m_pedestal_sizes;
     size_t m_head_width_requested=0,m_head_width_applied=0;
     bool m_head_width_limited=false,m_head_width_blocked=false;

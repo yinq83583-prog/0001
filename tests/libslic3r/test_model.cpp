@@ -3407,6 +3407,54 @@ TEST_CASE("SLA independent native needle contact terminal preserves its centerli
     Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));check_reopened(old);
 }
 
+TEST_CASE("SLA original native shaft styles use the actual contact radius and preserve original pillar connections", "[Model][SLA]")
+{
+    const auto cube=make_cube(20,20,10);
+    const sla::SupportPoints pts{sla::SupportPoint(Vec3f(6,10,0),.3f,false)};
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=18.;cfg.ground_facing_only=true;
+    cfg.head_front_radius_mm=.3;cfg.head_penetration_mm=.25;cfg.head_width_mm=1.;cfg.head_back_radius_mm=.5;
+    const auto baseline=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(baseline);
+    const auto head=baseline->head_width_report();REQUIRE(head.heads.size()==1);
+    const auto before=baseline->member_clearance_report();const auto needle=std::find_if(before.inspections.begin(),before.inspections.end(),[](const auto& r){return r.member.kind==sla::SupportMemberKind::Pillar;});
+    REQUIRE(needle!=before.inspections.end());const auto key=sla::crossbrace_axis_key(needle->member.start,needle->member.end);REQUIRE(key);
+    const double nominal=needle->member.start_radius,tip=head.heads.front().front_diameter/2.;
+    REQUIRE(nominal>tip);
+    std::string encoded;
+    for(int style=1;style<=3;++style){
+        cfg.crossbrace_width_overrides.clear();REQUIRE(sla::edit_pillar_style_override(cfg.crossbrace_width_overrides,*key,style));
+        encoded=sla::serialize_crossbrace_width_overrides(cfg.crossbrace_width_overrides);REQUIRE(encoded.rfind("v7 ",0)==0);
+        std::vector<sla::CrossbraceWidthOverride> decoded;REQUIRE(sla::parse_crossbrace_width_overrides(encoded,decoded));REQUIRE(decoded.size()==1);CHECK(decoded.front().pillar_style==style);
+        REQUIRE(sla::edit_pedestal_boss_override(decoded,*key,50,200));REQUIRE(sla::edit_pedestal_boss_override(decoded,*key,0,0));REQUIRE(decoded.size()==1);CHECK(decoded.front().pillar_style==style);
+        REQUIRE(sla::edit_pillar_style_override(decoded,*key,0));CHECK(decoded.empty());
+        const auto modified=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(modified);
+        const auto report=modified->member_clearance_report();REQUIRE(report.pillar_styles_requested==1);REQUIRE(report.pillar_styles_applied==1);
+        const auto found=std::find_if(report.inspections.begin(),report.inspections.end(),[&](const auto& r){return r.member.kind==sla::SupportMemberKind::Pillar&&sla::crossbrace_axis_key(r.member.start,r.member.end)==key;});REQUIRE(found!=report.inspections.end());
+        const double top=style==1?nominal:style==2?std::min(nominal,std::max(tip,.65*nominal)):std::min(nominal,tip);
+        const double bottom=style==3?tip:nominal;
+        CHECK(found->member.start_radius==Catch::Approx(top));CHECK(found->member.end_radius==Catch::Approx(bottom));
+        const auto after=modified->head_width_report();REQUIRE(after.heads.size()==1);CHECK(after.heads.front().contact.isApprox(head.heads.front().contact,1.e-7));CHECK(after.heads.front().width==Catch::Approx(head.heads.front().width));
+        const double v=std::abs(its_volume(modified->retrieve_mesh(sla::MeshType::Support))),v0=std::abs(its_volume(baseline->retrieve_mesh(sla::MeshType::Support)));
+        if(style==1)CHECK(v==Catch::Approx(v0).margin(.0001));else CHECK(v<v0);
+    }
+    sla::SupportTreeBuilder unrelated;const Vec3d base(3,3,-10);unrelated.add_pillar(base,8.,.5);unrelated.ground_level=-10.;
+    const auto unrelated_key=sla::crossbrace_axis_key(base,base+Vec3d(0,0,8));REQUIRE(unrelated_key);
+    std::vector<sla::CrossbraceWidthOverride> no_head;REQUIRE(sla::edit_pillar_style_override(no_head,*unrelated_key,3));
+    unrelated.apply_pillar_width_overrides(sla::IndexedMesh(cube.its),no_head,.02);REQUIRE_FALSE(unrelated.merge_and_cleanup().indices.empty());
+    CHECK(unrelated.member_clearance_report().pillar_styles_requested==1);CHECK(unrelated.member_clearance_report().pillar_styles_applied==0);
+    Model project;auto* object=project.add_object();object->add_volume(cube,false);object->add_instance();
+    object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(encoded));
+    ScopedSlic3rTemporaryDir temp("entropy_pillar_style_3mf");project.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    const auto native=(temp.path()/"style-native.3mf").string();StoreParams sp;sp.path=native.c_str();sp.model=&project;sp.config=&config;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&loaded,&ctxt,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==1);const auto* saved=reopened.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(saved);CHECK(saved->value==encoded);
+    const auto legacy=(temp.path()/"style-legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&project,&config,false));
+    Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));
+    REQUIRE(old.objects.size()==1);const auto* old_saved=old.objects.front()->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");REQUIRE(old_saved);CHECK(old_saved->value==encoded);
+}
+
 TEST_CASE("SLA independently dimensioned native top connecting section retains the original terminal and real seam", "[Model][SLA]")
 {
     const auto maximum=sla::head_connector_nominal_diameters(.3,.5,1.,45);REQUIRE(maximum[0]>.2);REQUIRE(maximum[1]>.2);

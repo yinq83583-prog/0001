@@ -44787,3 +44787,30 @@ msgstr "连接段直径超出已经验证的原生轮廓。"
 
 msgid "Edit the connecting width (0–5 mm), terminal shape, and independent lower/upper connecting diameters of a real manually saved native contact head. Zero diameter is automatic; the two actual sections must remain within the verified original taper. The original seam, centerline and penetration plane are retained. Unverified changes retain the original tree. Verify printing strength separately."
 msgstr "编辑实际手动支撑头的连接宽度（0–5 mm）、接触头形状及独立上下端连接段直径。0 为自动；两处实体截面须位于已验证的原锥形轮廓内。保持原接缝、轴线与嵌入平面，未验证的修改保留原支撑树。实物打印强度需另行验证。"
+
+msgid "Native pillar style"
+msgstr "原生支撑柱样式"
+
+msgid "Custom dimensions"
+msgstr "自定义尺寸"
+
+msgid "Standard shaft"
+msgstr "标准柱"
+
+msgid "Tapered shaft style"
+msgstr "锥形柱"
+
+msgid "Fine needle shaft style"
+msgstr "细针柱"
+
+msgid "Native pillar style requests"
+msgstr "柱样式请求"
+
+msgid "Native pillar styles applied"
+msgstr "柱样式已应用"
+
+msgid "Unverified pillar styles retain the original shaft."
+msgstr "未验证的支撑柱样式保留原柱体。"
+
+msgid "Tapered and fine needle styles require one real direct contact head and preserve all original connections. Use miniature supports for two-ended model-to-model contacts."
+msgstr "锥形及细针柱须有唯一实际直接接触头，并保留全部原连接。双端非平台接触请使用微型支撑。"

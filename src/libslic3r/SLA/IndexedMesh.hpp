@@ -227,6 +227,7 @@ struct CrossbraceWidthOverride {
     int pillar_shape=0; // v4 independent real vertical section
     int pillar_bottom_percent=0; // v5 relative to actual generated top side/diameter
     int boss_height_cmm=0,boss_diameter_cmm=0; // v6 actual independent bottom boss, 0 diameter automatic
+    int pillar_style=0; // v7 0 custom, 1 standard, 2 tapered, 3 fine needle
 };
 struct PedestalSizeInspection {
     CrossbraceAxisKey axis{};
@@ -260,6 +261,7 @@ std::string serialize_crossbrace_width_overrides(const std::vector<CrossbraceWid
 bool edit_crossbrace_width_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& key,int percent);
 bool edit_pillar_bottom_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int percent);
 bool edit_pillar_shape_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int shape);
+bool edit_pillar_style_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int style);
 bool edit_pedestal_size_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int diameter_percent,int height_percent,int shape=0);
 bool edit_pedestal_boss_override(std::vector<CrossbraceWidthOverride>& entries,const CrossbraceAxisKey& axis,int height_cmm,int diameter_cmm);
 // Enlarges a single generated vertical pillar without moving its endpoint
@@ -498,6 +500,7 @@ struct SupportMemberClearanceReport {
     size_t pillar_width_overrides_requested=0,pillar_width_overrides_applied=0;
     size_t pillar_shape_overrides_requested=0,pillar_shape_overrides_applied=0;
     size_t pillar_bottom_overrides_requested=0,pillar_bottom_overrides_applied=0;
+    size_t pillar_styles_requested=0,pillar_styles_applied=0;
     size_t candidate_pairs = 0, body_proximity_pairs = 0, end_region_pairs = 0;
     bool evaluated = false, limited = false;
     std::vector<SupportMemberInspection> inspections; // first 500 valid, actual source order

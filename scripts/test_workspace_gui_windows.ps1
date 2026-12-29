@@ -226,6 +226,7 @@ try {
                 $log -notmatch 'Workspace smoke: actual connected native pillar diameter reduced through real member editor and undo restored ordinary support' -or
                 $log -notmatch 'Workspace smoke: actual selected native square shaft retained physical side and connections and undo restored round pillar' -or
                 $log -notmatch 'Workspace smoke: actual independent lower pillar diameter produced tapered native shaft and undo restored constant diameter' -or
+                $log -notmatch 'Workspace smoke: actual native tapered and fine needle shaft styles used the physical contact radius and each undo restored nominal shaft' -or
                 $log -notmatch 'Workspace smoke: actual cross-model miniature candidate review identified two real instances and drew three native members without writing supports' -or
                 $log -notmatch 'Workspace smoke: actual exact cross-model candidate replay produced native closed solid volume and enabled STL export without modifying source' -or
                 $log -notmatch 'Workspace smoke: actual cross-model support add saved two identities and native exposure geometry, undo restored original plate' -or

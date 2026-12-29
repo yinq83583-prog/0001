@@ -239,11 +239,12 @@ void SupportTreeBuilder::add_pillar_base(long pid, double baseheight, double rad
 void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
     const std::vector<CrossbraceWidthOverride>& requests,double safety_mm)
 {
-    m_pillar_width_requested=0;m_pillar_width_applied=0;m_pillar_bottom_requested=0;m_pillar_bottom_applied=0;
+    m_pillar_width_requested=0;m_pillar_width_applied=0;m_pillar_bottom_requested=0;m_pillar_bottom_applied=0;m_pillar_styles_requested=0;m_pillar_styles_applied=0;
+    for(const auto& req:requests)if(req.pillar_style>0)++m_pillar_styles_requested;
     for(const auto& req:requests)if(req.pillar_bottom_percent>0)++m_pillar_bottom_requested;
     for(const auto& req:requests)if(req.percent>0&&req.axis[0]==req.axis[3] && req.axis[1]==req.axis[4] && req.axis[2]<req.axis[5])
         ++m_pillar_width_requested;
-    if((!m_pillar_width_requested&&!m_pillar_bottom_requested) || requests.size()>64 ||
+    if((!m_pillar_width_requested&&!m_pillar_bottom_requested&&!m_pillar_styles_requested) || requests.size()>64 ||
         m_pillars.size()+m_crossbridges.size()+m_bridges.size()+m_diffbridges.size()>50000)return;
     std::vector<SupportMember> actual;actual.reserve(m_pillars.size()+m_crossbridges.size()+m_bridges.size()+m_diffbridges.size());
     for(const auto& p:m_pillars)actual.push_back({p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar});
@@ -365,6 +366,33 @@ void SupportTreeBuilder::apply_pillar_width_overrides(const IndexedMesh& model,
             m_pillars[matched].r=radius;
             actual[matched].start_radius=actual[matched].end_radius=radius;
             ++m_pillar_width_applied;m_meshcache_valid=false;
+        }
+    }
+    // Original support style formulas on a real native vertical pillar.
+    // Apply one atomic profile so reducing the top never temporarily
+    // disconnects the original lower attachment.
+    for(const auto& request:requests){
+        if(ctl().cancelfn)ctl().cancelfn();
+        if(request.pillar_style<1||request.pillar_style>3||request.percent||request.pillar_bottom_percent)continue;
+        size_t index=m_pillars.size(),count=0;
+        for(size_t i=0;i<m_pillars.size();++i)
+            if(crossbrace_axis_key(m_pillars[i].startpoint(),m_pillars[i].endpoint())==std::optional<CrossbraceAxisKey>{request.axis}){index=i;++count;}
+        if(count!=1)continue;
+        auto& pillar=m_pillars[index];
+        if(request.pillar_style==1){++m_pillar_styles_applied;continue;}
+        // A tree trunk or an indirectly routed junction has no unambiguous
+        // single physical contact-tip diameter. Never fabricate its style.
+        if(!pillar.starts_from_head)continue;
+        const Head* head=nullptr;size_t matches=0;
+        for(const auto& h:m_heads)if(h.is_valid()&&h.id==pillar.start_junction_id&&(h.junction_point()-pillar.startpoint()).norm()<.001){head=&h;++matches;}
+        if(matches!=1||!head||!std::isfinite(head->r_pin_mm)||head->r_pin_mm<=1.e-6)continue;
+        const double nominal=pillar.r,tip=head->r_pin_mm;
+        const double upper=request.pillar_style==2?std::min(nominal,std::max(tip,nominal*.65)):std::min(nominal,tip);
+        const double lower=request.pillar_style==2?pillar.bottom_radius():upper;
+        if(upper<=0.||lower<=0.||upper>nominal||lower>pillar.bottom_radius())continue;
+        if((upper>=nominal&&lower>=pillar.bottom_radius())||preserve_joints(index,upper,lower)){
+            pillar.r=upper;pillar.lower_r=lower;actual[index].start_radius=upper;actual[index].end_radius=lower;
+            ++m_pillar_styles_applied;m_meshcache_valid=false;
         }
     }
     // Taper is independent of the already regenerated top diameter.
@@ -1212,6 +1240,7 @@ SupportMemberClearanceReport SupportTreeBuilder::member_clearance_report() const
     report.pillar_width_overrides_applied=m_pillar_width_applied;
     report.pillar_shape_overrides_requested=m_pillar_shape_requested;report.pillar_shape_overrides_applied=m_pillar_shape_applied;
     report.pillar_bottom_overrides_requested=m_pillar_bottom_requested;report.pillar_bottom_overrides_applied=m_pillar_bottom_applied;
+    report.pillar_styles_requested=m_pillar_styles_requested;report.pillar_styles_applied=m_pillar_styles_applied;
     return report;
 }
 

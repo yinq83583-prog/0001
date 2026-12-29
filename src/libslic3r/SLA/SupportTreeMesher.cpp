@@ -285,10 +285,11 @@ indexed_triangle_set pinhead(double r_pin,
         for(size_t k=0;k<2;++k){
             const double nominal=(1.-t[k])*r0+t[k]*r1;
             const double chosen=requested[k]>0.?requested[k]/2.:nominal;
-            // Independent dimensions may not expand beyond the verified
-            // original cone envelope. Any larger value is unverified.
-            if(!std::isfinite(chosen)||chosen<=1.e-6||chosen>nominal+1.e-6)return {};
-            const double radius=std::min(chosen,nominal),z=(1.-t[k])*z0+t[k]*z1;
+            // Enlarged candidate geometry is bounded to 150% of the
+            // actual nominal section. The complete native tree separately
+            // verifies real model and support-component clearance.
+            if(!std::isfinite(chosen)||chosen<=1.e-6||chosen>1.5*nominal+1.e-6)return {};
+            const double radius=chosen,z=(1.-t[k])*z0+t[k]*z1;
             rings[k+1]=mesh.vertices.size();
             for(size_t i=0;i<n;++i){
                 // Same angular slots as the original seam: keep exact XY

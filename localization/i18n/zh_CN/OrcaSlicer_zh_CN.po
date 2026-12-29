@@ -44814,3 +44814,12 @@ msgstr "未验证的支撑柱样式保留原柱体。"
 
 msgid "Tapered and fine needle styles require one real direct contact head and preserve all original connections. Use miniature supports for two-ended model-to-model contacts."
 msgstr "锥形及细针柱须有唯一实际直接接触头，并保留全部原连接。双端非平台接触请使用微型支撑。"
+
+msgid "Connecting diameter exceeds 150% of nominal."
+msgstr "连接段直径超出名义值的 150%。"
+
+msgid "Actual connecting diameters (nominal)"
+msgstr "实际连接段直径（名义值）"
+
+msgid "Edit the connecting width (0–5 mm), terminal shape, and independent lower/upper connecting diameters of a real manually saved native contact head. Zero is automatic. Enlargement up to 150% of nominal is allowed only after verifying real model and other support components are clear. The original seam, centerline and penetration plane are retained. Unverified changes retain the original tree. Verify printing strength separately."
+msgstr "编辑实际手动支撑头的连接宽度（0–5 mm）、接触形状及独立上下端连接直径。0 为自动。直径可扩大至名义值的 150%，但须先验证实际模型与其他支撑构件无冲突。保持原接缝、轴线及嵌入平面。未验证修改保留原支撑树。实物打印强度须另行验证。"

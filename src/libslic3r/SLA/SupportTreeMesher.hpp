@@ -70,6 +70,30 @@ inline indexed_triangle_set get_mesh(const Head &h, size_t steps)
     return mesh;
 }
 
+// Closed solid of the actual four-ring connecting section, without
+// either spherical head cap. This is deliberately conservative for
+// expanded-profile clearance: the whole connector, not only the delta.
+inline indexed_triangle_set head_connector_solid(const Head& h,size_t steps=45)
+{
+    if((h.connector_lower<=0.&&h.connector_upper<=0.)||steps<3)return {};
+    const auto actual=get_mesh(h,steps);if(actual.vertices.size()<4*steps)return {};
+    const double distance=h.r_back_mm+h.r_pin_mm+h.width_mm;
+    if(!std::isfinite(distance)||distance<=0.)return {};
+    const double phi=PI/2.-std::acos((h.r_back_mm-h.r_pin_mm)/distance);
+    const auto rear=sphere(h.r_back_mm,make_portion(0,PI/2.+phi),2.*PI/steps);
+    if(rear.vertices.size()<steps||rear.vertices.size()+steps>actual.vertices.size()-2*steps)return {};
+    const std::array<size_t,4> rings={rear.vertices.size()-steps,actual.vertices.size()-2*steps,actual.vertices.size()-steps,rear.vertices.size()};
+    indexed_triangle_set solid;solid.vertices.reserve(4*steps);solid.indices.reserve(8*steps-4);
+    for(size_t k=0;k<4;++k)for(size_t i=0;i<steps;++i)solid.vertices.push_back(actual.vertices[rings[k]+i]);
+    for(size_t k=0;k<3;++k)for(size_t i=0;i<steps;++i){
+        const size_t j=(i+1)%steps;
+        const coord_t a=coord_t(k*steps+i),b=coord_t(k*steps+j),c=coord_t((k+1)*steps+i),d=coord_t((k+1)*steps+j);
+        solid.indices.emplace_back(a,b,d);solid.indices.emplace_back(a,d,c);
+    }
+    for(size_t i=1;i+1<steps;++i){solid.indices.emplace_back(0,coord_t(i+1),coord_t(i));solid.indices.emplace_back(coord_t(3*steps),coord_t(3*steps+i),coord_t(3*steps+i+1));}
+    return solid;
+}
+
 inline indexed_triangle_set get_mesh(const Pedestal &p, size_t steps);
 inline indexed_triangle_set get_mesh(const Pillar &p, size_t steps)
 {

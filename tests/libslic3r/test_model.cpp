@@ -3465,7 +3465,7 @@ TEST_CASE("SLA independently dimensioned native top connecting section retains t
     for(size_t i=0;i<original.vertices.size();++i)CHECK(shaped.vertices[i].isApprox(original.vertices[i],1.e-7));
     for(size_t i=0;i<90;++i)CHECK(shaped.vertices[original.vertices.size()+i].head<2>().norm()==Catch::Approx((i<45?lower:upper)/2.).margin(1.e-6));
     CHECK(std::abs(its_volume(shaped))<std::abs(its_volume(original)));
-    CHECK(sla::pinhead(.3,.5,1.,45,0,maximum[0]+.1,upper).indices.empty());
+    CHECK(sla::pinhead(.3,.5,1.,45,0,1.5*maximum[0]+.1,upper).indices.empty());
     const auto cube=make_cube(20,20,10);
     const sla::SupportPoints pts{sla::SupportPoint(Vec3f(6,10,0),.3f,false),sla::SupportPoint(Vec3f(12,10,0),.3f,false)};
     sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=18.;cfg.ground_facing_only=true;
@@ -3490,7 +3490,7 @@ TEST_CASE("SLA independently dimensioned native top connecting section retains t
         CHECK(found->connector_upper==Catch::Approx(old.id==chosen.id?d1:old.connector_upper));
     }
     CHECK(std::abs(its_volume(modified->retrieve_mesh(sla::MeshType::Support)))<std::abs(its_volume(baseline->retrieve_mesh(sla::MeshType::Support))));
-    REQUIRE(sla::edit_head_connector_request(cfg.manual_head_widths,chosen.contact,chosen.connector_lower_max+.1,d1));
+    REQUIRE(sla::edit_head_connector_request(cfg.manual_head_widths,chosen.contact,1.5*chosen.connector_lower_max+.1,d1));
     const auto blocked=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(blocked);
     CHECK(blocked->head_width_report().blocked);CHECK(blocked->head_width_report().applied==0);
     CHECK(std::abs(its_volume(blocked->retrieve_mesh(sla::MeshType::Support)))==Catch::Approx(std::abs(its_volume(baseline->retrieve_mesh(sla::MeshType::Support)))).margin(.0001));
@@ -3514,6 +3514,38 @@ TEST_CASE("SLA independently dimensioned native top connecting section retains t
     check_reopened(reopened);
     const auto legacy=(temp.path()/"connector-legacy.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&project,&config,false));
     Model old;DynamicPrintConfig old_config;ConfigSubstitutionContext old_ctxt{ForwardCompatibilitySubstitutionRule::Enable};REQUIRE(load_3mf(legacy.c_str(),old_config,old_ctxt,&old,false));check_reopened(old);
+}
+
+TEST_CASE("SLA native expanded connecting section requires real model and component disjoint clearance", "[Model][SLA]")
+{
+    const auto cube=make_cube(20,20,10);const sla::SupportPoints pts{sla::SupportPoint(Vec3f(6,10,0),.3f,false),sla::SupportPoint(Vec3f(12,10,0),.3f,false)};
+    sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=18.;cfg.ground_facing_only=true;
+    cfg.head_front_radius_mm=.3;cfg.head_penetration_mm=.25;cfg.head_width_mm=1.;cfg.head_back_radius_mm=.5;
+    const auto baseline=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(baseline);
+    const auto before=baseline->head_width_report();REQUIRE(before.heads.size()==2);const auto chosen=before.heads.front();
+    const double d0=chosen.connector_lower_max*1.2,d1=chosen.connector_upper_max*1.15;
+    REQUIRE(sla::edit_head_connector_request(cfg.manual_head_widths,chosen.contact,d0,d1));
+    const auto modified=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(modified);
+    const auto report=modified->head_width_report();REQUIRE(report.applied==1);CHECK_FALSE(report.blocked);REQUIRE(report.heads.size()==2);
+    for(const auto& h:report.heads)if(h.id==chosen.id){
+        CHECK(h.contact.isApprox(chosen.contact,1.e-7));CHECK(h.direction.isApprox(chosen.direction,1.e-7));
+        CHECK(h.width==Catch::Approx(chosen.width));CHECK(h.penetration==Catch::Approx(chosen.penetration));
+        CHECK(h.connector_lower==Catch::Approx(d0));CHECK(h.connector_upper==Catch::Approx(d1));
+    }
+    CHECK(std::abs(its_volume(modified->retrieve_mesh(sla::MeshType::Support)))>std::abs(its_volume(baseline->retrieve_mesh(sla::MeshType::Support))));
+    auto* builder=dynamic_cast<sla::SupportTreeBuilder*>(modified.get());REQUIRE(builder);
+    const auto& heads=builder->actual_completed_heads();const auto actual=std::find_if(heads.begin(),heads.end(),[&](const auto& h){return size_t(h.id)==chosen.id;});REQUIRE(actual!=heads.end());
+    const auto connector=sla::head_connector_solid(*actual);REQUIRE(connector.vertices.size()==180);REQUIRE(connector.indices.size()==356);
+    CHECK(builder->verify_head_connector_expansion(sla::IndexedMesh(cube.its),*actual));
+    // An actual small solid at the real expanded outer ring is not a
+    // fabricated collision flag. The complete connector must reject it.
+    auto obstacle=make_cube(.04,.04,.04);const Vec3f point=connector.vertices[45];
+    obstacle.translate(point.x()-.02f,point.y()-.02f,point.z()-.02f);
+    auto blocked_model=cube;blocked_model.merge(obstacle);
+    CHECK_FALSE(builder->verify_head_connector_expansion(sla::IndexedMesh(blocked_model.its),*actual));
+    REQUIRE(sla::edit_head_connector_request(cfg.manual_head_widths,chosen.contact,1.5*chosen.connector_lower_max+.1,d1));
+    const auto rejected=sla::SupportTree::create(sla::SupportableMesh(cube.its,pts,cfg));REQUIRE(rejected);
+    CHECK(rejected->head_width_report().blocked);CHECK(rejected->head_width_report().applied==0);
 }
 
 TEST_CASE("SLA native cone cylindrical and square independent contact terminals have distinct actual geometry and saved physical contact", "[Model][SLA]")

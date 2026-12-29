@@ -126,7 +126,7 @@ SupportTree::UPtr SupportTree::create(const SupportableMesh &sm,
         if(count!=1||!desired.emplace(match->id,r).second)return reject();
         if(r.connector_lower>0.||r.connector_upper>0.){
             const auto limit=head_connector_nominal_diameters(match->r_pin_mm,match->r_back_mm,r.width<0.?match->width_mm:r.width,45);
-            if(r.connector_lower>limit[0]+1.e-6||r.connector_upper>limit[1]+1.e-6)return reject();
+            if(r.connector_lower>1.5*limit[0]+1.e-6||r.connector_upper>1.5*limit[1]+1.e-6)return reject();
         }
     }
 
@@ -146,10 +146,11 @@ SupportTree::UPtr SupportTree::create(const SupportableMesh &sm,
         const auto& next=*found->second;const auto wanted=desired.find(old.id);
         if(wanted!=desired.end()&&(wanted->second.connector_lower>0.||wanted->second.connector_upper>0.)){
             const auto max_d=head_connector_nominal_diameters(next.r_pin_mm,next.r_back_mm,next.width_mm,45);
-            if(next.connector_lower>max_d[0]+1.e-6||next.connector_upper>max_d[1]+1.e-6)return reject();
+            if(next.connector_lower>1.5*max_d[0]+1.e-6||next.connector_upper>1.5*max_d[1]+1.e-6)return reject();
             const auto selected=pinhead(next.r_pin_mm,next.r_back_mm,next.width_mm,45,next.tip_shape,next.connector_lower,next.connector_upper);
             const auto old_profile=pinhead(next.r_pin_mm,next.r_back_mm,next.width_mm,45,next.tip_shape);
             if(selected.indices.empty()||selected.vertices.size()!=old_profile.vertices.size()+90)return reject();
+            if((next.connector_lower>max_d[0]+1.e-6||next.connector_upper>max_d[1]+1.e-6)&&!changed->verify_head_connector_expansion(sm.emesh,next))return reject();
         }
         if(wanted!=desired.end()&&wanted->second.tip_shape>=2){
             // Validate the actual native profile rather than trusting metadata

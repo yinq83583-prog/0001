@@ -1207,6 +1207,53 @@ CrossbraceModelRepairReport propose_crossbrace_model_repairs(const TriangleMesh&
     return report;
 }
 
+bool SupportTreeBuilder::verify_head_connector_expansion(const IndexedMesh& model,const Head& selected)
+{
+    if(!m_member_metadata_ready||m_meshcache_steps!=45||m_completed_members.size()>5000||m_completed_heads.size()>2000)return false;
+    const auto* source=model.get_triangle_mesh();if(!source||source->indices.empty())return false;
+    auto raw=head_connector_solid(selected,m_meshcache_steps);
+    auto prepare=[](indexed_triangle_set& mesh){
+        if(mesh.vertices.empty()||mesh.indices.empty()||
+           std::any_of(mesh.vertices.begin(),mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite();})||
+           std::any_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();}))return false;
+        its_merge_vertices(mesh);its_remove_degenerate_faces(mesh);return !mesh.indices.empty();
+    };
+    if(!prepare(raw))return false;
+    const TriangleMesh connector(std::move(raw));
+    const double connector_volume=its_volume(connector.its);if(!std::isfinite(connector_volume)||connector_volume<=1.e-8)return false;
+    const auto box=connector.bounding_box();size_t components=0,faces=0,near_pairs=0;
+    const SupportPoints no_tips;
+    auto clear=[&](const indexed_triangle_set& source_mesh){
+        if(ctl().cancelfn)ctl().cancelfn();
+        if(++components>10000||source_mesh.indices.empty()||source_mesh.vertices.empty()||source_mesh.indices.size()>1000000-faces)return false;
+        faces+=source_mesh.indices.size();
+        if(std::any_of(source_mesh.vertices.begin(),source_mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite();}))return false;
+        const BoundingBoxf3 other_box=bounding_box(source_mesh);
+        if((other_box.max.array()+1.e-5f<box.min.array()).any()||(box.max.array()+1.e-5f<other_box.min.array()).any())return true;
+        if(++near_pairs>64||source_mesh.indices.size()>10000)return false;
+        auto candidate=source_mesh;if(!prepare(candidate))return false;
+        const IndexedMesh index(candidate);
+        const auto contact=assess_support_mesh_intersections(index,no_tips,connector.its,0.,100000);
+        if(!contact.evaluated||contact.limited||contact.invalid_faces||contact.intersection_pairs)return false;
+        try{
+            const TriangleMesh other(std::move(candidate));
+            auto exact=MeshBoolean::sla_validated_boolean(connector,other,MeshBoolean::SLABooleanOperation::Intersection);
+            if(!exact.valid)exact=MeshBoolean::sla_exact_construction_intersection_volume(connector,other);
+            return exact.valid&&std::isfinite(exact.result_volume)&&exact.result_volume<=1.e-9;
+        }catch(const std::exception&){return false;}
+    };
+    // Entire real connecting section must be disjoint from the real model
+    // and all other generated components. The selected original head is
+    // the only intentional internal neighbor excluded from this comparison.
+    if(!clear(*source))return false;
+    for(const auto& m:m_completed_members)if(!clear(native_member_mesh(m,m_meshcache_steps)))return false;
+    for(const auto& h:m_completed_heads)if(h.id!=selected.id&&!clear(get_mesh(h,m_meshcache_steps)))return false;
+    for(const auto& j:m_completed_junctions)if(!clear(get_mesh(j,m_meshcache_steps)))return false;
+    for(const auto& b:m_completed_pedestals)if(!clear(get_mesh(b,m_meshcache_steps)))return false;
+    for(const auto& a:m_completed_anchors)if(!clear(get_mesh(a,m_meshcache_steps)))return false;
+    return true;
+}
+
 HeadWidthReport SupportTreeBuilder::head_width_report() const
 {
     HeadWidthReport out;

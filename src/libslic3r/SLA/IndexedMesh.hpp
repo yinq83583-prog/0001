@@ -242,7 +242,7 @@ struct HeadWidthInspection {
     size_t id=0;Vec3d contact=Vec3d::Zero(),direction=Vec3d::Zero();
     double width=0.,front_diameter=0.,back_diameter=0.,penetration=0.,exposed_length=0.;
     int tip_shape=0;
-    double connector_lower=0.,connector_upper=0.,connector_lower_max=0.,connector_upper_max=0.;
+    double connector_lower=0.,connector_upper=0.,connector_lower_max=0.,connector_upper_max=0.; // actual and nominal, expansion limit 150% subject to clearance
 };
 struct HeadWidthReport {size_t requested=0,applied=0;bool limited=false,blocked=false;std::vector<HeadWidthInspection> heads;};
 bool parse_head_width_requests(const std::string& value,std::vector<HeadWidthRequest>& out);

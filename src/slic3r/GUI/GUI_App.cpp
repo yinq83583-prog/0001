@@ -3983,7 +3983,7 @@ void GUI_App::post_init()
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual independent bottom boss height and diameter produced native profile and undo restored ordinary pedestal";
                             *repair_stamp=0;*repair_stage=228001;return;
                         }
-                        if(*repair_stage>=228001&&*repair_stage<=228015){
+                        if(*repair_stage>=228001&&*repair_stage<=228017){
                             auto* object=find_object();const auto* printed=object?plater_->sla_print().get_print_object_by_model_object_id(object->id()):nullptr;
                             if(!object||!printed||!printed->is_step_done(slaposSupportTree)||printed->step_state_with_timestamp(slaposSupportTree).timestamp==*repair_stamp)return;
                             if(object->sla_support_points!=*repair_points)throw std::runtime_error("Individual head reroute changed the original manual contact");
@@ -4159,8 +4159,46 @@ void GUI_App::post_init()
                                 if(!plater_->can_undo())throw std::runtime_error("Native independent connecting diameters not undoable");
                                 plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
                             }
+                            const double expand_lower=std::floor(individual_head_before->connector_lower_max*1.2*1000.)/1000.;
+                            const double expand_upper=std::floor(individual_head_before->connector_upper_max*1.15*1000.)/1000.;
+                            if(*repair_stage==228015){
+                                verify(false);
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual independent upper and lower native connecting diameters applied and undo restored the original taper";
+                                plater_->select_all();auto* button=wxWindow::FindWindowByName("entropy-sla-head-widths",mainframe);
+                                if(button)button->UpdateWindowUI();if(!button||!button->IsEnabled())return;
+                                timer->Stop();auto handled=std::make_shared<bool>(false);
+                                CallAfter([handled,expand_lower,expand_upper]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-head-widths-dialog"));if(!dialog)return;
+                                    auto* choice=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-head-choice",dialog));
+                                    auto* lo=dynamic_cast<wxSpinCtrlDouble*>(wxWindow::FindWindowByName("entropy-sla-head-connector-lower",dialog));
+                                    auto* hi=dynamic_cast<wxSpinCtrlDouble*>(wxWindow::FindWindowByName("entropy-sla-head-connector-upper",dialog));
+                                    auto* apply=wxWindow::FindWindowByName("entropy-sla-head-width-apply",dialog);
+                                    if(choice&&choice->GetCount()==1&&lo&&hi&&apply){
+                                        choice->SetSelection(0);wxCommandEvent sel(wxEVT_CHOICE,choice->GetId());sel.SetEventObject(choice);sel.SetInt(0);choice->GetEventHandler()->ProcessEvent(sel);
+                                        lo->SetValue(expand_lower);hi->SetValue(expand_upper);wxCommandEvent update(wxEVT_TEXT,hi->GetId());update.SetEventObject(hi);hi->GetEventHandler()->ProcessEvent(update);
+                                        if(apply->IsEnabled()){wxCommandEvent click(wxEVT_BUTTON,apply->GetId());click.SetEventObject(apply);apply->GetEventHandler()->ProcessEvent(click);*handled=dialog->GetReturnCode()==wxID_OK;}
+                                    }
+                                    if(!*handled&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent click(wxEVT_BUTTON,button->GetId());click.SetEventObject(button);button->GetEventHandler()->ProcessEvent(click);
+                                timer->Start(1800);if(!*handled)throw std::runtime_error("Actual enlarged native connecting diameter editor unavailable");
+                                *repair_stamp=stamp;*repair_stage=228016;return;
+                            }
+                            if(*repair_stage==228016){
+                                const auto found=std::find_if(report.heads.begin(),report.heads.end(),[&](const auto& h){return h.id==individual_head_before->id;});
+                                std::vector<sla::HeadWidthRequest> shape;
+                                if(found==report.heads.end()||!found->contact.isApprox(individual_head_before->contact,1e-7)||found->tip_shape!=0||
+                                   std::abs(found->width-individual_head_before->width)>1e-6||std::abs(found->penetration-individual_head_before->penetration)>1e-6||
+                                   std::abs(found->connector_lower-expand_lower)>1e-6||std::abs(found->connector_upper-expand_upper)>1e-6||
+                                   !sla::parse_head_width_requests(encoded,shape)||encoded.rfind("v4 ",0)!=0||shape.size()!=1||shape.front().width!=-1.||
+                                   report.applied!=1||report.blocked||volume<=*lattice_volume_before+.0001)
+                                    throw std::runtime_error("Actual enlarged native connecting section did not pass real clearance or increase mesh volume");
+                                *repair_stamp=stamp;*repair_stage=228017;
+                                if(!plater_->can_undo())throw std::runtime_error("Native enlarged connecting section not undoable");
+                                plater_->undo();if(auto* restored=find_object())plater_->reslice_SLA_supports(*restored);return;
+                            }
                             verify(false);
-                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual independent upper and lower native connecting diameters applied and undo restored the original taper";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual enlarged upper and lower native connecting diameters passed component clearance and undo restored original taper";
                             *repair_stamp=0;*repair_stage=229001;return;
                         }
                         if(*repair_stage>=229001&&*repair_stage<=229011){

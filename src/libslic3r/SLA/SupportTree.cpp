@@ -150,7 +150,9 @@ SupportTree::UPtr SupportTree::create(const SupportableMesh &sm,
             const auto selected=pinhead(next.r_pin_mm,next.r_back_mm,next.width_mm,45,next.tip_shape,next.connector_lower,next.connector_upper);
             const auto old_profile=pinhead(next.r_pin_mm,next.r_back_mm,next.width_mm,45,next.tip_shape);
             if(selected.indices.empty()||selected.vertices.size()!=old_profile.vertices.size()+90)return reject();
-            if((next.connector_lower>max_d[0]+1.e-6||next.connector_upper>max_d[1]+1.e-6)&&!changed->verify_head_connector_expansion(sm.emesh,next))return reject();
+            if((next.connector_lower>max_d[0]+1.e-6||next.connector_upper>max_d[1]+1.e-6)&&!changed->verify_head_connector_expansion(sm.emesh,next)){
+                BOOST_LOG_TRIVIAL(warning)<<"SLA connector expansion kept the original tree after added-solid review";return reject();
+            }
         }
         if(wanted!=desired.end()&&wanted->second.tip_shape>=2){
             // Validate the actual native profile rather than trusting metadata

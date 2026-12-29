@@ -1209,48 +1209,60 @@ CrossbraceModelRepairReport propose_crossbrace_model_repairs(const TriangleMesh&
 
 bool SupportTreeBuilder::verify_head_connector_expansion(const IndexedMesh& model,const Head& selected)
 {
-    if(!m_member_metadata_ready||m_meshcache_steps!=45||m_completed_members.size()>5000||m_completed_heads.size()>2000)return false;
-    const auto* source=model.get_triangle_mesh();if(!source||source->indices.empty())return false;
-    auto raw=head_connector_solid(selected,m_meshcache_steps);
+    auto reject=[&](const char* reason){BOOST_LOG_TRIVIAL(warning)<<"SLA connector expansion verification rejected: "<<reason;return false;};
+    if(!m_member_metadata_ready||m_meshcache_steps!=45||m_completed_members.size()>5000||m_completed_heads.size()>2000)return reject("metadata or limits");
+    const auto* source=model.get_triangle_mesh();if(!source||source->indices.empty())return reject("model unavailable");
+    auto additions=head_connector_added_solids(selected,m_meshcache_steps);
+    if(additions.empty())return reject("no verified positive interval");
     auto prepare=[](indexed_triangle_set& mesh){
         if(mesh.vertices.empty()||mesh.indices.empty()||
            std::any_of(mesh.vertices.begin(),mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite();})||
            std::any_of(mesh.indices.begin(),mesh.indices.end(),[&](const Vec3i32& f){return f.minCoeff()<0||size_t(f.maxCoeff())>=mesh.vertices.size();}))return false;
         its_merge_vertices(mesh);its_remove_degenerate_faces(mesh);return !mesh.indices.empty();
     };
-    if(!prepare(raw))return false;
-    const TriangleMesh connector(std::move(raw));
-    const double connector_volume=its_volume(connector.its);if(!std::isfinite(connector_volume)||connector_volume<=1.e-8)return false;
-    const auto box=connector.bounding_box();size_t components=0,faces=0,near_pairs=0;
+    size_t components=0,faces=0,near_pairs=0;
     const SupportPoints no_tips;
-    auto clear=[&](const indexed_triangle_set& source_mesh){
-        if(ctl().cancelfn)ctl().cancelfn();
-        if(++components>10000||source_mesh.indices.empty()||source_mesh.vertices.empty()||source_mesh.indices.size()>1000000-faces)return false;
-        faces+=source_mesh.indices.size();
-        if(std::any_of(source_mesh.vertices.begin(),source_mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite();}))return false;
-        const BoundingBoxf3 other_box=bounding_box(source_mesh);
-        if((other_box.max.array()+1.e-5f<box.min.array()).any()||(box.max.array()+1.e-5f<other_box.min.array()).any())return true;
-        if(++near_pairs>64||source_mesh.indices.size()>10000)return false;
-        auto candidate=source_mesh;if(!prepare(candidate))return false;
-        const IndexedMesh index(candidate);
-        const auto contact=assess_support_mesh_intersections(index,no_tips,connector.its,0.,100000);
-        if(!contact.evaluated||contact.limited||contact.invalid_faces||contact.intersection_pairs)return false;
-        try{
-            const TriangleMesh other(std::move(candidate));
-            auto exact=MeshBoolean::sla_validated_boolean(connector,other,MeshBoolean::SLABooleanOperation::Intersection);
-            if(!exact.valid)exact=MeshBoolean::sla_exact_construction_intersection_volume(connector,other);
-            return exact.valid&&std::isfinite(exact.result_volume)&&exact.result_volume<=1.e-9;
-        }catch(const std::exception&){return false;}
-    };
-    // Entire real connecting section must be disjoint from the real model
-    // and all other generated components. The selected original head is
-    // the only intentional internal neighbor excluded from this comparison.
-    if(!clear(*source))return false;
-    for(const auto& m:m_completed_members)if(!clear(native_member_mesh(m,m_meshcache_steps)))return false;
-    for(const auto& h:m_completed_heads)if(h.id!=selected.id&&!clear(get_mesh(h,m_meshcache_steps)))return false;
-    for(const auto& j:m_completed_junctions)if(!clear(get_mesh(j,m_meshcache_steps)))return false;
-    for(const auto& b:m_completed_pedestals)if(!clear(get_mesh(b,m_meshcache_steps)))return false;
-    for(const auto& a:m_completed_anchors)if(!clear(get_mesh(a,m_meshcache_steps)))return false;
+    for(auto& raw:additions){
+        if(!prepare(raw))return reject("invalid added shell");
+        const double volume=its_volume(raw);if(!std::isfinite(volume)||std::abs(volume)<=1.e-10)return reject("nonpositive added volume");
+        if(volume<0.)for(auto& f:raw.indices)std::swap(f[1],f[2]);
+        const TriangleMesh added(std::move(raw));
+        const auto box=added.bounding_box();
+        auto clear=[&](const indexed_triangle_set& source_mesh,const char* kind){
+            if(ctl().cancelfn)ctl().cancelfn();
+            if(++components>10000||source_mesh.indices.empty()||source_mesh.vertices.empty()||source_mesh.indices.size()>1000000-faces)return reject("component mesh or limits");
+            faces+=source_mesh.indices.size();
+            if(std::any_of(source_mesh.vertices.begin(),source_mesh.vertices.end(),[](const Vec3f& v){return !v.allFinite();}))return reject("nonfinite component");
+            const BoundingBoxf3 other_box=bounding_box(source_mesh);
+            if((other_box.max.array()+1.e-5f<box.min.array()).any()||(box.max.array()+1.e-5f<other_box.min.array()).any())return true;
+            if(++near_pairs>64||source_mesh.indices.size()>10000)return reject("nearby component budget");
+            auto candidate=source_mesh;if(!prepare(candidate))return reject("invalid nearby component");
+            const IndexedMesh index(candidate);
+            const auto contact=assess_support_mesh_intersections(index,no_tips,added.its,0.,100000);
+            if(!contact.evaluated||contact.limited||contact.invalid_faces||contact.intersection_pairs){
+                BOOST_LOG_TRIVIAL(warning)<<"SLA connector added mesh contact: "<<kind<<" pairs="<<contact.intersection_pairs<<" invalid="<<contact.invalid_faces<<" evaluated="<<contact.evaluated<<" limited="<<contact.limited;
+                return reject("new shell triangle contact or incomplete review");
+            }
+            try{
+                const TriangleMesh other(std::move(candidate));
+                auto exact=MeshBoolean::sla_validated_boolean(added,other,MeshBoolean::SLABooleanOperation::Intersection);
+                if(!exact.valid)exact=MeshBoolean::sla_exact_construction_intersection_volume(added,other);
+                if(!exact.valid||!std::isfinite(exact.result_volume)||exact.result_volume>1.e-9){
+                    BOOST_LOG_TRIVIAL(warning)<<"SLA connector added shell intersection: "<<kind<<" valid="<<exact.valid<<" volume="<<exact.result_volume;
+                    return reject("new solid intersection or unverified exact review");
+                }
+                return true;
+            }catch(const std::exception&){return reject("exact intersection exception");}
+        };
+        // Check the newly added positive radial material itself, not the
+        // original connecting cone, against every actual other component.
+        if(!clear(*source,"model"))return false;
+        for(const auto& m:m_completed_members)if(!clear(native_member_mesh(m,m_meshcache_steps),"straight member"))return false;
+        for(const auto& h:m_completed_heads)if(h.id!=selected.id&&!clear(get_mesh(h,m_meshcache_steps),"other head"))return false;
+        for(const auto& j:m_completed_junctions)if(!clear(get_mesh(j,m_meshcache_steps),"junction"))return false;
+        for(const auto& b:m_completed_pedestals)if(!clear(get_mesh(b,m_meshcache_steps),"pedestal"))return false;
+        for(const auto& a:m_completed_anchors)if(!clear(get_mesh(a,m_meshcache_steps),"anchor"))return false;
+    }
     return true;
 }
 

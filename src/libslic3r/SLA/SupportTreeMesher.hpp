@@ -94,6 +94,55 @@ inline indexed_triangle_set head_connector_solid(const Head& h,size_t steps=45)
     return solid;
 }
 
+// Exact positive radial intervals of the new actual connector relative
+// to the original native straight cone. Each interval is a closed
+// annular polyhedral shell. Shared zero-width boundaries are snapped and
+// welded by the verifier; unchanged intended original joints are not
+// mistaken for newly added geometry.
+inline std::vector<indexed_triangle_set> head_connector_added_solids(const Head& h,size_t steps=45)
+{
+    std::vector<indexed_triangle_set> out;
+    const auto full=head_connector_solid(h,steps);
+    if(full.vertices.size()!=4*steps)return out;
+    const auto nominal=head_connector_nominal_diameters(h.r_pin_mm,h.r_back_mm,h.width_mm,steps);
+    if(nominal[0]<=0.||nominal[1]<=0.)return out;
+    const std::array<double,4> knots={0.,.15,.85,1.};
+    const std::array<double,4> delta={0.,h.connector_lower>0.?h.connector_lower-nominal[0]:0.,
+        h.connector_upper>0.?h.connector_upper-nominal[1]:0.,0.};
+    const auto inner=[&](size_t ring,size_t i)->Vec3f{
+        return float(1.-knots[ring])*full.vertices[i]+float(knots[ring])*full.vertices[3*steps+i];
+    };
+    for(size_t k=0;k<3;++k){
+        const double d0=delta[k],d1=delta[k+1];
+        if(d0<=1.e-7&&d1<=1.e-7)continue;
+        double a=0.,b=1.;
+        if(d0<0.)a=-d0/(d1-d0);
+        if(d1<0.)b=d0/(d0-d1);
+        if(!(b>a+1.e-7))continue;
+        indexed_triangle_set shell;shell.vertices.reserve(4*steps);shell.indices.reserve(8*steps);
+        for(size_t ring=0;ring<4;++ring){
+            const double f=ring%2==0?a:b;
+            const bool snap=std::abs((1.-f)*d0+f*d1)<=1.e-7;
+            for(size_t i=0;i<steps;++i){
+                const Vec3f in=float(1.-f)*inner(k,i)+float(f)*inner(k+1,i);
+                if(ring>=2||snap)shell.vertices.push_back(in);
+                else shell.vertices.push_back(float(1.-f)*full.vertices[k*steps+i]+float(f)*full.vertices[(k+1)*steps+i]);
+            }
+        }
+        for(size_t i=0;i<steps;++i){
+            const size_t j=(i+1)%steps;
+            const coord_t a0=coord_t(i),a1=coord_t(j),b0=coord_t(steps+i),b1=coord_t(steps+j),
+                c0=coord_t(2*steps+i),c1=coord_t(2*steps+j),d0=coord_t(3*steps+i),d1=coord_t(3*steps+j);
+            shell.indices.emplace_back(a0,a1,b1);shell.indices.emplace_back(a0,b1,b0);
+            shell.indices.emplace_back(c0,d1,c1);shell.indices.emplace_back(c0,d0,d1);
+            shell.indices.emplace_back(a0,c0,c1);shell.indices.emplace_back(a0,c1,a1);
+            shell.indices.emplace_back(b0,b1,d1);shell.indices.emplace_back(b0,d1,d0);
+        }
+        out.push_back(std::move(shell));
+    }
+    return out;
+}
+
 inline indexed_triangle_set get_mesh(const Pedestal &p, size_t steps);
 inline indexed_triangle_set get_mesh(const Pillar &p, size_t steps)
 {

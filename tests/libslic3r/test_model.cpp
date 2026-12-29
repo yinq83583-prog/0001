@@ -3518,6 +3518,14 @@ TEST_CASE("SLA independently dimensioned native top connecting section retains t
 
 TEST_CASE("SLA native expanded connecting section requires real model and component disjoint clearance", "[Model][SLA]")
 {
+    sla::Head profile(.5,.3,1.,.25);const auto nominal=sla::head_connector_nominal_diameters(.3,.5,1.);
+    const auto original_head=sla::get_mesh(profile,45);
+    profile.connector_lower=1.2*nominal[0];profile.connector_upper=1.15*nominal[1];
+    const auto expanded_head=sla::get_mesh(profile,45);
+    const auto shells=sla::head_connector_added_solids(profile);REQUIRE(shells.size()==3);
+    double added_volume=0.;
+    for(auto shell:shells){its_merge_vertices(shell);its_remove_degenerate_faces(shell);REQUIRE_FALSE(shell.indices.empty());added_volume+=std::abs(its_volume(shell));}
+    CHECK(added_volume==Catch::Approx(std::abs(its_volume(expanded_head))-std::abs(its_volume(original_head))).margin(.0001));
     const auto cube=make_cube(20,20,10);const sla::SupportPoints pts{sla::SupportPoint(Vec3f(6,10,0),.3f,false),sla::SupportPoint(Vec3f(12,10,0),.3f,false)};
     sla::SupportTreeConfig cfg;cfg.enabled=true;cfg.object_elevation_mm=18.;cfg.ground_facing_only=true;
     cfg.head_front_radius_mm=.3;cfg.head_penetration_mm=.25;cfg.head_width_mm=1.;cfg.head_back_radius_mm=.5;

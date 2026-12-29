@@ -991,8 +991,10 @@ SLAIslandReport SLAPrint::island_report(double min_area_mm2) const
     return report;
 }
 
-SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spacing_mm,double angle_degrees,bool concentric,size_t contour_passes,double contour_gap_mm,bool grid)
+SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spacing_mm,double angle_degrees,bool concentric,size_t contour_passes,double contour_gap_mm,bool grid,double density_percent)
 {
+    if(!std::isfinite(density_percent)||density_percent<5.||density_percent>100.)
+        throw SlicingError("Invalid geometric fill density.");
     if(concentric&&grid)throw SlicingError("Concentric and grid geometry are mutually exclusive.");
     if(contour_passes>10||!std::isfinite(contour_gap_mm)||contour_gap_mm<.01||contour_gap_mm>3.)
         throw SlicingError("Invalid geometric contour count or spacing.");
@@ -1004,15 +1006,17 @@ SLALaserVectorPlan plan_sla_laser_section(const ExPolygons& section,double spaci
         // Each orthogonal pass retains exact native clipping and independent
         // bounded work. Combined output has the same 200k segment hard cap.
         const double cross_angle=std::fmod(angle_degrees+90.,180.);
-        auto first=plan_sla_laser_section(section,spacing_mm,angle_degrees,false,contour_passes,contour_gap_mm,false);
-        const auto second=plan_sla_laser_section(section,spacing_mm,cross_angle,false,contour_passes,contour_gap_mm,false);
+        auto first=plan_sla_laser_section(section,spacing_mm,angle_degrees,false,contour_passes,contour_gap_mm,false,density_percent);
+        const auto second=plan_sla_laser_section(section,spacing_mm,cross_angle,false,contour_passes,contour_gap_mm,false,density_percent);
         if(second.hatches.size()>max_segments-first.contours.size()-first.hatches.size())
             throw SlicingError("Cross-grid vector analysis exceeds combined segment limit. Increase spacing.");
         first.grid=true;first.grid_primary_segments=first.hatches.size();
         first.hatches.insert(first.hatches.end(),second.hatches.begin(),second.hatches.end());
         first.hatch_length_mm+=second.hatch_length_mm;return first;
     }
-    SLALaserVectorPlan result;result.spacing_mm=spacing_mm;result.angle_degrees=concentric?0.:angle_degrees;result.concentric=concentric;
+    const double base_spacing=spacing_mm;
+    spacing_mm=base_spacing*(100./density_percent);
+    SLALaserVectorPlan result;result.base_spacing_mm=base_spacing;result.density_percent=density_percent;result.spacing_mm=spacing_mm;result.angle_degrees=concentric?0.:angle_degrees;result.concentric=concentric;
     result.requested_contour_passes=contour_passes;result.contour_gap_mm=contour_gap_mm;
     if(section.empty())return result;
     const double angle=(concentric?0.:angle_degrees)*std::acos(-1.)/180.;
@@ -1150,13 +1154,13 @@ std::string sla_laser_vector_entry_name(size_t layer_index)
     std::ostringstream out;out.imbue(std::locale::classic());
     out<<"layer_"<<std::setw(6)<<std::setfill('0')<<layer_index+1<<".csv";return out.str();
 }
-SLALaserVectorPlan SLAPrint::laser_vector_layer(size_t index,double spacing_mm,double angle_degrees,bool concentric,size_t contour_passes,double contour_gap_mm,bool grid) const
+SLALaserVectorPlan SLAPrint::laser_vector_layer(size_t index,double spacing_mm,double angle_degrees,bool concentric,size_t contour_passes,double contour_gap_mm,bool grid,double density_percent) const
 {
     if(!exposure_stack_ready() || index>=m_printer_input.size())
         throw SlicingError(L("SLA layer images are incomplete. Slice the entire plate before exporting."));
     const auto& layer=m_printer_input[index];
     if(layer.slices().empty())throw SlicingError("Invalid merged SLA laser vector layer.");
-    auto result=plan_sla_laser_section(layer.transformed_slices(),spacing_mm,angle_degrees,concentric,contour_passes,contour_gap_mm,grid);
+    auto result=plan_sla_laser_section(layer.transformed_slices(),spacing_mm,angle_degrees,concentric,contour_passes,contour_gap_mm,grid,density_percent);
     result.layer_index=index;
     result.z_mm=unscaled<double>(layer.level())-.5*layer.slices().front().get().layer_height();
     return result;
@@ -1168,6 +1172,7 @@ std::string SLALaserVectorPlan::csv() const
     out<<"# Coordinates: native merged scene millimeters. No target-device transformation.\n";
     if(concentric)out<<"# Inward concentric rings; angle not applicable (recorded as zero).\n";
     if(grid)out<<"# Cross-grid: two independent clipped fill sets at orthogonal angles; no connecting travel segments.\n";
+    if(density_percent!=100.)out<<"# Base spacing mm: "<<base_spacing_mm<<"; geometric fill density percent: "<<density_percent<<"; effective spacing mm: "<<spacing_mm<<"\n";
     if(requested_contour_passes!=1||contour_gap_mm!=.4)
         out<<"# Contour passes requested/applied: "<<requested_contour_passes<<'/'<<applied_contour_passes<<"; contour gap mm: "<<contour_gap_mm<<"\n";
     out<<"layer,z_mm,spacing_mm,angle_degrees,kind,x0_mm,y0_mm,x1_mm,y1_mm\n";
@@ -1185,8 +1190,10 @@ std::string SLALaserVectorPlan::csv() const
 }
 
 SLALaserVectorStackSummary SLAPrint::export_laser_vector_stack(Zipper& zip,double spacing_mm,double base_angle_degrees,
-    bool alternate,const std::function<bool(size_t,size_t)>& progress,bool concentric,size_t contour_passes,double contour_gap_mm,bool grid) const
+    bool alternate,const std::function<bool(size_t,size_t)>& progress,bool concentric,size_t contour_passes,double contour_gap_mm,bool grid,double density_percent) const
 {
+    if(!std::isfinite(density_percent)||density_percent<5.||density_percent>100.)
+        throw SlicingError("Invalid geometric fill density.");
     if(grid&&(concentric||alternate))throw SlicingError("Cross-grid geometry does not use concentric or alternating modes.");
     if(!exposure_stack_ready() || m_printer_input.empty() || m_printer_input.size()>20000)
         throw SlicingError("SLA exposure stack is incomplete or exceeds vector analysis layer limit.");
@@ -1207,13 +1214,14 @@ SLALaserVectorStackSummary SLAPrint::export_laser_vector_stack(Zipper& zip,doubl
     manifest<<(concentric?"layer,z_mm,spacing_mm,angle_degrees,area_mm2,contour_segments,concentric_segments,contour_length_mm,concentric_length_mm,file":"layer,z_mm,spacing_mm,angle_degrees,area_mm2,contour_segments,hatch_segments,contour_length_mm,hatch_length_mm,file");
     if(custom_contours)manifest<<",requested_contour_passes,applied_contour_passes,contour_gap_mm";
     if(grid)manifest<<",grid_primary_segments,grid_cross_segments,grid_cross_angle_degrees";
+    if(density_percent!=100.)manifest<<",base_spacing_mm,density_percent";
     manifest<<'\n';
     constexpr size_t segment_limit=2000000;
     uint64_t output_bytes=0;
     for(size_t i=0;i<count;++i){
         if(progress && !progress(i,count))return summary;
         if(!unchanged())throw SlicingError("SLA geometry changed during laser vector export.");
-        const auto plan=laser_vector_layer(i,spacing_mm,concentric?0.:sla_laser_vector_angle(base_angle_degrees,alternate,i),concentric,contour_passes,contour_gap_mm,grid);
+        const auto plan=laser_vector_layer(i,spacing_mm,concentric?0.:sla_laser_vector_angle(base_angle_degrees,alternate,i),concentric,contour_passes,contour_gap_mm,grid,density_percent);
         if(plan.contours.size()+plan.hatches.size()>segment_limit-summary.contour_segments-summary.hatch_segments)
             throw SlicingError("Laser vector stack exceeds total segment limit. Increase spacing or use individual layers.");
         const std::string name=sla_laser_vector_entry_name(i),bytes=plan.csv();
@@ -1223,6 +1231,7 @@ SLALaserVectorStackSummary SLAPrint::export_laser_vector_stack(Zipper& zip,doubl
                 <<plan.contours.size()<<','<<plan.hatches.size()<<','<<plan.contour_length_mm<<','<<plan.hatch_length_mm<<','<<name;
         if(custom_contours)manifest<<','<<plan.requested_contour_passes<<','<<plan.applied_contour_passes<<','<<plan.contour_gap_mm;
         if(grid)manifest<<','<<plan.grid_primary_segments<<','<<plan.hatches.size()-plan.grid_primary_segments<<','<<std::fmod(plan.angle_degrees+90.,180.);
+        if(density_percent!=100.)manifest<<','<<plan.base_spacing_mm<<','<<plan.density_percent;
         manifest<<'\n';
         ++summary.layers;summary.contour_segments+=plan.contours.size();summary.hatch_segments+=plan.hatches.size();
         summary.contour_length_mm+=plan.contour_length_mm;summary.hatch_length_mm+=plan.hatch_length_mm;
@@ -1237,12 +1246,13 @@ SLALaserVectorStackSummary SLAPrint::export_laser_vector_stack(Zipper& zip,doubl
         <<(concentric?"Contour boundaries and inward concentric rings only; no laser power, beam compensation, travel, speed or hardware commands.\n":"Contour boundaries and clipped hatch segments only; no laser power, beam compensation, travel, speed or hardware commands.\n")
         <<"Layers: "<<summary.layers;
     if(concentric)readme<<"\nMode: concentric inward offsets; angle not applicable"
-        <<"\nConcentric spacing (mm): "<<spacing_mm;
+        <<"\nConcentric spacing (mm): "<<spacing_mm*(100./density_percent);
     else readme<<"\nBase angle (deg): "<<base_angle_degrees<<"\nAlternate 90 degrees: "<<(alternate?"yes":"no")
-        <<"\nHatch spacing (mm): "<<spacing_mm;
+        <<"\nHatch spacing (mm): "<<spacing_mm*(100./density_percent);
     readme<<"\nContour length (mm): "<<summary.contour_length_mm
         <<(concentric?"\nConcentric length (mm): ":"\nHatch length (mm): ")<<summary.hatch_length_mm<<"\nPeak area (mm2): "<<summary.peak_area_mm2<<"\n";
     if(grid)readme<<"Mode: cross-grid independent clipped fill sets; cross angle (deg): "<<std::fmod(base_angle_degrees+90.,180.)<<"\n";
+    if(density_percent!=100.)readme<<"Base spacing (mm): "<<spacing_mm<<"\nGeometric fill density (percent): "<<density_percent<<"\nEffective spacing (mm): "<<spacing_mm*(100./density_percent)<<"\n";
     if(custom_contours)readme<<"Requested contour passes: "<<contour_passes<<"\nContour gap (mm): "<<contour_gap_mm<<"\nApplied counts per layer are in manifest.csv. Empty offsets retain the last nonempty fill region.\n";
     const std::string note=readme.str();zip.add_entry("README.txt",note.data(),note.size());
     summary.complete=true;return summary;

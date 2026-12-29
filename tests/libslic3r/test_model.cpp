@@ -2193,6 +2193,33 @@ TEST_CASE("SLA neutral fine linear and cross-grid fills clip independently with 
     CHECK_THROWS_AS(plan_sla_laser_section({rect(0,0,550,550)},.005,0.,false,1,.4,true),SlicingError);
 }
 
+TEST_CASE("SLA neutral fill density uses the effective geometric pitch in all fill modes", "[Model][SLA]")
+{
+    const ExPolygon square{Point(scaled(0.),scaled(0.)),Point(scaled(10.),scaled(0.)),
+        Point(scaled(10.),scaled(10.)),Point(scaled(0.),scaled(10.))};
+    const ExPolygons section{square};
+    const auto defaults=plan_sla_laser_section(section,1.,0.);
+    const auto full=plan_sla_laser_section(section,1.,0.,false,1,.4,false,100.);
+    CHECK(defaults.csv()==full.csv());
+    const auto half=plan_sla_laser_section(section,1.,0.,false,1,.4,false,50.);
+    CHECK(half.base_spacing_mm==1.);CHECK(half.density_percent==50.);CHECK(half.spacing_mm==2.);
+    CHECK(half.hatches.size()==5);CHECK(half.hatch_length_mm==Catch::Approx(50.));
+    CHECK(half.contour_length_mm==Catch::Approx(40.));
+    CHECK(half.csv().find("effective spacing mm: 2.000000")!=std::string::npos);
+    CHECK(half.csv().find(",2.000000,0.000000,hatch,")!=std::string::npos);
+    const auto minimum=plan_sla_laser_section(section,.1,0.,false,1,.4,false,5.);
+    CHECK(minimum.spacing_mm==Catch::Approx(2.));CHECK(minimum.hatch_length_mm==Catch::Approx(50.));
+    const auto rings=plan_sla_laser_section(section,1.,0.,true,1,.4,false,50.);
+    CHECK(rings.hatches.size()==8);CHECK(rings.hatch_length_mm==Catch::Approx(32.));
+    const auto grid=plan_sla_laser_section(section,1.,0.,false,1,.4,true,50.);
+    CHECK(grid.grid_primary_segments==5);CHECK(grid.hatches.size()==10);CHECK(grid.hatch_length_mm==Catch::Approx(100.));
+    const auto sparse=plan_sla_laser_section(section,5.,0.,false,1,.4,false,5.);
+    CHECK(sparse.spacing_mm==100.);CHECK(sparse.hatches.empty());CHECK(sparse.contours.size()==4);
+    CHECK_THROWS_AS(plan_sla_laser_section(section,1.,0.,false,1,.4,false,4.99),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section(section,1.,0.,false,1,.4,false,100.01),SlicingError);
+    CHECK_THROWS_AS(plan_sla_laser_section(section,1.,0.,false,1,.4,false,std::numeric_limits<double>::quiet_NaN()),SlicingError);
+}
+
 TEST_CASE("Native SLA islands distinguish positive overlap, holes, touch and unsupported layers", "[Model][SLA]")
 {
     auto rect = [](double x, double y, double w, double h) {

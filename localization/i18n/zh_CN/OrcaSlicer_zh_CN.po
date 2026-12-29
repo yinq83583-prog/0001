@@ -44922,3 +44922,12 @@ msgstr "交叉网格线段"
 
 msgid "Native merged model/support/pad geometry in scene coordinates. Yellow contours, cyan fill lines or concentric rings, and magenta cross-grid lines respect holes and separate regions. Geometric analysis only: no laser power, speed, beam compensation or device commands."
 msgstr "原生合并模型、支撑及底筏的场景几何。黄色轮廓、青色填充线或同心环、品红色交叉网格线保留孔洞及独立区域。仅供几何分析，不含激光功率、速度、光斑补偿或设备指令。"
+
+msgid "Fill density (%)"
+msgstr "填充密度（%）"
+
+msgid "Effective geometric spacing = base spacing × 100 / density. Not a resin or device setting."
+msgstr "有效几何线距＝基础线距×100／密度。不是树脂或设备工艺参数。"
+
+msgid "Base / effective spacing and fill density"
+msgstr "基础／有效线距及填充密度"

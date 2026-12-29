@@ -10044,6 +10044,69 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual cross-grid stack differs from native merged geometry");
                     }
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual cross-grid dual-color preview CSV ZIP and 0.005 mm fine linear geometry matched merged layers";
+                    const auto density_plan=plater_->sla_print().laser_vector_layer(ring_layer,.5,0.,false,1,.4,false,50.);
+                    if(density_plan.spacing_mm!=1.||density_plan.hatches.empty())
+                        throw std::runtime_error("Actual merged layer unsuitable for geometric density review");
+                    const auto density_output=into_path(model_path).parent_path()/"workspace-laser-vector-density.csv";
+                    const auto density_stack_output=into_path(model_path).parent_path()/"workspace-laser-vector-density.zip";
+                    if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_OUTPUT",from_path(density_output))||
+                       !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_STACK_OUTPUT",from_path(density_stack_output)))
+                        throw std::runtime_error("Cannot set density GUI output paths");
+                    auto density_checked=std::make_shared<bool>(false);
+                    CallAfter([density_checked,ring_layer,n=density_plan.hatches.size()]{
+                        auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-laser-dialog"));
+                        if(!dialog)return;
+                        auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-layer",dialog));
+                        auto* density=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-density",dialog));
+                        auto* calculate=wxWindow::FindWindowByName("entropy-sla-laser-calculate",dialog);
+                        auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-laser-preview",dialog));
+                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-laser-detail",dialog));
+                        auto* save=wxWindow::FindWindowByName("entropy-sla-laser-save",dialog);
+                        auto* stack=wxWindow::FindWindowByName("entropy-sla-laser-stack-save",dialog);
+                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-laser-status",dialog));
+                        if(layer&&density&&calculate&&preview&&detail&&save&&stack&&status){
+                            layer->SetValue(int(ring_layer+1));density->SetValue(50);
+                            wxSpinEvent event(wxEVT_SPINCTRL,density->GetId());event.SetEventObject(density);density->GetEventHandler()->ProcessEvent(event);
+                            const bool stale=!save->IsEnabled();
+                            auto click=[](wxWindow* button){wxCommandEvent e(wxEVT_BUTTON,button->GetId());e.SetEventObject(button);button->GetEventHandler()->ProcessEvent(e);};
+                            click(calculate);
+                            if(stale&&preview->GetBitmap().IsOk()&&save->IsEnabled()&&
+                               detail->GetValue().Contains(_L("Base / effective spacing and fill density")+wxString::Format(": %.4f / %.4f mm, %.1f%%",.5,1.,50.))&&
+                               detail->GetValue().Contains(_L("Hatch segments")+wxString::Format(": %llu",static_cast<unsigned long long>(n)))){
+                                click(save);
+                                if(status->GetLabel().Contains(_L("Vector analysis CSV saved. Not a printer job."))){
+                                    click(stack);*density_checked=status->GetLabel().Contains(_L("Complete vector analysis ZIP saved. Not a printer job."));
+                                }
+                            }
+                        }
+                        dialog->EndModal(*density_checked?wxID_OK:wxID_CANCEL);
+                    });
+                    wxCommandEvent density_click(wxEVT_BUTTON,vector_button->GetId());density_click.SetEventObject(vector_button);
+                    vector_button->GetEventHandler()->ProcessEvent(density_click);
+                    if(!*density_checked||file_bytes(density_output)!=density_plan.csv())
+                        throw std::runtime_error("Actual density preview or CSV mismatch");
+                    {
+                        struct Reader {mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+                        if(!open_zip_reader(&reader.zip,density_stack_output.string())||
+                           mz_zip_reader_get_num_files(&reader.zip)!=report.layers.size()+2)
+                            throw std::runtime_error("Actual density stack missing layers");
+                        auto extract=[&](const std::string& name){
+                            const int idx=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);
+                            mz_zip_archive_file_stat st{};
+                            if(idx<0||!mz_zip_reader_file_stat(&reader.zip,mz_uint(idx),&st)||st.m_uncomp_size>50000000)
+                                throw std::runtime_error("Actual density stack invalid entry");
+                            std::string out(size_t(st.m_uncomp_size),'\0');
+                            if(!mz_zip_reader_extract_to_mem(&reader.zip,mz_uint(idx),out.data(),out.size(),0))
+                                throw std::runtime_error("Cannot read actual density stack");
+                            return out;
+                        };
+                        if(extract("manifest.csv").find("base_spacing_mm,density_percent")==std::string::npos)
+                            throw std::runtime_error("Density metadata missing from stack manifest");
+                        for(size_t k=0;k<report.layers.size();++k)
+                            if(extract(sla_laser_vector_entry_name(k))!=plater_->sla_print().laser_vector_layer(k,.5,0.,false,1,.4,false,50.).csv())
+                                throw std::runtime_error("Actual density stack differs from native merged geometry");
+                    }
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual geometric 50 percent fill density effective spacing preview CSV and ZIP matched merged layers";
                     timer->Start(1800);
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: LCD exposure ZIP completed, layers=" <<
                         plater_->sla_print().print_layers().size();

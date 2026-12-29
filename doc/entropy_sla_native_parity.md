@@ -578,3 +578,8 @@ The object-level round, needle, cone, cylinder and square terminal setting now a
 ### Build 255 — 官方Prusa分支支撑拓扑核心移植（内部基础，尚未公开自动分支树选项）
 
 来源官方AGPL PrusaSlicer version_2.9.7 的 BranchingTree/BranchingTree.hpp/.cpp、PointCloud.hpp/.cpp，以及 SupportTreeUtils.hpp 的实际向下几何锥交点逻辑，保留原作者及许可标注。复用本fork真实Tesselate、igl采样、MutablePriorityQueue 与Boost Rtree；明确浮点Vec3f索引和原生边界，处理相同XY、无效/近平行交点、无效坐标/网格/参数/节点、取消和实际采样/节点上限，避免无路由重复扣计/无界重试及深递归。Native验证真实两叶Y汇合、底部路由、原节点映射、拒绝分支及无路由、长度限制、取消、垂直退化、实际三角网格抽样和拒绝超限。此次只迁移真实拓扑核心与native测试，不将模拟/回调测试几何当作可打印的原生支撑实体，不新增空壳支撑算法按钮或虚假GUI门；已有272项实际GUI回归全部保留。后续需接入本fork实际接触头、不同径杆、节点、底座/锚点、真实模型净空、手工结构覆盖及对象配置作用域，才算自动分支树功能完成。19个剩余对象字段差距仍需真实移植（253/254成功后），不能以本内部模块宣称完成。
+
+
+### Build 256 — 实际原生自动分支树落地实体适配器（内部第一阶段）
+
+在已放置的真实接触头/物理坐标上使用BranchingTree真实拓扑，按官方 widening 系数计算实际不同径杆；候选完整检查真实模型BVH净空、正高度、实际床位完整底座边界及底座互斥，未成功不改变builder。成功后真实 native DiffBridge、Junction、Pillar、Base 入原生网格合并；不把回调示意当作生成实体。原生实际双头Y型合并、真实杆/节点/底座网格、障碍物拒绝与床位拒绝，默认树及既有GUI 272门不改。此为正抬高模型落地优先的内部算法子集；模型表面锚点、零抬高避让、完整路径搜索、复杂支撑互斥及所有分支参数/UI仍待后续真实迁移，不声称自动分支生产模式已完成。

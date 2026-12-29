@@ -34,6 +34,7 @@
 #include "libslic3r/SLA/SupportTreeBuilder.hpp"
 #include "libslic3r/BranchingTree/BranchingTree.hpp"
 #include "libslic3r/BranchingTree/PointCloud.hpp"
+#include "libslic3r/SLA/BranchingGroundSLA.hpp"
 #include "libslic3r/SLA/SupportTreeMesher.hpp"
 #include <Eigen/Geometry>
 #include <limits>
@@ -8748,4 +8749,44 @@ TEST_CASE("SLA planar cavity path verifies true original entry and shell exit in
     TriangleMesh shifted_source=original;shifted_source.translate(.4f,0.f,0.f);CHECK_FALSE(verify_sla_cavity_wall_ray(shifted_source,shell,path,5.).valid);
     CHECK(verify_sla_cavity_wall_ray(original,TriangleMesh{},path,5.).geometry_unavailable);
     CHECK_FALSE(verify_sla_cavity_wall_ray(original,shell,path,0.).valid);
+}
+
+TEST_CASE("Native branching ground adapter meshes real heads and rejects obstructed routes atomically", "[Model][SLA]")
+{
+    auto body=make_cube(20.,20.,4.);
+    body.translate(0.,0.,10.);
+    sla::SupportTreeConfig cfg;
+    cfg.object_elevation_mm=10.;cfg.base_radius_mm=1.5;cfg.base_height_mm=1.;
+    cfg.pillar_widening_factor=.5;cfg.max_bridge_length_mm=10.;
+    const ExPolygons bed{ExPolygon(Polygon(Points{Point(scaled(-10.),scaled(-10.)),Point(scaled(30.),scaled(-10.)),Point(scaled(30.),scaled(30.)),Point(scaled(-10.),scaled(30.))}))};
+    auto prepare=[](sla::SupportTreeBuilder& b){
+        b.ground_level=0.;
+        b.add_head(0,.5,.2,1.,.3,Vec3d(0.,0.,-1.),Vec3d(7.,10.,10.));
+        b.add_head(1,.5,.2,1.,.3,Vec3d(0.,0.,-1.),Vec3d(13.,10.,10.));
+    };
+    sla::SupportTreeBuilder builder;
+    prepare(builder);
+    const auto result=sla::build_ground_branching_supports(builder,sla::IndexedMesh(body.its),cfg,bed);
+    REQUIRE(result.complete);CHECK(result.heads==2);CHECK(result.branches==2);CHECK(result.junctions==1);CHECK(result.pillars==1);
+    REQUIRE(builder.diffbridges().size()==2);REQUIRE(builder.pillars().size()==1);
+    CHECK(builder.heads().size()==2);
+    CHECK(builder.diffbridges()[0].endp.isApprox(builder.diffbridges()[1].endp,1.e-5));
+    CHECK(builder.pillars().front().endpt.z()==Catch::Approx(0.));
+    REQUIRE_FALSE(builder.merge_and_cleanup().indices.empty());
+    const auto physical=builder.support_solid_display();
+    CHECK(physical.evaluated);CHECK(physical.complete_match);
+    CHECK(physical.components[size_t(sla::SupportSolidClass::TaperedBridge)]==2);
+    CHECK(physical.components[size_t(sla::SupportSolidClass::Pillar)]==1);
+    CHECK(physical.components[size_t(sla::SupportSolidClass::Junction)]==1);
+    CHECK(physical.components[size_t(sla::SupportSolidClass::Base)]==1);
+    const auto clear_body=body;
+    auto obstruction=make_cube(20.,20.,2.);obstruction.translate(0.,0.,2.);
+    its_merge(body.its,obstruction.its);
+    sla::SupportTreeBuilder blocked;prepare(blocked);
+    const auto rejected=sla::build_ground_branching_supports(blocked,sla::IndexedMesh(body.its),cfg,bed);
+    CHECK_FALSE(rejected.complete);CHECK(blocked.heads().size()==2);CHECK(blocked.pillars().empty());CHECK(blocked.diffbridges().empty());
+    const ExPolygons tiny{ExPolygon(Polygon(Points{Point(0,0),Point(scaled(1.),0),Point(scaled(1.),scaled(1.)),Point(0,scaled(1.))}))};
+    sla::SupportTreeBuilder outside;prepare(outside);
+    CHECK_FALSE(sla::build_ground_branching_supports(outside,sla::IndexedMesh(clear_body.its),cfg,tiny).complete);
+    CHECK(outside.pillars().empty());CHECK(outside.diffbridges().empty());
 }

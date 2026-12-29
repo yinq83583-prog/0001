@@ -498,6 +498,8 @@ set(lisbslic3r_sources
     SLA/SupportTreeBuilder.hpp
     SLA/SupportTreeBuildsteps.cpp
     SLA/SupportTreeBuildsteps.hpp
+    SLA/BranchingGroundSLA.hpp
+    SLA/BranchingGroundSLA.cpp
     SLA/SupportTree.cpp
     SLA/SupportTree.hpp
     BranchingTree/BranchingTree.hpp

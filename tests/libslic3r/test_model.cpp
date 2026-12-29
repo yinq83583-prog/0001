@@ -5097,7 +5097,8 @@ TEST_CASE("SLA native print report keeps exposure and tilt times in physical lay
         if(is_fast) ++fast; else ++slow;
         const double tilt=is_fast?print.printer_config().fast_tilt_time.getFloat():print.printer_config().slow_tilt_time.getFloat();
         const double exposure=i<3?initial:std::max(normal,initial-double(i-2)*(initial-normal)/double(fade+1));
-        CHECK(row.cycle_seconds==Catch::Approx(exposure+tilt));
+        const double mechanical=tilt+(is_fast?0.:1.)+5.*row.thickness_mm+.12;
+        CHECK(row.cycle_seconds==Catch::Approx(exposure+mechanical));
         CHECK(row.cycle_seconds==Catch::Approx(stats.layers_times[i]));
         volume+=row.area_mm2*row.thickness_mm;
         total+=row.cycle_seconds;
@@ -9130,4 +9131,74 @@ TEST_CASE("Native SLA resin Z exposure compensation intersects real model sectio
     Model fdm_opened;DynamicPrintConfig fdm_loaded;ConfigSubstitutionContext fc{ForwardCompatibilitySubstitutionRule::Enable};
     REQUIRE(load_3mf(fdm.c_str(),fdm_loaded,fc,&fdm_opened,false));
     for(const std::string key:{"zcorrection_layers","material_notes","material_uuid"})CHECK_FALSE(fdm_loaded.has(key));
+}
+
+TEST_CASE("Native SLA resin slow and high-viscosity cycle estimates update actual layers without changing exposure geometry", "[Model][SLA]")
+{
+    Model model;auto* object=model.add_object();
+    object->add_volume(make_cube(10.,10.,4.),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;options.display_orientation.value=sladoLandscape;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    options.initial_exposure_time.value=20.;options.exposure_time.value=4.;options.faded_layers.value=4;
+    options.area_fill.value=50.;options.fast_tilt_time.value=2.;options.slow_tilt_time.value=5.;options.high_viscosity_tilt_time.value=9.;
+    auto config=DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options));
+    config.set_key_value("material_print_speed",new ConfigOptionEnum<SLAMaterialSpeed>(slamsFast));
+    config.set_key_value("high_viscosity_tilt_time",new ConfigOptionFloat(9.));
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    auto process=[&](){
+        print.apply(model,config);print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+        REQUIRE(print.exposure_stack_ready());REQUIRE(print.objects().size()==1);
+        return print.print_report();
+    };
+    const auto fast=process();REQUIRE(fast.layers.size()>=5);REQUIRE(fast.fast_layers==fast.layers.size());
+    auto capture_sections=[&](){
+        std::vector<ExPolygons> sections;
+        for(const auto& record:print.objects().front()->get_slice_index()){
+            if(record.get_slice_idx(soModel)==size_t(-1))continue;
+            REQUIRE(record.get_slice_idx(soModel)==sections.size());
+            sections.push_back(record.get_slice(soModel));
+        }
+        return sections;
+    };
+    const auto original_slices=capture_sections();
+    const auto stamp=print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp;
+    config.set_key_value("material_print_speed",new ConfigOptionEnum<SLAMaterialSpeed>(slamsSlow));
+    const auto slow=process();REQUIRE(slow.layers.size()==fast.layers.size());
+    CHECK(print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp==stamp);
+    config.set_key_value("material_print_speed",new ConfigOptionEnum<SLAMaterialSpeed>(slamsHighViscosity));
+    const auto high=process();REQUIRE(high.layers.size()==fast.layers.size());
+    CHECK(print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp==stamp);
+    for(size_t i=0;i<fast.layers.size();++i){
+        CHECK(slow.layers[i].cycle_seconds-fast.layers[i].cycle_seconds==Catch::Approx(6.));
+        CHECK(high.layers[i].cycle_seconds-fast.layers[i].cycle_seconds==Catch::Approx(10.5));
+        CHECK(high.layers[i].area_mm2==Catch::Approx(fast.layers[i].area_mm2));
+        CHECK(high.layers[i].thickness_mm==Catch::Approx(fast.layers[i].thickness_mm));
+    }
+    CHECK(high.estimated_seconds-fast.estimated_seconds==Catch::Approx(10.5*fast.layers.size()));
+    CHECK(high.fast_layers==fast.fast_layers);CHECK(high.slow_layers==fast.slow_layers);
+    config.set_key_value("high_viscosity_tilt_time",new ConfigOptionFloat(12.));
+    const auto calibrated=process();REQUIRE(calibrated.layers.size()==high.layers.size());
+    for(size_t i=0;i<high.layers.size();++i)CHECK(calibrated.layers[i].cycle_seconds-high.layers[i].cycle_seconds==Catch::Approx(3.));
+    CHECK(print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp==stamp);
+    const auto final_slices=capture_sections();REQUIRE(final_slices.size()==original_slices.size());
+    for(size_t i=0;i<original_slices.size();++i){
+        CHECK(diff_ex(final_slices[i],original_slices[i]).empty());CHECK(diff_ex(original_slices[i],final_slices[i]).empty());
+    }
+    CHECK(config.option<ConfigOptionEnum<SLAMaterialSpeed>>("material_print_speed")->serialize()=="high_viscosity");
+    const auto& keys=Preset::sla_printer_options();CHECK(std::find(keys.begin(),keys.end(),"high_viscosity_tilt_time")!=keys.end());
+    ScopedSlic3rTemporaryDir temp("entropy_sla_cycle_legacy");
+    const auto legacy=(temp.path()/"resin-cycles.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&model,&config,false));
+    Model restored;DynamicPrintConfig restored_config;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(legacy.c_str(),restored_config,ctxt,&restored,false));
+    REQUIRE(restored_config.option<ConfigOptionEnum<SLAMaterialSpeed>>("material_print_speed"));
+    CHECK(restored_config.option<ConfigOptionEnum<SLAMaterialSpeed>>("material_print_speed")->value==slamsHighViscosity);
+    REQUIRE(restored_config.option<ConfigOptionFloat>("high_viscosity_tilt_time"));
+    CHECK(restored_config.option<ConfigOptionFloat>("high_viscosity_tilt_time")->value==Catch::Approx(12.));
 }

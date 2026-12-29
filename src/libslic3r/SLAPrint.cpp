@@ -781,6 +781,11 @@ StringObjectException SLAPrint::validate(std::vector<StringObjectException> *war
         if (!pval.empty()) return {pval, po};
     }
 
+    for (const double time : {m_printer_config.fast_tilt_time.value, m_printer_config.slow_tilt_time.value, m_printer_config.high_viscosity_tilt_time.value})
+        if (!std::isfinite(time) || time < 0.) return {L("Invalid SLA tilt duration estimate.")};
+    if (!std::isfinite(m_printer_config.area_fill.value) || m_printer_config.area_fill.value < 0. || m_printer_config.area_fill.value > 100.)
+        return {L("Invalid SLA tilt area threshold.")};
+
     if (m_material_config.zcorrection_layers.getInt() < 0)
         return {L("Z exposure compensation layers cannot be negative.")};
 
@@ -3580,6 +3585,8 @@ bool SLAPrint::invalidate_state_by_config_options(const std::vector<t_config_opt
         "display_orientation",
         "fast_tilt_time",
         "slow_tilt_time",
+        "high_viscosity_tilt_time",
+        "material_print_speed",
         "area_fill"
     };
 
@@ -3588,7 +3595,6 @@ bool SLAPrint::invalidate_state_by_config_options(const std::vector<t_config_opt
         "printable_height",
         "printer_technology",
         "filename_format",
-        "material_print_speed",
         "bottle_cost",
         "bottle_volume",
         "bottle_weight",

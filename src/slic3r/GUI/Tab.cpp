@@ -5881,6 +5881,10 @@ void TabPrinter::build_sla()
     for (const char* key : {"min_exposure_time", "max_exposure_time",
                             "min_initial_exposure_time", "max_initial_exposure_time"})
         if (m_config->option(key)) optgroup->append_single_option_line(key);
+
+    optgroup = page->new_optgroup(L("Offline cycle estimate"));
+    for (const char* key : {"fast_tilt_time", "slow_tilt_time", "high_viscosity_tilt_time", "area_fill"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
 }
 
 void TabPrinter::extruders_count_changed(size_t extruders_count)
@@ -9797,6 +9801,7 @@ void TabSLAMaterial::build()
         auto optgroup = page->new_optgroup(L("Material"));
         if (m_config->option("material_colour")) optgroup->append_single_option_line("material_colour");
         if (m_config->option("material_type")) optgroup->append_single_option_line("material_type");
+        if (m_config->option("material_print_speed")) optgroup->append_single_option_line("material_print_speed");
         if (m_config->option("bottle_cost")) optgroup->append_single_option_line("bottle_cost");
         if (m_config->option("bottle_volume")) optgroup->append_single_option_line("bottle_volume");
         if (m_config->option("bottle_weight")) optgroup->append_single_option_line("bottle_weight");

@@ -45051,3 +45051,42 @@ msgstr "树脂材料唯一标识"
 
 msgid "Z exposure compensation layers cannot be negative."
 msgstr "Z向串层曝光补偿层数不能为负数。"
+
+msgid "Fast tilt estimate"
+msgstr "快速剥离估时"
+
+msgid "Slow tilt estimate"
+msgstr "慢速剥离估时"
+
+msgid "High viscosity tilt estimate"
+msgstr "高粘度树脂剥离估时"
+
+msgid "Profile-based duration used for the offline layer time estimate, not a machine motion command."
+msgstr "用于离线层周期估算的配置时长，不是机器运动指令。"
+
+msgid "Fast tilt area threshold"
+msgstr "快速剥离截面积阈值"
+
+msgid "Threshold as percentage of physical display area for the estimated fast and slow area classes."
+msgstr "按物理屏幕面积百分比划分快速与慢速截面积统计。"
+
+msgid "Resin cycle time estimate"
+msgstr "树脂层周期估算"
+
+msgid "Choose the legacy offline cycle estimate for ordinary, slow or high-viscosity resin. This does not calibrate or send device motion."
+msgstr "选择普通、慢速或高粘度树脂的离线周期估算模式；不标定或发送设备动作。"
+
+msgid "Automatic by area"
+msgstr "按面积自动"
+
+msgid "High viscosity"
+msgstr "高粘度"
+
+msgid "Invalid SLA tilt duration estimate."
+msgstr "SLA剥离时长估计无效。"
+
+msgid "Invalid SLA tilt area threshold."
+msgstr "SLA剥离面积阈值无效。"
+
+msgid "Offline cycle estimate"
+msgstr "离线层周期估算"

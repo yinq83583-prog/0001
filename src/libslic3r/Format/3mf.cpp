@@ -1097,7 +1097,7 @@ ModelVolumeType type_from_string(const std::string &s)
             add_error("Error while reading SLA resin metadata");
             return;
         }
-        const std::array<std::string,3> allowed{"zcorrection_layers","material_notes","material_uuid"};
+        const std::array<std::string,8> allowed{"zcorrection_layers","material_notes","material_uuid","material_print_speed","fast_tilt_time","slow_tilt_time","high_viscosity_tilt_time","area_fill"};
         std::map<std::string,std::string> fields;
         std::istringstream input(buffer);
         for(std::string line;std::getline(input,line);){
@@ -1123,6 +1123,11 @@ ModelVolumeType type_from_string(const std::string &s)
             if(const auto* z=parsed.option<ConfigOptionInt>("zcorrection_layers");z&&z->value<0){
                 add_error("Invalid negative SLA resin exposure compensation");return;
             }
+            for(const auto* key:{"fast_tilt_time","slow_tilt_time","high_viscosity_tilt_time","area_fill"})
+                if(const auto* value=parsed.option<ConfigOptionFloat>(key); value&&
+                   (!std::isfinite(value->value)||value->value<0.||(std::string(key)=="area_fill"&&value->value>100.))){
+                    add_error("Invalid legacy SLA cycle estimate metadata");return;
+                }
         }catch(const std::exception&){
             add_error("Invalid legacy SLA resin metadata");return;
         }

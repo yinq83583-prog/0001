@@ -613,3 +613,7 @@ Build258进一步定位测试假定Y不成立的实质原因：第二个fixture 
 ### Build 262 — 原版全LCD参数二次审计及真实串层曝光补偿/树脂备注
 
 原始授权应用的 Prusa 2.9.7 schema 共127个LCD专属配置（此前58对象作用域已单独核查）。261源码 PrintConfig.hpp 和 PrintConfig.cpp 精确同名扫描仍有32个未出现；不是完整功能比例，26个为特定机型机械动作/时序，另外6个涉及高粘度倾斜估时、串层曝光补偿、树脂备注/UUID、存档格式及精度。先对照上游固定版本 SLA/ZCorrection.cpp（AGPL-3.0-or-later）实际实现，在原生模型截面阶段、既有XY补偿后、支撑生成前进行前序真实断面交集，0不改变原数据，保持首层及物理Z层序，支撑/底筏不直接补偿。真实树脂配置支持presets并使切片失效重建，负数拒绝，原生并行与取消保护；新增树脂材料类型、备注与材料UUID持久化字段，后者仅供标识不推断树脂参数。Native真实斜切面模型0→2→0层补偿、独立截面几何差/恢复和3MF树脂字段往返，需要Windows x64实际测试通过才接受。既有273项GUI门不删；机械专用未校准键不能靠空字段或厂商动作猜测补齐。
+
+### Build 263 — 真实树脂粘度估时及LCD原生机械时间配置
+
+对照官方固定Prusa 2.9.7 src/sla-time-estimates/src/SLATimeEstimate.cpp 的 non-Prusa legacy估时（AGPL-3.0-or-later），接入原先被忽略的material_print_speed真实slow/fast/high_viscosity，独立high_viscosity_tilt_time及原有fast/slow/面积阈值可真实编辑、预设存储。以真实合并模型/支撑/底筏截面积、实际层厚为自变量，采用上游legacy tilt+delay+塔移动近似（普通大面积额外1s、慢3s、高粘3.5s、每mm5s+0.12s），保留此前原生SL1真实曝光顺序；fast/slow计数仍是实际面积分类，如上游，不将其误当作实机逐层运动。修正已知旧估时仅tilt+曝光的回归预期（真实面积/层厚/曝光/时间仍逐层逐项验证）。Native真实模型三模式时长差、调整高粘独立时长使真实层统计重算、模型切片时间戳和全部断面不变，合法范围拒绝；所有既有GUI273门保留。真实legacy 3MF仅在明确SLA技术标签时有限回读粘度/估时配置，并拒绝负数/非有限/面积越界。只提供offline legacy估时，不承诺任何具体打印机真实机械耗时、不产生新机械运动指令，专用Prusa SL1S/SLX配置与真实机型验收须另行处理。

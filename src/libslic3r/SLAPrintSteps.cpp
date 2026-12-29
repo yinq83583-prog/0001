@@ -1068,6 +1068,11 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
     const double area_fill = printer_config.area_fill.getFloat()*0.01;// 0.5 (50%);
     const double fast_tilt = printer_config.fast_tilt_time.getFloat();// 5.0;
     const double slow_tilt = printer_config.slow_tilt_time.getFloat();// 8.0;
+    const double high_viscosity_tilt = printer_config.high_viscosity_tilt_time.getFloat();
+    const auto material_speed = material_config.material_print_speed.value;
+    if (!std::isfinite(fast_tilt) || !std::isfinite(slow_tilt) || !std::isfinite(high_viscosity_tilt) ||
+        fast_tilt<0. || slow_tilt<0. || high_viscosity_tilt<0. || !std::isfinite(area_fill) || area_fill<0. || area_fill>1.)
+        throw SlicingError(L("Invalid SLA tilt duration estimate."));
 
     const double init_exp_time = material_config.initial_exposure_time.getFloat();
     const double exp_time      = material_config.exposure_time.getFloat();
@@ -1095,7 +1100,7 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
     // Going to parallel:
     auto printlayerfn = [this,
             // functions and read only vars
-            area_fill, display_area, fast_tilt, slow_tilt,
+            area_fill, display_area, fast_tilt, slow_tilt, high_viscosity_tilt, material_speed,
 
             // write vars
             &mutex, &models_volume, &supports_volume, &slow_layers,
@@ -1181,7 +1186,13 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
         // Calculation of the slow and fast layers to the future controlling those values on FW
 
         const bool is_fast_layer = (layer_model_area + layer_support_area) <= display_area*area_fill;
-        const double tilt_time = is_fast_layer ? fast_tilt : slow_tilt;
+        // PrusaSlicer 2.9.7 sla-time-estimates/SLATimeEstimate.cpp legacy non-Prusa approximation (AGPL-3.0-or-later).
+        // It estimates time only; the area flag remains a geometry class, not a selected firmware motion command.
+        const bool forced_slow = material_speed == slamsSlow;
+        const bool high_viscosity = material_speed == slamsHighViscosity;
+        const double tilt_time = forced_slow ? slow_tilt : high_viscosity ? high_viscosity_tilt : is_fast_layer ? fast_tilt : slow_tilt;
+        const double delay = forced_slow ? 3.0 : high_viscosity ? 3.5 : is_fast_layer ? 0.0 : 1.0;
+        const double mechanical_estimate = tilt_time + delay + 5.0*l_height + 0.12;
 
         { Lock lck(mutex);
             if (is_fast_layer)
@@ -1189,7 +1200,7 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
             else
                 slow_layers++;
 
-            layers_times[sliced_layer_cnt] = tilt_time;
+            layers_times[sliced_layer_cnt] = mechanical_estimate;
         }
     };
 

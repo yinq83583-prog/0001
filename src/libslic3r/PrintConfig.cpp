@@ -555,7 +555,8 @@ CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SLASupportTreeType)
 
 static const t_config_enum_values s_keys_map_SLAMaterialSpeed = {
     {"slow", slamsSlow},
-    {"fast", slamsFast}
+    {"fast", slamsFast},
+    {"high_viscosity", slamsHighViscosity}
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SLAMaterialSpeed);
 
@@ -9280,28 +9281,35 @@ void PrintConfigDef::init_sla_params()
     def->set_default_value(new ConfigOptionEnum<SLADisplayOrientation>(sladoPortrait));
 
     def = this->add("fast_tilt_time", coFloat);
-    //def->label = L("");
-    //def->full_label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Fast tilt estimate");
+    def->tooltip = L("Profile-based duration used for the offline layer time estimate, not a machine motion command.");
+    def->sidetext = L("s");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(5.));
 
     def = this->add("slow_tilt_time", coFloat);
-    //def->label = L("");
-    //def->full_label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Slow tilt estimate");
+    def->tooltip = L("Profile-based duration used for the offline layer time estimate, not a machine motion command.");
+    def->sidetext = L("s");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(8.));
 
-    def = this->add("area_fill", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def = this->add("high_viscosity_tilt_time", coFloat);
+    def->label = L("High viscosity tilt estimate");
+    def->tooltip = L("Profile-based duration used for the offline layer time estimate, not a machine motion command.");
+    def->sidetext = L("s");
     def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(10.));
+
+    def = this->add("area_fill", coFloat);
+    def->label = L("Fast tilt area threshold");
+    def->tooltip = L("Threshold as percentage of physical display area for the estimated fast and slow area classes.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(50.));
 
@@ -10081,13 +10089,15 @@ void PrintConfigDef::init_sla_params()
     def->set_default_value(new ConfigOptionFloat(2.0));
 
     def = this->add("material_print_speed", coEnum);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->label = L("Resin cycle time estimate");
+    def->tooltip = L("Choose the legacy offline cycle estimate for ordinary, slow or high-viscosity resin. This does not calibrate or send device motion.");
     def->enum_keys_map = &ConfigOptionEnum<SLAMaterialSpeed>::get_enum_values();
     def->enum_values.push_back("slow");
     def->enum_values.push_back("fast");
-    def->enum_labels.push_back(" ");
-    def->enum_labels.push_back(" ");
+    def->enum_values.push_back("high_viscosity");
+    def->enum_labels.push_back(L("Slow"));
+    def->enum_labels.push_back(L("Automatic by area"));
+    def->enum_labels.push_back(L("High viscosity"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SLAMaterialSpeed>(slamsFast));
 }

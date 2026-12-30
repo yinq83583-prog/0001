@@ -45867,3 +45867,66 @@ msgstr "机构已知时间（已包含在辅助合计，秒）"
 
 msgid "Explicit resin temperature references"
 msgstr "明确树脂温度参考层数"
+
+msgid "Offline work statistics"
+msgstr "离线打印工作量统计"
+
+msgid "Physical layers / complete / incomplete"
+msgstr "物理层数 / 输入完整 / 不完整"
+
+msgid "Unique contour / short / regular fill segments"
+msgstr "唯一轮廓 / 短线 / 常规填充线段数"
+
+msgid "Repeated scan visits / neutral travel gaps / runs"
+msgstr "重复扫描段次数 / 非打印跳转 / 连续扫描段组"
+
+msgid "Neutral vector CSV payload lines / bytes"
+msgstr "中性矢量 CSV 实际负载行数 / 字节数"
+
+msgid "Weighted contour / short / regular / travel length (mm)"
+msgstr "加权轮廓 / 短线 / 常规线 / 非打印距离（mm）"
+
+msgid "Known scan / auxiliary / travel phase time (seconds)"
+msgstr "已知扫描 / 辅助 / 非打印阶段时间（秒）"
+
+msgid "Not configured"
+msgstr "未配置"
+
+msgid "Mechanism time is a subset of auxiliary time. Unknown input is not zero. CSV payload size is not ZIP or printer G-code size, and the time is not measured printer duration."
+msgstr "机构时间已包含在辅助时间内。未知不等于零。CSV 负载大小不是 ZIP 或打印机 G-code 大小，时间不是实测打印时长。"
+
+msgid "Merged area (mm²)"
+msgstr "合并截面面积（mm²）"
+
+msgid "Weighted scan length (mm)"
+msgstr "重复加权扫描长度（mm）"
+
+msgid "Neutral travel distance (mm)"
+msgstr "非打印移动距离（mm）"
+
+msgid "Known configured phase seconds"
+msgstr "已知配置阶段时间（秒）"
+
+msgid "Repeated scan visits"
+msgstr "重复扫描段次数"
+
+msgid "Export work statistics CSV"
+msgstr "导出工作量统计 CSV"
+
+msgid "Actual physical layer"
+msgstr "实际物理层"
+
+msgid "Complete input"
+msgstr "输入完整"
+
+msgid "Incomplete input"
+msgstr "输入不完整"
+
+msgid "Peak area layer / peak known-time layer"
+msgstr "面积峰值层 / 已知耗时峰值层"
+
+msgid "Work statistics CSV saved. Not a printer job."
+msgstr "工作量统计 CSV 已保存，不是打印机作业。"
+
+msgid "Original file bytes / lines / command records"
+msgstr "原始作业字节数 / 行数 / 指令记录数"

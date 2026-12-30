@@ -2,6 +2,7 @@
 #include "libslic3r/SLA/VariableScenePreview.hpp"
 #include "libslic3r/SLA/VariableWorkspaceState.hpp"
 #include "libslic3r/SLA/LaserMachineProfile.hpp"
+#include "libslic3r/SLA/VariableWorkStatistics.hpp"
 #include <wx/grid.h>
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include <thread>
@@ -6642,6 +6643,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(result.canceled)return;
                 wxString detail;
                 detail+=_L("Declared / observed legacy layers")+wxString::Format(": %u / %llu\n",result.declared_layers,static_cast<unsigned long long>(result.layers.size()));
+                detail+=_L("Original file bytes / lines / command records")+wxString::Format(": %llu / %llu / %llu\n",static_cast<unsigned long long>(result.file_size),static_cast<unsigned long long>(result.lines),static_cast<unsigned long long>(result.commands));
                 detail+=_L("Observed reference ending")+": "+(result.observed_terminal_at_end?_L("Unique final G100 record with line ending observed"):_L("Reference ending not verified; layer count alone does not establish job completeness"))+"\n";
                 detail+=_L("Observed G100 tags")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.observed_terminal_tags));
                 detail+=_L("Physical XY range not checked; coordinate scale and origin are unverified.")+"\n";
@@ -7238,7 +7240,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* offline_plan=new wxButton(&dialog,wxID_ANY,_L("Complete offline planning report"));offline_plan->SetName("entropy-sla-variable-offline-plan");offline_plan->Enable(false);
             bottom->Add(csv,0,wxALL,FromDIP(3));bottom->Add(vector_save,0,wxALL,FromDIP(3));bottom->Add(stack_save,0,wxALL,FromDIP(3));bottom->Add(process,0,wxALL,FromDIP(3));bottom->Add(scene_preview,0,wxALL,FromDIP(3));bottom->AddStretchSpacer();
             bottom->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(3));layout->Add(bottom,0,wxEXPAND|wxALL,FromDIP(4));
-            layout->Add(offline_plan,0,wxALIGN_RIGHT|wxALL,FromDIP(4));
+            auto* work_stats=new wxButton(&dialog,wxID_ANY,_L("Offline work statistics"));work_stats->SetName("entropy-sla-variable-work-statistics");work_stats->Enable(false);
+            auto* report_row=new wxBoxSizer(wxHORIZONTAL);report_row->AddStretchSpacer();report_row->Add(work_stats,0,wxALL,FromDIP(4));report_row->Add(offline_plan,0,wxALL,FromDIP(4));layout->Add(report_row,0,wxEXPAND);
             auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-variable-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
             dialog.SetSizer(layout);dialog.CentreOnParent();
             std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;wxString profile_text,auxiliary_text,override_text,segment_text,travel_text,mechanism_text;
@@ -7282,7 +7285,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
             };
             auto clear=[&]{
-                request_cancel();stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);layer->Enable(false);
+                request_cancel();stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);work_stats->Enable(false);layer->Enable(false);
                 chart->SetBitmap(wxNullBitmap);preview->SetBitmap(wxNullBitmap);detail->Clear();
                 if(!job)status->SetLabel(_L("Recalculate actual variable sections after changing layer settings."));
             };
@@ -7316,7 +7319,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return o;
             };
             auto refresh=[&]{
-                vectors.reset();vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);
+                vectors.reset();vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);work_stats->Enable(false);
                 if(!stack||!current())return;
                 try{
                     const size_t idx=size_t(layer->GetValue()-1);
@@ -7364,7 +7367,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         _L("Model / support / pad / merged area")+wxString::Format(": %.3f / %.3f / %.3f / %.3f mm²\n",row.model_area_mm2,row.support_area_mm2,row.pad_area_mm2,row.merged_area_mm2)+
                         _L("Merged geometry volume / peak area")+wxString::Format(": %.3f mm³ / %.3f mm²\n",stack->merged_volume_mm3,stack->peak_area_mm2)+
                         _L("Hatch segments")+wxString::Format(": %llu, %.3f mm",static_cast<unsigned long long>(vector.hatches.size()),vector.hatch_length_mm));
-                    vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);scene_preview->Enable(true);offline_plan->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
+                    vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);scene_preview->Enable(true);offline_plan->Enable(true);work_stats->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
                 }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);detail->SetValue(from_u8(e.what()));dialog.Layout();}
             };
 
@@ -7858,6 +7861,78 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }catch(const std::exception& e){state->SetLabel(from_u8(e.what()));}},wxID_OK);
                 refresh_offline();if(planner.ShowModal()==wxID_OK){auxiliary_text=input->GetValue();auxiliary_text.Replace("\r\n","\n");travel_text=travel_input->GetValue();mechanism_text=mechanism_input->GetValue();mechanism_text.Replace("\r\n","\n");}
             });
+            work_stats->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(!stack||!vectors||!current())return;
+                try{
+                    const auto vo=vector_options();
+                    const auto refs=sla::parse_variable_process_profiles(into_u8(profile_text));
+                    const auto aux=sla::parse_variable_auxiliary_profiles(into_u8(auxiliary_text));
+                    const auto mechanisms=sla::parse_variable_mechanisms(into_u8(mechanism_text));
+                    wxString smoke;const bool smoke_mode=wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1";
+                    sla::VariableWorkStatistics stats;
+                    if(smoke_mode)stats=sla::inspect_variable_work_statistics(*stack,vo,refs,aux,mechanisms);
+                    else{wxProgressDialog progress(_L("Offline work statistics"),_L("Calculating actual vector geometry..."),100,&dialog,wxPD_APP_MODAL|wxPD_AUTO_HIDE|wxPD_CAN_ABORT);
+                        int previous=-1;stats=sla::inspect_variable_work_statistics(*stack,vo,refs,aux,mechanisms,[&](size_t k,size_t n){
+                            const int value=int(100*k/n);if(!current())return false;if(value==previous)return true;previous=value;return progress.Update(value);
+                        });}
+                    wxDialog viewer(&dialog,wxID_ANY,_L("Offline work statistics"),wxDefaultPosition,FromDIP(wxSize(900,720)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                    viewer.SetName("entropy-sla-variable-work-dialog");auto* lo=new wxBoxSizer(wxVERTICAL);
+                    auto* summary=new wxTextCtrl(&viewer,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(850,175)),wxTE_MULTILINE|wxTE_READONLY);
+                    summary->SetName("entropy-sla-variable-work-summary");
+                    const auto num=[](size_t n){return static_cast<unsigned long long>(n);};
+                    summary->SetValue(_L("Physical layers / complete / incomplete")+wxString::Format(": %llu / %llu / %llu\n",num(stats.layers.size()),num(stats.complete_layers),num(stats.incomplete_layers))+
+                        _L("Unique contour / short / regular fill segments")+wxString::Format(": %llu / %llu / %llu\n",num(stats.contours),num(stats.short_fill),num(stats.regular_fill))+
+                        _L("Repeated scan visits / neutral travel gaps / runs")+wxString::Format(": %llu / %llu / %llu\n",num(stats.scan_visits),num(stats.travel_gaps),num(stats.runs))+
+                        _L("Neutral vector CSV payload lines / bytes")+wxString::Format(": %llu / %llu\n",num(stats.csv_lines),num(stats.csv_bytes))+
+                        _L("Weighted contour / short / regular / travel length (mm)")+wxString::Format(": %.3f / %.3f / %.3f / %.3f\n",stats.weighted_contour_mm,stats.weighted_short_mm,stats.weighted_regular_mm,stats.weighted_travel_mm)+
+                        _L("Known scan / auxiliary / travel phase time (seconds)")+wxString::Format(": %.3f / %.3f / ",stats.known_scan_seconds,stats.known_auxiliary_seconds)+(stats.travel_assumed?wxString::Format("%.3f",stats.known_travel_seconds):_L("Not configured"))+"\n"+
+                        _L("Known configured phase sum (seconds)")+wxString::Format(": %.3f\n",stats.known_phase_seconds)+
+                        _L("Mechanism time is a subset of auxiliary time. Unknown input is not zero. CSV payload size is not ZIP or printer G-code size, and the time is not measured printer duration."));
+                    lo->Add(summary,0,wxALL|wxEXPAND,FromDIP(6));
+                    auto* controls=new wxBoxSizer(wxHORIZONTAL);
+                    wxArrayString names;names.Add(_L("Merged area (mm²)"));names.Add(_L("Weighted scan length (mm)"));names.Add(_L("Neutral travel distance (mm)"));names.Add(_L("Known configured phase seconds"));names.Add(_L("Repeated scan visits"));
+                    auto* metric=new wxChoice(&viewer,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(250,-1)),names);metric->SetName("entropy-sla-variable-work-metric");metric->SetSelection(0);
+                    auto* selected=new wxSpinCtrl(&viewer,wxID_ANY,"1",wxDefaultPosition,FromDIP(wxSize(86,-1)),wxSP_ARROW_KEYS,1,int(stats.layers.size()),1);selected->SetName("entropy-sla-variable-work-layer");
+                    controls->Add(metric,0,wxALL|wxALIGN_CENTER_VERTICAL,FromDIP(4));controls->Add(new wxStaticText(&viewer,wxID_ANY,_L("Layer")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));controls->Add(selected,0,wxALL|wxALIGN_CENTER_VERTICAL,FromDIP(4));
+                    lo->Add(controls,0,wxEXPAND);
+                    auto* chart=new wxStaticBitmap(&viewer,wxID_ANY,wxNullBitmap);chart->SetName("entropy-sla-variable-work-chart");lo->Add(chart,0,wxALL|wxALIGN_CENTER_HORIZONTAL,FromDIP(5));
+                    auto* detail=new wxTextCtrl(&viewer,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(850,100)),wxTE_MULTILINE|wxTE_READONLY);
+                    detail->SetName("entropy-sla-variable-work-detail");lo->Add(detail,1,wxALL|wxEXPAND,FromDIP(6));
+                    auto* buttons=new wxBoxSizer(wxHORIZONTAL);auto* save=new wxButton(&viewer,wxID_ANY,_L("Export work statistics CSV"));save->SetName("entropy-sla-variable-work-save");buttons->Add(save,0,wxALL,FromDIP(4));buttons->AddStretchSpacer();buttons->Add(new wxButton(&viewer,wxID_OK,_L("OK")),0,wxALL,FromDIP(4));lo->Add(buttons,0,wxEXPAND);
+                    auto* state=new wxStaticText(&viewer,wxID_ANY,"");state->SetName("entropy-sla-variable-work-status");lo->Add(state,0,wxALL|wxEXPAND,FromDIP(4));
+                    auto refresh_work=[&]{
+                        auto value=[&](const sla::VariableWorkLayer& r){switch(metric->GetSelection()){case 1:return r.weighted_contour_mm+r.weighted_short_mm+r.weighted_regular_mm;case 2:return r.weighted_travel_mm;case 3:return r.known_phase_seconds;case 4:return double(r.scan_visits);default:return r.merged_area_mm2;}};
+                        double peak=0.;for(const auto& r:stats.layers)peak=std::max(peak,value(r));
+                        constexpr int w=790,h=230;wxBitmap b(w,h,24);
+                        {wxMemoryDC dc(b);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();dc.SetPen(wxPen(wxColour(75,95,120),1));
+                         for(int k=0;k<=4;++k)dc.DrawLine(12,12+k*(h-30)/4,w-12,12+k*(h-30)/4);
+                         auto x=[&](size_t k){return 12+int(std::lround(double(w-24)*k/std::max<size_t>(stats.layers.size()-1,1)));};
+                         auto y=[&](double v){return h-18-int(std::lround((h-30)*(peak>0.?v/peak:0.)));};
+                         for(size_t k=0;k<stats.layers.size();++k){const auto& r=stats.layers[k];dc.SetPen(wxPen(metric->GetSelection()==3&&!r.input_complete?wxColour(255,150,85):wxColour(56,216,237),1));dc.DrawLine(x(k),h-18,x(k),y(value(r)));}
+                         const size_t idx=size_t(selected->GetValue()-1);dc.SetPen(wxPen(wxColour(235,105,205),2));dc.DrawLine(x(idx),5,x(idx),h-8);dc.SetTextForeground(wxColour(225,233,244));dc.DrawText(wxString::Format("%.3f",peak),18,2);dc.SelectObject(wxNullBitmap);}
+                        chart->SetBitmap(b);
+                        const auto& r=stats.layers[size_t(selected->GetValue()-1)];
+                        detail->SetValue(_L("Actual physical layer")+wxString::Format(": %llu | Z %.6f mm | %.6f mm\n",num(r.layer),r.z_mm,r.height_mm)+
+                            _L("Repeated scan visits / neutral travel gaps / runs")+wxString::Format(": %llu / %llu / %llu\n",num(r.scan_visits),num(r.travel_gaps),num(r.runs))+
+                            _L("Known configured phase sum (seconds)")+wxString::Format(": %.6f | ",r.known_phase_seconds)+(r.input_complete?_L("Complete input"):_L("Incomplete input"))+
+                            "\n"+_L("Peak area layer / peak known-time layer")+wxString::Format(": %llu / %llu",num(stats.peak_area_layer),num(stats.peak_known_time_layer)));
+                    };
+                    metric->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){refresh_work();});selected->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){refresh_work();});
+                    save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                        if(!current())return;std::string destination;wxString flag,request,model;
+                        if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&flag)&&flag=="1"&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_WORK_CSV",&request)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)){
+                            wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_WORK_CSV");const auto p=into_path(request);if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-variable-work-stat.csv")destination=into_u8(request);
+                        }
+                        if(destination.empty()){wxFileDialog file(&viewer,_L("Export work statistics CSV"),"","sla-work-statistics.csv","CSV (*.csv)|*.csv",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());}
+                        const auto dest=into_path(from_u8(destination)),temp=dest.parent_path()/boost::filesystem::unique_path("sla-work-%%%%.tmp");
+                        try{const auto bytes=stats.csv();std::ofstream out(std::filesystem::u8path(temp.string()),std::ios::binary);out.write(bytes.data(),std::streamsize(bytes.size()));out.close();if(!out)throw std::runtime_error("Cannot write offline work statistics.");
+                            const auto ec=Slic3r::rename_file(temp.string(),dest.string());if(ec)throw std::runtime_error(ec.message());state->SetLabel(_L("Work statistics CSV saved. Not a printer job.")+wxString::Format(" | %llu bytes",num(bytes.size())));
+                        }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);state->SetLabel(from_u8(e.what()));}
+                    });
+                    viewer.SetSizer(lo);viewer.CentreOnParent();refresh_work();viewer.ShowModal();
+                }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
+            });
+
             auto persist_workspace=[&]()->bool{
                 try {
                     if(!current())throw std::runtime_error("SLA plate or geometry changed; settings not saved.");

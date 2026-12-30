@@ -29,6 +29,7 @@
 #include "libslic3r/SLA/VariableScenePreview.hpp"
 #include "libslic3r/SLA/VariableWorkspaceState.hpp"
 #include "libslic3r/SLA/LaserMachineProfile.hpp"
+#include "libslic3r/SLA/VariableWorkStatistics.hpp"
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include <atomic>
 #include <map>
@@ -9924,6 +9925,27 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     CHECK_THROWS_AS(sla::parse_variable_mechanisms("RESIN_TEMP,1,2,1,3,-,-,25"),SlicingError);
     auto out_of_stack=mechanisms;out_of_stack.back().last=supported.sections.size()+1;
     CHECK_THROWS_AS(sla::inspect_variable_offline_plan(supported,travel_vectors,{reference},both_aux,{},out_of_stack),SlicingError);
+    const auto work=sla::inspect_variable_work_statistics(supported,travel_vectors,{reference},both_aux,mechanisms);
+    REQUIRE(work.layers.size()==supported.sections.size());CHECK(work.complete_layers+work.incomplete_layers==work.layers.size());
+    CHECK(work.known_phase_seconds==Catch::Approx(mechanism_report.known_phase_seconds));
+    CHECK(work.known_mechanism_seconds==Catch::Approx(mechanism_report.known_mechanism_seconds));
+    CHECK(work.model_volume_mm3==Catch::Approx(supported.model_volume_mm3));CHECK(work.merged_volume_mm3==Catch::Approx(supported.merged_volume_mm3));
+    size_t bytes=0,lines=0,visits=0,gaps=0;double path_length=0.,gap_length=0.;
+    for(size_t i=0;i<work.layers.size();++i){
+        const auto plan=sla::variable_laser_layer(supported,i,travel_vectors);const auto csv=plan.csv();const auto& row=work.layers[i];
+        bytes+=csv.size();lines+=size_t(std::count(csv.begin(),csv.end(),'\n'))+(!csv.empty()&&csv.back()!='\n'?1:0);
+        visits+=(plan.contours.size()+plan.hatches.size())*plan.geometry_passes;
+        const auto neutral=sla::variable_neutral_travel(plan,false);gaps+=neutral.gaps;gap_length+=neutral.weighted_gap_mm;
+        path_length+=plan.weighted_contour_length_mm()+plan.weighted_fill_length_mm();
+        CHECK(row.layer==i+1);CHECK(row.csv_bytes==csv.size());CHECK(row.merged_area_mm2==Catch::Approx(supported.sections[i].merged_area_mm2));
+        CHECK(row.input_complete==bool(mechanism_report.rows[i].configured_phase_sum_seconds));
+    }
+    CHECK(work.csv_bytes==bytes);CHECK(work.csv_lines==lines);CHECK(work.scan_visits==visits);CHECK(work.travel_gaps==gaps);
+    CHECK(work.weighted_travel_mm==Catch::Approx(gap_length));CHECK(work.weighted_contour_mm+work.weighted_short_mm+work.weighted_regular_mm==Catch::Approx(path_length));
+    CHECK(work.peak_area_mm2==Catch::Approx(supported.peak_area_mm2));
+    CHECK(work.csv().find("neutral_vector_csv_lines,neutral_vector_csv_bytes")!=std::string::npos);
+    CHECK_THROWS_AS(sla::inspect_variable_work_statistics(supported,travel_vectors,{reference},both_aux,mechanisms,[&](size_t i,size_t){return i<supported.sections.size()+1;}),SlicingError);
+
 
 
 

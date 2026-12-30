@@ -12,6 +12,7 @@
 #include "libslic3r/SLA/VariableScenePreview.hpp"
 #include "libslic3r/SLA/VariableWorkspaceState.hpp"
 #include "libslic3r/SLA/LaserMachineProfile.hpp"
+#include "libslic3r/SLA/VariableWorkStatistics.hpp"
 #include <wx/grid.h>
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -3238,13 +3239,14 @@ void GUI_App::post_init()
                                !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_STATISTICS",from_path(arc_csv)))
                                 throw std::runtime_error("Actual legacy laser job inspection unavailable");
                             auto arc_checked=std::make_shared<bool>(false);
-                            CallAfter([arc_checked] {
+                            CallAfter([arc_checked,file_bytes=arc_summary.file_size,file_lines=arc_summary.lines,file_commands=arc_summary.commands] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-arc-dialog"));
                                 if(!dialog)return;
                                 auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-detail",dialog));
                                 if(detail){
                                     const auto text=detail->GetValue();
                                     *arc_checked=text.Contains(_L("Declared / observed legacy layers")+": 2 / 2")&&
+                                        text.Contains(_L("Original file bytes / lines / command records")+wxString::Format(": %llu / %llu / %llu",static_cast<unsigned long long>(file_bytes),static_cast<unsigned long long>(file_lines),static_cast<unsigned long long>(file_commands)))&&
                                         text.Contains(_L("Unique final G100 record with line ending observed"))&&text.Contains(_L("Physical XY range not checked; coordinate scale and origin are unverified."))&&
                                         text.Contains(_L("Explicit XY records")+": 10")&&text.Contains(_L("Partial XY records (not reconstructed)")+": 1")&&
                                         text.Contains("X 0.000 .. 10.000 | Y 1.000 .. 11.000")&&
@@ -10555,6 +10557,51 @@ void GUI_App::post_init()
                            mechanism_report.scheduled_mechanism_events!=6||mechanism_report.missing_mechanism_events!=1)
                             throw std::runtime_error("Actual mechanism scheduled timing JSON or plate persistence did not match native events.");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual auxiliary mechanism schedule and replacement-phase JSON verified, events="<<mechanism_report.scheduled_mechanism_events;
+                        const auto expected_stats=sla::inspect_variable_work_statistics(actual_3d,mechanism_saved.vectors,refs,auxiliary_rows,mechanisms);
+                        const auto stats_path=into_path(model_path).parent_path()/"workspace-variable-work-stat.csv";
+                        if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_WORK_CSV",from_path(stats_path)))throw std::runtime_error("Work statistics CSV smoke destination failed.");
+                        auto work_checked=std::make_shared<bool>(false);
+                        CallAfter([this,work_checked,wait_variable,lines=expected_stats.csv_lines,bytes=expected_stats.csv_bytes]{
+                            auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));if(!parent)return;
+                            auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);
+                            auto* open=wxWindow::FindWindowByName("entropy-sla-variable-work-statistics",parent);
+                            auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                            if(calc&&open){
+                                click(calc);
+                                if(wait_variable(parent,true)&&open->IsEnabled()){
+                                    CallAfter([work_checked,lines,bytes]{
+                                        auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-work-dialog"));if(!dlg)return;
+                                        auto* summary=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-work-summary",dlg));
+                                        auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-work-detail",dlg));
+                                        auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-variable-work-chart",dlg));
+                                        auto* metric=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-variable-work-metric",dlg));
+                                        auto* index=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-work-layer",dlg));
+                                        auto* save=wxWindow::FindWindowByName("entropy-sla-variable-work-save",dlg);
+                                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-work-status",dlg));
+                                        if(summary&&chart&&metric&&save&&status&&index&&detail&&chart->GetBitmap().IsOk()){
+                                            const bool exact=summary->GetValue().Contains(_L("Neutral vector CSV payload lines / bytes")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(lines),static_cast<unsigned long long>(bytes)));
+                                            const auto before=chart->GetBitmap().ConvertToImage();
+                                            metric->SetSelection(2);wxCommandEvent change(wxEVT_CHOICE,metric->GetId());change.SetEventObject(metric);metric->GetEventHandler()->ProcessEvent(change);
+                                            index->SetValue(2);wxSpinEvent e(wxEVT_SPINCTRL,index->GetId());e.SetEventObject(index);index->GetEventHandler()->ProcessEvent(e);
+                                            const auto after=chart->GetBitmap().ConvertToImage();
+                                            const bool changed=before.IsOk()&&after.IsOk()&&before.GetWidth()==after.GetWidth()&&before.GetHeight()==after.GetHeight()&&
+                                                std::memcmp(before.GetData(),after.GetData(),size_t(before.GetWidth())*before.GetHeight()*3)!=0;
+                                            if(exact&&changed&&detail->GetValue().Contains(_L("Actual physical layer")+": 2")){
+                                                wxCommandEvent click(wxEVT_BUTTON,save->GetId());click.SetEventObject(save);save->GetEventHandler()->ProcessEvent(click);
+                                                *work_checked=status->GetLabel().Contains(_L("Work statistics CSV saved. Not a printer job."));
+                                            }
+                                        }
+                                        dlg->EndModal(*work_checked?wxID_OK:wxID_CANCEL);
+                                    });click(open);
+                                }
+                            }
+                            parent->EndModal(*work_checked?wxID_OK:wxID_CANCEL);
+                        });
+                        wxCommandEvent stats_click(wxEVT_BUTTON,variable_button->GetId());stats_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(stats_click);
+                        if(!*work_checked||read(stats_path)!=expected_stats.csv())
+                            throw std::runtime_error("Actual work statistics chart, file payload totals or exported CSV did not match native geometry.");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual neutral work statistics charts and exact CSV verified, layers="<<expected_stats.layers.size();
+
 
 
 

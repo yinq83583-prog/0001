@@ -259,6 +259,7 @@ try {
                 $log -notmatch 'Workspace smoke: actual short and regular segment reference classification and CSV verified, paths=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual neutral non-printing travel visibility and timing JSON verified, gaps=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual auxiliary mechanism schedule and replacement-phase JSON verified, events=[1-9]' -or
+                $log -notmatch 'Workspace smoke: actual neutral work statistics charts and exact CSV verified, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA laser vector stack ZIP matched all native layers, alternating=90' -or
                 $log -notmatch 'Workspace smoke: actual concentric neutral geometry preview and CSV ZIP matched native merged layers' -or
                 $log -notmatch 'Workspace smoke: zero and multiple neutral contour passes actual preview CSV and stack matched merged layers' -or

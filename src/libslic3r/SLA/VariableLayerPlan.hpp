@@ -3,6 +3,7 @@
 // No exposure, laser power, movement commands, or machine calibration.
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/ExPolygon.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -26,6 +27,16 @@ struct VariableSLALayer {
 struct VariableSLAPlan {
     double total_height_mm=0.;
     std::vector<VariableSLALayer> layers;
+};
+struct VariableSLASection {
+    ExPolygons model,support,pad,merged;
+    double model_area_mm2=0.,support_area_mm2=0.,pad_area_mm2=0.,merged_area_mm2=0.;
+};
+struct VariableSLAStack {
+    VariableSLAPlan schedule;
+    std::vector<VariableSLASection> sections;
+    double model_volume_mm3=0.,support_volume_mm3=0.,pad_volume_mm3=0.,merged_volume_mm3=0.;
+    double peak_area_mm2=0.;
 };
 inline int variable_sla_height_um(double mm)
 {

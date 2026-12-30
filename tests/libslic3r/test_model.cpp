@@ -9551,6 +9551,17 @@ TEST_CASE("Variable SLA common physical layer schedule follows actual plate tria
     CHECK(reached_manual_begin);CHECK(reached_manual_end);CHECK(coarse);CHECK(cap_refined);
     CHECK(sum==Catch::Approx(plan.total_height_mm).margin(1e-9));
     CHECK(previous==Catch::Approx(plan.total_height_mm).margin(1e-9));
+    const auto variable_geometry=print.variable_sla_sections(adaptive);
+    REQUIRE(variable_geometry.sections.size()==plan.layers.size());
+    bool below_both=false,only_tall=false;
+    for(size_t i=0;i<variable_geometry.sections.size();++i) {
+        const auto z=variable_geometry.schedule.layers[i].sample_mm;
+        const auto& row=variable_geometry.sections[i];
+        if(z>1.&&z<3.3){CHECK(row.model_area_mm2==Catch::Approx(164.).margin(.01));below_both=true;}
+        if(z>3.5&&z<5.8){CHECK(row.model_area_mm2==Catch::Approx(100.).margin(.01));only_tall=true;}
+    }
+    CHECK(below_both);CHECK(only_tall);
+    CHECK(variable_geometry.model_volume_mm3==Catch::Approx(818.9).margin(5.));
     CHECK(print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp==stamp);
     CHECK(print.print_report().layers.size()==fixed.layers.size());
     // Shared exact raft boundary and final partial thickness, no dropped slab.
@@ -9563,4 +9574,67 @@ TEST_CASE("Variable SLA common physical layer schedule follows actual plate tria
     CHECK_THROWS_AS(print.variable_sla_plan(invalid),SlicingError);
     invalid=adaptive;invalid.zones={{0.,.5,.03}};CHECK_THROWS_AS(print.variable_sla_plan(invalid),SlicingError);
     invalid=adaptive;invalid.min_mm=.027;CHECK_THROWS_AS(print.variable_sla_plan(invalid),SlicingError);
+}
+
+TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus native support and pad on one grid", "[Model][SLA]")
+{
+    Model model;auto* object=model.add_object();
+    object->add_volume(make_cube(20.,20.,20.),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(35.,35.,0.));
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;
+    options.supports_enable.value=false;options.pad_enable.value=false;options.hollowing_enable.value=false;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.display_width.value=100.;options.display_height.value=80.;
+    options.display_pixels_x.value=200;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    auto run=[&]{
+        print.apply(model,DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options)));
+        print.set_task(PrintBase::TaskParams{});print.process();print.finalize();REQUIRE(print.exposure_stack_ready());
+    };
+    sla::VariableSLAOptions variable;variable.zones={{4.,4.35,.03}};variable.quality=.8;
+    CHECK_THROWS_AS(print.variable_sla_sections(variable),SlicingError);
+    run();
+    const auto stamp=print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp;
+    const auto fixed=print.print_report();
+    const auto solid=print.variable_sla_sections(variable);
+    REQUIRE(solid.sections.size()==solid.schedule.layers.size());CHECK(solid.sections.size()>fixed.layers.size());
+    CHECK(solid.model_volume_mm3==Catch::Approx(8000.).margin(2.));CHECK(solid.merged_volume_mm3==Catch::Approx(solid.model_volume_mm3));
+    CHECK(solid.support_volume_mm3==0.);CHECK(solid.pad_volume_mm3==0.);
+    for(const auto& row:solid.sections)CHECK(row.model_area_mm2==Catch::Approx(400.).margin(.01));
+    CHECK(print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp==stamp);
+    CHECK(print.print_report().layers.size()==fixed.layers.size());
+    options.hollowing_enable.value=true;options.hollowing_min_thickness.value=2.;
+    run();
+    REQUIRE_FALSE(print.objects().front()->hollowed_interior_mesh().indices.empty());
+    const auto hollow=print.variable_sla_sections(variable);
+    CHECK(hollow.model_volume_mm3<solid.model_volume_mm3);CHECK(hollow.model_volume_mm3>0.);
+    object->sla_drain_holes.emplace_back(Vec3f(10.f,10.f,0.f),Vec3f(0.f,0.f,1.f),2.f,8.f);
+    run();
+    const auto drilled=print.variable_sla_sections(variable);
+    CHECK(drilled.model_volume_mm3<hollow.model_volume_mm3-1.);
+    bool bottom_open=false;
+    for(size_t i=0;i<drilled.sections.size();++i)
+        if(drilled.schedule.layers[i].sample_mm<1.&&drilled.sections[i].model_area_mm2<395.)bottom_open=true;
+    CHECK(bottom_open);
+    // Same actual native support and pad production pipeline, independent
+    // geometry sections sampled on the single variable height grid.
+    object->sla_drain_holes.clear();options.hollowing_enable.value=false;
+    options.supports_enable.value=true;options.support_object_elevation.value=5.;
+    options.support_points_density_relative.value=100;options.pad_enable.value=true;options.pad_around_object.value=false;
+    run();
+    REQUIRE_FALSE(print.objects().front()->support_mesh().empty());REQUIRE_FALSE(print.objects().front()->pad_mesh().empty());
+    auto support_options=variable;support_options.zones.clear();
+    const auto supported=print.variable_sla_sections(support_options);
+    REQUIRE(supported.sections.size()==supported.schedule.layers.size());
+    CHECK(supported.model_volume_mm3==Catch::Approx(8000.).margin(35.));
+    CHECK(supported.support_volume_mm3>0.);CHECK(supported.pad_volume_mm3>0.);
+    CHECK(supported.merged_volume_mm3<=supported.model_volume_mm3+supported.support_volume_mm3+supported.pad_volume_mm3+1e-6);
+    CHECK(supported.merged_volume_mm3>supported.model_volume_mm3);
+    bool saw_pad=false,saw_support=false,saw_model=false;
+    for(const auto& row:supported.sections) {
+        saw_pad=saw_pad||row.pad_area_mm2>0.;saw_support=saw_support||row.support_area_mm2>0.;saw_model=saw_model||row.model_area_mm2>0.;
+        CHECK(row.merged_area_mm2+1e-5>=std::max({row.model_area_mm2,row.support_area_mm2,row.pad_area_mm2}));
+    }
+    CHECK(saw_pad);CHECK(saw_support);CHECK(saw_model);
 }

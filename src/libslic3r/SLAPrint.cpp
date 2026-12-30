@@ -2915,6 +2915,149 @@ sla::VariableSLAPlan SLAPrint::variable_sla_plan(const sla::VariableSLAOptions& 
     return sla::plan_variable_sla(top,facets,options,boundaries);
 }
 
+
+sla::VariableSLAStack SLAPrint::variable_sla_sections(const sla::VariableSLAOptions& options) const
+{
+    // This is geometry-only laser SLA analysis. It never changes the fixed
+    // exposure stack, printer corrections, material profile or device job.
+    sla::VariableSLAStack out;
+    out.schedule=variable_sla_plan(options);
+    const size_t count=out.schedule.layers.size();
+    if(count==0||count>12000)throw SlicingError("Variable SLA geometry exceeds the layer budget.");
+    out.sections.resize(count);
+    size_t face_layers=0,vertices=0,output_vertices=0;
+    std::vector<size_t> row_vertices(count,0);
+    constexpr size_t max_face_layers=120000000,max_vertices=12000000,max_row_vertices=250000;
+    auto cancel=[this]{throw_if_canceled();};
+    auto grid=[&](double bed) {
+        std::vector<float> z;z.reserve(count);
+        for(const auto& layer:out.schedule.layers) {
+            const float sample=float(bed+layer.sample_mm);
+            if(!std::isfinite(sample)||(!z.empty()&&sample<=z.back()))
+                throw SlicingError("Variable SLA physical sampling coordinates are not representable.");
+            z.push_back(sample);
+        }
+        return z;
+    };
+    using Sections=std::vector<ExPolygons>;
+    auto slice=[&](const indexed_triangle_set& mesh,const std::vector<float>& z,const MeshSlicingParamsEx& params)->Sections {
+        if(mesh.indices.empty())return Sections(count);
+        if(mesh.indices.size()>(max_face_layers-face_layers)/count)
+            throw SlicingError("Variable SLA mesh-layer work budget exceeded.");
+        face_layers+=mesh.indices.size()*count;
+        cancel();
+        auto geometry=slice_mesh_ex(mesh,z,params,cancel);
+        if(geometry.size()!=count)throw SlicingError("Variable SLA mesh slice count mismatch.");
+        return geometry;
+    };
+    auto append=[&](size_t row_index,ExPolygons& destination,const ExPolygons& input,const SLAPrintObject* object) {
+        for(const auto& p:input) {
+            if(p.contour.points.empty())continue;
+            size_t work=p.contour.points.size();
+            if(work>max_row_vertices)throw SlicingError("Variable SLA single layer contour budget exceeded.");
+            for(const auto& hole:p.holes) {
+                if(hole.points.size()>max_vertices-work)throw SlicingError("Variable SLA contour budget exceeded.");
+                work+=hole.points.size();
+            }
+            const size_t copies=object?object->instances().size():1;
+            if(work>max_row_vertices||copies==0||work>(max_vertices-vertices)/copies||
+               work>(max_row_vertices-row_vertices[row_index])/copies)
+                throw SlicingError("Variable SLA contour budget exceeded.");
+            vertices+=work*copies;row_vertices[row_index]+=work*copies;
+            if(!object){destination.push_back(p);continue;}
+            for(const auto& instance:object->instances()) {
+                ExPolygon poly=p;
+                // Same physical transform and winding correction as native
+                // fixed exposure get_all_polygons(), not raster orientation.
+                if(object->is_left_handed()) {
+                    auto mirror=[](Polygon& loop) {
+                        std::reverse(loop.points.begin(),loop.points.end());
+                        for(auto& v:loop.points)v.x()=-v.x();
+                    };
+                    mirror(poly.contour);for(auto& hole:poly.holes)mirror(hole);
+                }
+                poly.rotate(double(instance.rotation));
+                poly.translate(Point{instance.shift.x(),instance.shift.y()});
+                destination.emplace_back(std::move(poly));
+            }
+        }
+    };
+    for(const auto* object:m_objects) {
+        if(!object||object->instances().empty())continue;
+        const auto& mesh=object->transformed_mesh();
+        if(mesh.empty())continue;
+        const double bed=mesh.bounding_box().min.z()-object->get_elevation();
+        const auto samples=grid(bed);
+        MeshSlicingParamsEx model_params;
+        model_params.closing_radius=float(object->config().slice_closing_radius.value);
+        switch(object->config().slicing_mode.value) {
+        case SlicingMode::Regular: model_params.mode=MeshSlicingParams::SlicingMode::Regular;break;
+        case SlicingMode::EvenOdd: model_params.mode=MeshSlicingParams::SlicingMode::EvenOdd;break;
+        case SlicingMode::CloseHoles: model_params.mode=MeshSlicingParams::SlicingMode::Positive;break;
+        default:throw SlicingError("Unsupported SLA object slicing mode.");
+        }
+        auto model=slice(mesh.its,samples,model_params);
+        MeshSlicingParamsEx regular_params=model_params;regular_params.mode=MeshSlicingParams::SlicingMode::Regular;
+        const auto& cavity=object->hollowed_interior_mesh();
+        if(!cavity.indices.empty()) {
+            indexed_triangle_set interior=cavity;sla::swap_normals(interior);
+            const auto inside=slice(interior,samples,regular_params);
+            for(size_t i=0;i<count;++i)model[i]=diff_ex(model[i],inside[i]);
+        }
+        auto support=slice(object->support_mesh().its,samples,regular_params);
+        auto pad=slice(object->pad_mesh().its,samples,regular_params);
+        TriangleMesh hole_mesh;
+        for(const auto& hole:object->transformed_drainhole_points())hole_mesh.merge(TriangleMesh{hole.to_mesh()});
+        if(!hole_mesh.empty()) {
+            // Same actual cutter mesh section/difference as cut_drainholes,
+            // with strict complete layer count and reuse on all components.
+            const auto holes=slice(hole_mesh.its,samples,MeshSlicingParamsEx{});
+            for(size_t i=0;i<count;++i) {
+                model[i]=diff_ex(model[i],holes[i]);
+                support[i]=diff_ex(support[i],holes[i]);
+                pad[i]=diff_ex(pad[i],holes[i]);
+            }
+        }
+        for(size_t i=0;i<count;++i) {
+            cancel();auto& row=out.sections[i];
+            append(i,row.model,model[i],object);append(i,row.support,support[i],object);append(i,row.pad,pad[i],object);
+        }
+    }
+    const auto bed_grid=grid(0.);
+    for(const auto& solid:cross_mini_plate_solids()) {
+        const auto cross=slice(solid.its,bed_grid,MeshSlicingParamsEx{});
+        for(size_t i=0;i<count;++i)append(i,out.sections[i].support,cross[i],nullptr);
+    }
+    auto area=[](const ExPolygons& p){
+        double total=0.;for(const auto& poly:p)total+=poly.area()*SCALING_FACTOR*SCALING_FACTOR;
+        if(!std::isfinite(total)||total<0.)throw SlicingError("Invalid variable SLA section area.");
+        return total;
+    };
+    for(size_t i=0;i<count;++i) {
+        cancel();auto& row=out.sections[i];
+        row.model=union_ex(row.model);row.support=union_ex(row.support);row.pad=union_ex(row.pad);
+        ExPolygons all=row.model;
+        all.insert(all.end(),row.support.begin(),row.support.end());all.insert(all.end(),row.pad.begin(),row.pad.end());
+        row.merged=union_ex(all);
+        for(const auto* group:{&row.model,&row.support,&row.pad,&row.merged})for(const auto& p:*group) {
+            if(p.contour.points.size()>max_vertices-output_vertices)throw SlicingError("Variable SLA merged output contour budget exceeded.");
+            output_vertices+=p.contour.points.size();
+            for(const auto& hole:p.holes) {
+                if(hole.points.size()>max_vertices-output_vertices)throw SlicingError("Variable SLA merged output contour budget exceeded.");
+                output_vertices+=hole.points.size();
+            }
+        }
+        row.model_area_mm2=area(row.model);row.support_area_mm2=area(row.support);
+        row.pad_area_mm2=area(row.pad);row.merged_area_mm2=area(row.merged);
+        const auto height=out.schedule.layers[i].height_mm;
+        out.model_volume_mm3+=row.model_area_mm2*height;out.support_volume_mm3+=row.support_area_mm2*height;
+        out.pad_volume_mm3+=row.pad_area_mm2*height;out.merged_volume_mm3+=row.merged_area_mm2*height;
+        out.peak_area_mm2=std::max(out.peak_area_mm2,row.merged_area_mm2);
+    }
+    if(!(out.merged_volume_mm3>0.))throw SlicingError("Variable SLA merged geometry is empty.");
+    return out;
+}
+
 SLAPlateCollisionReport review_sla_component_collisions(const std::vector<SLAGeometryComponents>& instances,
     size_t triangle_budget,size_t containment_budget)
 {

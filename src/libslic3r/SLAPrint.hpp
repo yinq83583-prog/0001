@@ -77,7 +77,7 @@ struct SLAIslandFinding {
 };
 // Completed print geometry in one shared bed-relative frame. Separate pieces
 // must never be individually lowered, or supports will lose their alignment.
-namespace sla { struct VariableSLAOptions; struct VariableSLAPlan; }
+namespace sla { struct VariableSLAOptions; struct VariableSLAPlan; struct VariableSLAStack; }
 struct SLAGeometryComponents {
     TriangleMesh model, supports, pad;
     TriangleMesh combined(bool include_model, bool include_supports, bool include_pad) const;
@@ -1051,6 +1051,7 @@ public:
         std::optional<size_t> weak_layer={},double weak_ratio=.20,std::optional<size_t> island_layer={},const std::vector<size_t>& island_layers={}) const;
     SLAGeometryComponents geometry_components() const;
     sla::VariableSLAPlan variable_sla_plan(const sla::VariableSLAOptions& options) const;
+    sla::VariableSLAStack variable_sla_sections(const sla::VariableSLAOptions& options) const;
     SLAPlateCollisionReport plate_collision_report() const;
     SLABorePlateReview review_bore_plate_obstacles(ObjectID selected_object,size_t selected_instance,const SLACavityWallRayReview& center,const SLACavityBoreReview& bore) const;
     std::optional<Transform3d> cross_mini_local_to_plate(ObjectID object_id,size_t instance_id) const;

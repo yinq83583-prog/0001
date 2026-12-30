@@ -112,6 +112,21 @@ void save_sl1_original_layer(const std::string& filename,const SL1Inspection& in
 bool copy_original_sl1_archive(const std::string& filename,const SL1Inspection& inspection,
     const std::string& destination,std::function<bool(int)> progress={});
 
+// Strict reader for the known official SL1SVG M/L/l/Z exposure path subset,
+// not a general SVG document renderer. Coordinates are restored to the
+// physical print bed, excluding machine calibration/operation.
+struct SL1SVGStack {
+    DynamicPrintConfig profile;
+    ConfigSubstitutions substitutions;
+    std::vector<ExPolygons> layers;
+    std::string job_name;
+    size_t expected_layers=0;
+    double layer_height=0.,initial_layer_height=0.;
+    bool canceled=false;
+};
+SL1SVGStack read_sl1_svg_archive(const std::string& filename,
+    std::function<bool(int)> progress={},bool profile_only=false);
+
 ConfigSubstitutions import_sla_archive(const std::string &zipfname, DynamicPrintConfig &out);
 
 ConfigSubstitutions import_sla_archive(

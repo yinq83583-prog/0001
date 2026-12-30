@@ -32,6 +32,9 @@
 #include <set>
 #include <locale>
 #include <iomanip>
+#include <charconv>
+#include <cstring>
+#include <expat.h>
 #include <optional>
 #include <limits>
 #include <iterator>
@@ -727,8 +730,279 @@ bool copy_original_sl1_archive(const std::string& filename,const SL1Inspection& 
     return true;
 }
 
+namespace {
+
+struct RestrictedSvgXML {
+    XML_Parser parser=nullptr;
+    bool bad=false,root=false,closed=false;
+    size_t depth=0,bytes=0;
+    double width=0.,height=0.;
+    int64_t grid_x=0,grid_y=0;
+    std::vector<std::string> paths;
+    static bool decimal_mm(const std::string& text,double& out){
+        if(text.size()<3||text.substr(text.size()-2)!="mm")return false;
+        std::istringstream in(text.substr(0,text.size()-2));in.imbue(std::locale::classic());
+        std::string extra;return bool(in>>out)&&!(in>>extra)&&std::isfinite(out)&&out>0.&&out<=1.e5;
+    }
+    static void XMLCALL start(void* raw,const XML_Char* name,const XML_Char** attributes) noexcept {
+        auto& x=*static_cast<RestrictedSvgXML*>(raw);
+        try{
+            if(x.bad){return;}
+            if(x.depth==0){
+                if(x.root||strcmp(name,"svg")!=0){x.bad=true;return;}
+                x.root=true;bool view=false,w=false,h=false,style=false,white=false,nostroke=false,nonzero=false;
+                for(size_t i=0;attributes[i];i+=2){
+                    const std::string key=attributes[i],value=attributes[i+1];
+                    if(key=="width")w=decimal_mm(value,x.width);
+                    else if(key=="height")h=decimal_mm(value,x.height);
+                    else if(key=="viewBox"){
+                        std::istringstream in(value);in.imbue(std::locale::classic());int64_t zx=0,zy=0;std::string extra;
+                        view=bool(in>>zx>>zy>>x.grid_x>>x.grid_y)&&!(in>>extra)&&zx==0&&zy==0&&x.grid_x>0&&x.grid_y>0&&x.grid_x<=1000000000&&x.grid_y<=1000000000;
+                    }else if(key=="xmlns"){if(value!="http://www.w3.org/2000/svg")x.bad=true;}
+                    else if(key=="xmlns:svg"){if(value!="http://www.w3.org/2000/svg")x.bad=true;}
+                    else if(key=="xmlns:xlink"){if(value!="http://www.w3.org/1999/xlink")x.bad=true;}
+                    else if(key=="style"){style=value=="fill: white; stroke: none; fill-rule: nonzero"||value=="fill: white; stroke: none; fill-rule: nonzero;";if(!style)x.bad=true;}
+                    else if(key=="fill"){white=value=="white";if(!white)x.bad=true;}
+                    else if(key=="stroke"){nostroke=value=="none";if(!nostroke)x.bad=true;}
+                    else if(key=="fill-rule"){nonzero=value=="nonzero";if(!nonzero)x.bad=true;}
+                    else if(key=="version"){if(value!="1.0"&&value!="1.1")x.bad=true;}
+                    else x.bad=true;
+                }
+                if(!view||!w||!h||!(style||(white&&nostroke&&nonzero)))x.bad=true;
+            }else if(x.depth==1){
+                if(strcmp(name,"path")!=0){x.bad=true;return;}
+                std::string path;bool seen=false;
+                for(size_t i=0;attributes[i];i+=2){
+                    const std::string key=attributes[i],value=attributes[i+1];
+                    if(key=="d"&&!seen){path=value;seen=true;}
+                    else if(key=="fill-rule"&&value=="nonzero"){}
+                    else if(key=="fill"&&value=="white"){}
+                    else if(key=="stroke"&&value=="none"){}
+                    else x.bad=true;
+                }
+                if(!seen||path.empty()||x.paths.size()>=1500000||path.size()>50000000-x.bytes)x.bad=true;
+                if(!x.bad){x.bytes+=path.size();x.paths.emplace_back(std::move(path));}
+            }else x.bad=true;
+            ++x.depth;
+        }catch(...){x.bad=true;}
+    }
+    static void XMLCALL end(void* raw,const XML_Char*) noexcept{
+        auto& x=*static_cast<RestrictedSvgXML*>(raw);
+        if(x.depth==0)x.bad=true;else if(--x.depth==0)x.closed=true;
+    }
+    static void XMLCALL text(void* raw,const XML_Char* data,int size) noexcept{
+        auto& x=*static_cast<RestrictedSvgXML*>(raw);
+        for(int i=0;i<size;++i)if(!std::isspace(static_cast<unsigned char>(data[i]))){x.bad=true;break;}
+    }
+    static void XMLCALL doctype(void* raw,const XML_Char* name,const XML_Char* sysid,const XML_Char* pubid,int internal) noexcept{
+        auto& x=*static_cast<RestrictedSvgXML*>(raw);
+        // The known Prusa writer uses a harmless external SVG DTD declaration.
+        // Accept that declaration as text only; never load it. Reject any
+        // internal subset or other external entity.
+        if(internal||!name||strcmp(name,"svg")!=0||!sysid||
+           strcmp(sysid,"http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd")!=0||
+           !pubid||strcmp(pubid,"-//W3C//DTD SVG 1.0//EN")!=0)x.bad=true;
+    }
+    static int XMLCALL external(XML_Parser,const XML_Char*,const XML_Char*,const XML_Char*,const XML_Char*) noexcept{return XML_STATUS_ERROR;}
+    static void XMLCALL processing(void* raw,const XML_Char*,const XML_Char*) noexcept{static_cast<RestrictedSvgXML*>(raw)->bad=true;}
+    explicit RestrictedSvgXML(const std::vector<uint8_t>& data){
+        parser=XML_ParserCreate(nullptr);
+        if(!parser)throw FileIOError("Unable to initialize SVG parser.");
+        XML_SetUserData(parser,this);
+        XML_SetElementHandler(parser,start,end);XML_SetCharacterDataHandler(parser,text);
+        XML_SetStartDoctypeDeclHandler(parser,doctype);XML_SetExternalEntityRefHandler(parser,external);
+        XML_SetProcessingInstructionHandler(parser,processing);
+        XML_SetParamEntityParsing(parser,XML_PARAM_ENTITY_PARSING_NEVER);
+        const bool valid=XML_Parse(parser,reinterpret_cast<const char*>(data.data()),int(data.size()),XML_TRUE)==XML_STATUS_OK;
+        XML_ParserFree(parser);parser=nullptr;
+        if(!valid||bad||!root||!closed||depth!=0)
+            throw FileIOError(I18N::translate("Unsupported or invalid SVG exposure markup."));
+    }
+    ~RestrictedSvgXML(){if(parser)XML_ParserFree(parser);}
+};
+
+ExPolygons read_svg_grid_geometry(const RestrictedSvgXML& xml)
+{
+    constexpr size_t vertex_limit=1500000;
+    size_t vertices=0;
+    Polygons rings;
+    for(const auto& data:xml.paths){
+        size_t pos=0;
+        char command=0;
+        int64_t x=0,y=0,first_x=0,first_y=0;
+        Polygon ring;
+        bool open=false;
+        auto skip=[&](){while(pos<data.size()&&(std::isspace(static_cast<unsigned char>(data[pos]))||data[pos]==','))++pos;};
+        auto fail=[](){throw FileIOError(I18N::translate("Unsupported or invalid SVG exposure path."));};
+        auto number=[&](){
+            skip();int64_t n=0;const char* b=data.data()+pos;const char* end=data.data()+data.size();
+            const auto result=std::from_chars(b,end,n);
+            if(result.ec!=std::errc{}||result.ptr==b||n< -2000000000LL||n>2000000000LL)fail();
+            pos=size_t(result.ptr-data.data());return n;
+        };
+        auto append=[&](){
+            if(x<0||y<0||x>xml.grid_x||y>xml.grid_y||vertices>=vertex_limit)fail();
+            Point q{coord_t(x),coord_t(y)};++vertices;
+            if(ring.points.empty()||ring.points.back()!=q)ring.points.push_back(q);
+        };
+        for(;;){
+            skip();if(pos==data.size())break;
+            const char c=data[pos];
+            if(std::isalpha(static_cast<unsigned char>(c))){
+                command=data[pos++];
+                if(command=='z'||command=='Z'){
+                    if(!open)fail();
+                    if(ring.points.size()>1&&ring.points.front()==ring.points.back())ring.points.pop_back();
+                    if(ring.points.size()<3||std::abs(ring.area())<.5)fail();
+                    rings.emplace_back(std::move(ring));ring=Polygon{};open=false;command=0;x=first_x;y=first_y;continue;
+                }
+                if(command!='M'&&command!='L'&&command!='l')fail();
+            }
+            if(command=='M'){
+                if(open)fail();x=number();y=number();first_x=x;first_y=y;open=true;append();command='L';
+            }else if(command=='L'||command=='l'){
+                if(!open)fail();const int64_t a=number(),b=number();
+                if(command=='L'){x=a;y=b;}else{x+=a;y+=b;}
+                append();
+            }else fail();
+        }
+        if(open)fail();
+    }
+    auto result=union_ex(rings,ClipperLib::pftNonZero);
+    if(!rings.empty()&&result.empty())throw FileIOError(I18N::translate("Invalid empty SVG exposure geometry."));
+    return result;
+}
+
+ExPolygons decode_svg_sections(const std::vector<uint8_t>& data,const DynamicPrintConfig& profile)
+{
+    RestrictedSvgXML xml(data);
+    const auto rp=get_raster_params(profile);
+    const auto* oprec=profile.option<ConfigOptionFloat>("sla_output_precision");
+    if(!oprec||!std::isfinite(oprec->value)||oprec->value<.000001||oprec->value>1.)
+        throw FileIOError(I18N::translate("Invalid SVG exposure coordinate precision."));
+    const double width=unscaled<double>(rp.trafo.flipXY?rp.height:rp.width),
+                 height=unscaled<double>(rp.trafo.flipXY?rp.width:rp.height);
+    if(!std::isfinite(width)||!std::isfinite(height)||width<=0.||height<=0.||width>1.e5||height>1.e5||
+       std::abs(xml.width-width)>1.e-6||std::abs(xml.height-height)>1.e-6||
+       std::abs(double(xml.grid_x)-std::round(width/oprec->value))>1.||
+       std::abs(double(xml.grid_y)-std::round(height/oprec->value))>1.)
+        throw FileIOError(I18N::translate("SVG exposure grid does not match the physical profile."));
+    auto sections=read_svg_grid_geometry(xml);
+    for(auto& region:sections){
+        foreach_vertex(region,[&](Point& p){
+            p.x()=scaled<coord_t>(double(p.x())*width/double(xml.grid_x));
+            p.y()=scaled<coord_t>(double(p.y())*height/double(xml.grid_y));
+        });
+    }
+    const auto normalized=union_ex(sections);
+    size_t before=0,after=0;for(const auto& r:sections)before+=r.holes.size();for(const auto& r:normalized)after+=r.holes.size();
+    if(normalized.size()!=sections.size()||before!=after)
+        throw FileIOError(I18N::translate("SVG exposure precision changes contour topology."));
+    sections=normalized;
+    invert_raster_trafo(sections,rp.trafo,rp.width,rp.height);
+    return sections;
+}
+
+bool is_svg_sl1_path(const std::string& path)
+{
+    const auto ext=boost::algorithm::to_lower_copy(boost::filesystem::path(path).extension().string());
+    if(ext==".sl1_svg")return true;
+    if(ext!=".zip")return false;
+    // Official registry also accepts a .zip alias. Detect by exact typed
+    // metadata rather than trying an SVG renderer on arbitrary ZIP entries.
+    struct Reader{mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+    if(!open_zip_reader(&reader.zip,path))return false;
+    const int index=mz_zip_reader_locate_file(&reader.zip,PROFILE_FNAME,nullptr,0);
+    if(index<0)return false;
+    try{
+        const auto profile=read_sl1_metadata(reader.zip,mz_uint(index));
+        return profile.get<std::string>("sla_archive_format","")=="SL1SVG";
+    }catch(const std::exception&){return false;}
+}
+
+} // anonymous namespace
+
+SL1SVGStack read_sl1_svg_archive(const std::string& filename,std::function<bool(int)> progress,bool profile_only)
+{
+    SL1SVGStack stack;
+    const auto stamp=sl1_file_stamp(filename);
+    struct Reader {mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+    if(!open_zip_reader(&reader.zip,filename))throw FileIOError(I18N::translate("Cannot open SL1 SVG archive."));
+    const auto count=mz_zip_reader_get_num_files(&reader.zip);
+    if(count<3||count>12100)throw FileIOError(I18N::translate("SVG exposure archive exceeds output budget."));
+    std::set<std::string> unique;
+    std::optional<mz_uint> metadata,profile;
+    std::map<std::string,mz_uint> layers;
+    for(mz_uint i=0;i<count;++i){
+        mz_zip_archive_file_stat info{};
+        if(!mz_zip_reader_file_stat(&reader.zip,i,&info))throw FileIOError(I18N::translate("SL1 ZIP entry is corrupt or cannot be read."));
+        std::string name(info.m_filename),folded=boost::algorithm::to_lower_copy(name);
+        if(!unique.insert(folded).second)throw FileIOError(I18N::translate("SL1 archive contains duplicate entry names."));
+        if(name==CONFIG_FNAME)metadata=i;
+        else if(name==PROFILE_FNAME)profile=i;
+        else if(boost::algorithm::iends_with(name,".svg")){
+            if(name.find_first_of("/\\")!=std::string::npos)throw FileIOError(I18N::translate("Unsupported or invalid SVG exposure markup."));
+            layers.emplace(name,i);
+        }else if(boost::algorithm::iends_with(name,".png")&&name.find_first_of("/\\")==std::string::npos)
+            throw FileIOError(I18N::translate("SL1 SVG archive mixes raster and vector exposure layers."));
+    }
+    if(!metadata||!profile||layers.empty()||layers.size()>12000)throw FileIOError(I18N::translate("SL1 archive has missing exposure layers."));
+    const auto meta=read_sl1_metadata(reader.zip,*metadata),cfg=read_sl1_metadata(reader.zip,*profile);
+    stack.substitutions=stack.profile.load(cfg,ForwardCompatibilitySubstitutionRule::Enable);
+    const auto* fmt=stack.profile.option<ConfigOptionString>("sla_archive_format");
+    if(!fmt||fmt->value!="SL1SVG")throw MissingProfileError(I18N::translate("SL1 SVG profile is missing or invalid."));
+    const auto job=meta.get_optional<std::string>("jobDir");
+    if(!job||job->empty()||job->size()>200||job->find_first_of("/\\")!=std::string::npos)
+        throw FileIOError(I18N::translate("SL1 SVG profile is missing or invalid."));
+    stack.job_name=*job;
+    stack.expected_layers=layers.size();
+    const auto slow=strict_sl1_value<size_t>(meta,"numSlow"),fast=strict_sl1_value<size_t>(meta,"numFast");
+    if(slow>12000||fast>12000||slow+fast!=stack.expected_layers)
+        throw FileIOError(I18N::translate("SL1 SVG layer count is inconsistent."));
+    const auto params=get_slice_params(stack.profile);
+    stack.layer_height=params.layerh;stack.initial_layer_height=params.initial_layerh;
+    if(!std::isfinite(stack.layer_height)||!std::isfinite(stack.initial_layer_height)||stack.layer_height<=0.||stack.initial_layer_height<=0.)
+        throw MissingProfileError(I18N::translate("SL1 SVG profile is missing or invalid."));
+    // Exact physical profile and format are required, never inferred from pixel defaults.
+    const auto* w=stack.profile.option<ConfigOptionFloat>("display_width");
+    const auto* h=stack.profile.option<ConfigOptionFloat>("display_height");
+    const auto* nx=stack.profile.option<ConfigOptionInt>("display_pixels_x");
+    const auto* ny=stack.profile.option<ConfigOptionInt>("display_pixels_y");
+    const auto* prec=stack.profile.option<ConfigOptionFloat>("sla_output_precision");
+    if(!w||!h||!nx||!ny||!prec||!std::isfinite(w->value)||!std::isfinite(h->value)||
+       w->value<=0.||h->value<=0.||w->value>1.e5||h->value>1.e5||nx->value<2||ny->value<2||
+       !std::isfinite(prec->value)||prec->value<.000001||prec->value>1.)
+        throw MissingProfileError(I18N::translate("SL1 SVG profile is missing or invalid."));
+    get_raster_params(stack.profile);
+    size_t total=0;constexpr size_t max_total=500000000;
+    bool material=false;
+    if(!profile_only)stack.layers.reserve(stack.expected_layers);
+    for(size_t i=0;i<stack.expected_layers;++i){
+        if(progress&&!progress(int(100*i/stack.expected_layers))){stack.canceled=true;stack.layers.clear();return stack;}
+        const auto name=stack.job_name+string_printf("%.5d",int(i))+".svg";
+        const auto found=layers.find(name);
+        if(found==layers.end())throw FileIOError(I18N::translate("SL1 SVG layer count is inconsistent."));
+        mz_zip_archive_file_stat info{};
+        if(!mz_zip_reader_file_stat(&reader.zip,found->second,&info)||!info.m_uncomp_size||
+           info.m_uncomp_size>50000000||info.m_uncomp_size>max_total-total)
+            throw FileIOError(I18N::translate("SVG exposure archive exceeds output budget."));
+        total+=size_t(info.m_uncomp_size);
+        if(profile_only)continue;
+        const auto data=read_sl1_entry(reader.zip,found->second,50000000);
+        auto section=decode_svg_sections(data,stack.profile);material|=!section.empty();stack.layers.emplace_back(std::move(section));
+    }
+    if(!profile_only&&!material)throw FileIOError(I18N::translate("Invalid empty SVG exposure geometry."));
+    if(sl1_file_stamp(filename)!=stamp)throw FileIOError(I18N::translate("SL1 SVG archive changed during reading."));
+    if(progress&&!progress(100)){stack.canceled=true;stack.layers.clear();}
+    return stack;
+}
+
 ConfigSubstitutions import_sla_archive(const std::string &zipfname, DynamicPrintConfig &out)
 {
+    if(is_svg_sl1_path(zipfname)){
+        auto svg=read_sl1_svg_archive(zipfname,{},true);
+        out=std::move(svg.profile);return std::move(svg.substitutions);
+    }
     ArchiveData arch = extract_sla_archive(zipfname, "png");
     return out.load(arch.profile, ForwardCompatibilitySubstitutionRule::Enable);
 }
@@ -743,6 +1017,15 @@ ConfigSubstitutions import_sla_archive(
     DynamicPrintConfig &     profile_out,
     std::function<bool(int)> progr)
 {
+    if(is_svg_sl1_path(zipfname)){
+        auto svg=read_sl1_svg_archive(zipfname,progr);
+        if(svg.canceled)return {};
+        auto reconstructed=slices_to_mesh(svg.layers,0,svg.layer_height,svg.initial_layer_height);
+        if(reconstructed.indices.empty())throw FileIOError(I18N::translate("Invalid empty SVG exposure geometry."));
+        out=std::move(reconstructed);
+        profile_out=std::move(svg.profile);
+        return std::move(svg.substitutions);
+    }
     // Ensure minimum window size for marching squares
     windowsize.x() = std::max(1, windowsize.x());
     windowsize.y() = std::max(1, windowsize.y());

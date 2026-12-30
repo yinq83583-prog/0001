@@ -9324,6 +9324,25 @@ TEST_CASE("Native SL1 SVG exposure archive preserves real contour holes orientat
         CHECK(read(name)==sla_svg_exposure_layer(print.print_layers()[i].transformed_slices(),print.plate_origin(),print.printer_config()));
     }
     CHECK(print.exposure_layer(0).size()>0);
+    const auto decoded=read_sl1_svg_archive(file.string());
+    CHECK_FALSE(decoded.canceled);REQUIRE(decoded.layers.size()==print.print_layers().size());
+    CHECK(decoded.layer_height==Catch::Approx(.5));
+    for(size_t i=0;i<decoded.layers.size();++i){
+        auto original=print.print_layers()[i].transformed_slices();
+        for(auto& p:original)p.translate(-print.plate_origin());
+        double source_area=0.,decoded_area=0.,difference=0.;
+        for(const auto& p:original)source_area+=p.area()*SCALING_FACTOR*SCALING_FACTOR;
+        for(const auto& p:decoded.layers[i])decoded_area+=p.area()*SCALING_FACTOR*SCALING_FACTOR;
+        for(const auto& p:diff_ex(original,decoded.layers[i]))difference+=p.area()*SCALING_FACTOR*SCALING_FACTOR;
+        for(const auto& p:diff_ex(decoded.layers[i],original))difference+=p.area()*SCALING_FACTOR*SCALING_FACTOR;
+        CHECK(decoded_area==Catch::Approx(source_area).margin(.5));CHECK(difference<.5);
+    }
+    DynamicPrintConfig restored_profile;indexed_triangle_set restored_mesh;
+    REQUIRE_NOTHROW(import_sla_archive(file.string(),Vec2i32(2,2),restored_mesh,restored_profile));
+    REQUIRE_FALSE(restored_mesh.indices.empty());CHECK(its_num_open_edges(restored_mesh)==0);
+    bool canceled=false;
+    const auto discarded=read_sl1_svg_archive(file.string(),[&](int){canceled=true;return false;});
+    CHECK(canceled);CHECK(discarded.canceled);CHECK(discarded.layers.empty());
     ScopedSlic3rTemporaryDir temp("entropy_sla_svg_project");
     const auto legacy=(temp.path()/"svg-format.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&model,&config,false));
     Model restored;DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
@@ -9332,4 +9351,42 @@ TEST_CASE("Native SL1 SVG exposure archive preserves real contour holes orientat
     CHECK(loaded.option<ConfigOptionString>("sla_archive_format")->value=="SL1SVG");
     REQUIRE(loaded.option<ConfigOptionFloat>("sla_output_precision"));
     CHECK(loaded.option<ConfigOptionFloat>("sla_output_precision")->value==Catch::Approx(.01));
+}
+
+TEST_CASE("Official relative-path SL1 SVG fixture is read without external content and rejects unknown markup", "[Model][SLA]")
+{
+    ScopedSlic3rTemporaryDir temp("entropy_sla_svg_reader");
+    const std::string profile=
+        "printer_technology = SLA\nsla_archive_format = SL1SVG\nsla_output_precision = 0.1\n"
+        "display_width = 10\ndisplay_height = 8\ndisplay_pixels_x = 200\ndisplay_pixels_y = 160\n"
+        "display_mirror_x = 0\ndisplay_mirror_y = 0\ndisplay_orientation = landscape\n"
+        "layer_height = 0.2\ninitial_layer_height = 0.3\n";
+    const std::string header=
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        "<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.0//EN\" \"http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd\">\n"
+        "<svg height=\"8mm\" width=\"10mm\" viewBox=\"0 0 100 80\" style=\"fill: white; stroke: none; fill-rule: nonzero\" "
+        "xmlns=\"http://www.w3.org/2000/svg\" xmlns:svg=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n";
+    // Outer and hole in separate paths as emitted by the official upstream
+    // historical writer. The nonzero winding rule retains the real hole.
+    const auto polygon=header+"<path d=\"M 10 10 l  50 0 0 50 -50 0 z\" />\n<path d=\"M 20 20 l  0 20 20 0 0 -20 z\" />\n</svg>\n";
+    auto make=[&](const std::string& path,const std::string& svg,const std::string& number){
+        Zipper zip(path,Zipper::NO_COMPRESSION);
+        zip.add_entry("config.ini");zip<<"jobDir = original\nnumSlow = 1\nnumFast = 0\n";
+        zip.add_entry("prusaslicer.ini");zip<<profile;
+        zip.add_entry("original"+number+".svg",svg.data(),svg.size());zip.finalize();
+    };
+    const auto valid=(temp.path()/"original.sl1_svg").string();make(valid,polygon,"00000");
+    const auto stack=read_sl1_svg_archive(valid);REQUIRE(stack.layers.size()==1);REQUIRE(stack.layers.front().size()==1);
+    const auto& region=stack.layers.front().front();REQUIRE(region.holes.size()==1);
+    CHECK(region.area()*SCALING_FACTOR*SCALING_FACTOR==Catch::Approx(21.));
+    const auto bounds=region.contour.bounding_box();
+    CHECK(unscaled<double>(bounds.min.x())==Catch::Approx(1.));CHECK(unscaled<double>(bounds.max.x())==Catch::Approx(6.));
+    CHECK(unscaled<double>(bounds.min.y())==Catch::Approx(2.));CHECK(unscaled<double>(bounds.max.y())==Catch::Approx(7.));
+    const auto invalid=(temp.path()/"external.sl1_svg").string();make(invalid,header+"<image href=\"https://example.invalid/pixel.png\"/></svg>","00000");
+    CHECK_THROWS_AS(read_sl1_svg_archive(invalid),FileIOError);
+    const auto gap=(temp.path()/"gap.sl1_svg").string();make(gap,polygon,"00001");
+    CHECK_THROWS_AS(read_sl1_svg_archive(gap),FileIOError);
+    const auto zip_alias=(temp.path()/"official.zip").string();make(zip_alias,polygon,"00000");
+    DynamicPrintConfig config;indexed_triangle_set mesh;REQUIRE_NOTHROW(import_sla_archive(zip_alias,Vec2i32(2,2),mesh,config));
+    REQUIRE_FALSE(mesh.indices.empty());CHECK(its_num_open_edges(mesh)==0);
 }

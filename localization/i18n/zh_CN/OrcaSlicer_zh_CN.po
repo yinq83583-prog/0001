@@ -45147,3 +45147,36 @@ msgstr "SL1 SVG 矢量曝光包 (*.sl1_svg)"
 
 msgid "SL1 SVG exposure archive must use the .sl1_svg extension."
 msgstr "SL1 SVG 曝光归档必须使用 .sl1_svg 扩展名。"
+
+msgid "Unsupported or invalid SVG exposure markup."
+msgstr "SVG 曝光标记无效或不受支持。"
+
+msgid "Unsupported or invalid SVG exposure path."
+msgstr "SVG 曝光路径无效或不受支持。"
+
+msgid "Invalid empty SVG exposure geometry."
+msgstr "SVG 曝光几何为空或无效。"
+
+msgid "SVG exposure grid does not match the physical profile."
+msgstr "SVG 曝光坐标网格与物理打印机配置不匹配。"
+
+msgid "Cannot open SL1 SVG archive."
+msgstr "无法打开 SL1 SVG 矢量曝光归档。"
+
+msgid "SL1 SVG archive mixes raster and vector exposure layers."
+msgstr "SL1 SVG 归档混有栅格和矢量曝光层。"
+
+msgid "SL1 SVG profile is missing or invalid."
+msgstr "SL1 SVG 物理配置缺失或无效。"
+
+msgid "SL1 SVG layer count is inconsistent."
+msgstr "SL1 SVG 曝光层编号或数量不一致。"
+
+msgid "SL1 SVG archive changed during reading."
+msgstr "读取期间 SL1 SVG 归档被修改。"
+
+msgid "SL1 / SL1S / SL1 SVG archive files"
+msgstr "SL1 / SL1S / SL1 SVG 曝光归档"
+
+msgid "Raster quality applies to PNG layers only; SVG geometry uses the precision stored in the archive."
+msgstr "栅格导入质量只用于 PNG 层；SVG 使用文件内实际坐标精度。"

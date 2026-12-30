@@ -2,9 +2,8 @@
 // Adapted from fixed PrusaSlicer 2.9.7 SLATimeEstimate.cpp and
 // SLAPrintSteps.cpp create_exposure_profile, AGPL-3.0-or-later.
 // Pure offline, official profile-based cycle estimation. No firmware commands.
-#include "libslic3r/Config.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Exception.hpp"
-#include "libslic3r/I18N.hpp"
 #include <array>
 #include <optional>
 #include <string>
@@ -64,10 +63,7 @@ struct OfficialSlaCycleProfile {
     bool slx=false,dynamic=false;
     std::array<OfficialSlaExposureProfile,2> profiles{};
 };
-inline void bad_official_profile(const char* key)
-{
-    throw SlicingError(I18N::translate("Invalid or missing official SLA timing profile: ")+std::string(key));
-}
+[[noreturn]] void bad_official_profile(const char* key);
 inline std::optional<OfficialSlaCycleProfile> official_sla_cycle_profile(const DynamicPrintConfig& cfg)
 {
     const auto model=official_timing_model(cfg);if(model.empty())return {};

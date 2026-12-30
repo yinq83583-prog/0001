@@ -66,6 +66,13 @@ namespace Slic3r { class Polygon; }
 
 namespace Slic3r {
 
+namespace sla {
+[[noreturn]] void bad_official_profile(const char* key)
+{
+    throw SlicingError(I18N::translate("Invalid or missing official SLA timing profile: ")+std::string(key));
+}
+}
+
 
 bool is_zero_elevation(const SLAPrintObjectConfig &c)
 {

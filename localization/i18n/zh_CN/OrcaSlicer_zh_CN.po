@@ -45504,3 +45504,300 @@ msgstr "导出 LCD 打印文件"
 
 msgid "Laser analysis"
 msgstr "激光切片规划"
+
+msgid "First layer scanning speed"
+msgstr "首层扫描速度"
+
+msgid "Build area X"
+msgstr "打印幅面 X"
+
+msgid "Build area Y"
+msgstr "打印幅面 Y"
+
+msgid "Build area Z"
+msgstr "打印高度 Z"
+
+msgid "Line spacing"
+msgstr "扫描线距"
+
+msgid "First layer exposure time"
+msgstr "首层曝光时间"
+
+msgid "Z rise distance"
+msgstr "Z轴上升距离"
+
+msgid "Z rise speed"
+msgstr "Z轴上升速度"
+
+msgid "Z drop speed"
+msgstr "Z轴下降速度"
+
+msgid "Z maximum travel"
+msgstr "Z轴最大行程"
+
+msgid "Z final rise distance"
+msgstr "Z轴结束抬升距离"
+
+msgid "Resin temperature"
+msgstr "树脂温度"
+
+msgid "Scraper move speed"
+msgstr "刮板移动速度"
+
+msgid "Scraper move distance"
+msgstr "刮板移动距离"
+
+msgid "Front detach down speed"
+msgstr "前侧离型下降速度"
+
+msgid "Back detach down speed"
+msgstr "后侧离型下降速度"
+
+msgid "Front scan wait time"
+msgstr "扫描等待时间一"
+
+msgid "Scanning speed"
+msgstr "扫描速度"
+
+msgid "Back scan wait time"
+msgstr "扫描等待时间二"
+
+msgid "Detach up speed"
+msgstr "离型上升速度"
+
+msgid "Detach distance"
+msgstr "离型距离"
+
+msgid "Scraper enable raw value"
+msgstr "刮板开关原始值"
+
+msgid "Detach enable raw value"
+msgstr "离型开关原始值"
+
+msgid "Retraction enable raw value"
+msgstr "回撤开关原始值"
+
+msgid "Layer thickness"
+msgstr "层厚"
+
+msgid "Repeat start layer"
+msgstr "重复开始层"
+
+msgid "Repeat end layer"
+msgstr "重复结束层"
+
+msgid "Repeat count"
+msgstr "重复次数"
+
+msgid "Infill scanning speed"
+msgstr "填充扫描速度"
+
+msgid "Wall scanning speed"
+msgstr "外墙扫描速度"
+
+msgid "Infill laser power"
+msgstr "填充激光功率"
+
+msgid "Wall laser power"
+msgstr "外墙激光功率"
+
+msgid "First layer infill scan speed"
+msgstr "首层填充扫描速度"
+
+msgid "First layer wall scan speed"
+msgstr "首层外墙扫描速度"
+
+msgid "First layer infill power"
+msgstr "首层填充功率"
+
+msgid "First layer wall power"
+msgstr "首层外墙功率"
+
+msgid "Scan segment length threshold"
+msgstr "扫描线段长度阈值"
+
+msgid "Infill changed speed"
+msgstr "填充调整速度"
+
+msgid "Infill changed power"
+msgstr "填充调整功率"
+
+msgid "Original model path reference"
+msgstr "原始模型路径参考"
+
+msgid "Calibration interval"
+msgstr "校准间隔"
+
+msgid "Pump enable raw value"
+msgstr "泵送开关原始值"
+
+msgid "Pump interval"
+msgstr "泵送间隔"
+
+msgid "Pump time"
+msgstr "泵送时间"
+
+msgid "Calibration enable raw value"
+msgstr "校准开关原始值"
+
+msgid "Calibration layers"
+msgstr "校准层数"
+
+msgid "Calibration speed"
+msgstr "校准速度"
+
+msgid "Calibration wait"
+msgstr "校准等待时间"
+
+msgid "Detach down speed"
+msgstr "离型下降速度"
+
+msgid "Exposure time"
+msgstr "曝光时间"
+
+msgid "Pump power"
+msgstr "泵送功率"
+
+msgid "Scraper waiting time"
+msgstr "刮板等待时间"
+
+msgid "Scraper working layer"
+msgstr "刮板工作层"
+
+msgid "Z waiting time per layer"
+msgstr "Z轴每层等待时间"
+
+msgid "Changed-layer infill power"
+msgstr "调整层填充功率"
+
+msgid "Changed-layer start"
+msgstr "调整开始层"
+
+msgid "Changed-layer end"
+msgstr "调整结束层"
+
+msgid "Changed layer thickness"
+msgstr "调整层层厚"
+
+msgid "Changed-layer wall power"
+msgstr "调整层外墙功率"
+
+msgid "First layer laser power"
+msgstr "首层激光功率"
+
+msgid "First layer scan speed reference"
+msgstr "首层扫描速度参考"
+
+msgid "Laser switch-off delay"
+msgstr "激光关闭延时"
+
+msgid "Laser switch-on delay"
+msgstr "激光开启延时"
+
+msgid "Layer thickness enable raw value"
+msgstr "层厚调整开关原始值"
+
+msgid "Z drop distance"
+msgstr "Z轴下降距离"
+
+msgid "Travel jump delay"
+msgstr "跳转延时"
+
+msgid "Laser delay enable raw value"
+msgstr "激光延时开关原始值"
+
+msgid "Scraper-to-model distance 1"
+msgstr "刮板与模型距离一"
+
+msgid "Scraper-to-model distance 2"
+msgstr "刮板与模型距离二"
+
+msgid "Scraper working height"
+msgstr "刮板工作高度"
+
+msgid "Laser machine profiles"
+msgstr "激光机型参数库"
+
+msgid "Independent laser machine reference library"
+msgstr "独立 SLA 激光机型参考库"
+
+msgid "Original CFG values are offline references, not verified machine settings. Unknown is shown as <unknown>; zero and original enum text remain distinct. Nothing is applied to the LCD configuration or transmitted to hardware."
+msgstr "原始 CFG 值仅用于离线参考，不是已验证的机器参数。未知显示 <unknown>，零值和原始枚举文本不混淆。不会修改 LCD 配置或向设备发送任何设置。"
+
+msgid "New laser profile"
+msgstr "新建激光机型"
+
+msgid "Duplicate laser profile"
+msgstr "复制激光机型"
+
+msgid "Import factory CFG or profile JSON"
+msgstr "导入原厂 CFG 或机型 JSON"
+
+msgid "Parameter group"
+msgstr "参数分组"
+
+msgid "Parameter"
+msgstr "参数"
+
+msgid "Original key"
+msgstr "原始字段"
+
+msgid "Imported reference"
+msgstr "导入参考值"
+
+msgid "Editable offline reference"
+msgstr "可编辑离线值"
+
+msgid "Restore imported reference"
+msgstr "恢复导入的参考值"
+
+msgid "Export offline profile JSON"
+msgstr "导出离线机型 JSON"
+
+msgid "Save laser profiles"
+msgstr "保存激光机型库"
+
+msgid "General reference"
+msgstr "通用参考"
+
+msgid "Build area"
+msgstr "打印幅面"
+
+msgid "Scan reference"
+msgstr "扫描参考"
+
+msgid "Layer reference"
+msgstr "层配置参考"
+
+msgid "Z axis reference"
+msgstr "Z 轴参考"
+
+msgid "Scraper reference"
+msgstr "刮板参考"
+
+msgid "Release reference"
+msgstr "离型参考"
+
+msgid "Calibration reference"
+msgstr "校准参考"
+
+msgid "Pump reference"
+msgstr "泵送参考"
+
+msgid "Laser delay reference"
+msgstr "激光延时参考"
+
+msgid "Unknown original field"
+msgstr "原始未知字段"
+
+msgid "Reference fields / configured / edited"
+msgstr "参考字段 / 已配置 / 已修改"
+
+msgid "Profile limit reached"
+msgstr "机型数量已达上限"
+
+msgid "Imported reference restored locally. No hardware settings changed."
+msgstr "已恢复本地导入参考值，未更改硬件设置。"
+
+msgid "Offline profile JSON saved. Not a printer job."
+msgstr "已保存离线机型 JSON，不是打印作业。"

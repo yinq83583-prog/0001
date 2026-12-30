@@ -1,6 +1,8 @@
 #include "libslic3r/SLA/MeshRepair.hpp"
 #include "libslic3r/SLA/VariableScenePreview.hpp"
 #include "libslic3r/SLA/VariableWorkspaceState.hpp"
+#include "libslic3r/SLA/LaserMachineProfile.hpp"
+#include <wx/grid.h>
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include <thread>
 #include <atomic>
@@ -7820,6 +7822,167 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             });
             dialog.ShowModal();job_timer.Stop();
             if(job){job->cancel.store(true,std::memory_order_release);if(job->worker.joinable())job->worker.join();job.reset();}
+        });
+
+        auto* machine_profiles=new wxButton(selector,wxID_ANY,_L("Laser machine profiles"));
+        machine_profiles->SetName("entropy-laser-machine-profiles");
+        selector_sizer->Insert(3,machine_profiles,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        machine_profiles->Bind(wxEVT_UPDATE_UI,[this,machine_profiles,selector](wxUpdateUIEvent& e){
+            const bool visible=is_entropy_laser_sla_workspace();
+            if(machine_profiles->IsShown()!=visible){machine_profiles->Show(visible);selector->Layout();}
+            e.Enable(visible);
+        });
+        machine_profiles->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){
+            if(!is_entropy_laser_sla_workspace())return;
+            try{
+                auto bank=sla::decode_laser_machine_bank(wxGetApp().app_config->get("entropy_laser_machine_bank"));
+                if(bank.profiles.empty())bank.profiles.push_back(sla::empty_laser_machine_profile(into_u8(_L("New laser profile"))));
+                wxDialog dlg(this,wxID_ANY,_L("Independent laser machine reference library"),wxDefaultPosition,FromDIP(wxSize(1040,720)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                dlg.SetName("entropy-laser-machine-dialog");
+                auto* layout=new wxBoxSizer(wxVERTICAL);
+                auto* help=new wxStaticText(&dlg,wxID_ANY,_L("Original CFG values are offline references, not verified machine settings. Unknown is shown as <unknown>; zero and original enum text remain distinct. Nothing is applied to the LCD configuration or transmitted to hardware."));
+                help->Wrap(FromDIP(990));layout->Add(help,0,wxALL|wxEXPAND,FromDIP(8));
+                auto* top=new wxBoxSizer(wxHORIZONTAL);
+                auto* choice=new wxChoice(&dlg,wxID_ANY);choice->SetName("entropy-laser-machine-choice");
+                auto* name=new wxTextCtrl(&dlg,wxID_ANY);name->SetName("entropy-laser-machine-name");
+                top->Add(choice,1,wxALL|wxEXPAND,FromDIP(5));top->Add(name,1,wxALL|wxEXPAND,FromDIP(5));
+                auto* make=new wxButton(&dlg,wxID_ANY,_L("New laser profile"));make->SetName("entropy-laser-machine-new");
+                auto* duplicate=new wxButton(&dlg,wxID_ANY,_L("Duplicate laser profile"));
+                auto* import=new wxButton(&dlg,wxID_ANY,_L("Import factory CFG or profile JSON"));import->SetName("entropy-laser-machine-import");
+                top->Add(make,0,wxALL,FromDIP(5));top->Add(duplicate,0,wxALL,FromDIP(5));top->Add(import,0,wxALL,FromDIP(5));layout->Add(top,0,wxEXPAND);
+                auto* grid=new wxGrid(&dlg,wxID_ANY,wxDefaultPosition,wxDefaultSize);
+                grid->SetName("entropy-laser-machine-grid");grid->CreateGrid(0,5);
+                for(int c=0;c<5;++c)grid->SetColLabelValue(c,std::array<wxString,5>{_L("Parameter group"),_L("Parameter"),_L("Original key"),_L("Imported reference"),_L("Editable offline reference")}[c]);
+                grid->SetColSize(0,FromDIP(100));grid->SetColSize(1,FromDIP(190));grid->SetColSize(2,FromDIP(178));grid->SetColSize(3,FromDIP(205));grid->SetColSize(4,FromDIP(210));
+                grid->SetRowLabelSize(FromDIP(38));grid->DisableDragRowSize();layout->Add(grid,1,wxEXPAND|wxALL,FromDIP(7));
+                auto* bottom=new wxBoxSizer(wxHORIZONTAL);
+                auto* restore=new wxButton(&dlg,wxID_ANY,_L("Restore imported reference"));restore->SetName("entropy-laser-machine-restore");
+                auto* save=new wxButton(&dlg,wxID_ANY,_L("Export offline profile JSON"));save->SetName("entropy-laser-machine-export");
+                auto* ok=new wxButton(&dlg,wxID_OK,_L("Save laser profiles"));ok->SetName("entropy-laser-machine-save");
+                bottom->Add(restore,0,wxALL,FromDIP(4));bottom->Add(save,0,wxALL,FromDIP(4));bottom->AddStretchSpacer();
+                bottom->Add(ok,0,wxALL,FromDIP(4));bottom->Add(new wxButton(&dlg,wxID_CANCEL,_L("Cancel")),0,wxALL,FromDIP(4));layout->Add(bottom,0,wxEXPAND);
+                auto* status=new wxStaticText(&dlg,wxID_ANY,"");status->SetName("entropy-laser-machine-status");layout->Add(status,0,wxALL|wxEXPAND,FromDIP(5));
+                dlg.SetSizer(layout);dlg.CentreOnParent();
+                std::vector<sla::LaserMachineKey> visible_keys;
+                const wxString unknown="<unknown>";
+                auto display=[&](const std::optional<std::string>& v){return v?from_u8(*v):unknown;};
+                auto group=[](const std::string& g)->wxString{
+                    if(g=="general")return _L("General reference");
+                    if(g=="platform")return _L("Build area");
+                    if(g=="scan")return _L("Scan reference");
+                    if(g=="layer")return _L("Layer reference");
+                    if(g=="zaxis")return _L("Z axis reference");
+                    if(g=="scraper")return _L("Scraper reference");
+                    if(g=="detach")return _L("Release reference");
+                    if(g=="calibration")return _L("Calibration reference");
+                    if(g=="pump")return _L("Pump reference");
+                    if(g=="delay")return _L("Laser delay reference");
+                    return _L("Unknown original field");
+                };
+                auto unique_name=[&](std::string base){
+                    if(base.empty())base="Laser profile";
+                    if(base.size()>110)base="Laser profile";
+                    const auto used=[&](const std::string& n){return std::any_of(bank.profiles.begin(),bank.profiles.end(),[&](const auto& p){return p.name==n;});};
+                    std::string result=base;for(unsigned i=2;used(result);++i)result=base+" "+std::to_string(i);return result;
+                };
+                auto refresh=[&]{
+                    grid->DisableCellEditControl();grid->BeginBatch();
+                    if(grid->GetNumberRows())grid->DeleteRows(0,grid->GetNumberRows());
+                    visible_keys.clear();choice->Clear();
+                    for(const auto& p:bank.profiles)choice->Append(from_u8(p.name));
+                    choice->SetSelection(int(bank.active));const auto& p=bank.profiles[bank.active];name->ChangeValue(from_u8(p.name));
+                    for(const auto& row:p.fields)visible_keys.push_back(row.first);
+                    std::stable_sort(visible_keys.begin(),visible_keys.end(),[](const auto& a,const auto& b){
+                        const auto* ad=sla::laser_machine_definition(a);const auto* bd=sla::laser_machine_definition(b);
+                        if(bool(ad)!=bool(bd))return ad!=nullptr;
+                        if(ad&&bd&&std::string(ad->group)!=bd->group)return std::string(ad->group)<bd->group;
+                        return a<b;
+                    });
+                    grid->AppendRows(int(visible_keys.size()));
+                    size_t known=0,changed=0;
+                    for(size_t i=0;i<visible_keys.size();++i){
+                        const auto& k=visible_keys[i];const auto& v=p.fields.at(k);const auto* def=sla::laser_machine_definition(k);
+                        if(v.current)++known;if(v.current!=v.reference)++changed;
+                        const int r=int(i);grid->SetCellValue(r,0,group(def?def->group:""));
+                        grid->SetCellValue(r,1,def?wxGetTranslation(from_u8(def->label)):_L("Unknown original field"));
+                        grid->SetCellValue(r,2,from_u8(k.first+"."+k.second));grid->SetCellValue(r,3,display(v.reference));grid->SetCellValue(r,4,display(v.current));
+                        for(int col=0;col<4;++col)grid->SetReadOnly(r,col,true);
+                        grid->SetReadOnly(r,4,def==nullptr);
+                    }
+                    grid->EndBatch();
+                    status->SetLabel(_L("Reference fields / configured / edited")+wxString::Format(": %llu / %llu / %llu",static_cast<unsigned long long>(visible_keys.size()),static_cast<unsigned long long>(known),static_cast<unsigned long long>(changed)));
+                };
+                auto commit_edits=[&]()->bool{
+                    try{
+                        grid->SaveEditControlValue();grid->DisableCellEditControl();
+                        auto candidate=bank;auto& p=candidate.profiles[candidate.active];p.name=into_u8(name->GetValue());
+                        for(size_t i=0;i<visible_keys.size();++i){
+                            const auto& k=visible_keys[i];const auto& original=p.fields.at(k).current;const auto v=grid->GetCellValue(int(i),4);
+                            if(v==display(original))continue;
+                            sla::edit_laser_machine_reference(p,k,v==unknown?std::optional<std::string>{}:std::optional<std::string>{into_u8(v)});
+                        }
+                        (void)sla::encode_laser_machine_bank(candidate);bank=std::move(candidate);return true;
+                    }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));return false;}
+                };
+                choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){
+                    int next=choice->GetSelection();if(next<0||size_t(next)>=bank.profiles.size())return;
+                    if(commit_edits()){bank.active=size_t(next);refresh();}else choice->SetSelection(int(bank.active));
+                });
+                make->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    if(!commit_edits())return;if(bank.profiles.size()>=16){status->SetLabel(_L("Profile limit reached"));return;}
+                    bank.profiles.push_back(sla::empty_laser_machine_profile(unique_name(into_u8(_L("New laser profile")))));bank.active=bank.profiles.size()-1;refresh();
+                });
+                duplicate->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    if(!commit_edits())return;if(bank.profiles.size()>=16){status->SetLabel(_L("Profile limit reached"));return;}
+                    auto p=bank.profiles[bank.active];p.name=unique_name(p.name);bank.profiles.push_back(std::move(p));bank.active=bank.profiles.size()-1;refresh();
+                });
+                restore->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    sla::restore_laser_machine_reference(bank.profiles[bank.active]);refresh();status->SetLabel(_L("Imported reference restored locally. No hardware settings changed."));
+                });
+                import->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    if(!commit_edits())return;std::string path;wxString smoke,request,model;
+                    if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_MACHINE_CFG",&request)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)){
+                        wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_MACHINE_CFG");const auto p=into_path(request);
+                        if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-laser-machine.cfg")path=into_u8(request);
+                    }
+                    if(path.empty()){wxFileDialog file(&dlg,_L("Import factory CFG or profile JSON"),"","","CFG / JSON (*.cfg;*.json)|*.cfg;*.json",wxFD_OPEN|wxFD_FILE_MUST_EXIST);if(file.ShowModal()!=wxID_OK)return;path=into_u8(file.GetPath());}
+                    try{
+                        const auto p=into_path(from_u8(path));auto candidate=bank;
+                        if(p.extension()==".json"){
+                            if(boost::filesystem::file_size(p)>sla::laser_machine_bank_limit)throw std::runtime_error("Laser machine reference bank exceeds size limit.");
+                            std::ifstream in(std::filesystem::u8path(path),std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+                            auto other=sla::decode_laser_machine_bank(bytes);if(other.profiles.empty())throw std::runtime_error("No offline profiles to import.");
+                            if(candidate.profiles.size()+other.profiles.size()>16)throw std::runtime_error("Profile limit reached.");
+                            for(auto& profile:other.profiles){
+                                const auto base=profile.name;unsigned seq=2;
+                                while(std::any_of(candidate.profiles.begin(),candidate.profiles.end(),[&](const auto& x){return x.name==profile.name;}))profile.name=base+" "+std::to_string(seq++);
+                                candidate.profiles.push_back(std::move(profile));
+                            }
+                        }else{
+                            if(candidate.profiles.size()>=16)throw std::runtime_error("Profile limit reached.");
+                            candidate.profiles.push_back(sla::import_laser_machine_profile(inspect_arc_factory_cfg(path),unique_name(p.stem().string())));
+                        }
+                        candidate.active=candidate.profiles.size()-1;(void)sla::encode_laser_machine_bank(candidate);bank=std::move(candidate);refresh();
+                    }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
+                });
+                save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    if(!commit_edits())return;
+                    wxFileDialog file(&dlg,_L("Export offline profile JSON"),"","laser-reference-profiles.json","JSON (*.json)|*.json",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                    if(file.ShowModal()!=wxID_OK)return;const auto dest=into_path(file.GetPath());const auto temp=dest.parent_path()/boost::filesystem::unique_path("laser-profile-%%%%.tmp");
+                    try{
+                        const auto bytes=sla::encode_laser_machine_bank(bank);
+                        std::ofstream out(std::filesystem::u8path(temp.string()),std::ios::binary);out.write(bytes.data(),std::streamsize(bytes.size()));out.close();if(!out)throw std::runtime_error("Cannot write offline profile file.");
+                        const auto ec=Slic3r::rename_file(temp.string(),dest.string());if(ec)throw std::runtime_error(ec.message());
+                        status->SetLabel(_L("Offline profile JSON saved. Not a printer job."));
+                    }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));}
+                });
+                dlg.Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    if(!commit_edits())return;
+                    try{wxGetApp().app_config->set("entropy_laser_machine_bank",sla::encode_laser_machine_bank(bank));dlg.EndModal(wxID_OK);}
+                    catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
+                },wxID_OK);
+                refresh();dlg.ShowModal();
+            }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("Laser machine profiles"),wxOK|wxICON_ERROR,this);}
         });
 
         auto* laser_workspace=new wxButton(workspace,wxID_ANY,_L("Laser SLA analysis workspace"));

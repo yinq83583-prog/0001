@@ -11,6 +11,8 @@
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/VariableScenePreview.hpp"
 #include "libslic3r/SLA/VariableWorkspaceState.hpp"
+#include "libslic3r/SLA/LaserMachineProfile.hpp"
+#include <wx/grid.h>
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Format/SL1.hpp"
@@ -9893,6 +9895,71 @@ void GUI_App::post_init()
                     primary->GetEventHandler()->ProcessEvent(laser_primary_click);
                     if(!*laser_primary_ok)throw std::runtime_error("Laser workspace primary action did not route to neutral analysis.");
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: separate SLA laser and LCD workspaces preserve native geometry and isolate file actions";
+                    // Isolated test bank and synthetic CFG; never alter a real machine setting.
+                    const auto original_bank=wxGetApp().app_config->get("entropy_laser_machine_bank");
+                    ScopeGuard restore_machine_bank([&]{wxGetApp().app_config->set("entropy_laser_machine_bank",original_bank);});
+                    wxGetApp().app_config->set("entropy_laser_machine_bank","");
+                    const auto machine_cfg=into_path(model_path).parent_path()/"workspace-laser-machine.cfg";
+                    const std::string source_cfg="[default]\ninfilllaserpower=0\nPumpingenable=2\nfuture_option=opaque\n";
+                    {std::ofstream out(std::filesystem::u8path(machine_cfg.string()),std::ios::binary);out<<source_cfg;if(!out)throw std::runtime_error("Cannot create synthetic machine CFG.");}
+                    auto* profile_btn=wxWindow::FindWindowByName("entropy-laser-machine-profiles",mainframe);
+                    if(profile_btn)profile_btn->UpdateWindowUI();
+                    if(!profile_btn||!profile_btn->IsEnabled()||!profile_btn->IsShown()||
+                       !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_MACHINE_CFG",from_path(machine_cfg)))
+                        throw std::runtime_error("Independent laser machine profiles unavailable.");
+                    auto profile_ok=std::make_shared<bool>(false);
+                    CallAfter([profile_ok]{
+                        auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-laser-machine-dialog"));
+                        if(!dlg)return;
+                        auto* grid=dynamic_cast<wxGrid*>(wxWindow::FindWindowByName("entropy-laser-machine-grid",dlg));
+                        auto* import=wxWindow::FindWindowByName("entropy-laser-machine-import",dlg);
+                        auto* save=wxWindow::FindWindowByName("entropy-laser-machine-save",dlg);
+                        auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                        if(grid&&import&&save){
+                            click(import);int selected=-1,unknown=-1;
+                            for(int i=0;i<grid->GetNumberRows();++i){
+                                if(grid->GetCellValue(i,2)=="default.infilllaserpower")selected=i;
+                                if(grid->GetCellValue(i,2)=="default.future_option")unknown=i;
+                            }
+                            if(grid->GetNumberRows()==72&&selected>=0&&unknown>=0&&grid->GetCellValue(selected,3)=="0"&&grid->GetCellValue(selected,4)=="0"&&
+                               grid->GetCellValue(unknown,4)=="opaque"&&grid->IsReadOnly(unknown,4)){
+                                grid->SetCellValue(selected,4,"12.5");*profile_ok=true;click(save);return;
+                            }
+                        }
+                        dlg->EndModal(wxID_CANCEL);
+                    });
+                    wxCommandEvent profile_click(wxEVT_BUTTON,profile_btn->GetId());profile_click.SetEventObject(profile_btn);profile_btn->GetEventHandler()->ProcessEvent(profile_click);
+                    const auto machine_saved=sla::decode_laser_machine_bank(wxGetApp().app_config->get("entropy_laser_machine_bank"));
+                    const sla::LaserMachineKey power_key{"default","infilllaserpower"};
+                    if(!*profile_ok||machine_saved.profiles.size()!=2||
+                       machine_saved.profiles.at(machine_saved.active).fields.at(power_key).current!=std::optional<std::string>("12.5")||
+                       machine_saved.profiles.at(machine_saved.active).fields.at(power_key).reference!=std::optional<std::string>("0"))
+                        throw std::runtime_error("Actual machine reference import/edit/persistence did not match source and typed edit.");
+                    auto profile_restore=std::make_shared<bool>(false);
+                    CallAfter([profile_restore]{
+                        auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-laser-machine-dialog"));
+                        if(!dlg)return;
+                        auto* grid=dynamic_cast<wxGrid*>(wxWindow::FindWindowByName("entropy-laser-machine-grid",dlg));
+                        auto* restore=wxWindow::FindWindowByName("entropy-laser-machine-restore",dlg);
+                        auto* save=wxWindow::FindWindowByName("entropy-laser-machine-save",dlg);
+                        auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                        if(grid&&restore&&save){
+                            int selected=-1;for(int i=0;i<grid->GetNumberRows();++i)if(grid->GetCellValue(i,2)=="default.infilllaserpower")selected=i;
+                            if(selected>=0&&grid->GetCellValue(selected,4)=="12.5"){
+                                click(restore);*profile_restore=grid->GetCellValue(selected,4)=="0";
+                                if(*profile_restore){click(save);return;}
+                            }
+                        }
+                        dlg->EndModal(wxID_CANCEL);
+                    });
+                    wxCommandEvent restore_click(wxEVT_BUTTON,profile_btn->GetId());restore_click.SetEventObject(profile_btn);profile_btn->GetEventHandler()->ProcessEvent(restore_click);
+                    const auto restored_machine=sla::decode_laser_machine_bank(wxGetApp().app_config->get("entropy_laser_machine_bank"));
+                    std::ifstream cfg_in(std::filesystem::u8path(machine_cfg.string()),std::ios::binary);const std::string cfg_after((std::istreambuf_iterator<char>(cfg_in)),std::istreambuf_iterator<char>());
+                    if(!*profile_restore||restored_machine.profiles.at(restored_machine.active).fields.at(power_key).current!=std::optional<std::string>("0")||
+                       cfg_after!=source_cfg||plater_->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=workspace_stamp)
+                        throw std::runtime_error("Actual laser machine reference restore changed source CFG or native LCD geometry.");
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual isolated laser machine profile 71 known keys import edit restore persisted";
+
                     auto* vector_button=wxWindow::FindWindowByName("entropy-sla-laser-vectors",mainframe);
                     if(vector_button)vector_button->UpdateWindowUI();
                     if(!vector_button||!vector_button->IsEnabled()||

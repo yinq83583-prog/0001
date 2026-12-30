@@ -28,6 +28,7 @@
 #include "libslic3r/SLA/OfficialCycleEstimate.hpp"
 #include "libslic3r/SLA/VariableScenePreview.hpp"
 #include "libslic3r/SLA/VariableWorkspaceState.hpp"
+#include "libslic3r/SLA/LaserMachineProfile.hpp"
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include <atomic>
 #include <map>
@@ -9845,4 +9846,36 @@ TEST_CASE("Plate local variable SLA analysis settings survive actual native two 
     CHECK(decode_variable_workspace(plates[1]->variable_sla_workspace).vectors.concentric);
     CHECK_FALSE(loaded.has("entropy_variable_sla_workspace_v1"));CHECK_FALSE(plates[0]->config.has("entropy_variable_sla_workspace_v1"));
     REQUIRE(reopened.objects.size()==2);
+}
+
+
+TEST_CASE("Independent laser machine profile preserves all original reference fields and local edits","[Model][SLA]")
+{
+    using namespace Slic3r::sla;
+    const std::string original="[default]\ninfilllaserpower=0\nPumpingenable=2\ndir=\nfuture_option=opaque\n[other]\nraw_key=unknown-enum\n";
+    ScopedTemporaryFile cfg(".cfg");
+    {std::ofstream out(cfg.string(),std::ios::binary);out<<original;REQUIRE(bool(out));}
+    auto p=import_laser_machine_profile(inspect_arc_factory_cfg(cfg.string()),"Synthetic reference");
+    REQUIRE(p.fields.size()==73);
+    REQUIRE(p.fields.at({"default","infilllaserpower"}).reference);CHECK(*p.fields.at({"default","infilllaserpower"}).reference=="0");
+    CHECK_FALSE(p.fields.at({"default","linespacing"}).current);
+    REQUIRE(p.fields.at({"default","dir"}).current);CHECK(p.fields.at({"default","dir"}).current->empty());
+    CHECK(p.fields.at({"default","Pumpingenable"}).current==std::optional<std::string>("2"));
+    CHECK(p.fields.at({"other","raw_key"}).current==std::optional<std::string>("unknown-enum"));
+    edit_laser_machine_reference(p,{"default","infilllaserpower"},std::string("12.5"));
+    CHECK(p.fields.at({"default","infilllaserpower"}).current==std::optional<std::string>("12.5"));CHECK(p.fields.at({"default","infilllaserpower"}).reference==std::optional<std::string>("0"));
+    CHECK_THROWS(edit_laser_machine_reference(p,{"default","infilllaserpower"},std::string("nan")));
+    CHECK_THROWS(edit_laser_machine_reference(p,{"default","infilllaserpower"},std::string("10\n20")));
+    CHECK_THROWS(edit_laser_machine_reference(p,{"default","future_option"},std::string("changed")));
+    edit_laser_machine_reference(p,{"default","linespacing"},std::string("0"));
+    REQUIRE(p.fields.at({"default","linespacing"}).current);CHECK(*p.fields.at({"default","linespacing"}).current=="0");
+    auto other=empty_laser_machine_profile("Second profile");edit_laser_machine_reference(other,{"default","infilllaserpower"},std::string("6"));
+    LaserMachineBank bank{{p,other},0};const auto encoded=encode_laser_machine_bank(bank);const auto reopened=decode_laser_machine_bank(encoded);
+    CHECK(encode_laser_machine_bank(reopened)==encoded);CHECK(reopened.profiles.at(1).fields.at({"default","infilllaserpower"}).current==std::optional<std::string>("6"));
+    auto malformed=nlohmann::json::parse(encoded);malformed["profiles"][0]["fields"].push_back(malformed["profiles"][0]["fields"].at(0));CHECK_THROWS(decode_laser_machine_bank(malformed.dump()));
+    restore_laser_machine_reference(p);CHECK(p.fields.at({"default","infilllaserpower"}).current==std::optional<std::string>("0"));CHECK_FALSE(p.fields.at({"default","linespacing"}).current);
+    CHECK(p.fields.at({"default","future_option"}).current==std::optional<std::string>("opaque"));
+    std::ifstream in(cfg.string(),std::ios::binary);std::string unchanged((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());CHECK(unchanged==original);
+    {std::ofstream out(cfg.string(),std::ios::binary|std::ios::trunc);out<<"[default]\nrepeatlayer1=1\nrepeatlayer1=2\n";}
+    CHECK_THROWS(import_laser_machine_profile(inspect_arc_factory_cfg(cfg.string()),"Duplicate source"));
 }

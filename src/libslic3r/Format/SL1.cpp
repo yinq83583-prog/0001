@@ -49,6 +49,7 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLA/RasterBase.hpp"
+#include "libslic3r/SLA/OfficialCycleEstimate.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "libslic3r/PNGReadWrite.hpp"
 #include "libslic3r/LocalesUtils.hpp"
@@ -1161,8 +1162,10 @@ void fill_slicerconf(ConfMap &m, const SLAPrint &print)
     };
     
     auto &cfg = print.full_print_config();
+    const bool official_profile=!sla::official_timing_model(cfg).empty();
     for (const std::string &key : cfg.keys())
-        if (! is_banned(key) && ! cfg.option(key)->is_nil())
+        if (!is_banned(key) && !cfg.option(key)->is_nil() &&
+            (official_profile||key=="printer_model"||!sla::is_official_timing_key(key)))
             m[key] = cfg.opt_serialize(key);
     
 }

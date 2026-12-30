@@ -25,6 +25,7 @@
 #include "libslic3r/MeshBoolean.hpp"
 #include "libslic3r/Measure.hpp"
 #include "libslic3r/SLAPrint.hpp"
+#include "libslic3r/SLA/OfficialCycleEstimate.hpp"
 #include <map>
 #include "libslic3r/SLA/Rotfinder.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
@@ -9389,4 +9390,117 @@ TEST_CASE("Official relative-path SL1 SVG fixture is read without external conte
     const auto zip_alias=(temp.path()/"official.zip").string();make(zip_alias,polygon,"00000");
     DynamicPrintConfig config;indexed_triangle_set mesh;REQUIRE_NOTHROW(import_sla_archive(zip_alias,Vec2i32(2,2),mesh,config));
     REQUIRE_FALSE(mesh.indices.empty());CHECK(its_num_open_edges(mesh)==0);
+}
+
+TEST_CASE("Official Prusa dual timing profiles estimate actual SLA layers without changing exposure geometry", "[Model][SLA]")
+{
+    DynamicPrintConfig official_fields;
+    official_fields.set_key_value("printer_model",new ConfigOptionString("SL1S"));
+    for(const char* key:sla::official_timing_keys){
+        const auto* def=print_config_def.get(key);REQUIRE(def);REQUIRE(def->default_value);
+        official_fields.set_key_value(key,def->default_value->clone());
+        const auto& material_keys=Preset::sla_material_options();
+        CHECK(std::find(material_keys.begin(),material_keys.end(),key)!=material_keys.end());
+    }
+    // Known official profile example: no tilt, exact published tower step
+    // profile, two explicit offline wait times. Fast and slow fields differ.
+    official_fields.set_key_value("use_tilt",new ConfigOptionBools({false,false}));
+    official_fields.set_key_value("delay_before_exposure",new ConfigOptionFloats({3.,5.}));
+    official_fields.set_key_value("delay_after_exposure",new ConfigOptionFloats({.2,.2}));
+    auto official=sla::official_sla_cycle_profile(official_fields);REQUIRE(official);CHECK_FALSE(official->slx);CHECK_FALSE(official->dynamic);
+    CHECK(sla::official_sla_mechanical_seconds(*official,true,.5)==Catch::Approx(3.465).margin(.005));
+    CHECK(sla::official_sla_mechanical_seconds(*official,false,.5)==Catch::Approx(5.465).margin(.005));
+    auto with_tilt=official_fields;with_tilt.set_key_value("use_tilt",new ConfigOptionBools({true,true}));
+    with_tilt.set_key_value("tilt_down_offset_steps",new ConfigOptionInts({0,0}));
+    with_tilt.set_key_value("tilt_up_offset_steps",new ConfigOptionInts({0,0}));
+    const auto tilt_profile=sla::official_sla_cycle_profile(with_tilt);REQUIRE(tilt_profile);
+    CHECK(sla::official_sla_mechanical_seconds(*tilt_profile,true,.5)==Catch::Approx(7.183).margin(.005));
+    auto slx_fields=official_fields;slx_fields.set_key_value("printer_model",new ConfigOptionString("SLX"));
+    slx_fields.set_key_value("delay_to_reflood",new ConfigOptionFloats({.4,.4}));
+    const auto slx=sla::official_sla_cycle_profile(slx_fields);REQUIRE(slx);CHECK(slx->slx);
+    CHECK(sla::official_sla_mechanical_seconds(*slx,true,.5)==Catch::Approx(3.667).margin(.005));
+    // Generic machine must never consume the Prusa constants.
+    auto generic=official_fields;generic.set_key_value("printer_model",new ConfigOptionString("Generic LCD"));
+    CHECK_FALSE(sla::official_sla_cycle_profile(generic));
+    auto invalid=official_fields;invalid.set_key_value("use_tilt",new ConfigOptionBools({true,true}));
+    invalid.set_key_value("tilt_down_cycles",new ConfigOptionInts({0,1}));
+    CHECK_THROWS_AS(sla::official_sla_cycle_profile(invalid),SlicingError);
+    auto dynamic=official_fields;
+    auto* dyn=dynamic.option<ConfigOptionEnumsGeneric>("dynamic_delay_before_profile");
+    REQUIRE(dyn);dyn->values={1,0};
+    const auto d=sla::official_sla_cycle_profile(dynamic);REQUIRE(d);CHECK(d->dynamic);
+    CHECK(sla::official_sla_mechanical_seconds(*d,true,.5)==Catch::Approx(sla::official_sla_mechanical_seconds(*official,true,.5)));
+
+    Model model;auto* object=model.add_object();
+    object->add_volume(make_cube(10.,10.,6.),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(30.,30.,0.));
+    for(const char* key:{"supports_enable","pad_enable","hollowing_enable"})object->config.set_key_value(key,new ConfigOptionBool(false));
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;
+    options.display_width.value=120.;options.display_height.value=80.;options.display_pixels_x.value=240;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.layer_height.value=.5;options.initial_layer_height.value=.5;
+    options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    options.faded_layers.value=4;options.area_fill.value=50.;options.initial_exposure_time.value=20.;options.exposure_time.value=4.;
+    auto config=DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options));
+    for(const auto& key:official_fields.keys())config.set_key_value(key,official_fields.option(key)->clone());
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    auto process=[&]{
+        print.apply(model,config);print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+        REQUIRE(print.exposure_stack_ready());REQUIRE(print.objects().size()==1);
+        return print.print_report();
+    };
+    const auto before=process();REQUIRE(before.layers.size()>7);
+    REQUIRE(before.fast_layers>0);REQUIRE(before.slow_layers==7);
+    CHECK(sla::official_timing_model(print.full_print_config())=="SL1S");
+    const auto stamp=print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp;
+    std::vector<std::vector<uint8_t>> exposures;
+    for(size_t i=0;i<before.layers.size();++i){
+        const auto bytes=print.exposure_layer(i);
+        const auto* data=static_cast<const uint8_t*>(bytes.data());REQUIRE(data);REQUIRE(bytes.size()>0);
+        exposures.emplace_back(data,data+bytes.size());
+        const double exposure=i<3?20.:std::max(4.,20.-double(i-2)*16./5.);
+        CHECK(before.layers[i].cycle_seconds==Catch::Approx(exposure+sla::official_sla_mechanical_seconds(*official,i>=7,before.layers[i].thickness_mm)).margin(1.e-6));
+    }
+    config.set_key_value("delay_before_exposure",new ConfigOptionFloats({5.,5.}));
+    const auto after=process();REQUIRE(after.layers.size()==before.layers.size());
+    CHECK(print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp==stamp);
+    for(size_t i=0;i<before.layers.size();++i){
+        CHECK(after.layers[i].cycle_seconds-before.layers[i].cycle_seconds==Catch::Approx(i>=7?2.:0.).margin(1.e-6));
+        const auto bytes=print.exposure_layer(i);REQUIRE(bytes.size()==exposures[i].size());
+        CHECK(std::equal(exposures[i].begin(),exposures[i].end(),static_cast<const uint8_t*>(bytes.data())));
+    }
+    ScopedSlic3rTemporaryDir temp("entropy_sla_official_profile");
+    model.set_backup_path((temp.path()/"backup").string());
+    const auto legacy=(temp.path()/"official.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&model,&config,false));
+    Model restored;DynamicPrintConfig loaded;ConfigSubstitutionContext ctx{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(legacy.c_str(),loaded,ctx,&restored,false));
+    CHECK(sla::official_timing_model(loaded)=="SL1S");
+    for(const char* key:sla::official_timing_keys){REQUIRE(loaded.option(key));CHECK(loaded.option(key)->serialize()==config.option(key)->serialize());}
+    REQUIRE(sla::official_sla_cycle_profile(loaded));
+    // Native project settings JSON must preserve the same official profile.
+    DynamicPrintConfig native_cfg=DynamicPrintConfig::full_print_config();
+    native_cfg.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    native_cfg.set_key_value("printer_model",new ConfigOptionString("SL1S"));
+    for(const char* key:sla::official_timing_keys)native_cfg.set_key_value(key,config.option(key)->clone());
+    const auto native=(temp.path()/"official-native.3mf").string();StoreParams sp;
+    sp.path=native.c_str();sp.model=&model;sp.config=&native_cfg;sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;REQUIRE(store_bbs_3mf(sp));
+    Model native_restored;native_restored.set_backup_path((temp.path()/"native-backup").string());DynamicPrintConfig nc_loaded;
+    ConfigSubstitutionContext nc{ForwardCompatibilitySubstitutionRule::Enable};PlateDataPtrs plates;std::vector<Preset*> presets;
+    ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* p:presets)delete p;});
+    bool bbl=false,orca=false;Semver version;REQUIRE(load_bbs_3mf(native.c_str(),&nc_loaded,&nc,&native_restored,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(sla::official_sla_cycle_profile(nc_loaded));
+    for(const char* key:sla::official_timing_keys){REQUIRE(nc_loaded.option(key));CHECK(nc_loaded.option(key)->serialize()==config.option(key)->serialize());}
+    const auto archive_file=(temp.path()/"official.sl1").string();REQUIRE_NOTHROW(archive.export_print(archive_file,print,"official_time"));
+    struct Reader{mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+    REQUIRE(open_zip_reader(&reader.zip,archive_file));size_t size=0;
+    auto* bytes=mz_zip_reader_extract_file_to_heap(&reader.zip,"prusaslicer.ini",&size,0);REQUIRE(bytes!=nullptr);
+    const std::string ini(static_cast<const char*>(bytes),size);mz_free(bytes);
+    for(const char* key:sla::official_timing_keys)CHECK(ini.find(std::string(key)+" = ")!=std::string::npos);
+    config.set_key_value("printer_model",new ConfigOptionString("Generic LCD"));
+    const auto generic_report=process();REQUIRE(generic_report.layers.size()==after.layers.size());
+    CHECK_FALSE(sla::official_sla_cycle_profile(print.full_print_config()));
+    const auto generic_file=(temp.path()/"generic.sl1").string();REQUIRE_NOTHROW(archive.export_print(generic_file,print,"generic_time"));
+    Reader generic_reader;REQUIRE(open_zip_reader(&generic_reader.zip,generic_file));size=0;
+    bytes=mz_zip_reader_extract_file_to_heap(&generic_reader.zip,"prusaslicer.ini",&size,0);REQUIRE(bytes!=nullptr);
+    const std::string generic_ini(static_cast<const char*>(bytes),size);mz_free(bytes);
+    for(const char* key:sla::official_timing_keys)CHECK(generic_ini.find(std::string(key)+" = ")==std::string::npos);
 }

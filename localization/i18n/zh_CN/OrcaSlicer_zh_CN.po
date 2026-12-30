@@ -45180,3 +45180,54 @@ msgstr "SL1 / SL1S / SL1 SVG 曝光归档"
 
 msgid "Raster quality applies to PNG layers only; SVG geometry uses the precision stored in the archive."
 msgstr "栅格导入质量只用于 PNG 层；SVG 使用文件内实际坐标精度。"
+
+msgid "300"
+msgstr "Delay before exposure"
+
+msgid "30"
+msgstr "Delay after exposure"
+
+msgid "100"
+msgstr "Tower hop height"
+
+msgid "null"
+msgstr "Tower speed profile"
+
+msgid "120"
+msgstr "Dynamic pre-exposure timeout"
+
+msgid "10000"
+msgstr "Tilt down offset steps"
+
+msgid "20"
+msgstr "Tilt down offset delay"
+
+msgid "10"
+msgstr "Tilt down cycles"
+
+msgid "Official profile metadata. Dynamic sensor response cannot be predicted by this offline estimate."
+msgstr "官方预设元数据。离线估时无法预测动态传感器反馈。"
+
+msgid "Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion."
+msgstr "官方 Prusa 机型层周期离线估算参数，不发送设备运动命令。"
+
+msgid "Invalid or missing official SLA timing profile: "
+msgstr "官方 SLA 估时配置无效或缺失："
+
+msgid "Dynamic SLA sensor feedback is not predicted; cycle estimates use fixed profile values."
+msgstr "动态 SLA 传感器反馈无法预测；层周期使用已配置的固定值估算。"
+
+msgid "Official SLA offline timing"
+msgstr "官方 SLA 专机离线估时"
+
+msgid "Small area / fast timing profile"
+msgstr "小面积 / 快速周期配置"
+
+msgid "Large area / slow timing profile"
+msgstr "大面积 / 慢速周期配置"
+
+msgid "Official Prusa models use their two configured timing profiles."
+msgstr "官方 Prusa 机型使用两档已配置的周期参数。"
+
+msgid "This offline timing profile is only defined for supported official Prusa models."
+msgstr "该离线估时配置仅适用于受支持的官方 Prusa 机型。"

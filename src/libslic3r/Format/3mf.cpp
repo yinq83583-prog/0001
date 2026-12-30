@@ -14,6 +14,7 @@
 #include "libslic3r/SLA/SupportPoint.hpp"
 #include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
+#include "libslic3r/SLA/OfficialCycleEstimate.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r_version.h"
 #include "libslic3r/PrintConfig.hpp"
@@ -1106,7 +1107,8 @@ ModelVolumeType type_from_string(const std::string &s)
             const size_t sep=line.find(" = ",2);
             if(sep==std::string::npos)continue;
             const std::string key=line.substr(2,sep-2);
-            if(key!="printer_technology"&&std::find(allowed.begin(),allowed.end(),key)==allowed.end())continue;
+            if(key!="printer_technology"&&key!="printer_model"&&std::find(allowed.begin(),allowed.end(),key)==allowed.end()&&
+               !sla::is_official_timing_key(key))continue;
             if(!fields.emplace(key,line.substr(sep+3)).second){
                 add_error("Duplicate legacy SLA resin metadata key");return;
             }
@@ -1114,11 +1116,23 @@ ModelVolumeType type_from_string(const std::string &s)
         const auto technology=fields.find("printer_technology");
         if(technology==fields.end()||technology->second!="SLA")return;
         DynamicPrintConfig parsed;
+        const auto model_it=fields.find("printer_model");
+        const bool official=model_it!=fields.end()&&(model_it->second=="SL1"||model_it->second=="SL1S"||model_it->second=="M1"||model_it->second=="SLX");
+        const bool has_complete_official=official&&std::all_of(sla::official_timing_keys.begin(),sla::official_timing_keys.end(),
+            [&](const char* key){return fields.find(key)!=fields.end();});
         ConfigSubstitutionContext local{config_substitutions.rule};
         try{
             for(const auto& key:allowed){
                 const auto it=fields.find(key);
                 if(it!=fields.end())parsed.set_deserialize(key,it->second,local);
+            }
+            if(has_complete_official){
+                parsed.set_key_value("printer_model",new ConfigOptionString(model_it->second));
+                // Unsupported official motion enum tokens are not
+                // silently substituted into an ostensibly precise estimate.
+                ConfigSubstitutionContext strict_official{ForwardCompatibilitySubstitutionRule::Disable};
+                for(const char* key:sla::official_timing_keys)parsed.set_deserialize(key,fields.at(key),strict_official);
+                sla::official_sla_cycle_profile(parsed); // actual known model/ranges, no hardware commands
             }
             if(const auto* z=parsed.option<ConfigOptionInt>("zcorrection_layers");z&&z->value<0){
                 add_error("Invalid negative SLA resin exposure compensation");return;
@@ -1144,6 +1158,12 @@ ModelVolumeType type_from_string(const std::string &s)
         config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
         for(const auto& key:allowed)
             if(const auto* opt=parsed.option(key))config.set_key_value(key,opt->clone());
+        // Keep the model-specific timing profile only when its original
+        // machine identity and all 26 fields were present and validated.
+        if(has_complete_official){
+            config.set_key_value("printer_model",parsed.option("printer_model")->clone());
+            for(const char* key:sla::official_timing_keys)config.set_key_value(key,parsed.option(key)->clone());
+        }
     }
 
     void _3MF_Importer::_extract_layer_heights_profile_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)

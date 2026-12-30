@@ -1,3 +1,4 @@
+#include "libslic3r/SLA/OfficialCycleEstimate.hpp"
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
 #include "PresetHints.hpp"
@@ -9826,6 +9827,12 @@ void TabSLAMaterial::build()
         auto optgroup = page->new_optgroup(L("Resin material notes"));
         if (m_config->option("material_notes")) optgroup->append_single_option_line("material_notes");
     }
+    page = add_options_page(L("Official SLA offline timing"), "");
+    for(int slot=0;slot<2;++slot){
+        auto group=page->new_optgroup(slot==0?L("Small area / fast timing profile"):L("Large area / slow timing profile"));
+        for(const char* key:sla::official_timing_keys)
+            if(m_config->option(key))group->append_single_option_line(key,std::string(),slot);
+    }
 }
 
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
@@ -9840,8 +9847,11 @@ void TabSLAMaterial::toggle_options()
 {
     const Preset &current_printer = m_preset_bundle->printers.get_edited_preset();
     const auto *model_option = current_printer.config.option<ConfigOptionString>("printer_model");
-    const std::string model = model_option ? model_option->value : std::string();
-    m_config_manipulation.toggle_field("material_print_speed", model != "SL1", -1, _L("Material print speed cannot be edited for the SL1 printer."));
+    const bool official = model_option && !sla::official_timing_model(current_printer.config).empty();
+    m_config_manipulation.toggle_field("material_print_speed", !official, -1, _L("Official Prusa models use their two configured timing profiles."));
+    for(const char* key:sla::official_timing_keys)
+        for(int slot=0;slot<2;++slot)
+            m_config_manipulation.toggle_field(key,official,slot,_L("This offline timing profile is only defined for supported official Prusa models."));
 }
 
 void TabSLAMaterial::update()

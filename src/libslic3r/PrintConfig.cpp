@@ -553,6 +553,15 @@ static const t_config_enum_values s_keys_map_SLASupportTreeType = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SLASupportTreeType)
 
+// PrusaSlicer 2.9.7 official dual-profile enum tokens; AGPL-3.0-or-later.
+// These are offline profile values, not commands to connected hardware.
+static const t_config_enum_values official_sla_Tower = { {"layer1",0}, {"layer2",1}, {"layer3",2}, {"layer4",3}, {"layer5",4}, {"layer8",5}, {"layer11",6}, {"layer14",7}, {"layer18",8}, {"layer22",9}, {"layer24",10} };
+static const t_config_enum_values official_sla_Tilt = { {"move120",0}, {"layer200",1}, {"move300",2}, {"layer400",3}, {"layer600",4}, {"layer800",5}, {"layer1000",6}, {"layer1250",7}, {"layer1500",8}, {"layer1750",9}, {"layer2000",10}, {"layer2250",11}, {"move5120",12}, {"move8000",13} };
+static const t_config_enum_values official_sla_SLX = { {"layer160",0}, {"layer1600",1}, {"layer3040",2}, {"layer4480",3}, {"layer5920",4}, {"layer7360",5}, {"layer8800",6}, {"layer10240",7}, {"layer11680",8}, {"layer13120",9} };
+static const t_config_enum_values official_sla_DynBefore = { {"disabled",0}, {"neg0_2",1} };
+static const t_config_enum_values official_sla_DynUp = { {"disabled",0}, {"threshold_slowdown",1} };
+static const t_config_enum_values official_sla_DynDown = { {"disabled",0}, {"first_peak",1} };
+
 static const t_config_enum_values s_keys_map_SLAMaterialSpeed = {
     {"slow", slamsSlow},
     {"fast", slamsFast},
@@ -10106,6 +10115,246 @@ void PrintConfigDef::init_sla_params()
     def->max = 10;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(2.0));
+
+    def=this->add("delay_before_exposure",coFloats);
+    def->full_label=L("Delay before exposure");
+    def->label=L("Delay before exposure");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->sidetext="s";
+    def->min=0;def->max=300;
+    def->set_default_value(new ConfigOptionFloats({3.,3.}));
+
+    def=this->add("delay_after_exposure",coFloats);
+    def->full_label=L("Delay after exposure");
+    def->label=L("Delay after exposure");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->sidetext="s";
+    def->min=0;def->max=30;
+    def->set_default_value(new ConfigOptionFloats({0.,0.}));
+
+    def=this->add("delay_to_reflood",coFloats);
+    def->full_label=L("Delay to reflood");
+    def->label=L("Delay to reflood");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->sidetext="s";
+    def->min=0;def->max=300;
+    def->set_default_value(new ConfigOptionFloats({0.,0.}));
+
+    def=this->add("tower_hop_height",coFloats);
+    def->full_label=L("Tower hop height");
+    def->label=L("Tower hop height");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->sidetext="mm";
+    def->min=0;def->max=100;
+    def->set_default_value(new ConfigOptionFloats({0.,0.}));
+
+    def=this->add("tower_speed",coEnums);
+    def->full_label=L("Tower speed profile");
+    def->label=L("Tower speed profile");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->enum_keys_map=&official_sla_Tower;
+    def->enum_values={"layer1","layer2","layer3","layer4","layer5","layer8","layer11","layer14","layer18","layer22","layer24"};
+    def->enum_labels=def->enum_values;
+    def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_Tower,2,9));
+
+    def=this->add("tilt_down_initial_speed",coEnums);
+    def->full_label=L("Tilt down initial profile");
+    def->label=L("Tilt down initial profile");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->enum_keys_map=&official_sla_Tilt;
+    def->enum_values={"move120","layer200","move300","layer400","layer600","layer800","layer1000","layer1250","layer1500","layer1750","layer2000","layer2250","move5120","move8000"};
+    def->enum_labels=def->enum_values;
+    def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_Tilt,2,9));
+
+    def=this->add("tilt_down_finish_speed",coEnums);
+    def->full_label=L("Tilt down finish profile");
+    def->label=L("Tilt down finish profile");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->enum_keys_map=&official_sla_Tilt;
+    def->enum_values={"move120","layer200","move300","layer400","layer600","layer800","layer1000","layer1250","layer1500","layer1750","layer2000","layer2250","move5120","move8000"};
+    def->enum_labels=def->enum_values;
+    def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_Tilt,2,9));
+
+    def=this->add("tilt_up_initial_speed",coEnums);
+    def->full_label=L("Tilt up initial profile");
+    def->label=L("Tilt up initial profile");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->enum_keys_map=&official_sla_Tilt;
+    def->enum_values={"move120","layer200","move300","layer400","layer600","layer800","layer1000","layer1250","layer1500","layer1750","layer2000","layer2250","move5120","move8000"};
+    def->enum_labels=def->enum_values;
+    def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_Tilt,2,13));
+
+    def=this->add("tilt_up_finish_speed",coEnums);
+    def->full_label=L("Tilt up finish profile");
+    def->label=L("Tilt up finish profile");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->enum_keys_map=&official_sla_Tilt;
+    def->enum_values={"move120","layer200","move300","layer400","layer600","layer800","layer1000","layer1250","layer1500","layer1750","layer2000","layer2250","move5120","move8000"};
+    def->enum_labels=def->enum_values;
+    def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_Tilt,2,9));
+
+    def=this->add("tilt_down_initial_speed_slx",coEnums);
+    def->full_label=L("SLX tilt down initial profile");
+    def->label=L("SLX tilt down initial profile");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->enum_keys_map=&official_sla_SLX;
+    def->enum_values={"layer160","layer1600","layer3040","layer4480","layer5920","layer7360","layer8800","layer10240","layer11680","layer13120"};
+    def->enum_labels=def->enum_values;
+    def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_SLX,2,0));
+
+    def=this->add("tilt_down_finish_speed_slx",coEnums);
+    def->full_label=L("SLX tilt down finish profile");
+    def->label=L("SLX tilt down finish profile");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->enum_keys_map=&official_sla_SLX;
+    def->enum_values={"layer160","layer1600","layer3040","layer4480","layer5920","layer7360","layer8800","layer10240","layer11680","layer13120"};
+    def->enum_labels=def->enum_values;
+    def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_SLX,2,0));
+
+    def=this->add("tilt_up_initial_speed_slx",coEnums);
+    def->full_label=L("SLX tilt up initial profile");
+    def->label=L("SLX tilt up initial profile");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->enum_keys_map=&official_sla_SLX;
+    def->enum_values={"layer160","layer1600","layer3040","layer4480","layer5920","layer7360","layer8800","layer10240","layer11680","layer13120"};
+    def->enum_labels=def->enum_values;
+    def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_SLX,2,0));
+
+    def=this->add("tilt_up_finish_speed_slx",coEnums);
+    def->full_label=L("SLX tilt up finish profile");
+    def->label=L("SLX tilt up finish profile");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->enum_keys_map=&official_sla_SLX;
+    def->enum_values={"layer160","layer1600","layer3040","layer4480","layer5920","layer7360","layer8800","layer10240","layer11680","layer13120"};
+    def->enum_labels=def->enum_values;
+    def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_SLX,2,0));
+
+    def=this->add("dynamic_delay_before_profile",coEnums);
+    def->full_label=L("Dynamic pre-exposure profile");
+    def->label=L("Dynamic pre-exposure profile");
+    def->tooltip=L("Official profile metadata. Dynamic sensor response cannot be predicted by this offline estimate.");
+    def->mode=comAdvanced;
+    def->enum_keys_map=&official_sla_DynBefore;
+    def->enum_values={"disabled","neg0_2"};
+    def->enum_labels=def->enum_values;
+    def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_DynBefore,2,0));
+
+    def=this->add("dynamic_delay_before_timeout",coFloats);
+    def->full_label=L("Dynamic pre-exposure timeout");
+    def->label=L("Dynamic pre-exposure timeout");
+    def->tooltip=L("Official profile metadata. Dynamic sensor response cannot be predicted by this offline estimate.");
+    def->mode=comAdvanced;
+    def->sidetext="s";
+    def->min=0;def->max=120;
+    def->set_default_value(new ConfigOptionFloats({50.,50.}));
+
+    def=this->add("dynamic_tilt_up_profile",coEnums);
+    def->full_label=L("Dynamic tilt up profile");
+    def->label=L("Dynamic tilt up profile");
+    def->tooltip=L("Official profile metadata. Dynamic sensor response cannot be predicted by this offline estimate.");
+    def->mode=comAdvanced;
+    def->enum_keys_map=&official_sla_DynUp;
+    def->enum_values={"disabled","threshold_slowdown"};
+    def->enum_labels=def->enum_values;
+    def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_DynUp,2,0));
+
+    def=this->add("dynamic_tilt_down_profile",coEnums);
+    def->full_label=L("Dynamic tilt down profile");
+    def->label=L("Dynamic tilt down profile");
+    def->tooltip=L("Official profile metadata. Dynamic sensor response cannot be predicted by this offline estimate.");
+    def->mode=comAdvanced;
+    def->enum_keys_map=&official_sla_DynDown;
+    def->enum_values={"disabled","first_peak"};
+    def->enum_labels=def->enum_values;
+    def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_DynDown,2,0));
+
+    def=this->add("use_tilt",coBools);
+    def->full_label=L("Use tilt");
+    def->label=L("Use tilt");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->set_default_value(new ConfigOptionBools({true,true}));
+
+    def=this->add("tilt_down_offset_steps",coInts);
+    def->full_label=L("Tilt down offset steps");
+    def->label=L("Tilt down offset steps");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->min=0;def->max=10000;
+    def->set_default_value(new ConfigOptionInts({0,0}));
+
+    def=this->add("tilt_down_offset_delay",coFloats);
+    def->full_label=L("Tilt down offset delay");
+    def->label=L("Tilt down offset delay");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->sidetext="s";
+    def->min=0;def->max=20;
+    def->set_default_value(new ConfigOptionFloats({0.,0.}));
+
+    def=this->add("tilt_down_cycles",coInts);
+    def->full_label=L("Tilt down cycles");
+    def->label=L("Tilt down cycles");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->min=0;def->max=10;
+    def->set_default_value(new ConfigOptionInts({1,1}));
+
+    def=this->add("tilt_down_delay",coFloats);
+    def->full_label=L("Tilt down delay");
+    def->label=L("Tilt down delay");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->sidetext="s";
+    def->min=0;def->max=20;
+    def->set_default_value(new ConfigOptionFloats({0.,0.}));
+
+    def=this->add("tilt_up_offset_steps",coInts);
+    def->full_label=L("Tilt up offset steps");
+    def->label=L("Tilt up offset steps");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->min=0;def->max=10000;
+    def->set_default_value(new ConfigOptionInts({1200,1200}));
+
+    def=this->add("tilt_up_offset_delay",coFloats);
+    def->full_label=L("Tilt up offset delay");
+    def->label=L("Tilt up offset delay");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->sidetext="s";
+    def->min=0;def->max=20;
+    def->set_default_value(new ConfigOptionFloats({0.,0.}));
+
+    def=this->add("tilt_up_cycles",coInts);
+    def->full_label=L("Tilt up cycles");
+    def->label=L("Tilt up cycles");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->min=0;def->max=10;
+    def->set_default_value(new ConfigOptionInts({1,1}));
+
+    def=this->add("tilt_up_delay",coFloats);
+    def->full_label=L("Tilt up delay");
+    def->label=L("Tilt up delay");
+    def->tooltip=L("Official Prusa layer-cycle profile for offline estimation. These settings do not send device motion.");
+    def->mode=comAdvanced;
+    def->sidetext="s";
+    def->min=0;def->max=20;
+    def->set_default_value(new ConfigOptionFloats({0.,0.}));
 
     def = this->add("material_print_speed", coEnum);
     def->label = L("Resin cycle time estimate");

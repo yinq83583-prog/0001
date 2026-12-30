@@ -37,6 +37,7 @@
 #include "Point.hpp"
 #include "libslic3r.h"
 #include "SLA/Hollowing.hpp"
+#include "SLA/OfficialCycleEstimate.hpp"
 #include "TriangleMesh.hpp"
 #include "Line.hpp"
 #include "Model.hpp"
@@ -1078,6 +1079,7 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
     const double exp_time      = material_config.exposure_time.getFloat();
 
     const int fade_layers_cnt = m_print->m_default_object_config.faded_layers.getInt();// 10 // [3;20]
+    const auto official=sla::official_sla_cycle_profile(m_print->full_print_config());
 
     const auto width          = scaled<double>(printer_config.display_width.getFloat());
     const auto height         = scaled<double>(printer_config.display_height.getFloat());
@@ -1100,7 +1102,7 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
     // Going to parallel:
     auto printlayerfn = [this,
             // functions and read only vars
-            area_fill, display_area, fast_tilt, slow_tilt, high_viscosity_tilt, material_speed,
+            area_fill, display_area, fast_tilt, slow_tilt, high_viscosity_tilt, material_speed, official, fade_layers_cnt,
 
             // write vars
             &mutex, &models_volume, &supports_volume, &slow_layers,
@@ -1185,14 +1187,15 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
 
         // Calculation of the slow and fast layers to the future controlling those values on FW
 
-        const bool is_fast_layer = (layer_model_area + layer_support_area) <= display_area*area_fill;
+        const bool fast_by_area = (layer_model_area + layer_support_area) <= display_area*area_fill;
+        const bool is_fast_layer = official?fast_by_area&&sliced_layer_cnt>=size_t(std::max(0,fade_layers_cnt)+3):fast_by_area;
         // PrusaSlicer 2.9.7 sla-time-estimates/SLATimeEstimate.cpp legacy non-Prusa approximation (AGPL-3.0-or-later).
         // It estimates time only; the area flag remains a geometry class, not a selected firmware motion command.
         const bool forced_slow = material_speed == slamsSlow;
         const bool high_viscosity = material_speed == slamsHighViscosity;
         const double tilt_time = forced_slow ? slow_tilt : high_viscosity ? high_viscosity_tilt : is_fast_layer ? fast_tilt : slow_tilt;
         const double delay = forced_slow ? 3.0 : high_viscosity ? 3.5 : is_fast_layer ? 0.0 : 1.0;
-        const double mechanical_estimate = tilt_time + delay + 5.0*l_height + 0.12;
+        const double mechanical_estimate = official?sla::official_sla_mechanical_seconds(*official,is_fast_layer,l_height):tilt_time + delay + 5.0*l_height + 0.12;
 
         { Lock lck(mutex);
             if (is_fast_layer)

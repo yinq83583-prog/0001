@@ -1,6 +1,7 @@
 #include <map>
 #include <tuple>
 #include "SLAPrint.hpp"
+#include "SLA/OfficialCycleEstimate.hpp"
 #include "PrintConfig.hpp"
 #include "SLA/SupportTree.hpp"
 #include "SLA/Pad.hpp"
@@ -305,6 +306,8 @@ SLAPrint::ApplyStatus SLAPrint::apply(const Model &model, DynamicPrintConfig con
     t_config_option_keys material_diff = m_material_config.diff(config);
     t_config_option_keys object_diff   = m_default_object_config.diff(config);
     t_config_option_keys placeholder_parser_diff = m_placeholder_parser.config_diff(config);
+    const bool official_changed=(!sla::official_timing_model(full_print_config()).empty()||!sla::official_timing_model(config).empty())&&
+        std::any_of(placeholder_parser_diff.begin(),placeholder_parser_diff.end(),[](const std::string& key){return sla::is_official_timing_key(key);});
 
     // Do not use the ApplyStatus as we will use the max function when updating apply_status.
     unsigned int apply_status = APPLY_STATUS_UNCHANGED;
@@ -324,6 +327,7 @@ SLAPrint::ApplyStatus SLAPrint::apply(const Model &model, DynamicPrintConfig con
         update_apply_status(this->invalidate_state_by_config_options(printer_diff, invalidate_all_model_objects));
     if (! material_diff.empty())
         update_apply_status(this->invalidate_state_by_config_options(material_diff, invalidate_all_model_objects));
+    if(official_changed)update_apply_status(this->invalidate_step(slapsMergeSlicesAndEval));
 
     // Apply variables to placeholder parser. The placeholder parser is currently used
     // only to generate the output file name.
@@ -791,6 +795,11 @@ StringObjectException SLAPrint::validate(std::vector<StringObjectException> *war
         if (!pval.empty()) return {pval, po};
     }
 
+    try {
+        const auto official=sla::official_sla_cycle_profile(full_print_config());
+        if(official&&official->dynamic&&warnings)
+            warnings->push_back({L("Dynamic SLA sensor feedback is not predicted; cycle estimates use fixed profile values.")});
+    } catch(const std::exception& e){return {e.what()};}
     if (m_printer_config.sla_archive_format.value!="SL1"&&m_printer_config.sla_archive_format.value!="SL1SVG")
         return {L("Unsupported SLA exposure archive format.")};
     if(m_printer_config.sla_archive_format.value=="SL1SVG"&&(!std::isfinite(m_printer_config.sla_output_precision.value)||m_printer_config.sla_output_precision.value<0.000001||m_printer_config.sla_output_precision.value>1.))

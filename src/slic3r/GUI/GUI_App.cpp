@@ -10201,11 +10201,17 @@ void GUI_App::post_init()
                                     click(open);
                                 }
                             }
-                            parent->EndModal(*offline_checked?wxID_OK:wxID_CANCEL);
+                            if(*offline_checked){
+                                auto* ok=wxWindow::FindWindowById(wxID_OK,parent);
+                                if(ok){wxCommandEvent event(wxEVT_BUTTON,ok->GetId());event.SetEventObject(ok);ok->GetEventHandler()->ProcessEvent(event);}
+                                else{*offline_checked=false;parent->EndModal(wxID_CANCEL);}
+                            }else parent->EndModal(wxID_CANCEL);
                         });
                         wxCommandEvent offline_click(wxEVT_BUTTON,variable_button->GetId());offline_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(offline_click);
-                        if(!*offline_checked||read(offline_path)!=expected_offline||sla::decode_variable_workspace(workspace_plate->variable_sla_workspace()).auxiliary!=auxiliary)
-                            throw std::runtime_error("Actual variable SLA offline timing JSON or plate persistence did not match native plan.");
+                        if(!*offline_checked)throw std::runtime_error("Actual variable SLA offline dialog review or export failed.");
+                        if(read(offline_path)!=expected_offline)throw std::runtime_error("Actual variable SLA offline exported JSON differed byte-for-byte from native planning.");
+                        if(sla::decode_variable_workspace(workspace_plate->variable_sla_workspace()).auxiliary!=auxiliary)
+                            throw std::runtime_error("Actual variable SLA offline plate auxiliary inputs were not persisted by the real OK action.");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA offline timing JSON matched native planning, layers="<<actual_3d.sections.size();
 
 

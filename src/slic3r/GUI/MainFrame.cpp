@@ -7743,7 +7743,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         state->SetLabel(_L("Offline planning JSON saved. Not a printer job."));
                     }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);state->SetLabel(from_u8(e.what()));}
                 });
-                refresh_offline();planner.ShowModal();auxiliary_text=input->GetValue();
+                refresh_offline();planner.ShowModal();auxiliary_text=input->GetValue();auxiliary_text.Replace("\r\n","\n");
             });
             auto persist_workspace=[&]()->bool{
                 try {

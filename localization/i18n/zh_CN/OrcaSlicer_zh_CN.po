@@ -45384,3 +45384,42 @@ msgstr "激光分析设置未保存："
 
 msgid "Some laser analysis settings are invalid. Close without saving those changes?"
 msgstr "部分激光分析设置无效。是否不保存这些更改并关闭？"
+
+msgid "3D physical layer preview"
+msgstr "3D 物理层预览"
+
+msgid "Actual section slabs and neutral path geometry. Orbit by dragging, zoom with the wheel; playback shows geometric order, not device movement or timing."
+msgstr "实际截面层实体和中性路径几何。拖动环绕、滚轮缩放；播放仅显示几何顺序，不是设备运动或时序。"
+
+msgid "Show sampled history"
+msgstr "显示抽样历史层"
+
+msgid "Component colors"
+msgstr "构件颜色"
+
+msgid "Reference exposure (uncalibrated)"
+msgstr "参考曝光（未标定）"
+
+msgid "Reference fill power (uncalibrated)"
+msgstr "参考填充功率（未标定）"
+
+msgid "Reference fill speed (uncalibrated)"
+msgstr "参考填充速度（未标定）"
+
+msgid "Reset view"
+msgstr "重置视图"
+
+msgid "Play paths"
+msgstr "播放路径"
+
+msgid "Pause paths"
+msgstr "暂停路径"
+
+msgid "Displayed physical layers"
+msgstr "显示物理层"
+
+msgid "Visible neutral path segments"
+msgstr "可见中性路径段"
+
+msgid "Gray means no explicit reference profile. No calibrated process is inferred."
+msgstr "灰色表示未填写参考工艺，不推断为已标定。"

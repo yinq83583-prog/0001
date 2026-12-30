@@ -9,7 +9,7 @@
 #include "GUI_Utils.hpp"
 #include "BackgroundSlicingProcess.hpp"
 #include "libslic3r/SLAPrint.hpp"
-#include "libslic3r/SLA/VariableWorkspaceState.hpp"
+#include "libslic3r/SLA/VariableScenePreview.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
@@ -10099,6 +10099,54 @@ void GUI_App::post_init()
                         for(int i=0;i<plate_count;++i)if(i!=active&&saved_plates[size_t(i)]->variable_sla_workspace!=other_before[size_t(i)])
                             throw std::runtime_error("Actual project roundtrip mixed variable workspace plates.");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual laser variable workspace auto-save and 3MF plate isolation verified, plates="<<plate_count;
+                        const auto actual_3d=plater_->sla_print().variable_sla_sections(state.layers);
+                        size_t view_layer=0;
+                        while(view_layer<actual_3d.sections.size()&&(actual_3d.sections[view_layer].model_area_mm2<=0.||
+                            sla::variable_laser_layer(actual_3d,view_layer,state.vectors).hatches.empty()))++view_layer;
+                        if(view_layer>=actual_3d.sections.size())throw std::runtime_error("No actual model paths for variable 3D regression");
+                        const auto path_count=sla::variable_preview_scene(actual_3d,view_layer,state.vectors,true,30,sla::VariablePreviewColor::Component,{}).paths.size();
+                        auto spatial_checked=std::make_shared<bool>(false);
+                        CallAfter([this,spatial_checked,view_layer,path_count]{
+                            auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));
+                            if(!parent)return;
+                            auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);
+                            auto* index=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-layer",parent));
+                            auto* open=wxWindow::FindWindowByName("entropy-sla-variable-3d",parent);
+                            if(calc&&index&&open){
+                                auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                click(calc);index->SetValue(int(view_layer+1));wxSpinEvent selected(wxEVT_SPINCTRL,index->GetId());selected.SetEventObject(index);index->GetEventHandler()->ProcessEvent(selected);
+                                if(open->IsEnabled()){
+                                    CallAfter([spatial_checked,path_count]{
+                                        auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-3d-dialog"));
+                                        if(!dialog)return;
+                                        auto* bitmap=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-variable-3d-bitmap",dialog));
+                                        auto* status=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-3d-status",dialog));
+                                        auto* slider=dynamic_cast<wxSlider*>(wxWindow::FindWindowByName("entropy-sla-variable-3d-progress",dialog));
+                                        auto* colors=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-variable-3d-colors",dialog));
+                                        if(bitmap&&status&&slider&&colors&&bitmap->GetBitmap().IsOk()){
+                                            const auto before=bitmap->GetBitmap().ConvertToImage();
+                                            auto mouse=[&](wxEventType type,int x,int y,bool down){wxMouseEvent e(type);e.SetEventObject(bitmap);e.SetX(x);e.SetY(y);e.SetLeftDown(down);bitmap->GetEventHandler()->ProcessEvent(e);};
+                                            mouse(wxEVT_LEFT_DOWN,120,100,true);mouse(wxEVT_MOTION,220,140,true);mouse(wxEVT_LEFT_UP,220,140,false);
+                                            const auto rotated=bitmap->GetBitmap().ConvertToImage();
+                                            const bool orbit=before.IsOk()&&rotated.IsOk()&&before.GetWidth()==rotated.GetWidth()&&before.GetHeight()==rotated.GetHeight()&&
+                                                std::memcmp(before.GetData(),rotated.GetData(),size_t(before.GetWidth())*before.GetHeight()*3)!=0;
+                                            auto slide=[&](int pos){slider->SetValue(pos);wxCommandEvent e(wxEVT_SLIDER,slider->GetId());e.SetEventObject(slider);slider->GetEventHandler()->ProcessEvent(e);};
+                                            slide(0);const bool empty=status->GetValue().Contains(_L("Visible neutral path segments")+wxString::Format(": 0 / %llu",static_cast<unsigned long long>(path_count)));
+                                            slide(1000);const bool full=status->GetValue().Contains(_L("Visible neutral path segments")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(path_count),static_cast<unsigned long long>(path_count)));
+                                            colors->SetSelection(1);wxCommandEvent e(wxEVT_CHOICE,colors->GetId());e.SetEventObject(colors);colors->GetEventHandler()->ProcessEvent(e);
+                                            *spatial_checked=orbit&&empty&&full&&bitmap->GetBitmap().IsOk();
+                                        }
+                                        dialog->EndModal(*spatial_checked?wxID_OK:wxID_CANCEL);
+                                    });
+                                    click(open);
+                                }
+                            }
+                            parent->EndModal(*spatial_checked?wxID_OK:wxID_CANCEL);
+                        });
+                        wxCommandEvent spatial_click(wxEVT_BUTTON,variable_button->GetId());spatial_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(spatial_click);
+                        if(!*spatial_checked)throw std::runtime_error("Actual variable SLA 3D orbit/path progress preview did not match native path count.");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA 3D geometry orbit and path progress verified, paths="<<path_count;
+
 
 
 

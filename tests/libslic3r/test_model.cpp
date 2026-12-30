@@ -26,7 +26,7 @@
 #include "libslic3r/Measure.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/OfficialCycleEstimate.hpp"
-#include "libslic3r/SLA/VariableWorkspaceState.hpp"
+#include "libslic3r/SLA/VariableScenePreview.hpp"
 #include <map>
 #include "libslic3r/SLA/Rotfinder.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
@@ -9703,6 +9703,35 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     CHECK_THROWS_AS(sla::parse_variable_process_profiles("N,0.05,2,0,10,25,8\nN,0.05,2,30,10,25,8"),SlicingError);
     const auto parsed=sla::parse_variable_process_profiles("N,0.05,2,0,10,25,8");
     REQUIRE(parsed.size()==1);CHECK(parsed.front().fill_power_percent==0.);
+    // Real variable stack: selected physical slab and actual sampled history.
+    size_t selected=supported.sections.size()-1;
+    while(selected>0&&supported.sections[selected].model_area_mm2<=0.)--selected;
+    REQUIRE(selected>0);
+    const auto box=sla::variable_preview_bounds(supported);CHECK(box.valid());CHECK(box.high.z()==Catch::Approx(supported.schedule.total_height_mm));
+    const auto scene=sla::variable_preview_scene(supported,selected,vectors,true,20,sla::VariablePreviewColor::Thickness,{});
+    REQUIRE_FALSE(scene.triangles.empty());CHECK(scene.displayed_layers.back()==selected);CHECK(scene.displayed_layers.size()==std::min(selected,size_t(20))+1);
+    CHECK(scene.history_total==selected);CHECK(scene.z_mm==Catch::Approx(supported.schedule.layers[selected].top_mm));
+    const auto expected_paths=sla::variable_laser_layer(supported,selected,vectors);
+    CHECK(scene.paths.size()==expected_paths.contours.size()+expected_paths.hatches.size());
+    CHECK(sla::variable_preview_visible_paths(scene.paths.size(),0)==0);CHECK(sla::variable_preview_visible_paths(scene.paths.size(),1000)==scene.paths.size());
+    for(const auto& path:scene.paths){CHECK(path.a.z()==Catch::Approx(supported.schedule.layers[selected].sample_mm));CHECK(path.b.z()==Catch::Approx(path.a.z()));}
+    double top_model_area=0.;
+    for(const auto& face:scene.triangles){
+        CHECK(face.layer<=selected);const auto& slab=supported.schedule.layers[face.layer];REQUIRE(face.scalar);
+        CHECK(*face.scalar==Catch::Approx(slab.height_mm));
+        for(const auto& v:face.points){CHECK(v.z()>=slab.bottom_mm-1e-8);CHECK(v.z()<=slab.top_mm+1e-8);}
+        if(face.layer==selected&&face.role==sla::VariablePreviewRole::Model&&std::all_of(face.points.begin(),face.points.end(),[&](const auto& v){return std::abs(v.z()-slab.top_mm)<1e-8;}))
+            top_model_area+=std::abs((face.points[1]-face.points[0]).cross(face.points[2]-face.points[0]).z())*.5;
+    }
+    CHECK(top_model_area==Catch::Approx(supported.sections[selected].model_area_mm2).margin(.001));
+    const auto selected_only=sla::variable_preview_scene(supported,selected,vectors,false,20,sla::VariablePreviewColor::FillPower,{});
+    CHECK(selected_only.displayed_layers.size()==1);CHECK_FALSE(selected_only.triangles.empty());
+    for(const auto& face:selected_only.triangles){CHECK_FALSE(face.historical);CHECK_FALSE(face.scalar);}
+    const auto selected_slab=supported.schedule.layers[selected];
+    sla::VariableProcessProfile reference{selected_slab.adhesion,selected_slab.height_mm,2.,0.,10.,25.,8.};
+    const auto explicit_zero=sla::variable_preview_scene(supported,selected,vectors,false,20,sla::VariablePreviewColor::FillPower,{reference});
+    REQUIRE_FALSE(explicit_zero.triangles.empty());REQUIRE(explicit_zero.triangles.front().scalar);CHECK(*explicit_zero.triangles.front().scalar==0.);
+    CHECK_THROWS_AS(sla::variable_preview_scene(supported,selected,vectors,false,20,sla::VariablePreviewColor::Component,{},1),SlicingError);
 }
 
 TEST_CASE("Plate local variable SLA analysis settings survive actual native two plate project archive","[Model][SLA]")

@@ -1,5 +1,5 @@
 #include "libslic3r/SLA/MeshRepair.hpp"
-#include "libslic3r/SLA/VariableWorkspaceState.hpp"
+#include "libslic3r/SLA/VariableScenePreview.hpp"
 #include <locale>
 #include <cctype>
 #include "MainFrame.hpp"
@@ -7182,7 +7182,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* vector_save=new wxButton(&dialog,wxID_ANY,_L("Export vector analysis CSV"));vector_save->SetName("entropy-sla-variable-vector-csv");vector_save->Enable(false);
             auto* stack_save=new wxButton(&dialog,wxID_ANY,_L("Export all layers vector ZIP"));stack_save->SetName("entropy-sla-variable-vector-zip");stack_save->Enable(false);
             auto* process=new wxButton(&dialog,wxID_ANY,_L("Layer process profiles (offline)"));process->SetName("entropy-sla-variable-process");process->Enable(false);
-            bottom->Add(csv,0,wxALL,FromDIP(3));bottom->Add(vector_save,0,wxALL,FromDIP(3));bottom->Add(stack_save,0,wxALL,FromDIP(3));bottom->Add(process,0,wxALL,FromDIP(3));bottom->AddStretchSpacer();
+            auto* scene_preview=new wxButton(&dialog,wxID_ANY,_L("3D physical layer preview"));scene_preview->SetName("entropy-sla-variable-3d");scene_preview->Enable(false);
+            bottom->Add(csv,0,wxALL,FromDIP(3));bottom->Add(vector_save,0,wxALL,FromDIP(3));bottom->Add(stack_save,0,wxALL,FromDIP(3));bottom->Add(process,0,wxALL,FromDIP(3));bottom->Add(scene_preview,0,wxALL,FromDIP(3));bottom->AddStretchSpacer();
             bottom->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(3));layout->Add(bottom,0,wxEXPAND|wxALL,FromDIP(4));
             auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-variable-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
             dialog.SetSizer(layout);dialog.CentreOnParent();
@@ -7211,7 +7212,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }catch(const std::exception& e){status->SetLabel(_L("Could not restore plate laser analysis settings: ")+from_u8(e.what()));}
 
             auto clear=[&]{
-                stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);layer->Enable(false);
+                stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);layer->Enable(false);
                 chart->SetBitmap(wxNullBitmap);preview->SetBitmap(wxNullBitmap);detail->Clear();
                 status->SetLabel(_L("Recalculate actual variable sections after changing layer settings."));
             };
@@ -7245,7 +7246,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return o;
             };
             auto refresh=[&]{
-                vectors.reset();vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);
+                vectors.reset();vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);
                 if(!stack||!current())return;
                 try{
                     const size_t idx=size_t(layer->GetValue()-1);
@@ -7293,7 +7294,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         _L("Model / support / pad / merged area")+wxString::Format(": %.3f / %.3f / %.3f / %.3f mm²\n",row.model_area_mm2,row.support_area_mm2,row.pad_area_mm2,row.merged_area_mm2)+
                         _L("Merged geometry volume / peak area")+wxString::Format(": %.3f mm³ / %.3f mm²\n",stack->merged_volume_mm3,stack->peak_area_mm2)+
                         _L("Hatch segments")+wxString::Format(": %llu, %.3f mm",static_cast<unsigned long long>(vector.hatches.size()),vector.hatch_length_mm));
-                    vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
+                    vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);scene_preview->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
                 }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);detail->SetValue(from_u8(e.what()));dialog.Layout();}
             };
             calculate->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
@@ -7370,6 +7371,131 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));}
             });
 
+
+            scene_preview->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(!stack||!vectors||!current())return;
+                try {
+                    const auto bounds=sla::variable_preview_bounds(*stack);
+                    const auto vo=vector_options();
+                    const auto profiles=sla::parse_variable_process_profiles(into_u8(profile_text));
+                    wxDialog viewer(&dialog,wxID_ANY,_L("3D physical layer preview"),wxDefaultPosition,FromDIP(wxSize(840,660)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                    viewer.SetName("entropy-sla-variable-3d-dialog");
+                    auto* layout3d=new wxBoxSizer(wxVERTICAL);
+                    auto* guide=new wxStaticText(&viewer,wxID_ANY,_L("Actual section slabs and neutral path geometry. Orbit by dragging, zoom with the wheel; playback shows geometric order, not device movement or timing."));
+                    guide->Wrap(FromDIP(790));layout3d->Add(guide,0,wxEXPAND|wxALL,FromDIP(6));
+                    auto* top=new wxBoxSizer(wxHORIZONTAL);
+                    top->Add(new wxStaticText(&viewer,wxID_ANY,_L("Layer")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
+                    auto* index=new wxSpinCtrl(&viewer,wxID_ANY,wxString::Format("%d",layer->GetValue()),wxDefaultPosition,FromDIP(wxSize(82,-1)),wxSP_ARROW_KEYS,1,int(stack->sections.size()),layer->GetValue());
+                    index->SetName("entropy-sla-variable-3d-layer");top->Add(index,0,wxALL,FromDIP(3));
+                    auto* history=new wxCheckBox(&viewer,wxID_ANY,_L("Show sampled history"));history->SetValue(true);history->SetName("entropy-sla-variable-3d-history");top->Add(history,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
+                    auto* sample=new wxSpinCtrl(&viewer,wxID_ANY,"30",wxDefaultPosition,FromDIP(wxSize(70,-1)),wxSP_ARROW_KEYS,1,100,30);
+                    sample->SetName("entropy-sla-variable-3d-samples");top->Add(sample,0,wxALL,FromDIP(3));
+                    wxArrayString choices;choices.Add(_L("Component colors"));choices.Add(_L("Layer height"));choices.Add(_L("Reference exposure (uncalibrated)"));choices.Add(_L("Reference fill power (uncalibrated)"));choices.Add(_L("Reference fill speed (uncalibrated)"));
+                    auto* colors=new wxChoice(&viewer,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(220,-1)),choices);colors->SetSelection(0);colors->SetName("entropy-sla-variable-3d-colors");top->Add(colors,0,wxALL,FromDIP(3));
+                    auto* reset_view=new wxButton(&viewer,wxID_ANY,_L("Reset view"));top->Add(reset_view,0,wxALL,FromDIP(3));
+                    layout3d->Add(top,0,wxEXPAND|wxALL,FromDIP(4));
+                    constexpr int width=780,height=400;
+                    auto* bitmap=new wxStaticBitmap(&viewer,wxID_ANY,wxNullBitmap,wxDefaultPosition,FromDIP(wxSize(width,height)));
+                    bitmap->SetName("entropy-sla-variable-3d-bitmap");layout3d->Add(bitmap,0,wxALIGN_CENTER|wxALL,FromDIP(6));
+                    auto* playback=new wxBoxSizer(wxHORIZONTAL);
+                    auto* play=new wxButton(&viewer,wxID_ANY,_L("Play paths"));play->SetName("entropy-sla-variable-3d-play");playback->Add(play,0,wxALL,FromDIP(3));
+                    auto* slider=new wxSlider(&viewer,wxID_ANY,1000,0,1000,wxDefaultPosition,FromDIP(wxSize(650,-1)));slider->SetName("entropy-sla-variable-3d-progress");
+                    playback->Add(slider,1,wxEXPAND|wxALL,FromDIP(4));layout3d->Add(playback,0,wxEXPAND|wxALL,FromDIP(3));
+                    auto* note=new wxTextCtrl(&viewer,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(780,65)),wxTE_MULTILINE|wxTE_READONLY);
+                    note->SetName("entropy-sla-variable-3d-status");layout3d->Add(note,1,wxEXPAND|wxALL,FromDIP(5));
+                    layout3d->Add(new wxButton(&viewer,wxID_OK,_L("OK")),0,wxALL|wxALIGN_RIGHT,FromDIP(5));
+                    viewer.SetSizer(layout3d);viewer.CentreOnParent();
+                    std::optional<sla::VariablePreviewScene> scene;
+                    double yaw=.70,pitch=.57,zoom=1.;
+                    bool dragging=false;wxPoint last;
+                    wxTimer animation;
+                    const auto center=(bounds.low+bounds.high)*.5;
+                    const double extent=std::max(.001,(bounds.high-bounds.low).norm());
+                    auto paint=[&]{
+                        if(!scene)return;
+                        try{
+                            const double cy=std::cos(yaw),sy=std::sin(yaw),cp=std::cos(pitch),sp=std::sin(pitch);
+                            const double scale=std::min(width-35.,height-35.)/extent*zoom;
+                            auto project=[&](const Vec3d& v){
+                                const Vec3d q=v-center;double x=cy*q.x()-sy*q.y(),y=sy*q.x()+cy*q.y();
+                                return Vec3d(width*.5+x*scale,height*.5-(sp*y+cp*q.z())*scale,cp*y-sp*q.z());
+                            };
+                            auto pixel=[](const Vec3d& p){return wxPoint(int(std::lround(p.x())),int(std::lround(p.y())));};
+                            wxBitmap image(width,height,24);
+                            {wxMemoryDC dc(image);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
+                             struct Face{std::array<Vec3d,3> p;double depth;size_t i;};
+                             std::vector<Face> faces;faces.reserve(scene->triangles.size());
+                             double scalar_min=std::numeric_limits<double>::infinity(),scalar_max=-scalar_min;
+                             for(size_t i=0;i<scene->triangles.size();++i){
+                                 const auto& t=scene->triangles[i];
+                                 auto a=project(t.points[0]),b=project(t.points[1]),c=project(t.points[2]);
+                                 faces.push_back({{a,b,c},(a.z()+b.z()+c.z())/3.,i});
+                                 if(t.scalar){scalar_min=std::min(scalar_min,*t.scalar);scalar_max=std::max(scalar_max,*t.scalar);}
+                             }
+                             std::stable_sort(faces.begin(),faces.end(),[](const auto& a,const auto& b){return a.depth>b.depth;});
+                             dc.SetPen(*wxTRANSPARENT_PEN);
+                             const Vec3d light(-.35,.25,.9);
+                             auto tint=[&](const sla::VariablePreviewTriangle& t){
+                                 std::array<double,3> rgb{};
+                                 if(colors->GetSelection()==0){
+                                     if(t.role==sla::VariablePreviewRole::Model)rgb={255.,195.,65.};
+                                     else if(t.role==sla::VariablePreviewRole::Support)rgb={230.,85.,204.};
+                                     else rgb={95.,200.,115.};
+                                 }else if(!t.scalar)rgb={125.,135.,145.};
+                                 else{const double k=scalar_max>scalar_min?std::clamp((*t.scalar-scalar_min)/(scalar_max-scalar_min),0.,1.):.5;
+                                     rgb={60.+190.*k,185.-75.*k,245.-180.*k};}
+                                 const Vec3d n=(t.points[1]-t.points[0]).cross(t.points[2]-t.points[0]);
+                                 const double norm=n.norm();const double shade=(t.historical?.72:1.)*(.78+(norm>1.e-9?.22*std::abs(n.dot(light)/norm/light.norm()):0.));
+                                 return wxColour(int(std::clamp(rgb[0]*shade,0.,255.)),int(std::clamp(rgb[1]*shade,0.,255.)),int(std::clamp(rgb[2]*shade,0.,255.)));
+                             };
+                             for(const auto& f:faces){const wxPoint points[3]{pixel(f.p[0]),pixel(f.p[1]),pixel(f.p[2])};dc.SetBrush(wxBrush(tint(scene->triangles[f.i])));dc.DrawPolygon(3,points);}
+                             const size_t visible=sla::variable_preview_visible_paths(scene->paths.size(),slider->GetValue());
+                             for(size_t i=0;i<visible;++i){const auto& path=scene->paths[i];
+                                 const wxColour c=path.role==sla::VariablePreviewRole::Contour?wxColour(255,205,65):
+                                     path.role==sla::VariablePreviewRole::CrossFill?wxColour(180,115,255):
+                                     path.role==sla::VariablePreviewRole::ShortFill?wxColour(255,115,80):wxColour(56,216,237);
+                                 dc.SetPen(wxPen(c,1));dc.DrawLine(pixel(project(path.a)),pixel(project(path.b)));
+                             } dc.SelectObject(wxNullBitmap);}
+                            bitmap->SetBitmap(image);
+                            note->SetValue(_L("Displayed physical layers")+wxString::Format(": %llu / %llu | Z %.3f mm\n",static_cast<unsigned long long>(scene->displayed_layers.size()),static_cast<unsigned long long>(scene->history_total+1),scene->z_mm)+
+                                _L("Visible neutral path segments")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(sla::variable_preview_visible_paths(scene->paths.size(),slider->GetValue())),static_cast<unsigned long long>(scene->paths.size()))+
+                                (colors->GetSelection()>=2?"\n"+_L("Gray means no explicit reference profile. No calibrated process is inferred."):wxString()));
+                        }catch(const std::exception& e){bitmap->SetBitmap(wxNullBitmap);note->SetValue(from_u8(e.what()));}
+                    };
+                    auto rebuild=[&]{
+                        animation.Stop();play->SetLabel(_L("Play paths"));
+                        try{
+                            if(!current())throw std::runtime_error("Variable geometry changed; reopen the analysis.");
+                            scene=sla::variable_preview_scene(*stack,size_t(index->GetValue()-1),vo,history->GetValue(),size_t(sample->GetValue()),
+                                sla::VariablePreviewColor(colors->GetSelection()),profiles,120000);
+                            paint();
+                        }catch(const std::exception& e){scene.reset();bitmap->SetBitmap(wxNullBitmap);note->SetValue(from_u8(e.what()));}
+                    };
+                    index->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){rebuild();});
+                    index->Bind(wxEVT_TEXT,[&](wxCommandEvent&){rebuild();});
+                    sample->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){rebuild();});
+                    history->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){rebuild();});colors->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){rebuild();});
+                    slider->Bind(wxEVT_SLIDER,[&](wxCommandEvent&){animation.Stop();play->SetLabel(_L("Play paths"));paint();});
+                    animation.Bind(wxEVT_TIMER,[&](wxTimerEvent&){
+                        const int next=std::min(1000,slider->GetValue()+20);slider->SetValue(next);paint();
+                        if(next==1000){animation.Stop();play->SetLabel(_L("Play paths"));}
+                    });
+                    play->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                        if(animation.IsRunning()){animation.Stop();play->SetLabel(_L("Play paths"));return;}
+                        if(!scene)return;if(slider->GetValue()>=1000)slider->SetValue(0);paint();
+                        play->SetLabel(_L("Pause paths"));animation.Start(50);
+                    });
+                    bitmap->Bind(wxEVT_LEFT_DOWN,[&](wxMouseEvent& e){dragging=true;last=e.GetPosition();if(!bitmap->HasCapture())bitmap->CaptureMouse();});
+                    bitmap->Bind(wxEVT_MOTION,[&](wxMouseEvent& e){
+                        if(!dragging)return;const auto now=e.GetPosition();yaw+=(now.x-last.x)*.012;pitch=std::clamp(pitch+(now.y-last.y)*.012,-1.45,1.45);last=now;paint();
+                    });
+                    bitmap->Bind(wxEVT_LEFT_UP,[&](wxMouseEvent&){dragging=false;if(bitmap->HasCapture())bitmap->ReleaseMouse();});
+                    bitmap->Bind(wxEVT_MOUSE_CAPTURE_LOST,[&](wxMouseCaptureLostEvent&){dragging=false;});
+                    bitmap->Bind(wxEVT_MOUSEWHEEL,[&](wxMouseEvent& e){zoom=std::clamp(zoom*std::pow(1.12,e.GetWheelRotation()/120.),.3,5.);paint();});
+                    reset_view->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){yaw=.70;pitch=.57;zoom=1.;paint();});
+                    rebuild();viewer.ShowModal();animation.Stop();if(bitmap->HasCapture())bitmap->ReleaseMouse();
+                }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
+            });
             process->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                 if(!stack||!vectors||!current())return;
                 wxDialog profiles(&dialog,wxID_ANY,_L("Layer process profiles (offline)"),wxDefaultPosition,FromDIP(wxSize(820,610)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);

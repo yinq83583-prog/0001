@@ -9,7 +9,7 @@
 #include "GUI_Utils.hpp"
 #include "BackgroundSlicingProcess.hpp"
 #include "libslic3r/SLAPrint.hpp"
-#include "libslic3r/SLA/VariableLayerPlan.hpp"
+#include "libslic3r/SLA/VariableLaserVector.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
@@ -9943,6 +9943,54 @@ void GUI_App::post_init()
                         if(!*checked||read(summary_file)!=actual.csv()||read(vectors_file)!=expected.csv())
                             throw std::runtime_error("Variable SLA GUI chart, vector preview or exports did not match actual variable sections");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA layer chart and neutral CSV matched geometry, layers="<<actual.sections.size();
+                        const auto zip_file=into_path(model_path).parent_path()/"workspace-variable-vector-stack.zip";
+                        if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_ZIP",from_path(zip_file)))
+                            throw std::runtime_error("Variable vector stack smoke destination failed");
+                        sla::VariableLaserOptions advanced;advanced.spacing_mm=1.;advanced.angle_degrees=30.;advanced.alternate=true;
+                        advanced.contour_passes=2;advanced.contour_gap_mm=.3;advanced.density_percent=70.;advanced.short_threshold_mm=20.;advanced.first_layer_passes=3;
+                        auto zip_checked=std::make_shared<bool>(false);
+                        CallAfter([zip_checked]{
+                            auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));
+                            if(!dialog)return;
+                            auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",dialog);
+                            auto* save=wxWindow::FindWindowByName("entropy-sla-variable-vector-zip",dialog);
+                            auto* spacing=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-spacing",dialog));
+                            auto* angle=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-angle",dialog));
+                            auto* alternate=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-variable-alternate",dialog));
+                            auto* passes=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-contour-passes",dialog));
+                            auto* gap=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-contour-gap",dialog));
+                            auto* density=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-density",dialog));
+                            auto* short_threshold=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-short",dialog));
+                            auto* first=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-first-passes",dialog));
+                            auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-status",dialog));
+                            if(calc&&save&&spacing&&angle&&alternate&&passes&&gap&&density&&short_threshold&&first&&status){
+                                spacing->SetValue("1");angle->SetValue("30");alternate->SetValue(true);passes->SetValue(2);
+                                gap->SetValue("0.3");density->SetValue(70);short_threshold->SetValue("20");first->SetValue(3);
+                                auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                click(calc);if(save->IsEnabled()){click(save);*zip_checked=status->GetLabel().Contains(_L("Complete vector analysis ZIP saved. Not a printer job."));}
+                            }
+                            dialog->EndModal(*zip_checked?wxID_OK:wxID_CANCEL);
+                        });
+                        wxCommandEvent zip_click(wxEVT_BUTTON,variable_button->GetId());zip_click.SetEventObject(variable_button);
+                        variable_button->GetEventHandler()->ProcessEvent(zip_click);
+                        struct VariableZipReader{mz_zip_archive zip{};~VariableZipReader(){if(zip.m_pState)close_zip_reader(&zip);}} zip_reader;
+                        if(!*zip_checked||!open_zip_reader(&zip_reader.zip,zip_file.string())||mz_zip_reader_get_num_files(&zip_reader.zip)!=actual.sections.size()+3)
+                            throw std::runtime_error("Actual variable vector analysis ZIP was not complete");
+                        auto extract=[&](const std::string& name){
+                            const int id=mz_zip_reader_locate_file(&zip_reader.zip,name.c_str(),nullptr,0);
+                            mz_zip_archive_file_stat st{};if(id<0||!mz_zip_reader_file_stat(&zip_reader.zip,mz_uint(id),&st)||st.m_uncomp_size>50000000)
+                                throw std::runtime_error("Invalid variable vector analysis ZIP entry");
+                            std::string bytes(size_t(st.m_uncomp_size),'\0');if(!mz_zip_reader_extract_to_mem(&zip_reader.zip,mz_uint(id),bytes.data(),bytes.size(),0))
+                                throw std::runtime_error("Cannot extract variable vector analysis ZIP entry");return bytes;
+                        };
+                        if(extract("layers.csv")!=actual.csv()||extract("README.txt").find("NOT A PRINTER JOB")==std::string::npos||
+                           extract("manifest.csv").find("bottom_mm,top_mm,sample_mm,height_mm")==std::string::npos)
+                            throw std::runtime_error("Variable vector ZIP physical layer metadata missing");
+                        for(size_t i=0;i<actual.sections.size();++i)
+                            if(extract(sla_laser_vector_entry_name(i))!=sla::variable_laser_layer(actual,i,advanced).csv())
+                                throw std::runtime_error("Actual variable vector stack advanced geometry differs from native");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA advanced vector ZIP matched all physical layers, layers="<<actual.sections.size();
+
                     }
 
                     {

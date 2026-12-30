@@ -45300,3 +45300,12 @@ msgstr "可变层高物理几何"
 
 msgid "Plan shared layer heights, inspect real cross sections and export neutral layer statistics and vectors."
 msgstr "统一规划层高，查看真实剖面，导出中性层统计及矢量。"
+
+msgid "Clipped hatch"
+msgstr "裁剪扫描填充"
+
+msgid "Calculating actual vector geometry..."
+msgstr "正在计算实际矢量几何…"
+
+msgid "Export canceled."
+msgstr "已取消导出。"

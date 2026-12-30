@@ -26,7 +26,7 @@
 #include "libslic3r/Measure.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/OfficialCycleEstimate.hpp"
-#include "libslic3r/SLA/VariableLayerPlan.hpp"
+#include "libslic3r/SLA/VariableLaserVector.hpp"
 #include <map>
 #include "libslic3r/SLA/Rotfinder.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
@@ -9638,4 +9638,40 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
         CHECK(row.merged_area_mm2+1e-5>=std::max({row.model_area_mm2,row.support_area_mm2,row.pad_area_mm2}));
     }
     CHECK(saw_pad);CHECK(saw_support);CHECK(saw_model);
+    sla::VariableLaserOptions vectors;
+    vectors.spacing_mm=1.2;vectors.angle_degrees=30.;vectors.alternate=true;vectors.density_percent=70.;
+    vectors.contour_passes=2;vectors.contour_gap_mm=.3;vectors.short_threshold_mm=20.;vectors.first_layer_passes=3;
+    ScopedTemporaryFile vector_file(".zip");SLALaserVectorStackSummary summary;
+    {Zipper zip(vector_file.string(),Zipper::NO_COMPRESSION);summary=sla::export_variable_laser_stack(supported,zip,vectors);
+     REQUIRE(summary.complete);zip.finalize();}
+    REQUIRE(summary.layers==supported.sections.size());
+    struct VariableReader{mz_zip_archive zip{};~VariableReader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+    REQUIRE(open_zip_reader(&reader.zip,vector_file.string()));
+    REQUIRE(mz_zip_reader_get_num_files(&reader.zip)==summary.layers+3);
+    auto read=[&](const std::string& name){
+        const int id=mz_zip_reader_locate_file(&reader.zip,name.c_str(),nullptr,0);REQUIRE(id>=0);
+        mz_zip_archive_file_stat st{};REQUIRE(mz_zip_reader_file_stat(&reader.zip,mz_uint(id),&st));
+        std::string bytes(size_t(st.m_uncomp_size),'\0');REQUIRE(mz_zip_reader_extract_to_mem(&reader.zip,mz_uint(id),bytes.data(),bytes.size(),0));return bytes;
+    };
+    double contour=0.,fill=0.,weighted_fill=0.;
+    for(size_t i=0;i<summary.layers;++i){
+        const auto plan=sla::variable_laser_layer(supported,i,vectors);
+        CHECK(plan.z_mm==Catch::Approx(supported.schedule.layers[i].sample_mm));
+        CHECK(plan.area_mm2==Catch::Approx(supported.sections[i].merged_area_mm2).margin(.001));
+        CHECK(plan.angle_degrees==Catch::Approx(i%2?120.:30.));CHECK(plan.geometry_passes==(i==0?3:1));
+        CHECK(read(sla_laser_vector_entry_name(i))==plan.csv());
+        contour+=plan.contour_length_mm;fill+=plan.hatch_length_mm;weighted_fill+=plan.weighted_fill_length_mm();
+    }
+    CHECK(summary.contour_length_mm==Catch::Approx(contour));CHECK(summary.hatch_length_mm==Catch::Approx(fill));CHECK(summary.weighted_fill_length_mm==Catch::Approx(weighted_fill));
+    CHECK(read("layers.csv")==supported.csv());CHECK(read("manifest.csv").find("bottom_mm,top_mm,sample_mm,height_mm")!=std::string::npos);
+    CHECK(read("README.txt").find("NOT A PRINTER JOB")!=std::string::npos);
+    auto grid=vectors;grid.alternate=false;grid.grid=true;auto concentric=grid;concentric.grid=false;concentric.concentric=true;
+    const auto chosen_size=std::find_if(supported.sections.begin(),supported.sections.end(),[](const auto& row){return row.merged_area_mm2>0.;})-supported.sections.begin();
+    REQUIRE(size_t(chosen_size)<supported.sections.size());
+    CHECK(sla::variable_laser_layer(supported,size_t(chosen_size),grid).grid);
+    CHECK(sla::variable_laser_layer(supported,size_t(chosen_size),concentric).concentric);
+    auto bad=grid;bad.alternate=true;CHECK_THROWS_AS(sla::variable_laser_layer(supported,0,bad),SlicingError);
+    ScopedTemporaryFile canceled(".zip");
+    {Zipper zip(canceled.string(),Zipper::NO_COMPRESSION);const auto partial=sla::export_variable_laser_stack(supported,zip,vectors,[](size_t i,size_t){return i<2;});
+     CHECK_FALSE(partial.complete);CHECK(partial.layers==2);}
 }

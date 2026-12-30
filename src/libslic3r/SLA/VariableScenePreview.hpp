@@ -21,6 +21,7 @@ struct VariablePreviewTriangle {
 struct VariablePreviewSegment {
     Vec3d a=Vec3d::Zero(),b=Vec3d::Zero();
     VariablePreviewRole role=VariablePreviewRole::Contour;
+    std::optional<double> power_reference,speed_reference;
 };
 struct VariablePreviewBounds {
     Vec3d low=Vec3d::Constant(std::numeric_limits<double>::infinity()),
@@ -109,17 +110,26 @@ inline VariablePreviewScene variable_preview_scene(const VariableSLAStack& stack
         component(row.model,VariablePreviewRole::Model);component(row.support,VariablePreviewRole::Support);component(row.pad,VariablePreviewRole::Pad);
     }
     const auto plan=variable_laser_layer(stack,selected,vector);
+    std::array<std::optional<double>,5> base{};
+    const auto& selected_slab=stack.schedule.layers[selected];
+    const int selected_height=variable_process_height_um(selected_slab.height_mm);
+    const auto base_profile=std::find_if(profiles.begin(),profiles.end(),[&](const auto& p){return p.adhesion==selected_slab.adhesion&&variable_process_height_um(p.height_mm)==selected_height;});
+    if(base_profile!=profiles.end())base={base_profile->exposure_seconds,base_profile->fill_power_percent,base_profile->fill_speed_mm_s,base_profile->contour_power_percent,base_profile->contour_speed_mm_s};
+    if(const auto* r=variable_override_at(vector.overrides,selected))for(size_t i=0;i<base.size();++i)if(r->values[i])base[i]=r->values[i];
+    const auto class_refs=vector.short_threshold_mm>0.?resolve_variable_segment_references(base,selected_slab.adhesion,vector.segment_profiles):std::array<std::optional<double>,4>{base[1],base[2],base[1],base[2]};
+
     const double z=stack.schedule.layers[selected].sample_mm;
     const size_t unique_paths=plan.contours.size()+plan.hatches.size();
     if(unique_paths&&plan.geometry_passes>200000/unique_paths)throw SlicingError("Repeated layer path preview exceeds display budget.");
     out.paths.reserve(unique_paths*plan.geometry_passes);
     for(size_t pass=0;pass<plan.geometry_passes;++pass){
-    for(const auto& v:plan.contours)out.paths.push_back({Vec3d(v.start.x(),v.start.y(),z),Vec3d(v.end.x(),v.end.y(),z),VariablePreviewRole::Contour});
+    for(const auto& v:plan.contours)out.paths.push_back({Vec3d(v.start.x(),v.start.y(),z),Vec3d(v.end.x(),v.end.y(),z),VariablePreviewRole::Contour,base[3],base[4]});
     for(size_t i=0;i<plan.hatches.size();++i){
         const auto& v=plan.hatches[i];
         const auto role=plan.is_short_fill(v)?VariablePreviewRole::ShortFill:
             plan.grid&&i>=plan.grid_primary_segments?VariablePreviewRole::CrossFill:VariablePreviewRole::Fill;
-        out.paths.push_back({Vec3d(v.start.x(),v.start.y(),z),Vec3d(v.end.x(),v.end.y(),z),role});
+        const size_t k=role==VariablePreviewRole::ShortFill?0:2;
+        out.paths.push_back({Vec3d(v.start.x(),v.start.y(),z),Vec3d(v.end.x(),v.end.y(),z),role,class_refs[k],class_refs[k+1]});
     }
     }
     return out;

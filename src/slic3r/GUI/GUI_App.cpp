@@ -10388,6 +10388,57 @@ void GUI_App::post_init()
                         if(repeated_scene.paths.size()!=4*(range_plan.contours.size()+range_plan.hatches.size())||range_plan.geometry_passes!=4)
                             throw std::runtime_error("Actual physical range repeat path count differs from unique native vector geometry.");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual physical layer override repeat metadata and CSV verified, layers="<<actual_3d.sections.size();
+                        const std::string class_text="A,0,6,35,12\nN,0,6,35,12";
+                        auto class_vectors=range_saved.vectors;class_vectors.short_threshold_mm=1.;class_vectors.segment_profiles=sla::parse_variable_segment_profiles(class_text);
+                        const auto expected_class=sla::inspect_variable_process(actual_3d,class_vectors,refs);
+                        if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_PROCESS",from_path(process_file)))throw std::runtime_error("Segment class smoke destination failed.");
+                        auto class_checked=std::make_shared<bool>(false);
+                        CallAfter([this,class_checked,wait_variable,class_text,short_count=expected_class.short_segments,regular_count=expected_class.regular_segments]{
+                            auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));if(!parent)return;
+                            auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);
+                            auto* open=wxWindow::FindWindowByName("entropy-sla-variable-process",parent);
+                            auto* threshold=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-short",parent));
+                            auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                            if(calc&&open&&threshold){
+                                threshold->SetValue("1");click(calc);
+                                if(wait_variable(parent,true)&&open->IsEnabled()){
+                                    CallAfter([class_checked,class_text,short_count,regular_count]{
+                                        auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-process-dialog"));if(!dlg)return;
+                                        auto* input=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-process-segments",dlg));
+                                        auto* review=wxWindow::FindWindowByName("entropy-sla-variable-process-review",dlg);
+                                        auto* save=wxWindow::FindWindowByName("entropy-sla-variable-process-save",dlg);
+                                        auto* summary=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-process-summary",dlg));
+                                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-process-status",dlg));
+                                        auto* ok=wxWindow::FindWindowById(wxID_OK,dlg);
+                                        auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                        if(input&&review&&save&&summary&&status&&ok){
+                                            input->SetValue(from_u8(class_text));click(review);
+                                            const bool counts=summary->GetValue().Contains(_L("Short / regular fill segments")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(short_count),static_cast<unsigned long long>(regular_count)));
+                                            if(counts&&save->IsEnabled()){click(save);*class_checked=status->GetLabel().Contains(_L("Offline profile CSV saved. Not a printer job."));if(*class_checked){click(ok);return;}}
+                                        }
+                                        dlg->EndModal(wxID_CANCEL);
+                                    });
+                                    click(open);
+                                }
+                            }
+                            if(*class_checked){auto* ok=wxWindow::FindWindowById(wxID_OK,parent);if(ok){click(ok);return;}}
+                            *class_checked=false;parent->EndModal(wxID_CANCEL);
+                        });
+                        wxCommandEvent class_click(wxEVT_BUTTON,variable_button->GetId());class_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(class_click);
+                        const auto class_saved=sla::decode_variable_workspace(workspace_plate->variable_sla_workspace());
+                        if(!*class_checked||read(process_file)!=expected_class.csv()||class_saved.segment_profiles!=class_text||class_saved.vectors.segment_profiles.size()!=2||
+                           class_saved.vectors.short_threshold_mm!=1.)
+                            throw std::runtime_error("Actual segment class process CSV or persistence did not match native geometry.");
+                        const auto class_scene=sla::variable_preview_scene(actual_3d,view_layer,class_saved.vectors,false,30,sla::VariablePreviewColor::FillPower,refs);
+                        size_t classified_paths=0;
+                        for(const auto& p:class_scene.paths)if(p.role!=sla::VariablePreviewRole::Contour){
+                            ++classified_paths;const bool short_line=p.role==sla::VariablePreviewRole::ShortFill;
+                            if(!p.power_reference||!p.speed_reference||*p.power_reference!=(short_line?0.:35.)||*p.speed_reference!=(short_line?6.:12.))
+                                throw std::runtime_error("Actual segment class path reference metadata mismatch.");
+                        }
+                        if(!classified_paths)throw std::runtime_error("Actual segment preview did not contain fill paths.");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual short and regular segment reference classification and CSV verified, paths="<<classified_paths;
+
 
 
 

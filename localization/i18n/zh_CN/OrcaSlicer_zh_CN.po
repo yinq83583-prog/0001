@@ -45819,3 +45819,15 @@ msgstr "继承"
 
 msgid "passes"
 msgstr "次扫描"
+
+msgid "Segment class references (positive threshold enables; zero disables and preserves references): A or N, short power %, short speed mm/s, regular power %, regular speed mm/s. Short is strictly below threshold; equal or greater is regular. '-' inherits the resolved layer reference or remains unknown."
+msgstr "线段分类参考（正阈值启用，零停用并保留参考值）：A 或 N，短线功率%、短线速度mm/s、常规线功率%、常规线速度mm/s。小于阈值为短线，等于或大于为常规线。'-' 继承解析后的层参考值，或保留未知。"
+
+msgid "Short / regular fill segments"
+msgstr "短线 / 常规填充线段数"
+
+msgid "Weighted short / regular fill length (mm)"
+msgstr "重复加权短线 / 常规线长度（mm）"
+
+msgid "Known short / regular fill time (seconds)"
+msgstr "已知短线 / 常规线估时（秒）"

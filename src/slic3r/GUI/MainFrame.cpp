@@ -7241,7 +7241,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             layout->Add(offline_plan,0,wxALIGN_RIGHT|wxALL,FromDIP(4));
             auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-variable-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
             dialog.SetSizer(layout);dialog.CentreOnParent();
-            std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;wxString profile_text,auxiliary_text,override_text;
+            std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;wxString profile_text,auxiliary_text,override_text,segment_text;
             auto numeric_text=[](double value){
                 std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(15)<<value;return from_u8(out.str());
             };
@@ -7260,7 +7260,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     angle->Enable(!v.concentric);alternate->Enable(!v.concentric&&!v.grid);
                     contour_passes->SetValue(int(v.contour_passes));contour_gap->ChangeValue(numeric_text(v.contour_gap_mm));contour_gap->Enable(v.contour_passes>1);
                     density->SetValue(int(std::lround(v.density_percent)));short_threshold->ChangeValue(numeric_text(v.short_threshold_mm));first_passes->SetValue(int(v.first_layer_passes));
-                    profile_text=from_u8(saved.profiles);auxiliary_text=from_u8(saved.auxiliary);override_text=from_u8(saved.overrides);
+                    profile_text=from_u8(saved.profiles);auxiliary_text=from_u8(saved.auxiliary);override_text=from_u8(saved.overrides);segment_text=from_u8(saved.segment_profiles);
                     status->SetLabel(_L("Saved laser analysis settings restored for this plate."));
                 }
             }catch(const std::exception& e){status->SetLabel(_L("Could not restore plate laser analysis settings: ")+from_u8(e.what()));}
@@ -7309,7 +7309,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 sla::VariableLaserOptions o;
                 o.concentric=fill_mode->GetSelection()==1;o.grid=fill_mode->GetSelection()==2;
                 o.alternate=!o.concentric&&!o.grid&&alternate->GetValue();o.density_percent=density->GetValue();
-                o.contour_passes=size_t(contour_passes->GetValue());o.first_layer_passes=size_t(first_passes->GetValue());o.overrides=sla::parse_variable_overrides(into_u8(override_text));
+                o.contour_passes=size_t(contour_passes->GetValue());o.first_layer_passes=size_t(first_passes->GetValue());o.overrides=sla::parse_variable_overrides(into_u8(override_text));o.segment_profiles=sla::parse_variable_segment_profiles(into_u8(segment_text));
                 if(!spacing->GetValue().ToDouble(&o.spacing_mm)||(!o.concentric&&!angle->GetValue().ToDouble(&o.angle_degrees))||
                    (o.contour_passes>1&&!contour_gap->GetValue().ToDouble(&o.contour_gap_mm))||!short_threshold->GetValue().ToDouble(&o.short_threshold_mm))
                     throw std::runtime_error("Invalid variable vector geometry settings.");
@@ -7561,6 +7561,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                  faces.push_back({{a,b,c},(a.z()+b.z()+c.z())/3.,i});
                                  if(t.scalar){scalar_min=std::min(scalar_min,*t.scalar);scalar_max=std::max(scalar_max,*t.scalar);}
                              }
+                             if(colors->GetSelection()==3||colors->GetSelection()==4)for(const auto& path:scene->paths){
+                                 const auto& value=colors->GetSelection()==3?path.power_reference:path.speed_reference;
+                                 if(value){scalar_min=std::min(scalar_min,*value);scalar_max=std::max(scalar_max,*value);}
+                             }
                              std::stable_sort(faces.begin(),faces.end(),[](const auto& a,const auto& b){return a.depth>b.depth;});
                              dc.SetPen(*wxTRANSPARENT_PEN);
                              const Vec3d light(-.35,.25,.9);
@@ -7580,9 +7584,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                              for(const auto& f:faces){const wxPoint points[3]{pixel(f.p[0]),pixel(f.p[1]),pixel(f.p[2])};dc.SetBrush(wxBrush(tint(scene->triangles[f.i])));dc.DrawPolygon(3,points);}
                              const size_t visible=sla::variable_preview_visible_paths(scene->paths.size(),slider->GetValue());
                              for(size_t i=0;i<visible;++i){const auto& path=scene->paths[i];
-                                 const wxColour c=path.role==sla::VariablePreviewRole::Contour?wxColour(255,205,65):
+                                 wxColour c=path.role==sla::VariablePreviewRole::Contour?wxColour(255,205,65):
                                      path.role==sla::VariablePreviewRole::CrossFill?wxColour(180,115,255):
                                      path.role==sla::VariablePreviewRole::ShortFill?wxColour(255,115,80):wxColour(56,216,237);
+                                 if(colors->GetSelection()==3||colors->GetSelection()==4){
+                                     const auto& value=colors->GetSelection()==3?path.power_reference:path.speed_reference;
+                                     if(!value)c=wxColour(125,135,145);
+                                     else{const double k=scalar_max>scalar_min?std::clamp((*value-scalar_min)/(scalar_max-scalar_min),0.,1.):.5;
+                                         c=wxColour(int(60.+190.*k),int(185.-75.*k),int(245.-180.*k));}
+                                 }
                                  dc.SetPen(wxPen(c,1));dc.DrawLine(pixel(project(path.a)),pixel(project(path.b)));
                              } dc.SelectObject(wxNullBitmap);}
                             bitmap->SetBitmap(image);
@@ -7638,6 +7648,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 range_help->Wrap(FromDIP(800));panel->Add(range_help,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(6));
                 auto* overrides=new wxTextCtrl(&profiles,wxID_ANY,override_text,wxDefaultPosition,FromDIP(wxSize(790,80)),wxTE_MULTILINE);
                 overrides->SetName("entropy-sla-variable-process-overrides");panel->Add(overrides,0,wxEXPAND|wxALL,FromDIP(6));
+                auto* segment_help=new wxStaticText(&profiles,wxID_ANY,_L("Segment class references (positive threshold enables; zero disables and preserves references): A or N, short power %, short speed mm/s, regular power %, regular speed mm/s. Short is strictly below threshold; equal or greater is regular. '-' inherits the resolved layer reference or remains unknown."));
+                segment_help->Wrap(FromDIP(810));panel->Add(segment_help,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(6));
+                auto* segment_input=new wxTextCtrl(&profiles,wxID_ANY,segment_text,wxDefaultPosition,FromDIP(wxSize(790,66)),wxTE_MULTILINE);
+                segment_input->SetName("entropy-sla-variable-process-segments");panel->Add(segment_input,0,wxEXPAND|wxALL,FromDIP(5));
                 auto* row=new wxBoxSizer(wxHORIZONTAL);
                 auto* review=new wxButton(&profiles,wxID_ANY,_L("Review actual layer profiles"));review->SetName("entropy-sla-variable-process-review");
                 row->Add(review,0,wxALL,FromDIP(3));
@@ -7658,11 +7672,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     try{
                         if(!current())throw std::runtime_error("SLA geometry changed; reopen after slicing.");
                         const auto table=sla::parse_variable_process_profiles(into_u8(input->GetValue()));
-                        auto vector=vector_options();vector.overrides=sla::parse_variable_overrides(into_u8(overrides->GetValue()));sla::validate_variable_overrides(vector.overrides,stack->sections.size());
+                        auto vector=vector_options();vector.overrides=sla::parse_variable_overrides(into_u8(overrides->GetValue()));sla::validate_variable_overrides(vector.overrides,stack->sections.size());vector.segment_profiles=sla::parse_variable_segment_profiles(into_u8(segment_input->GetValue()));
                         bool smoke_mode=false;wxString smoke;
                         smoke_mode=wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1";
                         sla::VariableProcessReport result;
-                        if((table.empty()&&vector.overrides.empty())||smoke_mode)result=sla::inspect_variable_process(*stack,vector,table);
+                        if((table.empty()&&vector.overrides.empty()&&vector.segment_profiles.empty())||smoke_mode)result=sla::inspect_variable_process(*stack,vector,table);
                         else{
                             wxProgressDialog progress(_L("Review actual layer profiles"),_L("Calculating actual vector geometry..."),100,&profiles,wxPD_AUTO_HIDE|wxPD_CAN_ABORT|wxPD_APP_MODAL);
                             int last=-1;
@@ -7687,12 +7701,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             out+="\n"+_L("Explicit physical layer ranges")+"\n";
                             for(const auto& r:vector.overrides)out+=wxString::Format("%llu–%llu | ",static_cast<unsigned long long>(r.first),static_cast<unsigned long long>(r.last))+(r.passes?wxString::Format("%llu",static_cast<unsigned long long>(*r.passes)):_L("Inherit"))+" "+_L("passes")+"\n";
                         }
+                        if(result.has_segment_profiles){
+                            out+="\n"+_L("Short / regular fill segments")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(result.short_segments),static_cast<unsigned long long>(result.regular_segments))+
+                                _L("Weighted short / regular fill length (mm)")+wxString::Format(": %.6f / %.6f\n",result.weighted_short_mm,result.weighted_regular_mm)+
+                                _L("Known short / regular fill time (seconds)")+wxString::Format(": %.6f / %.6f\n",result.known_short_scan_seconds,result.known_regular_scan_seconds);
+                        }
                         summary->SetValue(out);report=std::move(result);report_save->Enable(true);
                         process_status->SetLabel(_L("Offline layer metadata reviewed. Not a printer job."));
                     }catch(const std::exception& e){summary->SetValue(from_u8(e.what()));process_status->SetLabel("");}
                 };
                 input->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();report_save->Enable(false);process_status->SetLabel(_L("Review actual layer profiles"));});
                 overrides->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();report_save->Enable(false);process_status->SetLabel(_L("Review actual layer profiles"));});
+                segment_input->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();report_save->Enable(false);process_status->SetLabel(_L("Review actual layer profiles"));});
                 review->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){refresh_profiles();});
                 load_profile->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     wxFileDialog file(&profiles,_L("Load reference profile CSV"),"","","CSV (*.csv)|*.csv",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
@@ -7732,9 +7752,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 refresh_profiles();
                 profiles.Bind(wxEVT_BUTTON,[&](wxCommandEvent&){try{
                     sla::parse_variable_process_profiles(into_u8(input->GetValue()));
-                    sla::validate_variable_overrides(sla::parse_variable_overrides(into_u8(overrides->GetValue())),stack->sections.size());profiles.EndModal(wxID_OK);
+                    sla::validate_variable_overrides(sla::parse_variable_overrides(into_u8(overrides->GetValue())),stack->sections.size());
+                    sla::parse_variable_segment_profiles(into_u8(segment_input->GetValue()));profiles.EndModal(wxID_OK);
                 }catch(const std::exception& e){process_status->SetLabel(from_u8(e.what()));}},wxID_OK);
-                if(profiles.ShowModal()==wxID_OK){profile_text=input->GetValue();override_text=overrides->GetValue();override_text.Replace("\r\n","\n");refresh();}
+                if(profiles.ShowModal()==wxID_OK){profile_text=input->GetValue();override_text=overrides->GetValue();override_text.Replace("\r\n","\n");segment_text=segment_input->GetValue();segment_text.Replace("\r\n","\n");refresh();}
             });
 
             offline_plan->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
@@ -7806,7 +7827,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto persist_workspace=[&]()->bool{
                 try {
                     if(!current())throw std::runtime_error("SLA plate or geometry changed; settings not saved.");
-                    sla::VariableWorkspaceState state;state.layers=inputs();state.vectors=vector_options();state.profiles=into_u8(profile_text);state.auxiliary=into_u8(auxiliary_text);state.overrides=into_u8(override_text);
+                    sla::VariableWorkspaceState state;state.layers=inputs();state.vectors=vector_options();state.profiles=into_u8(profile_text);state.auxiliary=into_u8(auxiliary_text);state.overrides=into_u8(override_text);state.segment_profiles=into_u8(segment_text);
                     // Remember valid inactive vector inputs without activating them.
                     double inactive=0.;
                     if(state.vectors.concentric&&angle->GetValue().ToDouble(&inactive)&&std::isfinite(inactive)&&inactive>=0.&&inactive<180.)state.vectors.angle_degrees=inactive;

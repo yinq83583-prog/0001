@@ -18,25 +18,37 @@ struct VariableProcessRow {
     std::optional<VariableProcessProfile> profile;
     std::array<std::optional<double>,5> references{};
     size_t override_first=0,override_last=0,geometry_passes=1;
+    bool reference_complete=false;
+    std::array<std::optional<double>,4> segment_references{};
+    size_t short_segments=0,regular_segments=0;
+    double weighted_short_mm=0.,weighted_regular_mm=0.;
+    std::optional<double> short_scan_seconds,regular_scan_seconds,contour_scan_seconds;
     std::optional<double> scan_only_seconds;
 };
 struct VariableProcessReport {
     std::vector<VariableProcessRow> layers;
     size_t missing=0,zero_power=0,explicit_rows=0,partial=0,overridden=0;
-    bool has_overrides=false;
+    bool has_overrides=false,has_segment_profiles=false;
+    size_t short_segments=0,regular_segments=0;
+    double known_short_scan_seconds=0.,known_regular_scan_seconds=0.,weighted_short_mm=0.,weighted_regular_mm=0.;
     double known_scan_only_seconds=0.;
     std::string csv() const
     {
         std::ostringstream out;out.imbue(std::locale::classic());out<<std::fixed<<std::setprecision(6);
         out<<"layer,bottom_mm,top_mm,sample_mm,height_mm,role,profile_status,exposure_seconds,fill_power_percent,fill_speed_mm_s,contour_power_percent,contour_speed_mm_s,scan_only_seconds,planning_only";
-        if(has_overrides)out<<",range_first,range_last,geometry_passes";out<<'\n';
+        if(has_overrides)out<<",range_first,range_last,geometry_passes";
+        if(has_segment_profiles)out<<",short_segments,regular_segments,weighted_short_mm,weighted_regular_mm,short_power,short_speed,regular_power,regular_speed,short_scan_s,regular_scan_s,contour_scan_s";out<<'\n';
         for(const auto& row:layers){
             const auto& l=row.slab;
             out<<row.layer+1<<','<<l.bottom_mm<<','<<l.top_mm<<','<<l.sample_mm<<','<<l.height_mm<<','<<(l.adhesion?"adhesion":"normal")<<','
                <<(row.status==VariableProcessStatus::Missing?"missing":row.status==VariableProcessStatus::Partial?"partial":row.status==VariableProcessStatus::ZeroPower?"zero_power":"explicit_uncalibrated")<<',';
             for(const auto& v:row.references){if(v)out<<*v;out<<',';}
             if(row.scan_only_seconds)out<<*row.scan_only_seconds;
-            out<<",1";if(has_overrides){out<<',';if(row.override_first)out<<row.override_first;out<<',';if(row.override_last)out<<row.override_last;out<<','<<row.geometry_passes;}out<<'\n';
+            out<<",1";if(has_overrides){out<<',';if(row.override_first)out<<row.override_first;out<<',';if(row.override_last)out<<row.override_last;out<<','<<row.geometry_passes;}
+            if(has_segment_profiles){out<<','<<row.short_segments<<','<<row.regular_segments<<','<<row.weighted_short_mm<<','<<row.weighted_regular_mm;
+                for(const auto& v:row.segment_references){out<<',';if(v)out<<*v;}
+                for(const auto& v:{row.short_scan_seconds,row.regular_scan_seconds,row.contour_scan_seconds}){out<<',';if(v)out<<*v;}}
+            out<<'\n';
         }return out.str();
     }
 };
@@ -86,7 +98,8 @@ inline VariableProcessReport inspect_variable_process(const VariableSLAStack& st
         if(!map.emplace(Key{p.adhesion,variable_process_height_um(p.height_mm)},p).second)
             throw SlicingError("Duplicate variable process role and thickness.");}
     validate_variable_overrides(vectors.overrides,stack.sections.size());
-    VariableProcessReport report;report.has_overrides=!vectors.overrides.empty();report.layers.reserve(stack.sections.size());
+    validate_variable_segment_profiles(vectors.segment_profiles);
+    VariableProcessReport report;report.has_overrides=!vectors.overrides.empty();report.has_segment_profiles=!vectors.segment_profiles.empty()&&vectors.short_threshold_mm>0.;report.layers.reserve(stack.sections.size());
     size_t segments=0;constexpr size_t limit=2000000;
     for(size_t i=0;i<stack.sections.size();++i){
         if(progress&&!progress(i,stack.sections.size()))throw SlicingError("Variable process review canceled.");
@@ -104,20 +117,49 @@ inline VariableProcessReport inspect_variable_process(const VariableSLAStack& st
         const size_t supplied=std::count_if(row.references.begin(),row.references.end(),[](const auto& v){return bool(v);});
         if(supplied==row.references.size()){
             row.profile=VariableProcessProfile{l.adhesion,l.height_mm,*row.references[0],*row.references[1],*row.references[2],*row.references[3],*row.references[4]};
-            row.status=*row.references[1]==0.||*row.references[3]==0.?VariableProcessStatus::ZeroPower:VariableProcessStatus::ExplicitUncalibrated;
-            if(row.status==VariableProcessStatus::ZeroPower)++report.zero_power;else ++report.explicit_rows;
-        }else{
-            ++report.missing;
-            if(supplied){row.status=VariableProcessStatus::Partial;++report.partial;}
         }
-        if(row.references[2]&&row.references[4]){
+        bool any=supplied>0,zero=false;
+        if(report.has_segment_profiles){
             const auto plan=variable_laser_layer(stack,i,vectors);
-            const size_t n=plan.contours.size()+plan.hatches.size();if(n>limit-segments)throw SlicingError("Variable process vector analysis exceeds segment budget.");
-            segments+=n;
-            const double seconds=plan.weighted_contour_length_mm()/ *row.references[4]+plan.weighted_fill_length_mm()/ *row.references[2];
-            if(!std::isfinite(seconds)||seconds<0.)throw SlicingError("Invalid variable process path estimate.");
-            row.scan_only_seconds=seconds;report.known_scan_only_seconds+=seconds;
+            const size_t n=plan.contours.size()+plan.hatches.size();if(n>limit-segments)throw SlicingError("Variable process vector analysis exceeds segment budget.");segments+=n;
+            row.segment_references=resolve_variable_segment_references(row.references,l.adhesion,vectors.segment_profiles);
+            any=any||std::any_of(row.segment_references.begin(),row.segment_references.end(),[](const auto& v){return bool(v);});
+            row.short_segments=plan.short_fill_segments;row.regular_segments=plan.hatches.size()-plan.short_fill_segments;
+            row.weighted_short_mm=plan.weighted_short_fill_length_mm();
+            row.weighted_regular_mm=std::max(0.,plan.weighted_fill_length_mm()-row.weighted_short_mm);
+            auto phase=[](double length,const std::optional<double>& speed)->std::optional<double>{
+                if(length<=0.)return 0.;if(!speed)return {};const double time=length/ *speed;
+                if(!std::isfinite(time)||time<0.)throw SlicingError("Invalid segment-class time estimate.");return time;
+            };
+            row.short_scan_seconds=phase(row.weighted_short_mm,row.segment_references[1]);
+            row.regular_scan_seconds=phase(row.weighted_regular_mm,row.segment_references[3]);
+            row.contour_scan_seconds=phase(plan.weighted_contour_length_mm(),row.references[4]);
+            if(any&&row.short_scan_seconds&&row.regular_scan_seconds&&row.contour_scan_seconds)
+                row.scan_only_seconds=*row.short_scan_seconds+*row.regular_scan_seconds+*row.contour_scan_seconds;
+            const bool short_ref=!row.short_segments||(row.segment_references[0]&&row.segment_references[1]);
+            const bool regular_ref=!row.regular_segments||(row.segment_references[2]&&row.segment_references[3]);
+            const bool contour_ref=plan.contours.empty()||(row.references[3]&&row.references[4]);
+            row.reference_complete=bool(row.references[0])&&short_ref&&regular_ref&&contour_ref;
+            zero=(row.short_segments&&row.segment_references[0]&&*row.segment_references[0]==0.)||
+                 (row.regular_segments&&row.segment_references[2]&&*row.segment_references[2]==0.)||
+                 (!plan.contours.empty()&&row.references[3]&&*row.references[3]==0.);
+            report.short_segments+=row.short_segments;report.regular_segments+=row.regular_segments;
+            report.weighted_short_mm+=row.weighted_short_mm;report.weighted_regular_mm+=row.weighted_regular_mm;
+            if(row.short_scan_seconds)report.known_short_scan_seconds+=*row.short_scan_seconds;
+            if(row.regular_scan_seconds)report.known_regular_scan_seconds+=*row.regular_scan_seconds;
+        }else{
+            row.reference_complete=bool(row.profile);
+            zero=row.profile&&(row.profile->fill_power_percent==0.||row.profile->contour_power_percent==0.);
+            if(row.references[2]&&row.references[4]){
+                const auto plan=variable_laser_layer(stack,i,vectors);
+                const size_t n=plan.contours.size()+plan.hatches.size();if(n>limit-segments)throw SlicingError("Variable process vector analysis exceeds segment budget.");segments+=n;
+                const double seconds=plan.weighted_contour_length_mm()/ *row.references[4]+plan.weighted_fill_length_mm()/ *row.references[2];
+                if(!std::isfinite(seconds)||seconds<0.)throw SlicingError("Invalid variable process path estimate.");row.scan_only_seconds=seconds;
+            }
         }
+        if(row.reference_complete){row.status=zero?VariableProcessStatus::ZeroPower:VariableProcessStatus::ExplicitUncalibrated;if(zero)++report.zero_power;else ++report.explicit_rows;}
+        else{++report.missing;if(any){row.status=VariableProcessStatus::Partial;++report.partial;}}
+        if(row.scan_only_seconds)report.known_scan_only_seconds+=*row.scan_only_seconds;
         report.layers.push_back(std::move(row));
     }
     if(progress&&!progress(stack.sections.size(),stack.sections.size()))throw SlicingError("Variable process review canceled.");

@@ -1,5 +1,9 @@
 #include "libslic3r/SLA/MeshRepair.hpp"
 #include "libslic3r/SLA/VariableScenePreview.hpp"
+#include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
+#include <thread>
+#include <atomic>
+#include <wx/gauge.h>
 #include <locale>
 #include <cctype>
 #include "MainFrame.hpp"
@@ -7152,12 +7156,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* actions=new wxBoxSizer(wxHORIZONTAL);
             auto* calculate=new wxButton(&dialog,wxID_ANY,_L("Calculate actual variable sections"));calculate->SetName("entropy-sla-variable-calculate");
             actions->Add(calculate,0,wxALL,FromDIP(4));
+            auto* cancel_calculation=new wxButton(&dialog,wxID_ANY,_L("Cancel variable calculation"));cancel_calculation->SetName("entropy-sla-variable-cancel");cancel_calculation->Enable(false);
             auto* layer=spin(actions,_L("Layer"),1,1,1,"entropy-sla-variable-layer");layer->Enable(false);
             auto* spacing=text(actions,_L("Hatch spacing (mm)"),"0.5","entropy-sla-variable-spacing");
             auto* angle=text(actions,_L("Hatch angle (degrees)"),"0","entropy-sla-variable-angle");
             auto* alternate=new wxCheckBox(&dialog,wxID_ANY,_L("Alternate hatch orientation by 90° each layer"));alternate->SetValue(false);
             alternate->SetName("entropy-sla-variable-alternate");
             layout->Add(actions,0,wxEXPAND|wxALL,FromDIP(3));
+            auto* progress_row=new wxBoxSizer(wxHORIZONTAL);
+            auto* geometry_progress=new wxGauge(&dialog,wxID_ANY,100,wxDefaultPosition,FromDIP(wxSize(640,14)));geometry_progress->SetName("entropy-sla-variable-progress-gauge");geometry_progress->SetValue(0);
+            progress_row->Add(geometry_progress,1,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));progress_row->Add(cancel_calculation,0,wxALL,FromDIP(3));layout->Add(progress_row,0,wxEXPAND|wxALL,FromDIP(3));
             auto* fill_options=new wxBoxSizer(wxHORIZONTAL);
             wxArrayString fill_modes;fill_modes.Add(_L("Clipped hatch"));fill_modes.Add(_L("Concentric inward-offset geometry"));fill_modes.Add(_L("Cross-grid fill"));
             auto* fill_mode=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(165,-1)),fill_modes);fill_mode->SetSelection(0);
@@ -7211,10 +7219,26 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
             }catch(const std::exception& e){status->SetLabel(_L("Could not restore plate laser analysis settings: ")+from_u8(e.what()));}
 
+            struct VariableJob {
+                std::atomic<bool> cancel{false},done{false};
+                std::atomic<int> phase{int(sla::VariableSLAProgressPhase::Planning)};
+                std::atomic<size_t> completed{0},total{0};
+                std::thread worker;
+                std::optional<sla::VariableSLAStack> result;
+                std::string error;
+            };
+            std::shared_ptr<VariableJob> job;wxTimer job_timer;bool close_pending=false;
+            auto request_cancel=[&]{
+                if(job){
+                    job->cancel.store(true,std::memory_order_release);
+                    cancel_calculation->Enable(false);
+                    status->SetLabel(_L("Canceling variable layer calculation..."));
+                }
+            };
             auto clear=[&]{
-                stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);layer->Enable(false);
+                request_cancel();stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);layer->Enable(false);
                 chart->SetBitmap(wxNullBitmap);preview->SetBitmap(wxNullBitmap);detail->Clear();
-                status->SetLabel(_L("Recalculate actual variable sections after changing layer settings."));
+                if(!job)status->SetLabel(_L("Recalculate actual variable sections after changing layer settings."));
             };
             auto inputs=[&]{
                 sla::VariableSLAOptions o;
@@ -7297,19 +7321,78 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);scene_preview->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
                 }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);detail->SetValue(from_u8(e.what()));dialog.Layout();}
             };
+
+            auto display_failure=[&](const std::string& error){
+                detail->SetValue(error=="Variable SLA geometry exceeds the triangle budget."?_L("Variable layer planning exceeds the triangle budget. No geometry was simplified."):
+                    error=="Variable SLA mesh-layer work budget exceeded."?_L("Variable layer exact sectioning exceeds the triangle-layer budget. Fixed LCD data is unchanged."):
+                    error=="Variable SLA geometry exceeds the layer budget."?_L("Variable layer exact sectioning exceeds the layer count budget."):from_u8(error));dialog.Layout();
+            };
+            job_timer.Bind(wxEVT_TIMER,[&](wxTimerEvent&){
+                if(!job){job_timer.Stop();return;}
+                if(!current())request_cancel();
+                if(!job->done.load(std::memory_order_acquire)){
+                    if(job->cancel.load(std::memory_order_acquire)){status->SetLabel(_L("Canceling variable layer calculation..."));return;}
+                    const auto phase=static_cast<sla::VariableSLAProgressPhase>(job->phase.load(std::memory_order_acquire));
+                    const auto count=job->total.load(std::memory_order_relaxed),n=std::min(count,job->completed.load(std::memory_order_relaxed));
+                    wxString label=phase==sla::VariableSLAProgressPhase::Planning?_L("Planning physical Z layers"):
+                        phase==sla::VariableSLAProgressPhase::Objects?_L("Slicing actual model and support objects"):
+                        phase==sla::VariableSLAProgressPhase::CrossSupports?_L("Slicing actual cross-model supports"):
+                        phase==sla::VariableSLAProgressPhase::Merge?_L("Merging actual layer sections"):_L("Finalizing variable layer analysis");
+                    geometry_progress->SetValue(count?int(n*100/count):0);
+                    status->SetLabel(label+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(n),static_cast<unsigned long long>(count)));return;
+                }
+                auto finished=std::move(job);
+                if(finished->worker.joinable())finished->worker.join();
+                job_timer.Stop();calculate->Enable(true);cancel_calculation->Enable(false);
+                if(close_pending){dialog.EndModal(wxID_OK);return;}
+                if(finished->cancel.load(std::memory_order_acquire)||!current()){
+                    geometry_progress->SetValue(0);status->SetLabel(_L("Variable layer calculation canceled. Previous LCD result unchanged."));return;
+                }
+                if(!finished->error.empty()||!finished->result){
+                    geometry_progress->SetValue(0);display_failure(finished->error.empty()?"Variable SLA worker did not return geometry.":finished->error);return;
+                }
+                auto result=std::move(*finished->result);
+                if(result.sections.empty()||result.sections.size()>size_t(std::numeric_limits<int>::max())){
+                    display_failure("Invalid variable geometry layer count.");return;
+                }
+                const auto first_valid=std::find_if(result.sections.begin(),result.sections.end(),[](const auto& row){return row.merged_area_mm2>0.;});
+                const auto selected=int(std::distance(result.sections.begin(),first_valid))+1;
+                stack=std::move(result);layer->SetRange(1,int(stack->sections.size()));layer->SetValue(selected);layer->Enable(true);csv->Enable(true);
+                geometry_progress->SetValue(100);refresh();
+            });
             calculate->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(job)return;
                 clear();try{
                     if(!current())throw std::runtime_error("SLA geometry changed; reopen after slicing.");
-                    wxBusyCursor busy;auto result=m_plater->sla_print().variable_sla_sections(inputs());
-                    if(result.sections.empty()||result.sections.size()>size_t(std::numeric_limits<int>::max()))throw std::runtime_error("Invalid variable geometry layer count.");
-                    const auto first_valid=std::find_if(result.sections.begin(),result.sections.end(),[](const auto& row){return row.merged_area_mm2>0.;});
-                    const auto selected=int(std::distance(result.sections.begin(),first_valid))+1;
-                    stack=std::move(result);layer->SetRange(1,int(stack->sections.size()));layer->SetValue(selected);layer->Enable(true);csv->Enable(true);refresh();
-                }catch(const std::exception& e){clear();const std::string error=e.what();
-                    detail->SetValue(error=="Variable SLA geometry exceeds the triangle budget."?_L("Variable layer planning exceeds the triangle budget. No geometry was simplified."):
-                        error=="Variable SLA mesh-layer work budget exceeded."?_L("Variable layer exact sectioning exceeds the triangle-layer budget. Fixed LCD data is unchanged."):
-                        error=="Variable SLA geometry exceeds the layer budget."?_L("Variable layer exact sectioning exceeds the layer count budget."):from_u8(error));dialog.Layout();}
+                    const auto options=inputs();
+                    status->SetLabel(_L("Capturing current plate geometry snapshot"));
+                    // Capture while native print is idle on the UI thread.
+                    // Actual layer planning, slicing and unions use only owned
+                    // data in the independent worker, never a live Print.
+                    auto snapshot=m_plater->sla_print().capture_variable_sla_geometry();
+                    auto state=std::make_shared<VariableJob>();
+                    job=state;calculate->Enable(false);cancel_calculation->Enable(true);geometry_progress->SetValue(0);
+                    state->worker=std::thread([state,snapshot=std::move(snapshot),options]() mutable {
+                        try{
+                            sla::VariableSLAAnalysisControl control;
+                            control.cancel=[state]{
+                                if(state->cancel.load(std::memory_order_acquire))throw SlicingError("Variable SLA calculation canceled.");
+                            };
+                            control.progress=[state](sla::VariableSLAProgressPhase phase,size_t done,size_t total){
+                                state->total.store(total,std::memory_order_relaxed);state->completed.store(done,std::memory_order_relaxed);
+                                state->phase.store(int(phase),std::memory_order_release);
+                            };
+                            state->result=sla::variable_sla_sections_from_snapshot(snapshot,options,control);
+                        }catch(const std::exception& e){state->error=e.what();}catch(...){state->error="Unknown variable SLA worker failure.";}
+                        state->done.store(true,std::memory_order_release);
+                    });
+                    status->SetLabel(_L("Planning physical Z layers"));job_timer.Start(50);
+                }catch(const std::exception& e){
+                    if(job){job->cancel.store(true,std::memory_order_release);if(job->worker.joinable())job->worker.join();job.reset();}
+                    job_timer.Stop();calculate->Enable(true);cancel_calculation->Enable(false);display_failure(e.what());
+                }
             });
+            cancel_calculation->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){request_cancel();});
             auto stale=[&](wxCommandEvent&){clear();dialog.Layout();};
             for(auto* c:{minimum,maximum,base,first,zones})c->Bind(wxEVT_TEXT,stale);
             for(auto* c:{quality,adhesion,smoothing}){c->Bind(wxEVT_TEXT,stale);c->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){clear();dialog.Layout();});}
@@ -7614,14 +7697,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
             };
             dialog.Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
-                if(persist_workspace())dialog.EndModal(wxID_OK);
+                if(persist_workspace()){if(job){close_pending=true;request_cancel();}else dialog.EndModal(wxID_OK);}
             },wxID_OK);
             dialog.Bind(wxEVT_CLOSE_WINDOW,[&](wxCloseEvent& event){
-                if(persist_workspace()){event.Skip();return;}
+                if(persist_workspace()){
+                    if(job&&event.CanVeto()){close_pending=true;request_cancel();event.Veto();return;}
+                    event.Skip();return;
+                }
                 if(wxMessageBox(_L("Some laser analysis settings are invalid. Close without saving those changes?"),_L("Variable layer SLA analysis"),wxYES_NO|wxNO_DEFAULT|wxICON_WARNING,&dialog)==wxYES){event.Skip();return;}
                 if(event.CanVeto())event.Veto();
             });
-            dialog.ShowModal();
+            dialog.ShowModal();job_timer.Stop();
+            if(job){job->cancel.store(true,std::memory_order_release);if(job->worker.joinable())job->worker.join();job.reset();}
         });
 
         auto* laser_workspace=new wxButton(workspace,wxID_ANY,_L("Laser SLA analysis workspace"));

@@ -10,6 +10,7 @@
 #include "BackgroundSlicingProcess.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/VariableScenePreview.hpp"
+#include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
@@ -9901,8 +9902,20 @@ void GUI_App::post_init()
                            !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_CSV",from_path(summary_file))||
                            !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_VECTOR",from_path(vectors_file)))
                             throw std::runtime_error("Actual variable SLA geometry action unavailable");
+                        auto wait_variable=[](wxDialog* dialog,bool expect_ready){
+                            for(int i=0;i<5000;++i){
+                                auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",dialog);
+                                auto* cancel=wxWindow::FindWindowByName("entropy-sla-variable-cancel",dialog);
+                                auto* layer=wxWindow::FindWindowByName("entropy-sla-variable-layer",dialog);
+                                if(!calc||!cancel||!layer)return false;
+                                if(calc->IsEnabled()&&!cancel->IsEnabled())return layer->IsEnabled()==expect_ready;
+                                wxMilliSleep(20);wxYield();
+                            }
+                            return false;
+                        };
+                        auto async_checked=std::make_shared<bool>(false);
                         auto checked=std::make_shared<bool>(false);
-                        CallAfter([checked,selected,count=actual.sections.size(),hatches=expected.hatches.size()]{
+                        CallAfter([checked,async_checked,wait_variable,selected,count=actual.sections.size(),hatches=expected.hatches.size()]{
                             auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));
                             if(!dialog)return;
                             auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",dialog);
@@ -9915,8 +9928,11 @@ void GUI_App::post_init()
                             auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-status",dialog));
                             if(calc&&layer&&chart&&preview&&detail&&csv&&vector_csv&&status){
                                 auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                auto* cancel=wxWindow::FindWindowByName("entropy-sla-variable-cancel",dialog);
                                 click(calc);
-                                if(layer->IsEnabled()&&layer->GetMax()==int(count)){
+                                const bool started=cancel&&cancel->IsEnabled()&&!calc->IsEnabled();
+                                if(started){click(cancel);*async_checked=wait_variable(dialog,false)&&!csv->IsEnabled();if(*async_checked)click(calc);}
+                                if(*async_checked&&wait_variable(dialog,true)&&layer->IsEnabled()&&layer->GetMax()==int(count)){
                                     layer->SetValue(int(selected+1));wxSpinEvent e(wxEVT_SPINCTRL,layer->GetId());e.SetEventObject(layer);layer->GetEventHandler()->ProcessEvent(e);
                                     bool cyan=false,gold=false;
                                     if(preview->GetBitmap().IsOk()){
@@ -9940,16 +9956,17 @@ void GUI_App::post_init()
                         variable_button->GetEventHandler()->ProcessEvent(click);
                         auto read=[](const auto& file){std::ifstream in(std::filesystem::u8path(file.string()),std::ios::binary);
                             return std::string(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>());};
-                        if(!*checked||read(summary_file)!=actual.csv()||read(vectors_file)!=expected.csv())
+                        if(!*checked||!*async_checked||read(summary_file)!=actual.csv()||read(vectors_file)!=expected.csv())
                             throw std::runtime_error("Variable SLA GUI chart, vector preview or exports did not match actual variable sections");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA layer chart and neutral CSV matched geometry, layers="<<actual.sections.size();
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA background calculation cancel and restart verified, layers="<<actual.sections.size();
                         const auto zip_file=into_path(model_path).parent_path()/"workspace-variable-vector-stack.zip";
                         if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_ZIP",from_path(zip_file)))
                             throw std::runtime_error("Variable vector stack smoke destination failed");
                         sla::VariableLaserOptions advanced;advanced.spacing_mm=1.;advanced.angle_degrees=30.;advanced.alternate=true;
                         advanced.contour_passes=2;advanced.contour_gap_mm=.3;advanced.density_percent=70.;advanced.short_threshold_mm=20.;advanced.first_layer_passes=3;
                         auto zip_checked=std::make_shared<bool>(false);
-                        CallAfter([zip_checked]{
+                        CallAfter([zip_checked,wait_variable]{
                             auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));
                             if(!dialog)return;
                             auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",dialog);
@@ -9967,7 +9984,7 @@ void GUI_App::post_init()
                                 spacing->SetValue("1");angle->SetValue("30");alternate->SetValue(true);passes->SetValue(2);
                                 gap->SetValue("0.3");density->SetValue(70);short_threshold->SetValue("20");first->SetValue(3);
                                 auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
-                                click(calc);if(save->IsEnabled()){click(save);*zip_checked=status->GetLabel().Contains(_L("Complete vector analysis ZIP saved. Not a printer job."));}
+                                click(calc);if(wait_variable(dialog,true)&&save->IsEnabled()){click(save);*zip_checked=status->GetLabel().Contains(_L("Complete vector analysis ZIP saved. Not a printer job."));}
                             }
                             dialog->EndModal(*zip_checked?wxID_OK:wxID_CANCEL);
                         });
@@ -10008,7 +10025,7 @@ void GUI_App::post_init()
                         const auto previous_workspace=workspace_plate->variable_sla_workspace();
                         ScopeGuard restore_workspace([&]{workspace_plate->set_variable_sla_workspace(previous_workspace);});
                         auto process_checked=std::make_shared<bool>(false);
-                        CallAfter([this,process_checked,input_text=from_u8(input_line.str()),explicit_count=expected_process.explicit_rows,missing_count=expected_process.missing]{
+                        CallAfter([this,process_checked,wait_variable,input_text=from_u8(input_line.str()),explicit_count=expected_process.explicit_rows,missing_count=expected_process.missing]{
                             auto* variable_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));
                             if(!variable_dialog)return;
                             auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",variable_dialog);
@@ -10016,7 +10033,7 @@ void GUI_App::post_init()
                             if(calc&&action){
                                 auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
                                 click(calc);
-                                if(action->IsEnabled()){
+                                if(wait_variable(variable_dialog,true)&&action->IsEnabled()){
                                     CallAfter([process_checked,input_text,explicit_count,missing_count]{
                                         auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-process-dialog"));
                                         if(!dialog)return;
@@ -10106,7 +10123,7 @@ void GUI_App::post_init()
                         if(view_layer>=actual_3d.sections.size())throw std::runtime_error("No actual model paths for variable 3D regression");
                         const auto path_count=sla::variable_preview_scene(actual_3d,view_layer,state.vectors,true,30,sla::VariablePreviewColor::Component,{}).paths.size();
                         auto spatial_checked=std::make_shared<bool>(false);
-                        CallAfter([this,spatial_checked,view_layer,path_count]{
+                        CallAfter([this,spatial_checked,wait_variable,view_layer,path_count]{
                             auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));
                             if(!parent)return;
                             auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);
@@ -10114,7 +10131,7 @@ void GUI_App::post_init()
                             auto* open=wxWindow::FindWindowByName("entropy-sla-variable-3d",parent);
                             if(calc&&index&&open){
                                 auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
-                                click(calc);index->SetValue(int(view_layer+1));wxSpinEvent selected(wxEVT_SPINCTRL,index->GetId());selected.SetEventObject(index);index->GetEventHandler()->ProcessEvent(selected);
+                                click(calc);if(!wait_variable(parent,true)){parent->EndModal(wxID_CANCEL);return;}index->SetValue(int(view_layer+1));wxSpinEvent selected(wxEVT_SPINCTRL,index->GetId());selected.SetEventObject(index);index->GetEventHandler()->ProcessEvent(selected);
                                 if(open->IsEnabled()){
                                     CallAfter([spatial_checked,path_count]{
                                         auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-3d-dialog"));

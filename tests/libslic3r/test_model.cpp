@@ -27,6 +27,8 @@
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/OfficialCycleEstimate.hpp"
 #include "libslic3r/SLA/VariableScenePreview.hpp"
+#include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
+#include <atomic>
 #include <map>
 #include "libslic3r/SLA/Rotfinder.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
@@ -9602,7 +9604,20 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     run();
     const auto stamp=print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp;
     const auto fixed=print.print_report();
+    const auto immutable=print.capture_variable_sla_geometry();
     const auto solid=print.variable_sla_sections(variable);
+    std::vector<sla::VariableSLAProgressPhase> phases;
+    sla::VariableSLAAnalysisControl control;control.progress=[&](auto phase,size_t done,size_t total){CHECK(done<=total);phases.push_back(phase);};
+    const auto background=sla::variable_sla_sections_from_snapshot(immutable,variable,control);
+    CHECK(background.csv()==solid.csv());REQUIRE_FALSE(phases.empty());CHECK(phases.front()==sla::VariableSLAProgressPhase::Planning);CHECK(phases.back()==sla::VariableSLAProgressPhase::Finished);
+    CHECK(std::find(phases.begin(),phases.end(),sla::VariableSLAProgressPhase::Objects)!=phases.end());
+    CHECK(std::find(phases.begin(),phases.end(),sla::VariableSLAProgressPhase::Merge)!=phases.end());
+    std::atomic<bool> stop{false};sla::VariableSLAAnalysisControl cancel;
+    cancel.cancel=[&]{if(stop.load())throw SlicingError("synthetic canceled variable analysis");};
+    cancel.progress=[&](auto phase,size_t done,size_t){if(phase==sla::VariableSLAProgressPhase::Merge&&done>=1)stop.store(true);};
+    CHECK_THROWS_AS(sla::variable_sla_sections_from_snapshot(immutable,variable,cancel),SlicingError);
+    CHECK(stop.load());CHECK(print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp==stamp);
+
     REQUIRE(solid.sections.size()==solid.schedule.layers.size());CHECK(solid.sections.size()>fixed.layers.size());
     CHECK(solid.model_volume_mm3==Catch::Approx(8000.).margin(2.));CHECK(solid.merged_volume_mm3==Catch::Approx(solid.model_volume_mm3));
     CHECK(solid.support_volume_mm3==0.);CHECK(solid.pad_volume_mm3==0.);
@@ -9614,6 +9629,7 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     run();
     REQUIRE_FALSE(print.objects().front()->hollowed_interior_mesh().indices.empty());
     const auto hollow=print.variable_sla_sections(variable);
+    CHECK(sla::variable_sla_sections_from_snapshot(immutable,variable).csv()==solid.csv()); // immutable pre-edit physical geometry
     CHECK(hollow.model_volume_mm3<solid.model_volume_mm3);CHECK(hollow.model_volume_mm3>0.);
     object->sla_drain_holes.emplace_back(Vec3f(10.f,10.f,0.f),Vec3f(0.f,0.f,1.f),2.f,8.f);
     run();

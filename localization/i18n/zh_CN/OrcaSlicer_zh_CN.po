@@ -45423,3 +45423,30 @@ msgstr "可见中性路径段"
 
 msgid "Gray means no explicit reference profile. No calibrated process is inferred."
 msgstr "灰色表示未填写参考工艺，不推断为已标定。"
+
+msgid "Cancel variable calculation"
+msgstr "取消变层切片"
+
+msgid "Canceling variable layer calculation..."
+msgstr "正在取消可变层切片…"
+
+msgid "Planning physical Z layers"
+msgstr "正在规划物理 Z 层"
+
+msgid "Slicing actual model and support objects"
+msgstr "正在切真实模型、支撑和底筏"
+
+msgid "Slicing actual cross-model supports"
+msgstr "正在切跨模型真实支撑"
+
+msgid "Merging actual layer sections"
+msgstr "正在合并真实层截面"
+
+msgid "Finalizing variable layer analysis"
+msgstr "正在完成变层几何分析"
+
+msgid "Variable layer calculation canceled. Previous LCD result unchanged."
+msgstr "可变层切片已取消，原固定 LCD 结果不变。"
+
+msgid "Capturing current plate geometry snapshot"
+msgstr "正在获取当前盘几何快照"

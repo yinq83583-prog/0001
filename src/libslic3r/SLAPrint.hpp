@@ -77,7 +77,7 @@ struct SLAIslandFinding {
 };
 // Completed print geometry in one shared bed-relative frame. Separate pieces
 // must never be individually lowered, or supports will lose their alignment.
-namespace sla { struct VariableSLAOptions; struct VariableSLAPlan; struct VariableSLAStack; }
+namespace sla { struct VariableSLAOptions; struct VariableSLAPlan; struct VariableSLAStack; struct VariableSLAGeometrySnapshot; }
 struct SLAGeometryComponents {
     TriangleMesh model, supports, pad;
     TriangleMesh combined(bool include_model, bool include_supports, bool include_pad) const;
@@ -1050,6 +1050,7 @@ public:
     SLAIslandSupportPlan island_support_plan(double min_area_mm2 = 0.01,size_t max_contacts_per_region=1,double xy_spacing_mm=1.5,
         std::optional<size_t> weak_layer={},double weak_ratio=.20,std::optional<size_t> island_layer={},const std::vector<size_t>& island_layers={}) const;
     SLAGeometryComponents geometry_components() const;
+    sla::VariableSLAGeometrySnapshot capture_variable_sla_geometry() const;
     sla::VariableSLAPlan variable_sla_plan(const sla::VariableSLAOptions& options) const;
     sla::VariableSLAStack variable_sla_sections(const sla::VariableSLAOptions& options) const;
     SLAPlateCollisionReport plate_collision_report() const;

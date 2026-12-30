@@ -247,6 +247,7 @@ try {
                 $log -notmatch 'Workspace smoke: real SLA print report dialog and ZIP completed, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: real SLA laser vector geometry preview and CSV matched merged layer' -or
                 $log -notmatch 'Workspace smoke: actual variable SLA layer chart and neutral CSV matched geometry, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: actual variable SLA background calculation cancel and restart verified, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual variable SLA advanced vector ZIP matched all physical layers, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual variable SLA offline process profile missing and explicit rows verified, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual laser variable workspace auto-save and 3MF plate isolation verified, plates=[1-9]' -or

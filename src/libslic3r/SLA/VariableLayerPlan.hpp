@@ -13,6 +13,7 @@
 #include <iomanip>
 #include <locale>
 #include <string>
+#include <functional>
 
 namespace Slic3r::sla {
 inline constexpr std::array<int,5> variable_sla_heights_um{25,30,50,100,150};
@@ -69,11 +70,13 @@ inline int64_t variable_sla_z_um(double mm)
 // Add actual triangle Z range and inclination in the common physical frame.
 // Clipping hole surfaces to the object extent prevents tool meshes increasing Z.
 inline void add_variable_sla_facets(std::vector<VariableSLAFacet>& facets,const indexed_triangle_set& mesh,
-                                    double bed_z,double cap_mm,double& top_mm,bool grow=true)
+                                    double bed_z,double cap_mm,double& top_mm,bool grow=true,const std::function<void()>& cancel={})
 {
     if(facets.size()>1000000||mesh.indices.size()>1000000-facets.size())
         throw SlicingError("Variable SLA geometry exceeds the triangle budget.");
+    size_t processed=0;
     for(const auto& face:mesh.indices) {
+        if(cancel&&((processed++&4095)==0))cancel();
         if(face.minCoeff()<0||size_t(face.maxCoeff())>=mesh.vertices.size())
             throw SlicingError("Invalid variable SLA geometry index.");
         const Vec3d a=mesh.vertices[size_t(face.x())].cast<double>(),b=mesh.vertices[size_t(face.y())].cast<double>(),
@@ -91,7 +94,7 @@ inline void add_variable_sla_facets(std::vector<VariableSLAFacet>& facets,const 
     }
 }
 inline VariableSLAPlan plan_variable_sla(double total_height_mm,const std::vector<VariableSLAFacet>& facets,
-                                       const VariableSLAOptions& o,const std::vector<double>& physical_boundaries={})
+                                       const VariableSLAOptions& o,const std::vector<double>& physical_boundaries={},const std::function<void()>& cancel={})
 {
     const int lo=variable_sla_height_um(o.min_mm),hi=variable_sla_height_um(o.max_mm),
               base=variable_sla_height_um(o.base_mm),first=variable_sla_height_um(o.first_mm);
@@ -123,7 +126,9 @@ inline VariableSLAPlan plan_variable_sla(double total_height_mm,const std::vecto
     constexpr int bins=256;
     std::array<double,2*bins> severity{};
     const auto bin=[&](double z){return std::clamp(int(z/total_height_mm*bins),0,bins-1);};
+    size_t reviewed=0;
     for(const auto& face:facets) {
+        if(cancel&&((reviewed++&4095)==0))cancel();
         if(!std::isfinite(face.bottom_mm)||!std::isfinite(face.top_mm)||!std::isfinite(face.severity)||
            face.bottom_mm<0.||face.top_mm<face.bottom_mm||face.severity<0.||face.severity>1.)
             throw SlicingError("Invalid variable SLA triangle profile.");
@@ -154,6 +159,7 @@ inline VariableSLAPlan plan_variable_sla(double total_height_mm,const std::vecto
     VariableSLAPlan result;result.total_height_mm=top*.001;
     size_t zone_index=0,event_index=0;int previous=first;int64_t bottom=0;
     while(bottom<top) {
+        if(cancel&&((result.layers.size()&255)==0))cancel();
         if(result.layers.size()>=72000)throw SlicingError("Variable SLA layer count exceeds the planning budget.");
         while(event_index<events.size()&&events[event_index]<=bottom)++event_index;
         while(zone_index<zones.size()&&zones[zone_index].top<=bottom)++zone_index;

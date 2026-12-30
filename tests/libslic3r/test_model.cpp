@@ -1884,11 +1884,43 @@ TEST_CASE("Native SLA automatic supports and LCD archive are consistent across r
         }
     }
 
-    // Changing a metadata-only printer bound must not discard a completed image stack.
+    // Changing only a metadata-only printer bound must still retain the
+    // completed image stack without reslicing.
     options.printable_height.value += 10.;
-    options.material_print_speed.value = options.material_print_speed.value == slamsFast ? slamsSlow : slamsFast;
     apply();
     REQUIRE(print.finished());
+    REQUIRE(archive.has_complete_layers(print.print_layers().size()));
+    check_archive(200, 160);
+
+    // Unlike the old two-value ignored setting, resin speed now directly
+    // affects the layer-cycle estimate. It must invalidate the stale
+    // statistics and update the actual archive, but must not move or alter
+    // any model or support geometry or the generated exposure pixels.
+    const auto source_model_stamp=print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp;
+    const auto source_support_stamp=print.objects().front()->step_state_with_timestamp(slaposSupportTree).timestamp;
+    const double source_time=print.print_statistics().estimated_print_time;
+    std::vector<std::vector<uint8_t>> before_speed;
+    for(size_t i=0;i<print.print_layers().size();++i){
+        const auto e=print.exposure_layer(i);
+        const auto* first=static_cast<const uint8_t*>(e.data());
+        REQUIRE(first);REQUIRE(e.size()>0);
+        before_speed.emplace_back(first,first+e.size());
+    }
+    options.material_print_speed.value = options.material_print_speed.value == slamsFast ? slamsSlow : slamsFast;
+    apply();
+    CHECK_FALSE(print.finished());
+    print.set_task(PrintBase::TaskParams{});
+    print.process();print.finalize();
+    REQUIRE(print.finished());
+    CHECK(print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp==source_model_stamp);
+    CHECK(print.objects().front()->step_state_with_timestamp(slaposSupportTree).timestamp==source_support_stamp);
+    CHECK(std::abs(print.print_statistics().estimated_print_time-source_time)>1.e-6);
+    REQUIRE(print.print_layers().size()==before_speed.size());
+    for(size_t i=0;i<before_speed.size();++i){
+        const auto e=print.exposure_layer(i);
+        REQUIRE(e.size()==before_speed[i].size());
+        CHECK(std::equal(before_speed[i].begin(),before_speed[i].end(),static_cast<const uint8_t*>(e.data())));
+    }
     REQUIRE(archive.has_complete_layers(print.print_layers().size()));
     check_archive(200, 160);
 
@@ -9157,7 +9189,17 @@ TEST_CASE("Native SLA resin slow and high-viscosity cycle estimates update actua
         REQUIRE(print.exposure_stack_ready());REQUIRE(print.objects().size()==1);
         return print.print_report();
     };
+    auto saved_profile=[&](){
+        ScopedTemporaryFile file(".sl1");
+        REQUIRE_NOTHROW(archive.export_print(file.string(),print,"resin_cycle"));
+        struct Reader{mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+        REQUIRE(open_zip_reader(&reader.zip,file.string()));
+        size_t size=0;auto* bytes=mz_zip_reader_extract_file_to_heap(&reader.zip,"config.ini",&size,0);
+        REQUIRE(bytes!=nullptr);const std::string data(static_cast<const char*>(bytes),size);mz_free(bytes);
+        return data;
+    };
     const auto fast=process();REQUIRE(fast.layers.size()>=5);REQUIRE(fast.fast_layers==fast.layers.size());
+    CHECK(saved_profile().find("expUserProfile = 0\n")!=std::string::npos);
     auto capture_sections=[&](){
         std::vector<ExPolygons> sections;
         for(const auto& record:print.objects().front()->get_slice_index()){
@@ -9171,9 +9213,11 @@ TEST_CASE("Native SLA resin slow and high-viscosity cycle estimates update actua
     const auto stamp=print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp;
     config.set_key_value("material_print_speed",new ConfigOptionEnum<SLAMaterialSpeed>(slamsSlow));
     const auto slow=process();REQUIRE(slow.layers.size()==fast.layers.size());
+    CHECK(saved_profile().find("expUserProfile = 1\n")!=std::string::npos);
     CHECK(print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp==stamp);
     config.set_key_value("material_print_speed",new ConfigOptionEnum<SLAMaterialSpeed>(slamsHighViscosity));
     const auto high=process();REQUIRE(high.layers.size()==fast.layers.size());
+    CHECK(saved_profile().find("expUserProfile = 2\n")!=std::string::npos);
     CHECK(print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp==stamp);
     for(size_t i=0;i<fast.layers.size();++i){
         CHECK(slow.layers[i].cycle_seconds-fast.layers[i].cycle_seconds==Catch::Approx(6.));

@@ -820,7 +820,14 @@ void fill_iniconf(ConfMap &m, const SLAPrint &print)
     m["layerHeight"]    = get_cfg_value(cfg, "layer_height");
     m["expTime"]        = get_cfg_value(cfg, "exposure_time");
     m["expTimeFirst"]   = get_cfg_value(cfg, "initial_exposure_time");
-    m["expUserProfile"] = get_cfg_value(cfg, "material_print_speed") == "slow" ? "1" : "0";
+    // The existing SL1 profile metadata must not silently turn a selected
+    // high-viscosity material back into fast mode. Match the documented
+    // PrusaSlicer 2.9.7 SL1.cpp profile encoding (AGPL-3.0-or-later).
+    const std::string material_speed = get_cfg_value(cfg, "material_print_speed");
+    if(material_speed=="slow")m["expUserProfile"]="1";
+    else if(material_speed=="high_viscosity")m["expUserProfile"]="2";
+    else if(material_speed.empty()||material_speed=="fast")m["expUserProfile"]="0";
+    else throw SlicingError("Unsupported SLA resin profile metadata.");
     m["materialName"]   = get_cfg_value(cfg, "sla_material_settings_id");
     m["printerModel"]   = get_cfg_value(cfg, "printer_model");
     m["printerVariant"] = get_cfg_value(cfg, "printer_variant");

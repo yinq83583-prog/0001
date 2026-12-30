@@ -617,3 +617,7 @@ Build258进一步定位测试假定Y不成立的实质原因：第二个fixture 
 ### Build 263 — 真实树脂粘度估时及LCD原生机械时间配置
 
 对照官方固定Prusa 2.9.7 src/sla-time-estimates/src/SLATimeEstimate.cpp 的 non-Prusa legacy估时（AGPL-3.0-or-later），接入原先被忽略的material_print_speed真实slow/fast/high_viscosity，独立high_viscosity_tilt_time及原有fast/slow/面积阈值可真实编辑、预设存储。以真实合并模型/支撑/底筏截面积、实际层厚为自变量，采用上游legacy tilt+delay+塔移动近似（普通大面积额外1s、慢3s、高粘3.5s、每mm5s+0.12s），保留此前原生SL1真实曝光顺序；fast/slow计数仍是实际面积分类，如上游，不将其误当作实机逐层运动。修正已知旧估时仅tilt+曝光的回归预期（真实面积/层厚/曝光/时间仍逐层逐项验证）。Native真实模型三模式时长差、调整高粘独立时长使真实层统计重算、模型切片时间戳和全部断面不变，合法范围拒绝；所有既有GUI273门保留。真实legacy 3MF仅在明确SLA技术标签时有限回读粘度/估时配置，并拒绝负数/非有限/面积越界。只提供offline legacy估时，不承诺任何具体打印机真实机械耗时、不产生新机械运动指令，专用Prusa SL1S/SLX配置与真实机型验收须另行处理。
+
+Build263额外真实归档审计：原版2.9.7 Format/SL1.cpp 的expUserProfile明确fast=0、slow=1、high_viscosity=2。本fork旧二值写入会把新增high粘度选择静默写成0，必须在交付前修补并实际检查三个原生SL1归档config.ini。这里仅是已知官方文件字段回读，不能宣称任何具体机器/树脂标定或执行已验证；不新增运动字节。
+
+Build263首轮全部编译通过，原生137组只有历史metadata-only测试的旧假设失败：它同时改printable_height和过去被忽略的material_print_speed，要求无需重算。拆开两种真实行为：单改高度原门仍要求保留完成栈；修改已实装的树脂档必须使时间统计失效重算，原模型/支撑时间戳、全层原生PNG字节必须完全保留，真实估时变化及SL1归档再次检查。保留全部历史像素、几何及GUI门，而不是把新的重算要求恢复成空字段。

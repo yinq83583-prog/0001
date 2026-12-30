@@ -9901,6 +9901,30 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     const auto& gap_json=travel_json.at("layers").at(selected).at("non_printing_moves");
     CHECK(gap_json.at("weighted_gap_count")==actual_gaps);CHECK(gap_json.at("weighted_gap_mm").get<double>()==Catch::Approx(gap_mm));
     CHECK(gap_json.at("timing").at("configured_sum_s").get<double>()==Catch::Approx(*tt.configured_sum));
+    const auto both_aux=sla::parse_variable_auxiliary_profiles("A,0,-,2,1,3,0,1,2,2\nN,0,-,2,1,3,0,1,2,2");
+    const std::string mechanism_text="SCRAPER,1,2,2,3,2,1,-\nPUMP,1,2,1,1,-,-,20\nDETACH_UP,1,2,1,1,2,1,-\nCALIBRATION,2,2,1,-,2,1,-\nRESIN_TEMP,1,2,1,-,-,-,25";
+    const auto mechanisms=sla::parse_variable_mechanisms(mechanism_text);REQUIRE(mechanisms.size()==5);
+    const auto base_aux=sla::inspect_variable_offline_plan(supported,travel_vectors,{reference},both_aux);
+    const auto mechanism_report=sla::inspect_variable_offline_plan(supported,travel_vectors,{reference},both_aux,{},mechanisms);
+    REQUIRE(mechanism_report.rows.size()>2);const auto& ma=mechanism_report.rows.at(0);const auto& mb=mechanism_report.rows.at(1);
+    REQUIRE(ma.auxiliary_seconds[4]);CHECK(*ma.auxiliary_seconds[4]==5.);REQUIRE(mb.auxiliary_seconds[4]);CHECK(*mb.auxiliary_seconds[4]==0.);
+    REQUIRE(ma.auxiliary_seconds[5]);CHECK(*ma.auxiliary_seconds[5]==1.);REQUIRE(mb.auxiliary_seconds[5]);CHECK(*mb.auxiliary_seconds[5]==1.);
+    CHECK(ma.known_auxiliary_seconds==Catch::Approx(base_aux.rows.at(0).known_auxiliary_seconds+6.));
+    CHECK(mb.known_auxiliary_seconds==Catch::Approx(base_aux.rows.at(1).known_auxiliary_seconds+5.));
+    CHECK(mechanism_report.rows.at(2).known_auxiliary_seconds==Catch::Approx(base_aux.rows.at(2).known_auxiliary_seconds));
+    CHECK(mechanism_report.scheduled_mechanism_events==6);CHECK(mechanism_report.missing_mechanism_events==1);
+    CHECK(mechanism_report.temperature_references==2);CHECK(mechanism_report.known_mechanism_seconds==Catch::Approx(15.));
+    CHECK_FALSE(mb.configured_phase_sum_seconds);
+    CHECK(mechanism_report.known_phase_seconds==Catch::Approx(base_aux.known_phase_seconds+11.));
+    const auto mechanisms_json=nlohmann::json::parse(sla::export_variable_offline_json(supported,travel_vectors,{reference},both_aux,{},mechanisms));
+    CHECK(mechanisms_json.at("layers").at(0).at("mechanism_events").size()==4);
+    CHECK(mechanisms_json.at("layers").at(1).at("mechanism_events").size()==5);
+    CHECK(mechanisms_json.at("summary").at("known_mechanism_s_subset_of_aux")==15.);
+    CHECK_THROWS_AS(sla::parse_variable_mechanisms("PUMP,1,2,1,1,-,-,20\nPUMP,2,3,1,1,-,-,20"),SlicingError);
+    CHECK_THROWS_AS(sla::parse_variable_mechanisms("RESIN_TEMP,1,2,1,3,-,-,25"),SlicingError);
+    auto out_of_stack=mechanisms;out_of_stack.back().last=supported.sections.size()+1;
+    CHECK_THROWS_AS(sla::inspect_variable_offline_plan(supported,travel_vectors,{reference},both_aux,{},out_of_stack),SlicingError);
+
 
 
 
@@ -9919,12 +9943,13 @@ TEST_CASE("Plate local variable SLA analysis settings survive actual native two 
     a.overrides="2,3,4,2,0,20,25,10";a.vectors.overrides=parse_variable_overrides(a.overrides);
     a.segment_profiles="N,0,5,25,10";a.vectors.segment_profiles=parse_variable_segment_profiles(a.segment_profiles);a.vectors.short_threshold_mm=2.;
     a.travel_reference="20,0.1,0.02,0.03";a.vectors.travel_reference=parse_variable_travel_reference(a.travel_reference);
+    a.mechanism_reference="SCRAPER,1,2,2,3,2,1,-";
     b.layers.quality=.23;b.vectors.concentric=true;b.vectors.spacing_mm=1.1;b.profiles="";
     const auto first=encode_variable_workspace(a),second=encode_variable_workspace(b);
     CHECK(first!=second);CHECK(encode_variable_workspace(decode_variable_workspace(first))==first);
     CHECK(decode_variable_workspace(first).auxiliary==a.auxiliary);
-    auto legacy=nlohmann::json::parse(first);legacy["version"]=1;legacy.erase("auxiliary");legacy.erase("overrides");legacy.erase("segment_profiles");legacy.erase("travel_reference");
-    auto v2=nlohmann::json::parse(first);v2["version"]=2;v2.erase("overrides");v2.erase("segment_profiles");v2.erase("travel_reference");CHECK(decode_variable_workspace(v2.dump()).auxiliary==a.auxiliary);CHECK(decode_variable_workspace(v2.dump()).overrides.empty());
+    auto legacy=nlohmann::json::parse(first);legacy["version"]=1;legacy.erase("auxiliary");legacy.erase("overrides");legacy.erase("segment_profiles");legacy.erase("travel_reference");legacy.erase("mechanism_reference");
+    auto v2=nlohmann::json::parse(first);v2["version"]=2;v2.erase("overrides");v2.erase("segment_profiles");v2.erase("travel_reference");v2.erase("mechanism_reference");CHECK(decode_variable_workspace(v2.dump()).auxiliary==a.auxiliary);CHECK(decode_variable_workspace(v2.dump()).overrides.empty());
     CHECK(decode_variable_workspace(legacy.dump()).auxiliary.empty());
     CHECK(decode_variable_workspace(legacy.dump()).profiles==a.profiles);
     CHECK(decode_variable_workspace(first).profiles==a.profiles);CHECK(decode_variable_workspace(second).vectors.concentric);
@@ -9956,8 +9981,10 @@ TEST_CASE("Plate local variable SLA analysis settings survive actual native two 
     CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).overrides==a.overrides);
     CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).segment_profiles==a.segment_profiles);
     CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).travel_reference==a.travel_reference);
-    auto v4=nlohmann::json::parse(first);v4["version"]=4;v4.erase("travel_reference");CHECK(decode_variable_workspace(v4.dump()).travel_reference.empty());
-    auto v3=nlohmann::json::parse(first);v3["version"]=3;v3.erase("segment_profiles");v3.erase("travel_reference");CHECK(decode_variable_workspace(v3.dump()).segment_profiles.empty());
+    CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).mechanism_reference==a.mechanism_reference);
+    auto v5=nlohmann::json::parse(first);v5["version"]=5;v5.erase("mechanism_reference");CHECK(decode_variable_workspace(v5.dump()).mechanism_reference.empty());
+    auto v4=nlohmann::json::parse(first);v4["version"]=4;v4.erase("travel_reference");v4.erase("mechanism_reference");CHECK(decode_variable_workspace(v4.dump()).travel_reference.empty());
+    auto v3=nlohmann::json::parse(first);v3["version"]=3;v3.erase("segment_profiles");v3.erase("travel_reference");v3.erase("mechanism_reference");CHECK(decode_variable_workspace(v3.dump()).segment_profiles.empty());
     REQUIRE(decode_variable_workspace(plates[0]->variable_sla_workspace).vectors.overrides.size()==1);
     CHECK(decode_variable_workspace(plates[1]->variable_sla_workspace).vectors.concentric);
     CHECK_FALSE(loaded.has("entropy_variable_sla_workspace_v1"));CHECK_FALSE(plates[0]->config.has("entropy_variable_sla_workspace_v1"));

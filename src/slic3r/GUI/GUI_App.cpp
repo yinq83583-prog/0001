@@ -10514,6 +10514,48 @@ void GUI_App::post_init()
                         wxCommandEvent travel_view_click(wxEVT_BUTTON,variable_button->GetId());travel_view_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(travel_view_click);
                         if(!*travel_view)throw std::runtime_error("Actual neutral travel visibility did not match endpoint gap count or rendered pixels.");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual neutral non-printing travel visibility and timing JSON verified, gaps="<<preview_gaps;
+                        const std::string mechanism_text="SCRAPER,1,2,2,3,2,1,-\nDETACH_UP,1,2,1,1,2,1,-\nPUMP,1,2,1,1,-,-,20\nCALIBRATION,2,2,1,-,2,1,-\nRESIN_TEMP,1,2,1,-,-,-,25";
+                        const auto mechanisms=sla::parse_variable_mechanisms(mechanism_text);
+                        const auto mechanism_report=sla::inspect_variable_offline_plan(actual_3d,travel_saved.vectors,refs,auxiliary_rows,{},mechanisms);
+                        const auto expected_mechanism=sla::export_variable_offline_json(actual_3d,travel_saved.vectors,refs,auxiliary_rows,{},mechanisms);
+                        if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_OFFLINE_JSON",from_path(offline_path)))throw std::runtime_error("Mechanism schedule JSON smoke destination failed.");
+                        auto mechanism_checked=std::make_shared<bool>(false);
+                        CallAfter([this,mechanism_checked,wait_variable,mechanism_text,scheduled=mechanism_report.scheduled_mechanism_events,incomplete=mechanism_report.missing_mechanism_events]{
+                            auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));if(!parent)return;
+                            auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);
+                            auto* open=wxWindow::FindWindowByName("entropy-sla-variable-offline-plan",parent);
+                            auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                            if(calc&&open){
+                                click(calc);
+                                if(wait_variable(parent,true)&&open->IsEnabled()){
+                                    CallAfter([mechanism_checked,mechanism_text,scheduled,incomplete]{
+                                        auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-dialog"));if(!dlg)return;
+                                        auto* input=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-mechanisms",dlg));
+                                        auto* review=wxWindow::FindWindowByName("entropy-sla-variable-offline-review",dlg);
+                                        auto* summary=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-summary",dlg));
+                                        auto* save=wxWindow::FindWindowByName("entropy-sla-variable-offline-save",dlg);
+                                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-status",dlg));
+                                        auto* ok=wxWindow::FindWindowById(wxID_OK,dlg);
+                                        auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                        if(input&&review&&summary&&save&&status&&ok){
+                                            input->SetValue(from_u8(mechanism_text));click(review);
+                                            const bool counts=summary->GetValue().Contains(_L("Scheduled / incomplete mechanism phases")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(scheduled),static_cast<unsigned long long>(incomplete)));
+                                            if(counts&&save->IsEnabled()){click(save);*mechanism_checked=status->GetLabel().Contains(_L("Offline planning JSON saved. Not a printer job."));if(*mechanism_checked){click(ok);return;}}
+                                        }
+                                        dlg->EndModal(wxID_CANCEL);
+                                    });click(open);
+                                }
+                            }
+                            if(*mechanism_checked){auto* ok=wxWindow::FindWindowById(wxID_OK,parent);if(ok){click(ok);return;}}
+                            *mechanism_checked=false;parent->EndModal(wxID_CANCEL);
+                        });
+                        wxCommandEvent mechanism_click(wxEVT_BUTTON,variable_button->GetId());mechanism_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(mechanism_click);
+                        const auto mechanism_saved=sla::decode_variable_workspace(workspace_plate->variable_sla_workspace());
+                        if(!*mechanism_checked||read(offline_path)!=expected_mechanism||mechanism_saved.mechanism_reference!=mechanism_text||
+                           mechanism_report.scheduled_mechanism_events!=6||mechanism_report.missing_mechanism_events!=1)
+                            throw std::runtime_error("Actual mechanism scheduled timing JSON or plate persistence did not match native events.");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual auxiliary mechanism schedule and replacement-phase JSON verified, events="<<mechanism_report.scheduled_mechanism_events;
+
 
 
 

@@ -45855,3 +45855,15 @@ msgstr "显示非打印移动"
 
 msgid "Visible neutral travel gaps"
 msgstr "可见非打印移动线段"
+
+msgid "Auxiliary mechanism schedule (offline): kind, first, last, interval, wait s, distance mm, speed mm/s, reference. Interval starts at the first physical layer. Kinds: Z_UP, Z_DOWN, LAYER_WAIT, LIQUID_LEVEL, SCRAPER, PUMP, DETACH_DOWN, DETACH_UP, CALIBRATION, RESIN_TEMP. '-' unknown or unused; 0 explicitly disables duration/distance. PUMP reference is power %, RESIN_TEMP reference is temperature °C only. Covered legacy phases are replaced, never counted twice."
+msgstr "辅助机构周期（离线）：阶段、开始层、结束层、间隔、等待秒、距离mm、速度mm/s、参考数值。间隔从开始物理层计。Z_UP 上升、Z_DOWN 下降、LAYER_WAIT 层等待、LIQUID_LEVEL 液位等待、SCRAPER 刮板、PUMP 泵送、DETACH_DOWN 离型下降、DETACH_UP 离型上升、CALIBRATION 校准、RESIN_TEMP 树脂温度。'-' 未知或不适用；时长/距离为0明确禁用。泵送参考为功率%，温度参考为°C（仅参考）。覆盖旧辅助阶段时，不重复计时。"
+
+msgid "Scheduled / incomplete mechanism phases"
+msgstr "已安排 / 不完整机构阶段"
+
+msgid "Known mechanism time included in auxiliary total (seconds)"
+msgstr "机构已知时间（已包含在辅助合计，秒）"
+
+msgid "Explicit resin temperature references"
+msgstr "明确树脂温度参考层数"

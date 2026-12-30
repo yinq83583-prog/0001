@@ -9,6 +9,7 @@
 #include "GUI_Utils.hpp"
 #include "BackgroundSlicingProcess.hpp"
 #include "libslic3r/SLAPrint.hpp"
+#include "libslic3r/SLA/VariableLayerPlan.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
@@ -3408,10 +3409,11 @@ void GUI_App::post_init()
                                 auto* result=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-arc-config-dialog"));
                                 if(!selected_route&&selector&&selector->IsModal()){
                                     auto* native=wxWindow::FindWindowByName("entropy-sla-laser-workspace-native",selector);
+                                    auto* variable=wxWindow::FindWindowByName("entropy-sla-laser-workspace-variable",selector);
                                     auto* legacy=wxWindow::FindWindowByName("entropy-sla-laser-workspace-arc",selector);
                                     auto* config=wxWindow::FindWindowByName("entropy-sla-laser-workspace-config",selector);
                                     auto* state=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-laser-workspace-status",selector));
-                                    *hub_checked=native&&native->IsEnabled()==vectors_ready&&legacy&&legacy->IsEnabled()&&config&&config->IsEnabled()&&state&&
+                                    *hub_checked=native&&native->IsEnabled()==vectors_ready&&variable&&variable->IsEnabled()==vectors_ready&&legacy&&legacy->IsEnabled()&&config&&config->IsEnabled()&&state&&
                                         state->GetLabel().Contains(vectors_ready?_L("Native slice geometry ready"):_L("Slice the active resin plate first to enable native geometry analysis."));
                                     if(!*hub_checked){route_timer.Stop();selector->EndModal(wxID_CANCEL);return;}
                                     selected_route=true;
@@ -9882,6 +9884,67 @@ void GUI_App::post_init()
                     if(!*vector_checked || vector_bytes!=vectors.csv())
                         throw std::runtime_error("Actual laser vector GUI preview/export did not match the merged layer analysis");
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA laser vector geometry preview and CSV matched merged layer";
+                    {
+                        sla::VariableSLAOptions opts;
+                        const auto actual=plater_->sla_print().variable_sla_sections(opts);
+                        size_t selected=0;
+                        for(;selected<actual.sections.size();++selected)if(actual.sections[selected].model_area_mm2>0.&&
+                            !plan_sla_laser_section(actual.sections[selected].merged,.5,0.).hatches.empty())break;
+                        if(selected>=actual.sections.size())throw std::runtime_error("No true variable model geometry for GUI regression");
+                        auto expected=plan_sla_laser_section(actual.sections[selected].merged,.5,0.);
+                        expected.layer_index=selected;expected.z_mm=actual.schedule.layers[selected].sample_mm;
+                        const auto summary_file=into_path(model_path).parent_path()/"workspace-variable-layers.csv";
+                        const auto vectors_file=into_path(model_path).parent_path()/"workspace-variable-vectors.csv";
+                        auto* variable_button=wxWindow::FindWindowByName("entropy-sla-variable-vectors",mainframe);
+                        if(variable_button)variable_button->UpdateWindowUI();
+                        if(!variable_button||!variable_button->IsEnabled()||variable_button->IsShown()||
+                           !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_CSV",from_path(summary_file))||
+                           !wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_VECTOR",from_path(vectors_file)))
+                            throw std::runtime_error("Actual variable SLA geometry action unavailable");
+                        auto checked=std::make_shared<bool>(false);
+                        CallAfter([checked,selected,count=actual.sections.size(),hatches=expected.hatches.size()]{
+                            auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));
+                            if(!dialog)return;
+                            auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",dialog);
+                            auto* layer=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-layer",dialog));
+                            auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-variable-chart",dialog));
+                            auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-variable-preview",dialog));
+                            auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-detail",dialog));
+                            auto* csv=wxWindow::FindWindowByName("entropy-sla-variable-csv",dialog);
+                            auto* vector_csv=wxWindow::FindWindowByName("entropy-sla-variable-vector-csv",dialog);
+                            auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-status",dialog));
+                            if(calc&&layer&&chart&&preview&&detail&&csv&&vector_csv&&status){
+                                auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                click(calc);
+                                if(layer->IsEnabled()&&layer->GetMax()==int(count)){
+                                    layer->SetValue(int(selected+1));wxSpinEvent e(wxEVT_SPINCTRL,layer->GetId());e.SetEventObject(layer);layer->GetEventHandler()->ProcessEvent(e);
+                                    bool cyan=false,gold=false;
+                                    if(preview->GetBitmap().IsOk()){
+                                        const auto img=preview->GetBitmap().ConvertToImage();
+                                        for(int y=0;y<img.GetHeight()&&!(cyan&&gold);++y)for(int x=0;x<img.GetWidth();++x){
+                                            const auto r=img.GetRed(x,y),g=img.GetGreen(x,y),b=img.GetBlue(x,y);
+                                            cyan|=r<100&&g>175&&b>175;gold|=r>200&&g>150&&b<100;
+                                        }
+                                    }
+                                    if(chart->GetBitmap().IsOk()&&cyan&&gold&&csv->IsEnabled()&&vector_csv->IsEnabled()&&
+                                       detail->GetValue().Contains(_L("Variable geometry layers")+wxString::Format(": %llu",static_cast<unsigned long long>(count)))&&
+                                       detail->GetValue().Contains(_L("Hatch segments")+wxString::Format(": %llu",static_cast<unsigned long long>(hatches)))){
+                                        click(csv);const bool first_ok=status->GetLabel().Contains(_L("Variable geometry CSV saved. Not a printer job."));
+                                        click(vector_csv);*checked=first_ok&&status->GetLabel().Contains(_L("Variable geometry CSV saved. Not a printer job."));
+                                    }
+                                }
+                            }
+                            dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
+                        });
+                        wxCommandEvent click(wxEVT_BUTTON,variable_button->GetId());click.SetEventObject(variable_button);
+                        variable_button->GetEventHandler()->ProcessEvent(click);
+                        auto read=[](const auto& file){std::ifstream in(std::filesystem::u8path(file.string()),std::ios::binary);
+                            return std::string(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>());};
+                        if(!*checked||read(summary_file)!=actual.csv()||read(vectors_file)!=expected.csv())
+                            throw std::runtime_error("Variable SLA GUI chart, vector preview or exports did not match actual variable sections");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA layer chart and neutral CSV matched geometry, layers="<<actual.sections.size();
+                    }
+
                     {
                         struct Reader {mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
                         if(!open_zip_reader(&reader.zip,vector_stack_output.string()) ||

@@ -1,4 +1,6 @@
 #include "libslic3r/SLA/MeshRepair.hpp"
+#include "libslic3r/SLA/VariableLayerPlan.hpp"
+#include <locale>
 #include <cctype>
 #include "MainFrame.hpp"
 
@@ -7099,6 +7101,195 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         // A separate analysis workspace keeps legacy evidence and new slice
         // geometry in their own coordinate systems; none is a device job.
+
+        auto* variable_vectors=new wxButton(workspace,wxID_ANY,_L("Variable layer SLA analysis"));
+        variable_vectors->SetName("entropy-sla-variable-vectors");variable_vectors->Hide();
+        variable_vectors->Bind(wxEVT_UPDATE_UI,[exposure_ready](wxUpdateUIEvent& e){e.Enable(exposure_ready());});
+        variable_vectors->Bind(wxEVT_BUTTON,[this,exposure_ready](wxCommandEvent&){
+            if(!exposure_ready())return;
+            const int plate=m_plater->get_partplate_list().get_curr_plate_index();
+            const auto stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
+            auto current=[&]{return exposure_ready()&&plate==m_plater->get_partplate_list().get_curr_plate_index()&&
+                stamp==m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;};
+            wxDialog dialog(this,wxID_ANY,_L("Variable layer SLA analysis"),wxDefaultPosition,FromDIP(wxSize(850,730)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            dialog.SetName("entropy-sla-variable-dialog");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* help=new wxStaticText(&dialog,wxID_ANY,_L("One physical Z schedule for models, hollow cavities, drain holes, supports and pads. Geometry analysis only; not calibrated exposure, laser power or a printer job."));
+            help->Wrap(FromDIP(790));layout->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* heights=new wxBoxSizer(wxHORIZONTAL);
+            auto text=[&](wxBoxSizer* row,const wxString& label,const wxString& value,const char* name){
+                row->Add(new wxStaticText(&dialog,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
+                auto* control=new wxTextCtrl(&dialog,wxID_ANY,value,wxDefaultPosition,FromDIP(wxSize(65,-1)));
+                control->SetName(name);row->Add(control,0,wxALL,FromDIP(3));return control;
+            };
+            auto* minimum=text(heights,_L("Minimum layer height (mm)"),"0.025","entropy-sla-variable-min");
+            auto* maximum=text(heights,_L("Maximum layer height (mm)"),"0.15","entropy-sla-variable-max");
+            auto* base=text(heights,_L("Adhesion height (mm)"),"0.05","entropy-sla-variable-base");
+            auto* first=text(heights,_L("First layer height (mm)"),"0.05","entropy-sla-variable-first");
+            layout->Add(heights,0,wxEXPAND|wxALL,FromDIP(3));
+            auto* detail_heights=new wxStaticText(&dialog,wxID_ANY,_L("Allowed heights: 0.025 / 0.03 / 0.05 / 0.10 / 0.15 mm."));
+            layout->Add(detail_heights,0,wxLEFT|wxRIGHT,FromDIP(8));
+            auto* settings=new wxBoxSizer(wxHORIZONTAL);
+            auto spin=[&](wxBoxSizer* row,const wxString& label,int min,int max,int value,const char* name){
+                row->Add(new wxStaticText(&dialog,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
+                auto* ctl=new wxSpinCtrl(&dialog,wxID_ANY,wxString::Format("%d",value),wxDefaultPosition,FromDIP(wxSize(75,-1)),wxSP_ARROW_KEYS,min,max,value);
+                ctl->SetName(name);row->Add(ctl,0,wxALL,FromDIP(3));return ctl;
+            };
+            auto* quality=spin(settings,_L("Geometry quality (%)"),0,100,65,"entropy-sla-variable-quality");
+            auto* adhesion=spin(settings,_L("Adhesion layers"),0,100,3,"entropy-sla-variable-adhesion");
+            auto* smoothing=spin(settings,_L("Smoothing radius"),0,16,2,"entropy-sla-variable-smoothing");
+            auto* keep=new wxCheckBox(&dialog,wxID_ANY,_L("Preserve finest local height"));keep->SetValue(true);
+            keep->SetName("entropy-sla-variable-keep");settings->Add(keep,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
+            layout->Add(settings,0,wxEXPAND|wxALL,FromDIP(3));
+            layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Manual zones: bottom, top, height (mm), one per line; leave empty for automatic.")),0,wxLEFT|wxRIGHT,FromDIP(8));
+            auto* zones=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(790,45)),wxTE_MULTILINE);
+            zones->SetName("entropy-sla-variable-zones");layout->Add(zones,0,wxEXPAND|wxALL,FromDIP(5));
+            auto* actions=new wxBoxSizer(wxHORIZONTAL);
+            auto* calculate=new wxButton(&dialog,wxID_ANY,_L("Calculate actual variable sections"));calculate->SetName("entropy-sla-variable-calculate");
+            actions->Add(calculate,0,wxALL,FromDIP(4));
+            auto* layer=spin(actions,_L("Layer"),1,1,1,"entropy-sla-variable-layer");layer->Enable(false);
+            auto* spacing=text(actions,_L("Hatch spacing (mm)"),"0.5","entropy-sla-variable-spacing");
+            auto* angle=text(actions,_L("Hatch angle (degrees)"),"0","entropy-sla-variable-angle");
+            auto* alternate=new wxCheckBox(&dialog,wxID_ANY,_L("Alternate hatch orientation by 90° each layer"));alternate->SetValue(false);
+            alternate->SetName("entropy-sla-variable-alternate");
+            layout->Add(actions,0,wxEXPAND|wxALL,FromDIP(3));layout->Add(alternate,0,wxALL,FromDIP(4));
+            layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Chart: cyan layer height, gold merged area, magenta selected Z. Preview: gold model, magenta support, green pad, cyan fill.")),0,wxALL,FromDIP(4));
+            auto* chart=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);chart->SetName("entropy-sla-variable-chart");
+            layout->Add(chart,0,wxALIGN_CENTER|wxALL,FromDIP(4));
+            auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-variable-preview");
+            layout->Add(preview,0,wxALIGN_CENTER|wxALL,FromDIP(4));
+            auto* detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(790,100)),wxTE_MULTILINE|wxTE_READONLY);
+            detail->SetName("entropy-sla-variable-detail");layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(6));
+            auto* bottom=new wxBoxSizer(wxHORIZONTAL);
+            auto* csv=new wxButton(&dialog,wxID_ANY,_L("Export variable layer CSV"));csv->SetName("entropy-sla-variable-csv");csv->Enable(false);
+            auto* vector_save=new wxButton(&dialog,wxID_ANY,_L("Export vector analysis CSV"));vector_save->SetName("entropy-sla-variable-vector-csv");vector_save->Enable(false);
+            bottom->Add(csv,0,wxALL,FromDIP(3));bottom->Add(vector_save,0,wxALL,FromDIP(3));bottom->AddStretchSpacer();
+            bottom->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(3));layout->Add(bottom,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-variable-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
+            dialog.SetSizer(layout);dialog.CentreOnParent();
+            std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;
+            auto clear=[&]{
+                stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);layer->Enable(false);
+                chart->SetBitmap(wxNullBitmap);preview->SetBitmap(wxNullBitmap);detail->Clear();
+                status->SetLabel(_L("Recalculate actual variable sections after changing layer settings."));
+            };
+            auto inputs=[&]{
+                sla::VariableSLAOptions o;
+                if(!minimum->GetValue().ToDouble(&o.min_mm)||!maximum->GetValue().ToDouble(&o.max_mm)||
+                   !base->GetValue().ToDouble(&o.base_mm)||!first->GetValue().ToDouble(&o.first_mm))
+                    throw std::runtime_error("Invalid physical layer height.");
+                o.quality=quality->GetValue()/100.;o.adhesion_layers=size_t(adhesion->GetValue());
+                o.smoothing_radius=size_t(smoothing->GetValue());o.keep_minimum=keep->GetValue();
+                std::istringstream lines(into_u8(zones->GetValue()));lines.imbue(std::locale::classic());
+                std::string line;
+                while(std::getline(lines,line)) {
+                    if(line.find_first_not_of(" \t\r")==std::string::npos)continue;
+                    std::replace(line.begin(),line.end(),',',' ');
+                    std::istringstream entry(line);entry.imbue(std::locale::classic());sla::VariableSLAZone z;std::string extra;
+                    if(!(entry>>z.bottom_mm>>z.top_mm>>z.height_mm)||(entry>>extra)||o.zones.size()>=100)
+                        throw std::runtime_error("Invalid manual layer zone; expected three numeric values.");
+                    o.zones.push_back(z);
+                }
+                return o;
+            };
+            auto refresh=[&]{
+                vectors.reset();vector_save->Enable(false);
+                if(!stack||!current())return;
+                try{
+                    const size_t idx=size_t(layer->GetValue()-1);
+                    if(idx>=stack->sections.size())return;
+                    const auto& row=stack->sections[idx];const auto& slab=stack->schedule.layers[idx];
+                    const auto& all=stack->schedule.layers;
+                    constexpr int cw=720,ch=105;
+                    wxBitmap plot(cw,ch,24);
+                    {wxMemoryDC dc(plot);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
+                     const auto x=[&](double z){return 12+int(std::lround((cw-24)*z/stack->schedule.total_height_mm));};
+                     const auto y=[&](double t){return ch-12-int(std::lround((ch-24)*std::min(.15,t)/.15));};
+                     const auto ay=[&](double a){return ch-12-int(std::lround((ch-24)*a/std::max(1.e-9,stack->peak_area_mm2)));};
+                     for(size_t i=0;i<all.size();++i) {
+                         const auto& v=all[i];
+                         dc.SetPen(wxPen(wxColour(56,216,237),1));dc.DrawLine(x(v.bottom_mm),y(v.height_mm),x(v.top_mm),y(v.height_mm));
+                         dc.SetPen(wxPen(wxColour(255,190,60),1));dc.DrawLine(x(v.bottom_mm),ay(stack->sections[i].merged_area_mm2),x(v.top_mm),ay(stack->sections[i].merged_area_mm2));
+                         if(i+1<all.size()){dc.SetPen(wxPen(wxColour(56,216,237),1));dc.DrawLine(x(v.top_mm),y(v.height_mm),x(v.top_mm),y(all[i+1].height_mm));}
+                     }
+                     dc.SetPen(wxPen(wxColour(238,94,212),2));dc.DrawLine(x(slab.sample_mm),4,x(slab.sample_mm),ch-4);dc.SelectObject(wxNullBitmap);}
+                    chart->SetBitmap(plot);
+                    double pitch=0.,degrees=0.;
+                    if(!spacing->GetValue().ToDouble(&pitch)||!angle->GetValue().ToDouble(&degrees))
+                        throw std::runtime_error("Invalid vector analysis parameters.");
+                    auto vector=plan_sla_laser_section(row.merged,pitch,sla_laser_vector_angle(degrees,alternate->GetValue(),idx));
+                    vector.layer_index=idx;vector.z_mm=slab.sample_mm;
+                    constexpr int pw=720,ph=230;wxBitmap geometry(pw,ph,24);
+                    {wxMemoryDC dc(geometry);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
+                     double lx=std::numeric_limits<double>::infinity(),ly=lx,hx=-lx,hy=-lx;
+                     for(const auto& p:row.merged)for(const auto& v:p.contour.points){
+                         const double x=unscaled<double>(v.x()),y=unscaled<double>(v.y());lx=std::min(lx,x);ly=std::min(ly,y);hx=std::max(hx,x);hy=std::max(hy,y);
+                     }
+                     if(std::isfinite(lx)&&hx>=lx&&hy>=ly) {
+                         const double scale=std::min((pw-24.)/std::max(hx-lx,1.e-6),(ph-24.)/std::max(hy-ly,1.e-6));
+                         auto point=[&](double x,double y){return wxPoint(int(std::lround(pw*.5+(x-(lx+hx)*.5)*scale)),int(std::lround(ph*.5-(y-(ly+hy)*.5)*scale)));};
+                         dc.SetPen(wxPen(wxColour(56,216,237),1));for(const auto& v:vector.hatches)dc.DrawLine(point(v.start.x(),v.start.y()),point(v.end.x(),v.end.y()));
+                         auto draw=[&](const ExPolygons& sections,const wxColour& color){
+                             dc.SetPen(wxPen(color,1));auto loop=[&](const Polygon& p){for(size_t i=0;i<p.points.size();++i){
+                                 const auto& a=p.points[i];const auto& b=p.points[(i+1)%p.points.size()];dc.DrawLine(point(unscaled<double>(a.x()),unscaled<double>(a.y())),point(unscaled<double>(b.x()),unscaled<double>(b.y())));}};
+                             for(const auto& p:sections){loop(p.contour);for(const auto& hole:p.holes)loop(hole);}
+                         };
+                         draw(row.pad,wxColour(112,191,112));draw(row.support,wxColour(238,94,212));draw(row.model,wxColour(255,205,65));
+                     }dc.SelectObject(wxNullBitmap);}
+                    preview->SetBitmap(geometry);
+                    detail->SetValue(_L("Variable geometry layers")+wxString::Format(": %llu | Z %.3f mm\n",static_cast<unsigned long long>(all.size()),stack->schedule.total_height_mm)+
+                        _L("Selected physical layer")+wxString::Format(": %llu | %.3f – %.3f mm | %.3f mm\n",static_cast<unsigned long long>(idx+1),slab.bottom_mm,slab.top_mm,slab.height_mm)+
+                        _L("Model / support / pad / merged area")+wxString::Format(": %.3f / %.3f / %.3f / %.3f mm²\n",row.model_area_mm2,row.support_area_mm2,row.pad_area_mm2,row.merged_area_mm2)+
+                        _L("Merged geometry volume / peak area")+wxString::Format(": %.3f mm³ / %.3f mm²\n",stack->merged_volume_mm3,stack->peak_area_mm2)+
+                        _L("Hatch segments")+wxString::Format(": %llu, %.3f mm",static_cast<unsigned long long>(vector.hatches.size()),vector.hatch_length_mm));
+                    vectors=std::move(vector);vector_save->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
+                }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);detail->SetValue(from_u8(e.what()));dialog.Layout();}
+            };
+            calculate->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                clear();try{
+                    if(!current())throw std::runtime_error("SLA geometry changed; reopen after slicing.");
+                    wxBusyCursor busy;auto result=m_plater->sla_print().variable_sla_sections(inputs());
+                    if(result.sections.empty()||result.sections.size()>size_t(std::numeric_limits<int>::max()))throw std::runtime_error("Invalid variable geometry layer count.");
+                    const auto first_valid=std::find_if(result.sections.begin(),result.sections.end(),[](const auto& row){return row.merged_area_mm2>0.;});
+                    const auto selected=int(std::distance(result.sections.begin(),first_valid))+1;
+                    stack=std::move(result);layer->SetRange(1,int(stack->sections.size()));layer->SetValue(selected);layer->Enable(true);csv->Enable(true);refresh();
+                }catch(const std::exception& e){clear();detail->SetValue(from_u8(e.what()));dialog.Layout();}
+            });
+            auto stale=[&](wxCommandEvent&){clear();dialog.Layout();};
+            for(auto* c:{minimum,maximum,base,first,zones})c->Bind(wxEVT_TEXT,stale);
+            for(auto* c:{quality,adhesion,smoothing}){c->Bind(wxEVT_TEXT,stale);c->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){clear();dialog.Layout();});}
+            keep->Bind(wxEVT_CHECKBOX,stale);
+            layer->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){refresh();});
+            layer->Bind(wxEVT_TEXT,[&](wxCommandEvent&){if(stack&&layer->IsEnabled())refresh();});
+            spacing->Bind(wxEVT_TEXT,[&](wxCommandEvent&){vectors.reset();vector_save->Enable(false);refresh();});
+            angle->Bind(wxEVT_TEXT,[&](wxCommandEvent&){vectors.reset();vector_save->Enable(false);refresh();});
+            alternate->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){refresh();});
+            auto save_geometry=[&](bool vector){
+                if(!stack||!current()||(vector&&!vectors))return;
+                std::string destination;wxString smoke,requested,model;
+                const char* env=vector?"ENTROPY_WORKSPACE_SMOKE_VARIABLE_VECTOR":"ENTROPY_WORKSPACE_SMOKE_VARIABLE_CSV";
+                const char* name=vector?"workspace-variable-vectors.csv":"workspace-variable-layers.csv";
+                if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&wxGetEnv(env,&requested)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)){
+                    wxUnsetEnv(env);const auto path=into_path(requested);
+                    if(path.parent_path()==into_path(model).parent_path()&&path.filename()==name)destination=into_u8(requested);
+                }
+                if(destination.empty()){
+                    wxFileDialog file(&dialog,_L("Export variable layer CSV"),"",from_u8(name),"CSV (*.csv)|*.csv",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                    if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());
+                }
+                const auto target=into_path(from_u8(destination));const auto temp=target.parent_path()/boost::filesystem::unique_path("sla-variable-%%%%-%%%%.tmp");
+                try{const auto bytes=vector?vectors->csv():stack->csv();
+                    std::ofstream out(std::filesystem::u8path(temp.string()),std::ios::binary|std::ios::trunc);out.write(bytes.data(),std::streamsize(bytes.size()));out.close();
+                    if(!out)throw std::runtime_error("Cannot write variable geometry CSV.");
+                    const auto error=Slic3r::rename_file(temp.string(),destination);if(error)throw std::runtime_error(error.message());
+                    status->SetLabel(_L("Variable geometry CSV saved. Not a printer job."));
+                }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));}
+            };
+            csv->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){save_geometry(false);});
+            vector_save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){save_geometry(true);});
+            dialog.ShowModal();
+        });
+
         auto* laser_workspace=new wxButton(workspace,wxID_ANY,_L("Laser SLA analysis workspace"));
         laser_workspace->SetName("entropy-sla-laser-workspace");
         workspace_sizer->Add(laser_workspace,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
@@ -7107,7 +7298,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(laser_workspace->IsShown()!=visible){laser_workspace->Show(visible);workspace->Layout();}
             evt.Enable(visible);
         });
-        laser_workspace->Bind(wxEVT_BUTTON,[this,arc_check,arc_config,laser_vectors,exposure_ready](wxCommandEvent&){
+        laser_workspace->Bind(wxEVT_BUTTON,[this,arc_check,arc_config,laser_vectors,variable_vectors,exposure_ready](wxCommandEvent&){
             if(!m_plater||m_plater->printer_technology()!=ptSLA)return;
             wxButton* selected=nullptr;
             {
@@ -7134,6 +7325,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 };
                 section(_L("Native slice vector geometry"),_L("Analyze current plate contours and hatch lines in scene millimeters; export neutral geometry only."),
                     "entropy-sla-laser-workspace-native",laser_vectors,ready);
+                section(_L("Variable layer physical geometry"),_L("Plan shared layer heights, inspect real cross sections and export neutral layer statistics and vectors."),
+                    "entropy-sla-laser-workspace-variable",variable_vectors,ready);
                 section(_L("Original ARC job evidence"),_L("Inspect original raw XY records, layer paths and statistics. Raw coordinates are not calibrated scene millimeters."),
                     "entropy-sla-laser-workspace-arc",arc_check,true);
                 section(_L("Factory and controller source evidence"),_L("Compare the original configuration files without applying, rewriting or transmitting settings."),
@@ -7144,7 +7337,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(dialog.ShowModal()!=wxID_OK)selected=nullptr;
             }
             if(!selected||!m_plater||m_plater->printer_technology()!=ptSLA)return;
-            if(selected==laser_vectors&&!exposure_ready())return;
+            if((selected==laser_vectors||selected==variable_vectors)&&!exposure_ready())return;
             // End the selector before launching the existing native dialog.
             // The selection cannot accidentally invoke an unrelated tool.
             wxCommandEvent launch(wxEVT_BUTTON,selected->GetId());launch.SetEventObject(selected);

@@ -45231,3 +45231,72 @@ msgstr "官方 Prusa 机型使用两档已配置的周期参数。"
 
 msgid "This offline timing profile is only defined for supported official Prusa models."
 msgstr "该离线估时配置仅适用于受支持的官方 Prusa 机型。"
+
+msgid "Variable layer SLA analysis"
+msgstr "可变层高 SLA 分析"
+
+msgid "One physical Z schedule for models, hollow cavities, drain holes, supports and pads. Geometry analysis only; not calibrated exposure, laser power or a printer job."
+msgstr "模型、掏空、排液孔、支撑和底筏共用物理 Z 层计划。仅几何分析，不是标定曝光、激光功率或打印作业。"
+
+msgid "Minimum layer height (mm)"
+msgstr "最小层高 (mm)"
+
+msgid "Maximum layer height (mm)"
+msgstr "最大层高 (mm)"
+
+msgid "Adhesion height (mm)"
+msgstr "粘附层高 (mm)"
+
+msgid "First layer height (mm)"
+msgstr "首层层高 (mm)"
+
+msgid "Allowed heights: 0.025 / 0.03 / 0.05 / 0.10 / 0.15 mm."
+msgstr "可选层高：0.025 / 0.03 / 0.05 / 0.10 / 0.15 mm。"
+
+msgid "Geometry quality (%)"
+msgstr "几何质量 (%)"
+
+msgid "Adhesion layers"
+msgstr "粘附层数"
+
+msgid "Preserve finest local height"
+msgstr "保留局部最细层高"
+
+msgid "Manual zones: bottom, top, height (mm), one per line; leave empty for automatic."
+msgstr "手动区间：底部、顶部、层高 (mm)，每行一组；留空自动。"
+
+msgid "Calculate actual variable sections"
+msgstr "计算实际变层剖面"
+
+msgid "Export variable layer CSV"
+msgstr "导出可变层高 CSV"
+
+msgid "Recalculate actual variable sections after changing layer settings."
+msgstr "层高设置已变更，请重新计算实际剖面。"
+
+msgid "Chart: cyan layer height, gold merged area, magenta selected Z. Preview: gold model, magenta support, green pad, cyan fill."
+msgstr "图表：青色层高、金色合并面积、紫色选中 Z。预览：金色模型、紫色支撑、绿色底筏、青色填充。"
+
+msgid "Variable geometry layers"
+msgstr "可变几何层数"
+
+msgid "Selected physical layer"
+msgstr "选中物理层"
+
+msgid "Model / support / pad / merged area"
+msgstr "模型 / 支撑 / 底筏 / 合并面积"
+
+msgid "Merged geometry volume / peak area"
+msgstr "合并几何体积 / 峰值面积"
+
+msgid "Variable layer geometry ready. Not a printer job."
+msgstr "可变层几何已就绪。非打印作业。"
+
+msgid "Variable geometry CSV saved. Not a printer job."
+msgstr "已保存可变层几何 CSV。非打印作业。"
+
+msgid "Variable layer physical geometry"
+msgstr "可变层高物理几何"
+
+msgid "Plan shared layer heights, inspect real cross sections and export neutral layer statistics and vectors."
+msgstr "统一规划层高，查看真实剖面，导出中性层统计及矢量。"

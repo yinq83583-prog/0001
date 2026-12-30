@@ -9601,6 +9601,7 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     REQUIRE(solid.sections.size()==solid.schedule.layers.size());CHECK(solid.sections.size()>fixed.layers.size());
     CHECK(solid.model_volume_mm3==Catch::Approx(8000.).margin(2.));CHECK(solid.merged_volume_mm3==Catch::Approx(solid.model_volume_mm3));
     CHECK(solid.support_volume_mm3==0.);CHECK(solid.pad_volume_mm3==0.);
+    const auto csv=solid.csv();CHECK(csv.find("planning_only")!=std::string::npos);CHECK(size_t(std::count(csv.begin(),csv.end(),'\n'))==solid.sections.size()+1);
     for(const auto& row:solid.sections)CHECK(row.model_area_mm2==Catch::Approx(400.).margin(.01));
     CHECK(print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp==stamp);
     CHECK(print.print_report().layers.size()==fixed.layers.size());

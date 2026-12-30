@@ -10342,6 +10342,53 @@ void GUI_App::post_init()
                         if(sla::decode_variable_workspace(workspace_plate->variable_sla_workspace()).auxiliary!=auxiliary)
                             throw std::runtime_error("Actual variable SLA offline plate auxiliary inputs were not persisted by the real OK action.");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA offline timing JSON matched native planning, layers="<<actual_3d.sections.size();
+                        const std::string layer_range=std::to_string(view_layer+1)+","+std::to_string(view_layer+1)+",4,2,0,12,25,8";
+                        auto range_vectors=state.vectors;range_vectors.overrides=sla::parse_variable_overrides(layer_range);
+                        const auto expected_range=sla::inspect_variable_process(actual_3d,range_vectors,refs);
+                        if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_PROCESS",from_path(process_file)))throw std::runtime_error("Variable layer range smoke destination failed.");
+                        auto range_checked=std::make_shared<bool>(false);
+                        CallAfter([this,range_checked,wait_variable,layer_range]{
+                            auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));if(!parent)return;
+                            auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);
+                            auto* open=wxWindow::FindWindowByName("entropy-sla-variable-process",parent);
+                            auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                            if(calc&&open){
+                                click(calc);
+                                if(wait_variable(parent,true)&&open->IsEnabled()){
+                                    CallAfter([range_checked,layer_range]{
+                                        auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-process-dialog"));if(!dlg)return;
+                                        auto* input=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-process-overrides",dlg));
+                                        auto* review=wxWindow::FindWindowByName("entropy-sla-variable-process-review",dlg);
+                                        auto* summary=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-process-summary",dlg));
+                                        auto* save=wxWindow::FindWindowByName("entropy-sla-variable-process-save",dlg);
+                                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-process-status",dlg));
+                                        auto* ok=wxWindow::FindWindowById(wxID_OK,dlg);
+                                        auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                        if(input&&review&&summary&&save&&status&&ok){
+                                            input->SetValue(from_u8(layer_range));click(review);
+                                            if(save->IsEnabled()&&summary->GetValue().Contains(_L("Overridden / partially configured layers")+": 1 / 0")){
+                                                click(save);*range_checked=status->GetLabel().Contains(_L("Offline profile CSV saved. Not a printer job."));
+                                                if(*range_checked){click(ok);return;}
+                                            }
+                                        }
+                                        dlg->EndModal(wxID_CANCEL);
+                                    });
+                                    click(open);
+                                }
+                            }
+                            if(*range_checked){auto* ok=wxWindow::FindWindowById(wxID_OK,parent);if(ok){click(ok);return;}}
+                            *range_checked=false;parent->EndModal(wxID_CANCEL);
+                        });
+                        wxCommandEvent range_click(wxEVT_BUTTON,variable_button->GetId());range_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(range_click);
+                        const auto range_saved=sla::decode_variable_workspace(workspace_plate->variable_sla_workspace());
+                        if(!*range_checked||read(process_file)!=expected_range.csv()||range_saved.overrides!=layer_range||range_saved.vectors.overrides.size()!=1)
+                            throw std::runtime_error("Actual physical layer override CSV or real plate persistence did not match native plan.");
+                        const auto repeated_scene=sla::variable_preview_scene(actual_3d,view_layer,range_saved.vectors,false,30,sla::VariablePreviewColor::FillPower,refs);
+                        const auto range_plan=sla::variable_laser_layer(actual_3d,view_layer,range_saved.vectors);
+                        if(repeated_scene.paths.size()!=4*(range_plan.contours.size()+range_plan.hatches.size())||range_plan.geometry_passes!=4)
+                            throw std::runtime_error("Actual physical range repeat path count differs from unique native vector geometry.");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual physical layer override repeat metadata and CSV verified, layers="<<actual_3d.sections.size();
+
 
 
 

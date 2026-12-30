@@ -92,7 +92,7 @@ inline VariableOfflineRow variable_offline_row(const VariableProcessRow& process
         if(v){if(!std::isfinite(*v)||*v<0.)throw SlicingError("Invalid auxiliary timing estimate.");row.known_auxiliary_seconds+=*v;}
         else ++row.missing_auxiliary;
     }
-    if(row.missing_auxiliary==0&&process.scan_only_seconds)row.configured_phase_sum_seconds=row.known_auxiliary_seconds+*process.scan_only_seconds;
+    if(row.missing_auxiliary==0&&process.profile&&process.scan_only_seconds)row.configured_phase_sum_seconds=row.known_auxiliary_seconds+*process.scan_only_seconds;
     return row;
 }
 inline VariableOfflineReport inspect_variable_offline_plan(const VariableSLAStack& stack,const VariableLaserOptions& vectors,
@@ -130,6 +130,8 @@ inline std::string export_variable_offline_json(const VariableSLAStack& stack,co
         {"down_distance_mm",optional(p.down_distance_mm)},{"down_speed_mm_s",optional(p.down_speed_mm_s)},
         {"wait_s",optional(p.wait_seconds)},{"level_s",optional(p.level_seconds)},{"recoat_s",optional(p.recoat_seconds)},
         {"pump_s",optional(p.pump_seconds)},{"pump_every",p.pump_every?nlohmann::json(*p.pump_every):nlohmann::json(nullptr)}});
+    nlohmann::json override_rows=nlohmann::json::array();
+    for(const auto& r:vectors.overrides){nlohmann::json refs=nlohmann::json::array();for(const auto& v:r.values)refs.push_back(optional(v));override_rows.push_back({{"first",r.first},{"last",r.last},{"passes",r.passes?nlohmann::json(*r.passes):nlohmann::json(nullptr)},{"reference_fields",refs}});}
     const nlohmann::json root={
         {"schema","entropy.variable_sla.offline_plan.v1"},{"planningOnly",true},{"notPrinterJob",true},
         {"note","Explicit input assumptions and actual neutral geometry only. Not calibrated; incomplete phases remain null. No device commands; no real acceleration, sensor delays or actual print duration."},
@@ -139,9 +141,9 @@ inline std::string export_variable_offline_json(const VariableSLAStack& stack,co
         {"vector_settings",{{"spacing_mm",vectors.spacing_mm},{"angle_degrees",vectors.angle_degrees},{"concentric",vectors.concentric},
             {"grid",vectors.grid},{"alternate",vectors.alternate},{"density_percent",vectors.density_percent},{"contour_passes",vectors.contour_passes},
             {"contour_gap_mm",vectors.contour_gap_mm},{"short_threshold_mm",vectors.short_threshold_mm},{"first_layer_passes",vectors.first_layer_passes}}},
-        {"auxiliary_assumptions",timing},
+        {"auxiliary_assumptions",timing},{"physical_layer_overrides",override_rows},
         {"summary",{{"layers",count},{"explicit_process_layers",report.process.explicit_rows+report.process.zero_power},{"zero_power_layers",report.process.zero_power},
-            {"missing_process_layers",report.process.missing},{"complete_input_layers",report.complete_input_layers},{"missing_input_layers",report.missing_input_layers},
+            {"missing_process_layers",report.process.missing},{"partial_process_layers",report.process.partial},{"overridden_layers",report.process.overridden},{"complete_input_layers",report.complete_input_layers},{"missing_input_layers",report.missing_input_layers},
             {"missing_auxiliary_phases",report.missing_auxiliary_phases},{"known_scan_only_s",report.process.known_scan_only_seconds},
             {"known_auxiliary_s",report.known_auxiliary_seconds},{"known_configured_phase_sum_s",report.known_phase_seconds}}}
     };
@@ -153,8 +155,10 @@ inline std::string export_variable_offline_json(const VariableSLAStack& stack,co
         const auto plan=variable_laser_layer(stack,i,vectors);const size_t work=plan.contours.size()+plan.hatches.size();
         if(work>segment_limit-segments)throw SlicingError("Variable offline JSON exceeds vector segment budget.");segments+=work;
         nlohmann::json metadata=nullptr;
-        if(process.profile){const auto& p=*process.profile;metadata={{"exposure_s",p.exposure_seconds},{"fill_power_percent",p.fill_power_percent},
-            {"fill_speed_mm_s",p.fill_speed_mm_s},{"contour_power_percent",p.contour_power_percent},{"contour_speed_mm_s",p.contour_speed_mm_s}};}
+        if(std::any_of(process.references.begin(),process.references.end(),[](const auto& v){return bool(v);})){
+            metadata={{"exposure_s",optional(process.references[0])},{"fill_power_percent",optional(process.references[1])},
+                {"fill_speed_mm_s",optional(process.references[2])},{"contour_power_percent",optional(process.references[3])},{"contour_speed_mm_s",optional(process.references[4])}};
+        }
         nlohmann::json contour=nlohmann::json::array(),fill=nlohmann::json::array();
         auto segment=[](const SLALaserVectorSegment& v){return nlohmann::json::array({v.start.x(),v.start.y(),v.end.x(),v.end.y()});};
         for(const auto& v:plan.contours)contour.push_back(segment(v));
@@ -163,8 +167,8 @@ inline std::string export_variable_offline_json(const VariableSLAStack& stack,co
             {"layer",i+1},{"bottom_mm",layer.bottom_mm},{"top_mm",layer.top_mm},{"sample_z_mm",layer.sample_mm},{"height_mm",layer.height_mm},
             {"role",layer.adhesion?"adhesion":"normal"},{"manual_zone",layer.manual},
             {"area_mm2",{{"model",section.model_area_mm2},{"support",section.support_area_mm2},{"pad",section.pad_area_mm2},{"merged",section.merged_area_mm2}}},
-            {"profile_status",process.status==VariableProcessStatus::Missing?"missing":process.status==VariableProcessStatus::ZeroPower?"zero_power":"explicit_uncalibrated"},
-            {"process_reference",metadata},{"scan_only_s",optional(process.scan_only_seconds)},
+            {"profile_status",process.status==VariableProcessStatus::Missing?"missing":process.status==VariableProcessStatus::Partial?"partial":process.status==VariableProcessStatus::ZeroPower?"zero_power":"explicit_uncalibrated"},
+            {"process_reference",metadata},{"range_first",process.override_first?nlohmann::json(process.override_first):nlohmann::json(nullptr)},{"range_last",process.override_last?nlohmann::json(process.override_last):nlohmann::json(nullptr)},{"scan_only_s",optional(process.scan_only_seconds)},
             {"auxiliary_s",{{"up",optional(auxrow.auxiliary_seconds[0])},{"down",optional(auxrow.auxiliary_seconds[1])},{"wait",optional(auxrow.auxiliary_seconds[2])},
                  {"liquid_level",optional(auxrow.auxiliary_seconds[3])},{"recoat",optional(auxrow.auxiliary_seconds[4])},{"pump",optional(auxrow.auxiliary_seconds[5])}}},
             {"missing_auxiliary_phases",auxrow.missing_auxiliary},{"known_auxiliary_s",auxrow.known_auxiliary_seconds},{"configured_phase_sum_s",optional(auxrow.configured_phase_sum_seconds)},

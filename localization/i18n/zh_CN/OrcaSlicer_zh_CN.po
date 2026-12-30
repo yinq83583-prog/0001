@@ -45801,3 +45801,21 @@ msgstr "已恢复本地导入参考值，未更改硬件设置。"
 
 msgid "Offline profile JSON saved. Not a printer job."
 msgstr "已保存离线机型 JSON，不是打印作业。"
+
+msgid "Physical layer overrides: first, last (inclusive, one-based), passes (1–100), exposure s, fill power %, fill speed mm/s, contour power %, contour speed mm/s. '-' inherits the exact role/thickness entry or stays unknown. Ranges may not overlap or exceed actual layers."
+msgstr "实际物理层区间覆盖：开始层、结束层（含首尾，从第1层计）、扫描次数（1–100）、曝光秒、填充功率%、填充速度mm/s、轮廓功率%、轮廓速度mm/s。'-' 继承对应层类型/层厚的参考值，若无则保留未知。区间不得重叠或超出实际层数。"
+
+msgid "Overridden / partially configured layers"
+msgstr "区间覆盖 / 部分配置层数"
+
+msgid "Explicit physical layer ranges"
+msgstr "明确物理层区间"
+
+msgid "Partial reference"
+msgstr "部分参考值"
+
+msgid "Inherit"
+msgstr "继承"
+
+msgid "passes"
+msgstr "次扫描"

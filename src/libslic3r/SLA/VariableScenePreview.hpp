@@ -52,10 +52,11 @@ inline VariablePreviewBounds variable_preview_bounds(const VariableSLAStack& sta
     return bounds;
 }
 inline std::optional<double> variable_preview_scalar(const VariableSLALayer& l,VariablePreviewColor mode,
-    const std::vector<VariableProcessProfile>& profiles)
+    const std::vector<VariableProcessProfile>& profiles,const VariableLayerOverride* override=nullptr)
 {
     if(mode==VariablePreviewColor::Component)return {};
     if(mode==VariablePreviewColor::Thickness)return l.height_mm;
+    if(override){const auto idx=mode==VariablePreviewColor::Exposure?0:mode==VariablePreviewColor::FillPower?1:2;if(override->values[idx])return override->values[idx];}
     const int height=variable_process_height_um(l.height_mm);
     const auto p=std::find_if(profiles.begin(),profiles.end(),[&](const auto& v){
         return v.adhesion==l.adhesion&&variable_process_height_um(v.height_mm)==height;});
@@ -79,7 +80,7 @@ inline VariablePreviewScene variable_preview_scene(const VariableSLAStack& stack
     out.displayed_layers.push_back(selected);
     for(const auto idx:out.displayed_layers){
         const auto& layer=stack.schedule.layers[idx];const auto& row=stack.sections[idx];
-        const auto scalar=variable_preview_scalar(layer,color,profiles);
+        const auto scalar=variable_preview_scalar(layer,color,profiles,variable_override_at(vector.overrides,idx));
         auto add=[&](const std::array<Vec3d,3>& vertices,VariablePreviewRole type){
             if(out.triangles.size()>=triangle_limit)throw SlicingError("Variable SLA 3D preview exceeds display triangle budget; reduce history.");
             for(const auto& v:vertices)if(!v.allFinite())throw SlicingError("Invalid variable SLA preview facet.");
@@ -109,12 +110,17 @@ inline VariablePreviewScene variable_preview_scene(const VariableSLAStack& stack
     }
     const auto plan=variable_laser_layer(stack,selected,vector);
     const double z=stack.schedule.layers[selected].sample_mm;
+    const size_t unique_paths=plan.contours.size()+plan.hatches.size();
+    if(unique_paths&&plan.geometry_passes>200000/unique_paths)throw SlicingError("Repeated layer path preview exceeds display budget.");
+    out.paths.reserve(unique_paths*plan.geometry_passes);
+    for(size_t pass=0;pass<plan.geometry_passes;++pass){
     for(const auto& v:plan.contours)out.paths.push_back({Vec3d(v.start.x(),v.start.y(),z),Vec3d(v.end.x(),v.end.y(),z),VariablePreviewRole::Contour});
     for(size_t i=0;i<plan.hatches.size();++i){
         const auto& v=plan.hatches[i];
         const auto role=plan.is_short_fill(v)?VariablePreviewRole::ShortFill:
             plan.grid&&i>=plan.grid_primary_segments?VariablePreviewRole::CrossFill:VariablePreviewRole::Fill;
         out.paths.push_back({Vec3d(v.start.x(),v.start.y(),z),Vec3d(v.end.x(),v.end.y(),z),role});
+    }
     }
     return out;
 }

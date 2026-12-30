@@ -9798,6 +9798,37 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     CHECK(no_json.at("layers").at(selected).at("auxiliary_s").at("up").is_null());
     CHECK(no_json.at("layers").at(selected).at("configured_phase_sum_s").is_null());
     CHECK_THROWS_AS(sla::export_variable_offline_json(supported,vectors,{reference},timing,[&](size_t i,size_t){return i<supported.sections.size()+1;}),SlicingError);
+    REQUIRE(selected>2);
+    auto over=vectors;
+    const std::string ranges="1,1,-,-,-,10,-,8\n"+std::to_string(selected)+","+std::to_string(selected+1)+",4,2,0,20,25,10";
+    over.overrides=sla::parse_variable_overrides(ranges);REQUIRE(over.overrides.size()==2);
+    const auto r=sla::inspect_variable_process(supported,over,{});
+    CHECK(r.overridden==3);CHECK(r.partial==1);CHECK(r.zero_power==2);
+    CHECK(r.layers.front().status==sla::VariableProcessStatus::Partial);CHECK_FALSE(r.layers.front().profile);REQUIRE(r.layers.front().scan_only_seconds);
+    REQUIRE(r.layers[selected].profile);CHECK(r.layers[selected].profile->fill_power_percent==0.);
+    CHECK(r.layers[selected].override_first==selected);CHECK(r.layers[selected].override_last==selected+1);
+    CHECK(r.layers[selected].geometry_passes==4);CHECK(r.layers[selected-2].geometry_passes==1);
+    const auto repeated=sla::variable_laser_layer(supported,selected,over);
+    CHECK(repeated.geometry_passes==4);CHECK(repeated.contour_length_mm==Catch::Approx(expected_paths.contour_length_mm));
+    CHECK(repeated.hatches.size()==expected_paths.hatches.size());CHECK(repeated.weighted_fill_length_mm()==Catch::Approx(4.*repeated.hatch_length_mm));
+    REQUIRE(r.layers[selected].scan_only_seconds);
+    CHECK(*r.layers[selected].scan_only_seconds==Catch::Approx(repeated.weighted_contour_length_mm()/10.+repeated.weighted_fill_length_mm()/20.));
+    CHECK(r.csv().find("range_first,range_last,geometry_passes")!=std::string::npos);
+    const auto repeated_scene=sla::variable_preview_scene(supported,selected,over,false,20,sla::VariablePreviewColor::FillPower,{});
+    CHECK(repeated_scene.paths.size()==4*(expected_paths.contours.size()+expected_paths.hatches.size()));
+    REQUIRE_FALSE(repeated_scene.triangles.empty());REQUIRE(repeated_scene.triangles.front().scalar);
+    CHECK(*repeated_scene.triangles.front().scalar==0.);
+    const auto repeated_json=nlohmann::json::parse(sla::export_variable_offline_json(supported,over,{},{}));
+    CHECK(repeated_json.at("layers").at(selected).at("neutral_vectors").at("geometry_passes")==4);
+    CHECK(repeated_json.at("layers").at(selected).at("range_first")==selected);
+    CHECK(repeated_json.at("layers").at(0).at("profile_status")=="partial");
+    CHECK(repeated_json.at("layers").at(0).at("process_reference").at("fill_power_percent").is_null());
+    CHECK(repeated_json.at("layers").at(0).at("process_reference").at("fill_speed_mm_s")==10.);
+    CHECK_THROWS_AS(sla::parse_variable_overrides("1,2,2,-,-,-,-,-\n2,3,3,-,-,-,-,-"),SlicingError);
+    CHECK_THROWS_AS(sla::parse_variable_overrides("1,2,0,-,-,-,-,-"),SlicingError);
+    auto beyond=over;beyond.overrides.back().last=supported.sections.size()+1;
+    CHECK_THROWS_AS(sla::inspect_variable_process(supported,beyond,{}),SlicingError);
+
 
 }
 
@@ -9810,11 +9841,13 @@ TEST_CASE("Plate local variable SLA analysis settings survive actual native two 
     a.vectors.contour_passes=2;a.vectors.contour_gap_mm=.3;a.vectors.short_threshold_mm=4.;a.vectors.first_layer_passes=3;
     a.profiles="A,0.05,2,0,10,25,8\nN,0.03,3,40,12,20,9";
     a.auxiliary="A,0,-,2,1,3,0,1,2,2";
+    a.overrides="2,3,4,2,0,20,25,10";a.vectors.overrides=parse_variable_overrides(a.overrides);
     b.layers.quality=.23;b.vectors.concentric=true;b.vectors.spacing_mm=1.1;b.profiles="";
     const auto first=encode_variable_workspace(a),second=encode_variable_workspace(b);
     CHECK(first!=second);CHECK(encode_variable_workspace(decode_variable_workspace(first))==first);
     CHECK(decode_variable_workspace(first).auxiliary==a.auxiliary);
-    auto legacy=nlohmann::json::parse(first);legacy["version"]=1;legacy.erase("auxiliary");
+    auto legacy=nlohmann::json::parse(first);legacy["version"]=1;legacy.erase("auxiliary");legacy.erase("overrides");
+    auto v2=nlohmann::json::parse(first);v2["version"]=2;v2.erase("overrides");CHECK(decode_variable_workspace(v2.dump()).auxiliary==a.auxiliary);CHECK(decode_variable_workspace(v2.dump()).overrides.empty());
     CHECK(decode_variable_workspace(legacy.dump()).auxiliary.empty());
     CHECK(decode_variable_workspace(legacy.dump()).profiles==a.profiles);
     CHECK(decode_variable_workspace(first).profiles==a.profiles);CHECK(decode_variable_workspace(second).vectors.concentric);
@@ -9843,6 +9876,8 @@ TEST_CASE("Plate local variable SLA analysis settings survive actual native two 
     CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).layers.zones.front().top_mm==Catch::Approx(1.2));
     CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).profiles.find("2,0,10")!=std::string::npos);
     CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).auxiliary==a.auxiliary);
+    CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).overrides==a.overrides);
+    REQUIRE(decode_variable_workspace(plates[0]->variable_sla_workspace).vectors.overrides.size()==1);
     CHECK(decode_variable_workspace(plates[1]->variable_sla_workspace).vectors.concentric);
     CHECK_FALSE(loaded.has("entropy_variable_sla_workspace_v1"));CHECK_FALSE(plates[0]->config.has("entropy_variable_sla_workspace_v1"));
     REQUIRE(reopened.objects.size()==2);

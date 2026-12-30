@@ -2,6 +2,7 @@
 // Neutral full-stack variable-Z vector geometry. Neither a calibrated
 // exposure profile nor a device command stream.
 #include "libslic3r/SLA/VariableLayerPlan.hpp"
+#include "libslic3r/SLA/VariableLayerOverrides.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Zipper.hpp"
 #include <functional>
@@ -11,6 +12,7 @@ struct VariableLaserOptions {
     double spacing_mm=.5,angle_degrees=0.,contour_gap_mm=.4,density_percent=100.,short_threshold_mm=0.;
     size_t contour_passes=1,first_layer_passes=1;
     bool alternate=false,concentric=false,grid=false;
+    std::vector<VariableLayerOverride> overrides;
 };
 inline SLALaserVectorPlan variable_laser_layer(const VariableSLAStack& stack,size_t i,const VariableLaserOptions& o)
 {
@@ -18,12 +20,14 @@ inline SLALaserVectorPlan variable_laser_layer(const VariableSLAStack& stack,siz
         throw SlicingError("Invalid variable SLA vector layer.");
     if((o.concentric&&(o.grid||o.alternate))||(o.grid&&o.alternate)||o.first_layer_passes<1||o.first_layer_passes>10)
         throw SlicingError("Invalid variable SLA geometric mode or first-layer repetition.");
+    validate_variable_overrides(o.overrides,stack.sections.size());
     const double angle=o.concentric?0.:sla_laser_vector_angle(o.angle_degrees,o.alternate,i);
     auto plan=plan_sla_laser_section(stack.sections[i].merged,o.spacing_mm,angle,o.concentric,o.contour_passes,
                                      o.contour_gap_mm,o.grid,o.density_percent,o.short_threshold_mm);
     plan.layer_index=i;plan.z_mm=stack.schedule.layers[i].sample_mm;
     plan.first_layer_passes_requested=o.first_layer_passes;
     plan.geometry_passes=i==0?o.first_layer_passes:1;
+    if(const auto* r=variable_override_at(o.overrides,i);r&&r->passes)plan.geometry_passes=*r->passes;
     return plan;
 }
 inline SLALaserVectorStackSummary export_variable_laser_stack(const VariableSLAStack& stack,Zipper& zip,

@@ -868,7 +868,7 @@ ExPolygons read_svg_grid_geometry(const RestrictedSvgXML& xml)
         }
         if(open)fail();
     }
-    auto result=union_ex(rings,ClipperLib::pftNonZero);
+    auto result=union_ex(rings,pftNonZero);
     if(!rings.empty()&&result.empty())throw FileIOError(I18N::translate("Invalid empty SVG exposure geometry."));
     return result;
 }

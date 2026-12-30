@@ -45483,3 +45483,24 @@ msgstr "离线几何规划报告已就绪。不是打印机作业文件。"
 
 msgid "Offline planning JSON saved. Not a printer job."
 msgstr "离线规划 JSON 已保存。不是打印机作业文件。"
+
+msgid "SLA laser"
+msgstr "SLA 激光"
+
+msgid "LCD resin"
+msgstr "LCD 光固化"
+
+msgid "FDM workspace"
+msgstr "FDM 工作区"
+
+msgid "SLA laser workspace: geometry and offline planning only"
+msgstr "SLA 激光工作区：几何与离线工艺规划"
+
+msgid "LCD workspace: raster exposure and printer files"
+msgstr "LCD 工作区：像素曝光与打印机文件"
+
+msgid "Export LCD file"
+msgstr "导出 LCD 打印文件"
+
+msgid "Laser analysis"
+msgstr "激光切片规划"

@@ -691,25 +691,46 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
 
     if (wxGetApp().is_editor()) {
-        auto* workspace = new wxPanel(this, wxID_ANY);
+        m_entropy_laser_sla_workspace=wxGetApp().app_config->get("entropy_resin_workspace")=="laser";
+        auto* selector = new wxPanel(this, wxID_ANY);
+        selector->SetName("entropy-workspace-selector");
+        auto* selector_sizer = new wxBoxSizer(wxHORIZONTAL);
+        auto* workspace = new wxScrolledWindow(this, wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxBORDER_NONE);
+        workspace->SetName("entropy-resin-tools");
+        workspace->SetScrollRate(FromDIP(12),0);
+        workspace->SetMinSize(wxSize(FromDIP(80),FromDIP(54)));
         auto* workspace_sizer = new wxBoxSizer(wxHORIZONTAL);
-        auto add_workspace = [this, workspace, workspace_sizer](const wxString& label, PrinterTechnology target) {
-            auto* button = new wxButton(workspace, wxID_ANY, label);
-            button->SetName(target == ptFFF ? "entropy-workspace-fdm" : "entropy-workspace-sla");
-            workspace_sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
-            button->Bind(wxEVT_UPDATE_UI, [this, target](wxUpdateUIEvent& event) {
-                event.Enable(m_plater && wxGetApp().preset_bundle &&
-                    !m_plater->is_background_process_slicing() &&
-                    !m_plater->only_gcode_mode() && !m_plater->using_exported_file() &&
-                    m_plater->printer_technology() != target);
-            });
-            button->Bind(wxEVT_BUTTON, [this, target](wxCommandEvent&) {
-                if (!m_plater || !wxGetApp().preset_bundle || !can_add_models() ||
-                    !m_plater->get_ui_job_worker().is_idle())
+        auto can_switch=[this](){
+            return m_plater&&wxGetApp().preset_bundle&&!m_plater->is_background_process_slicing()
+                &&!m_plater->is_export_gcode_scheduled()&&!m_plater->only_gcode_mode()&&!m_plater->using_exported_file()
+                &&m_plater->get_ui_job_worker().is_idle();
+        };
+        auto add_workspace = [this,selector,selector_sizer,workspace,can_switch](const wxString& label, const wxString& name, PrinterTechnology target,bool laser) {
+            auto* button = new wxButton(selector, wxID_ANY, label);
+            button->SetName(name);
+            selector_sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+            auto active=[this,target,laser](){
+                return m_plater&&m_plater->printer_technology()==target&&(target!=ptSLA||m_entropy_laser_sla_workspace==laser);
+            };
+            button->Bind(wxEVT_UPDATE_UI,[can_switch,active](wxUpdateUIEvent& event){event.Enable(can_switch()&&!active());});
+            button->Bind(wxEVT_BUTTON,[this,target,laser,active,can_switch,selector,workspace](wxCommandEvent&){
+                if(!can_switch()||active()||!can_add_models())return;
+                // Same native resin geometry; switching the output workspace never
+                // changes model/support objects, preset, active plate or slice cache.
+                if(m_plater->printer_technology()==ptSLA&&target==ptSLA){
+                    if(auto* canvas=m_plater->get_view3D_canvas3D())
+                        if(canvas->get_gizmos_manager().is_in_editing_mode(false))return;
+                    m_entropy_laser_sla_workspace=laser;
+                    wxGetApp().app_config->set("entropy_resin_workspace",laser?"laser":"lcd");
+                    refresh_entropy_workspace_actions();
+                    selector->UpdateWindowUI(wxUPDATE_UI_RECURSE);
+                    workspace->UpdateWindowUI(wxUPDATE_UI_RECURSE);
+                    workspace->FitInside();workspace->Scroll(0,0);
+                    Layout();
                     return;
-                auto* printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER);
-                if (!printer_tab || m_plater->printer_technology() == target)
-                    return;
+                }
+                auto* printer_tab=wxGetApp().get_tab(Preset::TYPE_PRINTER);
+                if(!printer_tab)return;
                 if (target == ptSLA && !wxGetApp().may_switch_to_SLA_preset(_L("Print technology")))
                     return;
                 wxArrayString labels;
@@ -760,6 +781,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 if (printers.get_edited_preset().printer_technology() != target)
                     return;
+                if(target == ptSLA){
+                    m_entropy_laser_sla_workspace=laser;
+                    wxGetApp().app_config->set("entropy_resin_workspace",laser?"laser":"lcd");
+                }
                 BOOST_LOG_TRIVIAL(info) << "Workspace switch: preset selected; apply configuration";
                 wxGetApp().preset_bundle->physical_printers.unselect_printer();
                 m_plater->on_config_change(wxGetApp().preset_bundle->full_config());
@@ -771,11 +796,27 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 BOOST_LOG_TRIVIAL(info) << "Workspace switch: scene refreshed";
                 if (m_tabpanel)
                     m_tabpanel->SelectPageByName(TAB_ID_PREPARE);
+                refresh_entropy_workspace_actions();
+                selector->UpdateWindowUI(wxUPDATE_UI_RECURSE);
+                workspace->UpdateWindowUI(wxUPDATE_UI_RECURSE);
+                workspace->FitInside();workspace->Scroll(0,0);
                 BOOST_LOG_TRIVIAL(info) << "Workspace switch: complete";
             });
         };
-        add_workspace(_L("FDM"), ptFFF);
-        add_workspace(_L("SLA / LCD"), ptSLA);
+        add_workspace(_L("FDM"),"entropy-workspace-fdm",ptFFF,false);
+        add_workspace(_L("SLA laser"),"entropy-workspace-sla",ptSLA,true);
+        add_workspace(_L("LCD resin"),"entropy-workspace-lcd",ptSLA,false);
+        auto* mode_text=new wxStaticText(selector,wxID_ANY,"");
+        mode_text->SetName("entropy-workspace-mode-status");
+        selector_sizer->Add(mode_text,1,wxALIGN_CENTER_VERTICAL|wxLEFT,FromDIP(8));
+        mode_text->Bind(wxEVT_UPDATE_UI,[this,selector,mode_text,workspace](wxUpdateUIEvent&){
+            const wxString mode=!m_plater||m_plater->printer_technology()!=ptSLA?_L("FDM workspace"):
+                is_entropy_laser_sla_workspace()?_L("SLA laser workspace: geometry and offline planning only"):_L("LCD workspace: raster exposure and printer files");
+            const bool resin=m_plater&&m_plater->printer_technology()==ptSLA;
+            if(workspace->IsShown()!=resin){workspace->Show(resin);Layout();}
+            if(mode_text->GetLabel()!=mode){mode_text->SetLabel(mode);selector->Layout();}
+        });
+        selector->SetSizer(selector_sizer);sizer->Add(selector,0,wxEXPAND);
         // Invoke the existing native resin backend on the selected model.
         auto add_resin_action = [this, workspace, workspace_sizer](const wxString& label, bool supports) {
             auto* button = new wxButton(workspace, wxID_ANY, label);
@@ -794,7 +835,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* control = static_cast<wxWindow*>(event.GetEventObject());
                 if (control && control->IsShown() != visible) {
                     control->Show(visible);
-                    workspace->Layout();
+                    workspace->Layout();workspace->FitInside();
                 }
                 event.Enable(ready());
             });
@@ -854,7 +895,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(support_diagram,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         support_diagram->Bind(wxEVT_UPDATE_UI,[this,support_diagram,workspace](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(support_diagram->IsShown()!=visible){support_diagram->Show(visible);workspace->Layout();}
+            if(support_diagram->IsShown()!=visible){support_diagram->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(visible&&wxGetApp().get_tab(Preset::TYPE_SLA_PRINT)!=nullptr);
         });
         support_diagram->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){
@@ -872,7 +913,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         };
         orientation_advice->Bind(wxEVT_UPDATE_UI,[this,workspace,orientation_advice,orientation_ready](wxUpdateUIEvent& evt){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(orientation_advice->IsShown()!=visible){orientation_advice->Show(visible);workspace->Layout();}
+            if(orientation_advice->IsShown()!=visible){orientation_advice->Show(visible);workspace->Layout();workspace->FitInside();}
             evt.Enable(orientation_ready());
         });
         orientation_advice->Bind(wxEVT_BUTTON,[this,orientation_ready](wxCommandEvent&){
@@ -1095,7 +1136,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         };
         precise_cut->Bind(wxEVT_UPDATE_UI,[this,workspace,precise_cut,cut_ready](wxUpdateUIEvent& e) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
-            if(precise_cut->IsShown()!=visible){precise_cut->Show(visible);workspace->Layout();}
+            if(precise_cut->IsShown()!=visible){precise_cut->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(cut_ready());
         });
         precise_cut->Bind(wxEVT_BUTTON,[this,cut_ready](wxCommandEvent&) {
@@ -1184,7 +1225,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         };
         boolean_button->Bind(wxEVT_UPDATE_UI,[this,workspace,boolean_button,boolean_ready](wxUpdateUIEvent& e) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
-            if(boolean_button->IsShown()!=visible){boolean_button->Show(visible);workspace->Layout();}
+            if(boolean_button->IsShown()!=visible){boolean_button->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(boolean_ready());
         });
         boolean_button->Bind(wxEVT_BUTTON,[this,boolean_ready](wxCommandEvent&) {
@@ -1270,7 +1311,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(plate_preflight,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         plate_preflight->Bind(wxEVT_UPDATE_UI,[this,plate_preflight,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(plate_preflight->IsShown()!=visible){plate_preflight->Show(visible);workspace->Layout();}
+            if(plate_preflight->IsShown()!=visible){plate_preflight->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready()&&!m_plater->model().objects.empty());
         });
         plate_preflight->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
@@ -1354,7 +1395,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(mesh_review,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         mesh_review->Bind(wxEVT_UPDATE_UI,[this,mesh_review,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(mesh_review->IsShown()!=visible){mesh_review->Show(visible);workspace->Layout();}
+            if(mesh_review->IsShown()!=visible){mesh_review->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready()&&m_plater->get_selection().is_from_single_object());
         });
         mesh_review->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
@@ -1448,7 +1489,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(hollow_inspect,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         hollow_inspect->Bind(wxEVT_UPDATE_UI,[this,hollow_inspect,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(hollow_inspect->IsShown()!=visible){hollow_inspect->Show(visible);workspace->Layout();}
+            if(hollow_inspect->IsShown()!=visible){hollow_inspect->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready()&&m_plater->get_selection().is_from_single_object());
         });
         hollow_inspect->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
@@ -1508,7 +1549,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(main_cavity,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         main_cavity->Bind(wxEVT_UPDATE_UI,[this,main_cavity,workspace,points_ready](wxUpdateUIEvent& e) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
-            if(main_cavity->IsShown()!=visible){main_cavity->Show(visible);workspace->Layout();}
+            if(main_cavity->IsShown()!=visible){main_cavity->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready() && m_plater->get_selection().is_from_single_object());
         });
         main_cavity->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&) {
@@ -1601,7 +1642,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         sla_slice_mode->SetName("entropy-sla-slice-mode");workspace_sizer->Add(sla_slice_mode,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         sla_slice_mode->Bind(wxEVT_UPDATE_UI,[this,sla_slice_mode,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(sla_slice_mode->IsShown()!=visible){sla_slice_mode->Show(visible);workspace->Layout();}
+            if(sla_slice_mode->IsShown()!=visible){sla_slice_mode->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready()&&m_plater->get_selection().is_from_single_object());
         });
         sla_slice_mode->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
@@ -1640,7 +1681,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(branch_profile,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         branch_profile->Bind(wxEVT_UPDATE_UI,[this,branch_profile,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(branch_profile->IsShown()!=visible){branch_profile->Show(visible);workspace->Layout();}
+            if(branch_profile->IsShown()!=visible){branch_profile->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready()&&m_plater->get_selection().is_from_single_object());
         });
         branch_profile->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
@@ -1783,7 +1824,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         support_regions->SetName("entropy-sla-support-regions");workspace_sizer->Add(support_regions,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         support_regions->Bind(wxEVT_UPDATE_UI,[this,support_regions,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(support_regions->IsShown()!=visible){support_regions->Show(visible);workspace->Layout();}
+            if(support_regions->IsShown()!=visible){support_regions->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready()&&m_plater->get_selection().is_from_single_object());
         });
         support_regions->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
@@ -1832,7 +1873,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
             if (edit_points->IsShown() != visible) {
                 edit_points->Show(visible);
-                workspace->Layout();
+                workspace->Layout();workspace->FitInside();
             }
             event.Enable(points_ready());
         });
@@ -2056,12 +2097,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(mini_button,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         mini_button->Bind(wxEVT_UPDATE_UI,[this,mini_button,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(mini_button->IsShown()!=visible){mini_button->Show(visible);workspace->Layout();}
+            if(mini_button->IsShown()!=visible){mini_button->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready()&&m_plater->get_selection().is_single_full_instance());
             if(visible){
                 const auto* canvas=m_plater->get_view3D_canvas3D();
                 const wxString label=canvas&&canvas->sla_mini_support_tool()?_L("Miniature supports: click mode"):_L("Miniature model-to-model supports");
-                if(mini_button->GetLabel()!=label){mini_button->SetLabel(label);workspace->Layout();}
+                if(mini_button->GetLabel()!=label){mini_button->SetLabel(label);workspace->Layout();workspace->FitInside();}
             }
         });
         mini_button->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
@@ -2243,7 +2284,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         cross_mini->SetName("entropy-sla-cross-mini-review");workspace_sizer->Add(cross_mini,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         cross_mini->Bind(wxEVT_UPDATE_UI,[this,cross_mini,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(cross_mini->IsShown()!=visible){cross_mini->Show(visible);workspace->Layout();}
+            if(cross_mini->IsShown()!=visible){cross_mini->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready()&&m_plater->get_selection().is_single_full_instance());
         });
         cross_mini->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
@@ -2435,7 +2476,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(base_sizes,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         base_sizes->Bind(wxEVT_UPDATE_UI,[this,base_sizes,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(base_sizes->IsShown()!=visible){base_sizes->Show(visible);workspace->Layout();}
+            if(base_sizes->IsShown()!=visible){base_sizes->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready()&&m_plater->get_selection().is_single_full_instance());
         });
         base_sizes->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
@@ -2564,7 +2605,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(head_widths,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         head_widths->Bind(wxEVT_UPDATE_UI,[this,head_widths,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(head_widths->IsShown()!=visible){head_widths->Show(visible);workspace->Layout();}
+            if(head_widths->IsShown()!=visible){head_widths->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready()&&m_plater->get_selection().is_single_full_instance());
         });
         head_widths->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
@@ -2730,7 +2771,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(contact_classes,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         contact_classes->Bind(wxEVT_UPDATE_UI,[this,contact_classes,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(contact_classes->IsShown()!=visible){contact_classes->Show(visible);workspace->Layout();}
+            if(contact_classes->IsShown()!=visible){contact_classes->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready()&&m_plater->get_selection().is_from_single_instance());
         });
         contact_classes->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
@@ -2778,7 +2819,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         solid_classes->SetName("entropy-sla-solid-classes");workspace_sizer->Add(solid_classes,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         solid_classes->Bind(wxEVT_UPDATE_UI,[this,solid_classes,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(solid_classes->IsShown()!=visible){solid_classes->Show(visible);workspace->Layout();}
+            if(solid_classes->IsShown()!=visible){solid_classes->Show(visible);workspace->Layout();workspace->FitInside();}
             e.Enable(points_ready()&&m_plater->get_selection().is_from_single_instance()&&m_plater->get_view3D_canvas3D()->get_gizmos_manager().get_current()==nullptr);
         });
         solid_classes->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&){
@@ -2836,7 +2877,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(brush, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         brush->Bind(wxEVT_UPDATE_UI, [this, brush, workspace, points_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
-            if (brush->IsShown() != visible) { brush->Show(visible); workspace->Layout(); }
+            if (brush->IsShown() != visible) { brush->Show(visible); workspace->Layout();workspace->FitInside(); }
             evt.Enable(points_ready());
             if (visible) {
                 const auto* canvas = m_plater->get_view3D_canvas3D();
@@ -2847,7 +2888,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     mode == 6 ? _L("Support brush: mesh plane") :
                     mode == 7 ? _L("Support brush: curved patch") :
                     mode == 8 ? _L("Support brush: smooth wrap") : _L("Support brush");
-                if (brush->GetLabel() != label) { brush->SetLabel(label); workspace->Layout(); }
+                if (brush->GetLabel() != label) { brush->SetLabel(label); workspace->Layout();workspace->FitInside(); }
             }
         });
         brush->Bind(wxEVT_BUTTON, [this, points_ready](wxCommandEvent&) {
@@ -2901,7 +2942,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(drains, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         drains->Bind(wxEVT_UPDATE_UI, [this, drains, workspace, points_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
-            if (drains->IsShown() != visible) { drains->Show(visible); workspace->Layout(); }
+            if (drains->IsShown() != visible) { drains->Show(visible); workspace->Layout();workspace->FitInside(); }
             evt.Enable(points_ready());
         });
         drains->Bind(wxEVT_BUTTON, [this, points_ready](wxCommandEvent&) {
@@ -3247,7 +3288,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         };
         plugs->Bind(wxEVT_UPDATE_UI,[this,plugs,workspace,plugs_ready](wxUpdateUIEvent& evt) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
-            if (plugs->IsShown()!=visible) {plugs->Show(visible); workspace->Layout();}
+            if (plugs->IsShown()!=visible) {plugs->Show(visible); workspace->Layout();workspace->FitInside();}
             evt.Enable(plugs_ready());
         });
         plugs->Bind(wxEVT_BUTTON,[this,plugs_ready](wxCommandEvent&) {
@@ -3303,7 +3344,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(pad, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         pad->Bind(wxEVT_UPDATE_UI, [this, pad, workspace, points_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
-            if (pad->IsShown() != visible) { pad->Show(visible); workspace->Layout(); }
+            if (pad->IsShown() != visible) { pad->Show(visible); workspace->Layout();workspace->FitInside(); }
             evt.Enable(points_ready());
         });
         pad->Bind(wxEVT_BUTTON, [this, points_ready](wxCommandEvent&) {
@@ -3330,7 +3371,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(quality, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         quality->Bind(wxEVT_UPDATE_UI, [this, quality, workspace, points_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
-            if (quality->IsShown() != visible) { quality->Show(visible); workspace->Layout(); }
+            if (quality->IsShown() != visible) { quality->Show(visible); workspace->Layout();workspace->FitInside(); }
             evt.Enable(points_ready());
         });
         quality->Bind(wxEVT_BUTTON, [this, points_ready](wxCommandEvent&) {
@@ -4590,12 +4631,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         phz_check->SetToolTip(_L("Unencrypted PHZ v2 exposure preview and exact template export. Encrypted files and other versions are not supported."));
         workspace_sizer->Add(phz_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         phz_check->Bind(wxEVT_UPDATE_UI,[this,phz_check,workspace](wxUpdateUIEvent& evt) {
-            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
-            if(phz_check->IsShown()!=visible){phz_check->Show(visible);workspace->Layout();}
+            const bool visible=m_plater && m_plater->printer_technology()==ptSLA&&!is_entropy_laser_sla_workspace();
+            if(phz_check->IsShown()!=visible){phz_check->Show(visible);workspace->Layout();workspace->FitInside();}
             evt.Enable(visible);
         });
         phz_check->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) {
-            if(!m_plater || m_plater->printer_technology()!=ptSLA)return;
+            if(is_entropy_laser_sla_workspace() || !m_plater || m_plater->printer_technology()!=ptSLA)return;
             std::string path;bool smoke_mode=false;
             wxString smoke,requested,model_path;
             if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke) && smoke=="1" &&
@@ -4765,12 +4806,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         ctb_check->SetToolTip(_L("Inspect original CTB, CBDDLP, Photon, PWS and PW0 exposures. Device output requires a compatible verified template."));
         workspace_sizer->Add(ctb_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         ctb_check->Bind(wxEVT_UPDATE_UI,[this,ctb_check,workspace](wxUpdateUIEvent& evt) {
-            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
-            if(ctb_check->IsShown()!=visible){ctb_check->Show(visible);workspace->Layout();}
+            const bool visible=m_plater && m_plater->printer_technology()==ptSLA&&!is_entropy_laser_sla_workspace();
+            if(ctb_check->IsShown()!=visible){ctb_check->Show(visible);workspace->Layout();workspace->FitInside();}
             evt.Enable(visible);
         });
         ctb_check->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) {
-            if(!m_plater || m_plater->printer_technology()!=ptSLA)return;
+            if(is_entropy_laser_sla_workspace() || !m_plater || m_plater->printer_technology()!=ptSLA)return;
             std::string path;bool smoke_mode=false;
             wxString smoke,requested,model_path;
             if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke) && smoke=="1" &&
@@ -4994,12 +5035,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         goo_check->SetToolTip(_L("Read-only GOO V3.0 8-bit exposure integrity and original layer preview. Not a machine compatibility guarantee."));
         workspace_sizer->Add(goo_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         goo_check->Bind(wxEVT_UPDATE_UI,[this,goo_check,workspace](wxUpdateUIEvent& evt) {
-            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
-            if(goo_check->IsShown()!=visible){goo_check->Show(visible);workspace->Layout();}
+            const bool visible=m_plater && m_plater->printer_technology()==ptSLA&&!is_entropy_laser_sla_workspace();
+            if(goo_check->IsShown()!=visible){goo_check->Show(visible);workspace->Layout();workspace->FitInside();}
             evt.Enable(visible);
         });
         goo_check->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) {
-            if(!m_plater || m_plater->printer_technology()!=ptSLA)return;
+            if(is_entropy_laser_sla_workspace() || !m_plater || m_plater->printer_technology()!=ptSLA)return;
             std::string path;
             bool smoke_mode=false;
             wxString smoke,requested,model_path;
@@ -5175,12 +5216,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         sl1_check->SetName("entropy-sla-archive-check");
         workspace_sizer->Add(sl1_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         sl1_check->Bind(wxEVT_UPDATE_UI,[this,sl1_check,workspace](wxUpdateUIEvent& evt) {
-            const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
-            if(sl1_check->IsShown()!=visible){sl1_check->Show(visible);workspace->Layout();}
+            const bool visible=m_plater && m_plater->printer_technology()==ptSLA&&!is_entropy_laser_sla_workspace();
+            if(sl1_check->IsShown()!=visible){sl1_check->Show(visible);workspace->Layout();workspace->FitInside();}
             evt.Enable(visible && !m_plater->background_process().running() && !m_plater->is_export_gcode_scheduled());
         });
         sl1_check->Bind(wxEVT_BUTTON,[this](wxCommandEvent&) {
-            if(!m_plater || m_plater->printer_technology()!=ptSLA || m_plater->background_process().running())return;
+            if(is_entropy_laser_sla_workspace() || !m_plater || m_plater->printer_technology()!=ptSLA || m_plater->background_process().running())return;
             wxString path,smoke_flag,smoke_path,smoke_model;
             bool smoke=false;
             if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke_flag) && smoke_flag=="1" &&
@@ -5363,7 +5404,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(walls,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         walls->Bind(wxEVT_UPDATE_UI,[this,walls,workspace,points_ready](wxUpdateUIEvent& evt) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
-            if (walls->IsShown()!=visible) { walls->Show(visible); workspace->Layout(); }
+            if (walls->IsShown()!=visible) { walls->Show(visible); workspace->Layout();workspace->FitInside(); }
             evt.Enable(points_ready());
         });
         walls->Bind(wxEVT_BUTTON,[this,points_ready](wxCommandEvent&) {
@@ -6081,12 +6122,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 m_plater->get_ui_job_worker().is_idle() && m_plater->sla_print().exposure_stack_ready();
         };
         exposure->Bind(wxEVT_UPDATE_UI, [this, exposure, workspace, exposure_ready](wxUpdateUIEvent& evt) {
-            const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
-            if (exposure->IsShown() != visible) { exposure->Show(visible); workspace->Layout(); }
-            evt.Enable(exposure_ready());
+            const bool visible = m_plater && m_plater->printer_technology() == ptSLA&&!is_entropy_laser_sla_workspace();
+            if (exposure->IsShown() != visible) { exposure->Show(visible); workspace->Layout();workspace->FitInside(); }
+            evt.Enable(visible&&exposure_ready());
         });
         exposure->Bind(wxEVT_BUTTON, [this, exposure_ready](wxCommandEvent&) {
-            if (!exposure_ready()) return;
+            if (is_entropy_laser_sla_workspace() || !exposure_ready()) return;
             const int plate = m_plater->get_partplate_list().get_curr_plate_index();
             wxFileDialog dialog(this, _L("Export exposure PNGs"), "", "lcd-exposure.zip",
                                 _L("ZIP archive (*.zip)") + "|*.zip", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
@@ -6126,12 +6167,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         print_report->SetName("entropy-sla-print-report");
         workspace_sizer->Add(print_report, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         print_report->Bind(wxEVT_UPDATE_UI,[this,print_report,workspace,exposure_ready](wxUpdateUIEvent& evt) {
-            const bool visible = m_plater && m_plater->printer_technology()==ptSLA;
-            if (print_report->IsShown()!=visible) { print_report->Show(visible); workspace->Layout(); }
-            evt.Enable(exposure_ready());
+            const bool visible = m_plater && m_plater->printer_technology()==ptSLA&&!is_entropy_laser_sla_workspace();
+            if (print_report->IsShown()!=visible) { print_report->Show(visible); workspace->Layout();workspace->FitInside(); }
+            evt.Enable(visible&&exposure_ready());
         });
         print_report->Bind(wxEVT_BUTTON,[this,exposure_ready,requested_origin_repair,run_origin_repair,last_repair_review](wxCommandEvent&) {
-            if (!exposure_ready()) return;
+            if (is_entropy_laser_sla_workspace() || !exposure_ready()) return;
             SLAPrintReport report;
             try {
                 wxBusyCursor busy;
@@ -6571,10 +6612,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         // Retain the existing action handler; the dedicated laser workspace is its visible entry.
         arc_check->Hide();
         arc_check->Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& evt){
-            evt.Enable(m_plater&&m_plater->printer_technology()==ptSLA);
+            evt.Enable(is_entropy_laser_sla_workspace()&&m_plater&&m_plater->printer_technology()==ptSLA);
         });
         arc_check->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){
-            if(!m_plater||m_plater->printer_technology()!=ptSLA)return;
+            if(!is_entropy_laser_sla_workspace() || !m_plater||m_plater->printer_technology()!=ptSLA)return;
             std::string path;bool smoke_mode=false;
             wxString smoke,requested,model_path;
             if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&
@@ -6798,10 +6839,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         // Retain the existing action handler; the dedicated laser workspace is its visible entry.
         arc_config->Hide();
         arc_config->Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& evt){
-            evt.Enable(m_plater&&m_plater->printer_technology()==ptSLA);
+            evt.Enable(is_entropy_laser_sla_workspace()&&m_plater&&m_plater->printer_technology()==ptSLA);
         });
         arc_config->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){
-            if(!m_plater||m_plater->printer_technology()!=ptSLA)return;
+            if(!is_entropy_laser_sla_workspace() || !m_plater||m_plater->printer_technology()!=ptSLA)return;
             std::string factory_path,controller_path;
             wxString smoke,cfg,board,model_path;
             if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&
@@ -6876,11 +6917,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         laser_vectors->SetToolTip(_L("Preview contour and clipped hatch geometry. This is not a laser printer job."));
         // Retain the existing action handler; the dedicated laser workspace is its visible entry.
         laser_vectors->Hide();
-        laser_vectors->Bind(wxEVT_UPDATE_UI,[exposure_ready](wxUpdateUIEvent& evt) {
-            evt.Enable(exposure_ready());
+        laser_vectors->Bind(wxEVT_UPDATE_UI,[this,exposure_ready](wxUpdateUIEvent& evt) {
+            evt.Enable(is_entropy_laser_sla_workspace()&&exposure_ready());
         });
         laser_vectors->Bind(wxEVT_BUTTON,[this,exposure_ready](wxCommandEvent&) {
-            if(!exposure_ready())return;
+            if(!is_entropy_laser_sla_workspace() || !exposure_ready())return;
             const int plate=m_plater->get_partplate_list().get_curr_plate_index();
             const auto stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
             const auto layers=m_plater->sla_print().exposure_layer_heights();
@@ -7109,9 +7150,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         auto* variable_vectors=new wxButton(workspace,wxID_ANY,_L("Variable layer SLA analysis"));
         variable_vectors->SetName("entropy-sla-variable-vectors");variable_vectors->Hide();
-        variable_vectors->Bind(wxEVT_UPDATE_UI,[exposure_ready](wxUpdateUIEvent& e){e.Enable(exposure_ready());});
+        variable_vectors->Bind(wxEVT_UPDATE_UI,[this,exposure_ready](wxUpdateUIEvent& e){e.Enable(is_entropy_laser_sla_workspace()&&exposure_ready());});
         variable_vectors->Bind(wxEVT_BUTTON,[this,exposure_ready](wxCommandEvent&){
-            if(!exposure_ready())return;
+            if(!is_entropy_laser_sla_workspace() || !exposure_ready())return;
             const int plate=m_plater->get_partplate_list().get_curr_plate_index();
             PartPlate* const workspace_plate=m_plater->get_partplate_list().get_curr_plate();
             if(!workspace_plate)return;
@@ -7785,12 +7826,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         laser_workspace->SetName("entropy-sla-laser-workspace");
         workspace_sizer->Add(laser_workspace,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         laser_workspace->Bind(wxEVT_UPDATE_UI,[this,laser_workspace,workspace](wxUpdateUIEvent& evt){
-            const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(laser_workspace->IsShown()!=visible){laser_workspace->Show(visible);workspace->Layout();}
+            const bool visible=is_entropy_laser_sla_workspace();
+            if(laser_workspace->IsShown()!=visible){laser_workspace->Show(visible);workspace->Layout();workspace->FitInside();}
             evt.Enable(visible);
         });
         laser_workspace->Bind(wxEVT_BUTTON,[this,arc_check,arc_config,laser_vectors,variable_vectors,exposure_ready](wxCommandEvent&){
-            if(!m_plater||m_plater->printer_technology()!=ptSLA)return;
+            if(!is_entropy_laser_sla_workspace())return;
             wxButton* selected=nullptr;
             {
                 wxDialog dialog(this,wxID_ANY,_L("Laser SLA analysis workspace"),wxDefaultPosition,FromDIP(wxSize(780,550)),
@@ -7827,7 +7868,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 dialog.SetSizerAndFit(layout);dialog.SetMinSize(dialog.GetSize());dialog.CentreOnParent();
                 if(dialog.ShowModal()!=wxID_OK)selected=nullptr;
             }
-            if(!selected||!m_plater||m_plater->printer_technology()!=ptSLA)return;
+            if(!selected||!is_entropy_laser_sla_workspace())return;
             if((selected==laser_vectors||selected==variable_vectors)&&!exposure_ready())return;
             // End the selector before launching the existing native dialog.
             // The selection cannot accidentally invoke an unrelated tool.
@@ -7843,7 +7884,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(islands, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         islands->Bind(wxEVT_UPDATE_UI, [this, islands, workspace, exposure_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
-            if (islands->IsShown() != visible) { islands->Show(visible); workspace->Layout(); }
+            if (islands->IsShown() != visible) { islands->Show(visible); workspace->Layout();workspace->FitInside(); }
             evt.Enable(exposure_ready());
         });
         islands->Bind(wxEVT_BUTTON, [this, exposure_ready](wxCommandEvent&) {
@@ -7897,7 +7938,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(repair_islands, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         repair_islands->Bind(wxEVT_UPDATE_UI, [this, repair_islands, workspace, exposure_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
-            if (repair_islands->IsShown() != visible) { repair_islands->Show(visible); workspace->Layout(); }
+            if (repair_islands->IsShown() != visible) { repair_islands->Show(visible); workspace->Layout();workspace->FitInside(); }
             evt.Enable(exposure_ready());
         });
         *run_origin_repair=[this,exposure_ready,requested_origin_repair,last_repair_review](){
@@ -8049,7 +8090,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(geometry, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
         geometry->Bind(wxEVT_UPDATE_UI, [this, geometry, workspace, exposure_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
-            if (geometry->IsShown() != visible) { geometry->Show(visible); workspace->Layout(); }
+            if (geometry->IsShown() != visible) { geometry->Show(visible); workspace->Layout();workspace->FitInside(); }
             evt.Enable(exposure_ready());
         });
         geometry->Bind(wxEVT_BUTTON, [this, exposure_ready](wxCommandEvent&) {
@@ -8097,8 +8138,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             wxMessageBox(_L("SLA geometry exported. Components retain alignment; this is not a printer job."),
                 _L("Export SLA geometry"), wxOK | wxICON_INFORMATION, this);
         });
-        workspace_sizer->AddStretchSpacer();
         workspace->SetSizer(workspace_sizer);
+        workspace->FitInside();
         sizer->Add(workspace, 0, wxEXPAND);
     }
 
@@ -9511,6 +9552,7 @@ bool MainFrame::can_export_supports() const
 
 bool MainFrame::can_export_gcode() const
 {
+    if(is_entropy_laser_sla_workspace())return false;
     if (m_plater == nullptr)
         return false;
 
@@ -9537,6 +9579,7 @@ bool MainFrame::can_export_gcode() const
 
 bool MainFrame::can_export_all_gcode() const
 {
+    if(is_entropy_laser_sla_workspace())return false;
     if (m_plater == nullptr)
         return false;
 
@@ -9561,6 +9604,7 @@ bool MainFrame::can_print_3mf() const
 
 bool MainFrame::can_send_gcode() const
 {
+    if(is_entropy_laser_sla_workspace())return false;
     if (m_plater && !m_plater->model().objects.empty())
     {
         auto cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
@@ -9889,7 +9933,10 @@ wxBoxSizer* MainFrame::create_side_tools()
     m_print_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event)
         {
             if (m_plater->printer_technology() == ptSLA) {
-                m_plater->export_gcode(false);
+                if(is_entropy_laser_sla_workspace()){
+                    auto* hub=wxWindow::FindWindowByName("entropy-sla-laser-workspace",this);
+                    if(hub){wxCommandEvent launch(wxEVT_BUTTON,hub->GetId());launch.SetEventObject(hub);hub->GetEventHandler()->ProcessEvent(launch);}
+                }else m_plater->export_gcode(false);
                 return;
             }
             //this->m_plater->select_view_3D("Preview");
@@ -12200,6 +12247,28 @@ void MainFrame::RunScript(wxString js)
         home->RunScript(js);
 }
 
+bool MainFrame::is_entropy_laser_sla_workspace() const
+{
+    return m_plater&&m_plater->printer_technology()==ptSLA&&m_entropy_laser_sla_workspace;
+}
+
+void MainFrame::refresh_entropy_workspace_actions()
+{
+    if(!m_plater)return;
+    const auto pt=m_plater->printer_technology();
+    // Native resin actions do not use the FFF plate/filament dispatch menu.
+    if (m_slice_btn && m_print_btn) {
+        m_slice_btn->SetLabel(pt == ptSLA ? _L("Slice") :
+            (m_slice_select == eSliceAll ? _L("Slice all") : _L("Slice plate")));
+        m_print_btn->SetLabel(pt == ptSLA ? (is_entropy_laser_sla_workspace()?_L("Laser analysis"):_L("Export LCD file")) : print_select_type_label(static_cast<PrintSelectType>(m_print_select)));
+        if (m_slice_option_btn) m_slice_option_btn->Show(pt == ptFFF);
+        if (m_print_option_btn) m_print_option_btn->Show(pt == ptFFF);
+        m_slice_btn->Enable(get_enable_slice_status());
+        m_print_btn->Enable(get_enable_print_status());
+        Layout();
+    }
+}
+
 void MainFrame::technology_changed()
 {
     // update menu titles
@@ -12208,17 +12277,7 @@ void MainFrame::technology_changed()
         if (int id = m_menubar->FindMenu(pt == ptFFF ? _omitL("Material Settings") : _L("Filament settings")); id != wxNOT_FOUND)
             m_menubar->SetMenuLabel(id, pt == ptSLA ? _omitL("Material Settings") : _L("Filament settings"));
     }
-    // Native resin actions do not use the FFF plate/filament dispatch menu.
-    if (m_slice_btn && m_print_btn) {
-        m_slice_btn->SetLabel(pt == ptSLA ? _L("Slice") :
-            (m_slice_select == eSliceAll ? _L("Slice all") : _L("Slice plate")));
-        m_print_btn->SetLabel(pt == ptSLA ? _L("Export SLA file") : print_select_type_label(static_cast<PrintSelectType>(m_print_select)));
-        if (m_slice_option_btn) m_slice_option_btn->Show(pt == ptFFF);
-        if (m_print_option_btn) m_print_option_btn->Show(pt == ptFFF);
-        m_slice_btn->Enable(get_enable_slice_status());
-        m_print_btn->Enable(get_enable_print_status());
-        Layout();
-    }
+    refresh_entropy_workspace_actions();
     // Rebind the existing parameter panels to the newly selected technology.
     if (m_param_panel)
         m_param_panel->rebuild_panels();

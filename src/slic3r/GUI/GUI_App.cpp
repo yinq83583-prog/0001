@@ -3218,6 +3218,18 @@ void GUI_App::post_init()
                             const auto arc_summary=inspect_arc_sla_job(arc_file.string());
                             if(arc_summary.total_connected_segments!=8||arc_summary.longest_trace_layer!=1)
                                 throw std::runtime_error("Actual ARC raw trace summary mismatch");
+                            auto switch_resin_workspace=[&](bool laser){
+                                auto* mode=wxWindow::FindWindowByName(laser?"entropy-workspace-sla":"entropy-workspace-lcd",mainframe);
+                                if(!mode)throw std::runtime_error("Missing independent resin workspace button");
+                                mode->UpdateWindowUI();
+                                if(mainframe->is_entropy_laser_sla_workspace()!=laser){
+                                    if(!mode->IsEnabled())throw std::runtime_error("Independent resin workspace switch unavailable");
+                                    wxCommandEvent click(wxEVT_BUTTON,mode->GetId());click.SetEventObject(mode);mode->GetEventHandler()->ProcessEvent(click);
+                                }
+                                if(mainframe->is_entropy_laser_sla_workspace()!=laser||plater_->printer_technology()!=ptSLA)
+                                    throw std::runtime_error("Resin workspace switch did not select intended mode.");
+                            };
+                            switch_resin_workspace(true);
                             auto* arc=wxWindow::FindWindowByName("entropy-sla-arc-inspect",mainframe);
                             if(arc)arc->UpdateWindowUI();
                             if(!arc||!arc->IsEnabled()||!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_INSPECT",from_path(arc_file))||
@@ -3443,6 +3455,7 @@ void GUI_App::post_init()
                                plater_->get_partplate_list().get_curr_plate_index()!=plate_before)
                                 throw std::runtime_error("Laser SLA workspace did not route read-only source evidence safely");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real dedicated laser SLA workspace gated native geometry and routed ARC source evidence";
+                            switch_resin_workspace(false);
 
                             // All preceding project checks are complete. Install
                             // a real closed, tessellated cylinder on the first
@@ -9831,6 +9844,55 @@ void GUI_App::post_init()
                         throw std::runtime_error("Laser vector analysis does not match actual merged layer");
                     const auto vector_output=into_path(model_path).parent_path()/"workspace-laser-vector-analysis.csv";
                     const auto vector_stack_output=into_path(model_path).parent_path()/"workspace-laser-vector-stack.zip";
+                    auto switch_resin_workspace=[&](bool laser){
+                                auto* mode=wxWindow::FindWindowByName(laser?"entropy-workspace-sla":"entropy-workspace-lcd",mainframe);
+                                if(!mode)throw std::runtime_error("Missing independent resin workspace button");
+                                mode->UpdateWindowUI();
+                                if(mainframe->is_entropy_laser_sla_workspace()!=laser){
+                                    if(!mode->IsEnabled())throw std::runtime_error("Independent resin workspace switch unavailable");
+                                    wxCommandEvent click(wxEVT_BUTTON,mode->GetId());click.SetEventObject(mode);mode->GetEventHandler()->ProcessEvent(click);
+                                }
+                                if(mainframe->is_entropy_laser_sla_workspace()!=laser||plater_->printer_technology()!=ptSLA)
+                                    throw std::runtime_error("Resin workspace switch did not select intended mode.");
+                            };
+                    // Real completed geometry, no preset/plate replacement on switching resin modes.
+                    const auto workspace_stamp=plater_->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
+                    const auto workspace_plate_index=plater_->get_partplate_list().get_curr_plate_index();
+                    const auto workspace_object_count=plater_->model().objects.size();
+                    const auto workspace_preset=wxGetApp().preset_bundle->printers.get_edited_preset().name;
+                    auto* lcd_exposure=wxWindow::FindWindowByName("entropy-sla-exposure-export",mainframe);
+                    auto* lcd_archive=wxWindow::FindWindowByName("entropy-sla-archive-check",mainframe);
+                    auto* laser_hub=wxWindow::FindWindowByName("entropy-sla-laser-workspace",mainframe);
+                    auto* shared_islands=wxWindow::FindWindowByName("entropy-sla-island-check",mainframe);
+                    auto* primary=wxWindow::FindWindowByName("entropy-workspace-print",mainframe);
+                    if(!lcd_exposure||!lcd_archive||!laser_hub||!shared_islands||!primary)throw std::runtime_error("Missing resin workflow controls.");
+                    auto verify_visibility=[&](bool laser){
+                        for(auto* w:{lcd_exposure,lcd_archive,laser_hub,shared_islands,primary})w->UpdateWindowUI();
+                        if(lcd_exposure->IsShown()==laser||lcd_archive->IsShown()==laser||laser_hub->IsShown()!=laser||!shared_islands->IsShown()||
+                           lcd_exposure->IsEnabled()==laser||laser_hub->IsEnabled()!=laser||
+                           primary->GetLabel()!=(laser?_L("Laser analysis"):_L("Export LCD file"))||
+                           plater_->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=workspace_stamp||
+                           plater_->get_partplate_list().get_curr_plate_index()!=workspace_plate_index||plater_->model().objects.size()!=workspace_object_count||
+                           wxGetApp().preset_bundle->printers.get_edited_preset().name!=workspace_preset)
+                            throw std::runtime_error("Independent resin controls or shared model, preset, plate and geometry cache changed.");
+                    };
+                    switch_resin_workspace(false);verify_visibility(false);
+                    switch_resin_workspace(true);verify_visibility(true);
+                    switch_resin_workspace(false);verify_visibility(false);
+                    switch_resin_workspace(true);verify_visibility(true);
+                    auto laser_primary_ok=std::make_shared<bool>(false);
+                    CallAfter([laser_primary_ok]{
+                        auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-laser-workspace-dialog"));
+                        if(!dialog)return;
+                        auto* native=wxWindow::FindWindowByName("entropy-sla-laser-workspace-native",dialog);
+                        auto* variable=wxWindow::FindWindowByName("entropy-sla-laser-workspace-variable",dialog);
+                        *laser_primary_ok=native&&native->IsEnabled()&&variable&&variable->IsEnabled();
+                        dialog->EndModal(*laser_primary_ok?wxID_OK:wxID_CANCEL);
+                    });
+                    wxCommandEvent laser_primary_click(wxEVT_BUTTON,primary->GetId());laser_primary_click.SetEventObject(primary);
+                    primary->GetEventHandler()->ProcessEvent(laser_primary_click);
+                    if(!*laser_primary_ok)throw std::runtime_error("Laser workspace primary action did not route to neutral analysis.");
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: separate SLA laser and LCD workspaces preserve native geometry and isolate file actions";
                     auto* vector_button=wxWindow::FindWindowByName("entropy-sla-laser-vectors",mainframe);
                     if(vector_button)vector_button->UpdateWindowUI();
                     if(!vector_button||!vector_button->IsEnabled()||
@@ -10721,6 +10783,7 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual weighted stack differs from native merged geometry");
                     }
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual first layer geometric repeat workload and ordinary layer unchanged CSV ZIP matched merged layers";
+                    switch_resin_workspace(false);verify_visibility(false);
                     timer->Start(1800);
                     BOOST_LOG_TRIVIAL(info) << "Workspace smoke: LCD exposure ZIP completed, layers=" <<
                         plater_->sla_print().print_layers().size();
@@ -10781,7 +10844,7 @@ void GUI_App::post_init()
             }
             const auto target = *expected == ptFFF ? ptSLA : ptFFF;
             auto* button = wxWindow::FindWindowByName(
-                target == ptFFF ? "entropy-workspace-fdm" : "entropy-workspace-sla", mainframe);
+                target == ptFFF ? "entropy-workspace-fdm" : "entropy-workspace-lcd", mainframe);
             if (!button || !button->IsEnabled()) {
                 BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL workspace button unavailable";
                 timer->Stop();

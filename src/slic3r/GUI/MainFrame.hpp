@@ -160,6 +160,8 @@ class MainFrame : public DPIFrame
     bool     m_mac_fullscreen{false};
 #endif
     bool     m_loaded {false};
+    bool     m_entropy_laser_sla_workspace{false};
+    void refresh_entropy_workspace_actions();
     wxTimer* m_reset_title_text_colour_timer{ nullptr };
     IdleScheduler         m_idle;
     bool                  m_prebuild_started{ false };
@@ -336,6 +338,8 @@ protected:
 #endif
 
 public:
+    // Both resin workspaces share native model/support geometry, but have independent output actions.
+    bool is_entropy_laser_sla_workspace() const;
     MainFrame();
     ~MainFrame();
 #ifdef __APPLE__

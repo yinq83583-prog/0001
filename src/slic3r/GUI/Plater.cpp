@@ -19622,6 +19622,7 @@ void Plater::apply_cut_object_to_model(size_t obj_idx, const ModelObjectPtrs& ne
 
 void Plater::export_gcode(bool prefer_removable)
 {
+    if(wxGetApp().mainframe&&wxGetApp().mainframe->is_entropy_laser_sla_workspace())return;
     if (p->model.objects.empty())
         return;
 
@@ -19746,6 +19747,7 @@ void Plater::send_to_printer(bool isall)
 //BBS export gcode 3mf to file
 void Plater::export_gcode_3mf(bool export_all)
 {
+    if(wxGetApp().mainframe&&wxGetApp().mainframe->is_entropy_laser_sla_workspace())return;
     if (p->model.objects.empty())
         return;
 

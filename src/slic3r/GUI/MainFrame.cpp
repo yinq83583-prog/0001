@@ -1,5 +1,5 @@
 #include "libslic3r/SLA/MeshRepair.hpp"
-#include "libslic3r/SLA/VariableProcessProfile.hpp"
+#include "libslic3r/SLA/VariableWorkspaceState.hpp"
 #include <locale>
 #include <cctype>
 #include "MainFrame.hpp"
@@ -7108,8 +7108,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         variable_vectors->Bind(wxEVT_BUTTON,[this,exposure_ready](wxCommandEvent&){
             if(!exposure_ready())return;
             const int plate=m_plater->get_partplate_list().get_curr_plate_index();
+            PartPlate* const workspace_plate=m_plater->get_partplate_list().get_curr_plate();
+            if(!workspace_plate)return;
             const auto stamp=m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;
             auto current=[&]{return exposure_ready()&&plate==m_plater->get_partplate_list().get_curr_plate_index()&&
+                workspace_plate==m_plater->get_partplate_list().get_curr_plate()&&
                 stamp==m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;};
             wxDialog dialog(this,wxID_ANY,_L("Variable layer SLA analysis"),wxDefaultPosition,FromDIP(wxSize(920,820)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-variable-dialog");
@@ -7184,6 +7187,29 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-variable-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
             dialog.SetSizer(layout);dialog.CentreOnParent();
             std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;wxString profile_text;
+            auto numeric_text=[](double value){
+                std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(15)<<value;return from_u8(out.str());
+            };
+            try{
+                const auto& raw=workspace_plate->variable_sla_workspace();
+                if(!raw.empty()){
+                    const auto saved=sla::decode_variable_workspace(raw);const auto& l=saved.layers;const auto& v=saved.vectors;
+                    minimum->ChangeValue(numeric_text(l.min_mm));maximum->ChangeValue(numeric_text(l.max_mm));
+                    base->ChangeValue(numeric_text(l.base_mm));first->ChangeValue(numeric_text(l.first_mm));
+                    quality->SetValue(int(std::lround(l.quality*100.)));adhesion->SetValue(int(l.adhesion_layers));smoothing->SetValue(int(l.smoothing_radius));keep->SetValue(l.keep_minimum);
+                    wxString zone_text;
+                    for(const auto& z:l.zones)zone_text+=numeric_text(z.bottom_mm)+","+numeric_text(z.top_mm)+","+numeric_text(z.height_mm)+"\n";
+                    zones->ChangeValue(zone_text);
+                    spacing->ChangeValue(numeric_text(v.spacing_mm));angle->ChangeValue(numeric_text(v.angle_degrees));
+                    alternate->SetValue(v.alternate);fill_mode->SetSelection(v.concentric?1:v.grid?2:0);
+                    angle->Enable(!v.concentric);alternate->Enable(!v.concentric&&!v.grid);
+                    contour_passes->SetValue(int(v.contour_passes));contour_gap->ChangeValue(numeric_text(v.contour_gap_mm));contour_gap->Enable(v.contour_passes>1);
+                    density->SetValue(int(std::lround(v.density_percent)));short_threshold->ChangeValue(numeric_text(v.short_threshold_mm));first_passes->SetValue(int(v.first_layer_passes));
+                    profile_text=from_u8(saved.profiles);
+                    status->SetLabel(_L("Saved laser analysis settings restored for this plate."));
+                }
+            }catch(const std::exception& e){status->SetLabel(_L("Could not restore plate laser analysis settings: ")+from_u8(e.what()));}
+
             auto clear=[&]{
                 stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);layer->Enable(false);
                 chart->SetBitmap(wxNullBitmap);preview->SetBitmap(wxNullBitmap);detail->Clear();
@@ -7439,6 +7465,35 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 report_save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){save_text(true);});
                 save_profile->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){save_text(false);});
                 refresh_profiles();profiles.ShowModal();profile_text=input->GetValue();
+            });
+            auto persist_workspace=[&]()->bool{
+                try {
+                    if(!current())throw std::runtime_error("SLA plate or geometry changed; settings not saved.");
+                    sla::VariableWorkspaceState state;state.layers=inputs();state.vectors=vector_options();state.profiles=into_u8(profile_text);
+                    // Remember valid inactive vector inputs without activating them.
+                    double inactive=0.;
+                    if(state.vectors.concentric&&angle->GetValue().ToDouble(&inactive)&&std::isfinite(inactive)&&inactive>=0.&&inactive<180.)state.vectors.angle_degrees=inactive;
+                    if(state.vectors.contour_passes<=1&&contour_gap->GetValue().ToDouble(&inactive)&&std::isfinite(inactive)&&inactive>=.01&&inactive<=3.)state.vectors.contour_gap_mm=inactive;
+                    auto encoded=sla::encode_variable_workspace(state);
+                    if(encoded==sla::encode_variable_workspace(sla::VariableWorkspaceState{}))encoded.clear();
+                    if(encoded!=workspace_plate->variable_sla_workspace()){
+                        m_plater->take_snapshot(_u8L("Edit plate laser SLA analysis settings"));
+                        workspace_plate->set_variable_sla_workspace(encoded);
+                        m_plater->update_project_dirty_from_presets();m_plater->set_plater_dirty(true);m_plater->update_title_dirty_status();
+                    }
+                    status->SetLabel(_L("Laser analysis settings saved for this plate. Save the 3MF project to keep them."));
+                    return true;
+                }catch(const std::exception& e){
+                    status->SetLabel(_L("Laser analysis settings were not saved: ")+from_u8(e.what()));dialog.Layout();return false;
+                }
+            };
+            dialog.Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(persist_workspace())dialog.EndModal(wxID_OK);
+            },wxID_OK);
+            dialog.Bind(wxEVT_CLOSE_WINDOW,[&](wxCloseEvent& event){
+                if(persist_workspace()){event.Skip();return;}
+                if(wxMessageBox(_L("Some laser analysis settings are invalid. Close without saving those changes?"),_L("Variable layer SLA analysis"),wxYES_NO|wxNO_DEFAULT|wxICON_WARNING,&dialog)==wxYES){event.Skip();return;}
+                if(event.CanVeto())event.Veto();
             });
             dialog.ShowModal();
         });

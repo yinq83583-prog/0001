@@ -26,7 +26,7 @@
 #include "libslic3r/Measure.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/OfficialCycleEstimate.hpp"
-#include "libslic3r/SLA/VariableProcessProfile.hpp"
+#include "libslic3r/SLA/VariableWorkspaceState.hpp"
 #include <map>
 #include "libslic3r/SLA/Rotfinder.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
@@ -9703,4 +9703,45 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     CHECK_THROWS_AS(sla::parse_variable_process_profiles("N,0.05,2,0,10,25,8\nN,0.05,2,30,10,25,8"),SlicingError);
     const auto parsed=sla::parse_variable_process_profiles("N,0.05,2,0,10,25,8");
     REQUIRE(parsed.size()==1);CHECK(parsed.front().fill_power_percent==0.);
+}
+
+TEST_CASE("Plate local variable SLA analysis settings survive actual native two plate project archive","[Model][SLA]")
+{
+    using namespace Slic3r::sla;
+    VariableWorkspaceState a,b;
+    a.layers.max_mm=.1;a.layers.quality=.81;a.layers.zones={{.5,1.2,.03}};
+    a.vectors.spacing_mm=.7;a.vectors.angle_degrees=35.;a.vectors.alternate=true;a.vectors.density_percent=77.;
+    a.vectors.contour_passes=2;a.vectors.contour_gap_mm=.3;a.vectors.short_threshold_mm=4.;a.vectors.first_layer_passes=3;
+    a.profiles="A,0.05,2,0,10,25,8\nN,0.03,3,40,12,20,9";
+    b.layers.quality=.23;b.vectors.concentric=true;b.vectors.spacing_mm=1.1;b.profiles="";
+    const auto first=encode_variable_workspace(a),second=encode_variable_workspace(b);
+    CHECK(first!=second);CHECK(encode_variable_workspace(decode_variable_workspace(first))==first);
+    CHECK(decode_variable_workspace(first).profiles==a.profiles);CHECK(decode_variable_workspace(second).vectors.concentric);
+    CHECK(decode_variable_workspace("").layers.quality==Catch::Approx(.65));
+    CHECK_FALSE(valid_variable_workspace("{\"version\":2}"));CHECK_FALSE(valid_variable_workspace(std::string(variable_workspace_max_bytes+1,'x')));
+    auto invalid=a;invalid.layers.zones.push_back({.9,1.5,.05});CHECK_THROWS_AS(encode_variable_workspace(invalid),SlicingError);
+    invalid=a;invalid.vectors.grid=true;CHECK_THROWS_AS(encode_variable_workspace(invalid),SlicingError);
+    invalid=a;invalid.profiles="N,0.05,2,30,0,25,8";CHECK_THROWS_AS(encode_variable_workspace(invalid),SlicingError);
+    Model model;
+    auto* o1=model.add_object();o1->add_volume(make_cube(10.,10.,5.),ModelVolumeType::MODEL_PART,false);o1->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    auto* o2=model.add_object();o2->add_volume(make_cube(8.,8.,4.),ModelVolumeType::MODEL_PART,false);o2->add_instance()->set_offset(Vec3d(65.,25.,0.));
+    ScopedSlic3rTemporaryDir temp("entropy_sla_variable_plate_state");model.set_backup_path((temp.path()/"backup").string());
+    DynamicPrintConfig cfg=DynamicPrintConfig::full_print_config();cfg.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    PlateData pa,pb;pa.plate_index=0;pb.plate_index=1;pa.plate_name="First";pb.plate_name="Second";
+    pa.objects_and_instances.emplace_back(0,0);pb.objects_and_instances.emplace_back(1,0);
+    pa.variable_sla_workspace=first;pb.variable_sla_workspace=second;
+    const auto path=(temp.path()/"plate-laser.3mf").string();
+    StoreParams store;store.path=path;store.model=&model;store.config=&cfg;store.plate_data_list={&pa,&pb};store.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(store));
+    Model reopened;reopened.set_backup_path((temp.path()/"loaded-backup").string());DynamicPrintConfig loaded;
+    ConfigSubstitutionContext context{ForwardCompatibilitySubstitutionRule::Enable};PlateDataPtrs plates;std::vector<Preset*> presets;
+    ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool bbl=false,orca=false;Semver version;
+    REQUIRE(load_bbs_3mf(path.c_str(),&loaded,&context,&reopened,&plates,&presets,&bbl,&orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(plates.size()==2);CHECK(plates[0]->variable_sla_workspace==first);CHECK(plates[1]->variable_sla_workspace==second);
+    CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).layers.zones.front().top_mm==Catch::Approx(1.2));
+    CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).profiles.find("2,0,10")!=std::string::npos);
+    CHECK(decode_variable_workspace(plates[1]->variable_sla_workspace).vectors.concentric);
+    CHECK_FALSE(loaded.has("entropy_variable_sla_workspace_v1"));CHECK_FALSE(plates[0]->config.has("entropy_variable_sla_workspace_v1"));
+    REQUIRE(reopened.objects.size()==2);
 }

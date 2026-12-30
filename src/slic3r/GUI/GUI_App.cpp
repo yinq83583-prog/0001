@@ -9,7 +9,7 @@
 #include "GUI_Utils.hpp"
 #include "BackgroundSlicingProcess.hpp"
 #include "libslic3r/SLAPrint.hpp"
-#include "libslic3r/SLA/VariableProcessProfile.hpp"
+#include "libslic3r/SLA/VariableWorkspaceState.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
@@ -10003,6 +10003,10 @@ void GUI_App::post_init()
                             throw std::runtime_error("Variable process CSV smoke destination failed");
                         std::ostringstream input_line;input_line.imbue(std::locale::classic());input_line<<std::fixed<<std::setprecision(3)
                             <<(chosen.adhesion?"A":"N")<<','<<chosen.height_mm<<",2,30,10,25,8";
+                        auto* workspace_plate=plater_->get_partplate_list().get_curr_plate();
+                        if(!workspace_plate)throw std::runtime_error("Missing actual plate for variable SLA workspace persistence.");
+                        const auto previous_workspace=workspace_plate->variable_sla_workspace();
+                        ScopeGuard restore_workspace([&]{workspace_plate->set_variable_sla_workspace(previous_workspace);});
                         auto process_checked=std::make_shared<bool>(false);
                         CallAfter([this,process_checked,input_text=from_u8(input_line.str()),explicit_count=expected_process.explicit_rows,missing_count=expected_process.missing]{
                             auto* variable_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));
@@ -10035,13 +10039,67 @@ void GUI_App::post_init()
                                     click(action);
                                 }
                             }
-                            variable_dialog->EndModal(*process_checked?wxID_OK:wxID_CANCEL);
+                            if(*process_checked){
+                                auto* ok=wxWindow::FindWindowById(wxID_OK,variable_dialog);
+                                if(ok){wxCommandEvent event(wxEVT_BUTTON,ok->GetId());event.SetEventObject(ok);ok->GetEventHandler()->ProcessEvent(event);}
+                                else{*process_checked=false;variable_dialog->EndModal(wxID_CANCEL);}
+                            }else variable_dialog->EndModal(wxID_CANCEL);
                         });
                         wxCommandEvent process_click(wxEVT_BUTTON,variable_button->GetId());process_click.SetEventObject(variable_button);
                         variable_button->GetEventHandler()->ProcessEvent(process_click);
                         if(!*process_checked||read(process_file)!=expected_process.csv())
                             throw std::runtime_error("Actual variable process profile coverage and CSV did not match offline native metadata");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA offline process profile missing and explicit rows verified, layers="<<actual.sections.size();
+                        if(workspace_plate->variable_sla_workspace().empty()||
+                           sla::decode_variable_workspace(workspace_plate->variable_sla_workspace()).profiles!=input_line.str())
+                            throw std::runtime_error("Actual laser analysis OK did not automatically persist explicit process profile.");
+                        std::vector<std::string> other_before;
+                        auto& plate_list=plater_->get_partplate_list();
+                        const auto plate_count=plate_list.get_plate_count();const int active=plate_list.get_curr_plate_index();
+                        for(int i=0;i<plate_count;++i)other_before.push_back(plate_list.get_plate(i)->variable_sla_workspace());
+                        auto settings_ok=std::make_shared<bool>(false);
+                        CallAfter([settings_ok]{
+                            auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));
+                            if(!dialog)return;
+                            auto* quality=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-quality",dialog));
+                            auto* density=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-density",dialog));
+                            auto* notice=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-status",dialog));
+                            auto* ok=wxWindow::FindWindowById(wxID_OK,dialog);
+                            if(quality&&density&&notice&&ok&&notice->GetLabel().Contains(_L("Saved laser analysis settings restored for this plate."))){
+                                quality->SetValue(81);density->SetValue(77);*settings_ok=true;
+                                wxCommandEvent event(wxEVT_BUTTON,ok->GetId());event.SetEventObject(ok);ok->GetEventHandler()->ProcessEvent(event);
+                            }else dialog->EndModal(wxID_CANCEL);
+                        });
+                        wxCommandEvent edit_click(wxEVT_BUTTON,variable_button->GetId());edit_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(edit_click);
+                        const auto persisted=workspace_plate->variable_sla_workspace();const auto state=sla::decode_variable_workspace(persisted);
+                        if(!*settings_ok||std::abs(state.layers.quality-.81)>1.e-9||state.vectors.density_percent!=77.||state.profiles!=input_line.str())
+                            throw std::runtime_error("Actual variable layer settings did not persist edits or existing profile.");
+                        for(int i=0;i<plate_count;++i)if(i!=active&&plate_list.get_plate(i)->variable_sla_workspace()!=other_before[size_t(i)])
+                            throw std::runtime_error("Variable layer analysis settings leaked to another physical plate.");
+                        auto reopened_ok=std::make_shared<bool>(false);
+                        CallAfter([reopened_ok]{
+                            auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));
+                            if(!dialog)return;
+                            auto* quality=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-quality",dialog));
+                            auto* density=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-density",dialog));
+                            *reopened_ok=quality&&density&&quality->GetValue()==81&&density->GetValue()==77;
+                            dialog->EndModal(*reopened_ok?wxID_OK:wxID_CANCEL);
+                        });
+                        wxCommandEvent reopen_click(wxEVT_BUTTON,variable_button->GetId());reopen_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(reopen_click);
+                        const auto file=into_path(model_path).parent_path()/"workspace-variable-settings.3mf";
+                        if(!*reopened_ok||plater_->export_3mf(file,SaveStrategy::Zip64|SaveStrategy::Silence)!=0)
+                            throw std::runtime_error("Actual variable settings project save or UI restore failed.");
+                        Model reopened;reopened.set_backup_path((file.parent_path()/"variable-settings-reopened-backup").string());
+                        DynamicPrintConfig loaded_cfg;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+                        PlateDataPtrs saved_plates;std::vector<Preset*> presets;ScopeGuard cleanup([&]{release_PlateData_list(saved_plates);for(auto* preset:presets)delete preset;});
+                        bool is_bbl=false,is_orca=false;Semver version;
+                        if(!load_bbs_3mf(file.string().c_str(),&loaded_cfg,&ctxt,&reopened,&saved_plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig)||
+                           saved_plates.size()!=size_t(plate_count)||saved_plates[size_t(active)]->variable_sla_workspace!=persisted||loaded_cfg.has("entropy_variable_sla_workspace_v1"))
+                            throw std::runtime_error("Actual project roundtrip lost isolated variable SLA workspace metadata.");
+                        for(int i=0;i<plate_count;++i)if(i!=active&&saved_plates[size_t(i)]->variable_sla_workspace!=other_before[size_t(i)])
+                            throw std::runtime_error("Actual project roundtrip mixed variable workspace plates.");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual laser variable workspace auto-save and 3MF plate isolation verified, plates="<<plate_count;
+
 
 
                     }

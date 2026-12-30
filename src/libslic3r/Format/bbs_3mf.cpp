@@ -27,6 +27,7 @@
 #include "libslic3r_version.h"
 
 #include "bbs_3mf.hpp"
+#include "libslic3r/SLA/VariableWorkspaceState.hpp"
 
 #include <boost/assert/source_location.hpp>
 #include <ios>
@@ -404,6 +405,7 @@ static constexpr const char* INSTANCEID_ATTR = "instance_id";
 static constexpr const char* IDENTIFYID_ATTR = "identify_id";
 static constexpr const char* PLATERID_ATTR = "plater_id";
 static constexpr const char* PLATER_NAME_ATTR = "plater_name";
+static constexpr const char* VARIABLE_SLA_WORKSPACE_ATTR = "entropy_variable_sla_workspace_v1";
 static constexpr const char* PLATE_IDX_ATTR = "index";
 static constexpr const char* PRINTER_MODEL_ID_ATTR = "printer_model_id";
 static constexpr const char* EXTRUDER_TYPE_ATTR = "extruder_type";
@@ -1852,6 +1854,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             plate->pick_file = it->second->pick_file;
             plate->pattern_bbox_file = it->second->pattern_bbox_file;
             plate->config = it->second->config;
+            plate->variable_sla_workspace = it->second->variable_sla_workspace;
 
             if (!plate->thumbnail_file.empty())
                 _extract_from_archive(archive, plate->thumbnail_file, [&pixels = plate_data_list[it->first - 1]->plate_thumbnail.pixels](auto &archive, auto const &stat) -> bool {
@@ -2621,6 +2624,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             plate_data_list[it->first-1]->pick_file = (m_load_restore || it->second->pick_file.empty()) ? it->second->pick_file : m_backup_path + "/" + it->second->pick_file;
             plate_data_list[it->first-1]->pattern_bbox_file = (m_load_restore || it->second->pattern_bbox_file.empty()) ? it->second->pattern_bbox_file : m_backup_path + "/" + it->second->pattern_bbox_file;
             plate_data_list[it->first-1]->config = it->second->config;
+            plate_data_list[it->first-1]->variable_sla_workspace = it->second->variable_sla_workspace;
 
             current_plate_data = plate_data_list[it->first - 1];
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", plate %1%, thumbnail_file=%2%, no_light_thumbnail_file=%3%")%it->first %plate_data_list[it->first-1]->thumbnail_file %plate_data_list[it->first-1]->no_light_thumbnail_file;
@@ -4802,6 +4806,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
             else if (key == PLATER_NAME_ATTR) {
                 m_curr_plater->plate_name = xml_unescape(value.c_str());
+            }
+            else if (key == VARIABLE_SLA_WORKSPACE_ATTR) {
+                const auto decoded=xml_unescape(value.c_str());
+                if(sla::valid_variable_workspace(decoded))m_curr_plater->variable_sla_workspace=decoded;
+                else BOOST_LOG_TRIVIAL(warning)<<"Ignoring invalid plate-local variable SLA workspace metadata.";
             }
             else if (key == LOCK_ATTR)
             {
@@ -8659,6 +8668,11 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 //plate index
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PLATERID_ATTR << "\" " << VALUE_ATTR << "=\"" << plate_data->plate_index + 1 << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PLATER_NAME_ATTR << "\" " << VALUE_ATTR << "=\"" <<  xml_escape(plate_data->plate_name.c_str()) << "\"/>\n";
+                if(!plate_data->variable_sla_workspace.empty()) {
+                    if(sla::valid_variable_workspace(plate_data->variable_sla_workspace))
+                        stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << VARIABLE_SLA_WORKSPACE_ATTR << "\" " << VALUE_ATTR << "=\"" << xml_escape(plate_data->variable_sla_workspace.c_str()) << "\"/>\n";
+                    else BOOST_LOG_TRIVIAL(warning)<<"Ignoring invalid plate-local variable SLA workspace metadata on export.";
+                }
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << LOCK_ATTR << "\" " << VALUE_ATTR << "=\"" << std::boolalpha<< plate_data->locked<< "\"/>\n";
                 ConfigOption* bed_type_opt = plate_data->config.option("curr_bed_type");
                 t_config_enum_names bed_type_names = ConfigOptionEnum<BedType>::get_enum_names();

@@ -45366,3 +45366,21 @@ msgstr "可变层真实剖切超过面×层工作上限，原固定 LCD 数据�
 
 msgid "Variable layer exact sectioning exceeds the layer count budget."
 msgstr "可变层真实剖切超过层数上限。"
+
+msgid "Saved laser analysis settings restored for this plate."
+msgstr "已恢复此打印盘保存的激光分析设置。"
+
+msgid "Could not restore plate laser analysis settings: "
+msgstr "无法恢复打印盘激光分析设置："
+
+msgid "Edit plate laser SLA analysis settings"
+msgstr "编辑打印盘激光 SLA 分析设置"
+
+msgid "Laser analysis settings saved for this plate. Save the 3MF project to keep them."
+msgstr "此打印盘的激光分析设置已保存，请保存 3MF 工程以永久保留。"
+
+msgid "Laser analysis settings were not saved: "
+msgstr "激光分析设置未保存："
+
+msgid "Some laser analysis settings are invalid. Close without saving those changes?"
+msgstr "部分激光分析设置无效。是否不保存这些更改并关闭？"

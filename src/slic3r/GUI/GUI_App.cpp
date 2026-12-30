@@ -13,6 +13,7 @@
 #include "libslic3r/SLA/VariableWorkspaceState.hpp"
 #include "libslic3r/SLA/LaserMachineProfile.hpp"
 #include "libslic3r/SLA/VariableWorkStatistics.hpp"
+#include "libslic3r/SLA/LaserOriginalHandoff.hpp"
 #include <wx/grid.h>
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -10601,6 +10602,72 @@ void GUI_App::post_init()
                         if(!*work_checked||read(stats_path)!=expected_stats.csv())
                             throw std::runtime_error("Actual work statistics chart, file payload totals or exported CSV did not match native geometry.");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual neutral work statistics charts and exact CSV verified, layers="<<expected_stats.layers.size();
+                        const auto saved_reference_bank=wxGetApp().app_config->get("entropy_laser_machine_bank");
+                        ScopeGuard restore_handoff_bank([&]{wxGetApp().app_config->set("entropy_laser_machine_bank",saved_reference_bank);});
+                        auto handoff_machine=sla::empty_laser_machine_profile("Synthetic handoff");
+                        sla::edit_laser_machine_reference(handoff_machine,{"default","dir"},std::string("C:/synthetic-private-path.stl"));
+                        sla::edit_laser_machine_reference(handoff_machine,{"default","infilllaserpower"},std::string("0"));
+                        wxGetApp().app_config->set("entropy_laser_machine_bank",sla::encode_laser_machine_bank({{handoff_machine},0}));
+                        const auto handoff_path=into_path(model_path).parent_path()/"workspace-original-handoff.zip";
+                        const auto source_path=into_path(model_path).parent_path()/"workspace-handoff-source.gcode";
+                        const std::string handoff_source="G5 L1\nG21\n;LAYER:1\n;TYPE:FILL\nG0 X1 Y2\nG1 X3 Y4\nG100\n";
+                        {std::ofstream out(std::filesystem::u8path(source_path.string()),std::ios::binary);out<<handoff_source;if(!out)throw std::runtime_error("Cannot create synthetic original source evidence.");}
+                        const auto source_evidence=inspect_arc_sla_job(source_path.string());
+                        if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_HANDOFF_ZIP",from_path(handoff_path))||!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_HANDOFF_SOURCE",from_path(source_path)))
+                            throw std::runtime_error("Handoff smoke paths unavailable.");
+                        auto handoff_checked=std::make_shared<bool>(false);
+                        CallAfter([this,handoff_checked,wait_variable,size=source_evidence.file_size,lines=source_evidence.lines]{
+                            auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));if(!parent)return;
+                            auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);auto* open=wxWindow::FindWindowByName("entropy-sla-variable-handoff",parent);
+                            auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                            if(calc&&open){click(calc);
+                                if(wait_variable(parent,true)&&open->IsEnabled()){
+                                    CallAfter([handoff_checked,size,lines]{
+                                        auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-handoff-dialog"));if(!dlg)return;
+                                        auto* include=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-handoff-machine",dlg));
+                                        auto* evidence=wxWindow::FindWindowByName("entropy-sla-handoff-evidence",dlg);
+                                        auto* save=wxWindow::FindWindowByName("entropy-sla-handoff-save",dlg);
+                                        auto* info=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-handoff-info",dlg));
+                                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-handoff-status",dlg));
+                                        auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                        if(include&&include->IsEnabled()&&include->GetValue()&&evidence&&save&&info&&status){
+                                            click(evidence);
+                                            if(info->GetValue().Contains(_L("Original source evidence only")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(size),static_cast<unsigned long long>(lines)))){
+                                                click(save);*handoff_checked=status->GetLabel().Contains(_L("Original-slicer handoff saved. Not a printer job."));
+                                            }
+                                        }
+                                        dlg->EndModal(*handoff_checked?wxID_OK:wxID_CANCEL);
+                                    });click(open);
+                                }
+                            }
+                            parent->EndModal(*handoff_checked?wxID_OK:wxID_CANCEL);
+                        });
+                        wxCommandEvent handoff_click(wxEVT_BUTTON,variable_button->GetId());handoff_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(handoff_click);
+                        struct HandoffZipReader{mz_zip_archive zip{};~HandoffZipReader(){if(zip.m_pState)close_zip_reader(&zip);}} handoff_reader;
+                        if(!*handoff_checked||!open_zip_reader(&handoff_reader.zip,handoff_path.string()))throw std::runtime_error("Actual original-slicer handoff ZIP unavailable.");
+                        auto handoff_entry=[&](const char* name){
+                            const int id=mz_zip_reader_locate_file(&handoff_reader.zip,name,nullptr,0);mz_zip_archive_file_stat st{};
+                            if(id<0||!mz_zip_reader_file_stat(&handoff_reader.zip,mz_uint(id),&st)||st.m_uncomp_size>150ULL*1024*1024)
+                                throw std::runtime_error("Missing or excessive handoff entry.");
+                            std::string out(size_t(st.m_uncomp_size),'\0');
+                            if(!mz_zip_reader_extract_to_mem(&handoff_reader.zip,mz_uint(id),out.data(),out.size(),0))throw std::runtime_error("Cannot read handoff entry.");return out;
+                        };
+                        const auto handoff_components=plater_->sla_print().geometry_components();
+                        const auto handoff_combined=handoff_components.combined(true,true,true);
+                        const auto mesh_bytes=handoff_entry("aligned-combined.stl");
+                        if(mesh_bytes.size()!=84+50*handoff_combined.facets_count()||handoff_entry("model.stl").size()!=84+50*handoff_components.model.facets_count()||
+                           handoff_entry("offline-plan.json")!=expected_mechanism||handoff_entry("work-statistics.csv")!=expected_stats.csv())
+                            throw std::runtime_error("Actual handoff STL or offline geometry data mismatch.");
+                        const auto handoff_manifest=nlohmann::json::parse(handoff_entry("handoff-manifest.json"));
+                        const auto handoff_refs=sla::decode_laser_machine_bank(handoff_entry("laser-reference.json"));
+                        const auto handoff_evidence=nlohmann::json::parse(handoff_entry("original-source-evidence.json"));
+                        if(!handoff_manifest.at("notPrinterJob").get<bool>()||handoff_manifest.at("device_protocol_verified").get<bool>()||
+                           handoff_refs.profiles.size()!=1||handoff_refs.profiles.at(0).fields.at({"default","dir"}).current||
+                           handoff_evidence.at("file_bytes")!=source_evidence.file_size||handoff_evidence.at("coordinate_unit_verified").get<bool>()||
+                           read(source_path)!=handoff_source||mz_zip_reader_locate_file(&handoff_reader.zip,"print.gcode",nullptr,0)>=0)
+                            throw std::runtime_error("Actual original-slicer handoff evidence boundary or source integrity failed.");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual original-slicer handoff aligned STL neutral plan and source evidence verified, layers="<<actual_3d.sections.size();
+
 
 
 

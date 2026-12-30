@@ -3,6 +3,7 @@
 #include "libslic3r/SLA/VariableWorkspaceState.hpp"
 #include "libslic3r/SLA/LaserMachineProfile.hpp"
 #include "libslic3r/SLA/VariableWorkStatistics.hpp"
+#include "libslic3r/SLA/LaserOriginalHandoff.hpp"
 #include <wx/grid.h>
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include <thread>
@@ -7241,7 +7242,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             bottom->Add(csv,0,wxALL,FromDIP(3));bottom->Add(vector_save,0,wxALL,FromDIP(3));bottom->Add(stack_save,0,wxALL,FromDIP(3));bottom->Add(process,0,wxALL,FromDIP(3));bottom->Add(scene_preview,0,wxALL,FromDIP(3));bottom->AddStretchSpacer();
             bottom->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(3));layout->Add(bottom,0,wxEXPAND|wxALL,FromDIP(4));
             auto* work_stats=new wxButton(&dialog,wxID_ANY,_L("Offline work statistics"));work_stats->SetName("entropy-sla-variable-work-statistics");work_stats->Enable(false);
-            auto* report_row=new wxBoxSizer(wxHORIZONTAL);report_row->AddStretchSpacer();report_row->Add(work_stats,0,wxALL,FromDIP(4));report_row->Add(offline_plan,0,wxALL,FromDIP(4));layout->Add(report_row,0,wxEXPAND);
+            auto* handoff=new wxButton(&dialog,wxID_ANY,_L("Original-slicer handoff ZIP"));handoff->SetName("entropy-sla-variable-handoff");handoff->Enable(false);
+            auto* report_row=new wxBoxSizer(wxHORIZONTAL);report_row->AddStretchSpacer();report_row->Add(handoff,0,wxALL,FromDIP(4));report_row->Add(work_stats,0,wxALL,FromDIP(4));report_row->Add(offline_plan,0,wxALL,FromDIP(4));layout->Add(report_row,0,wxEXPAND);
             auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-variable-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
             dialog.SetSizer(layout);dialog.CentreOnParent();
             std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;wxString profile_text,auxiliary_text,override_text,segment_text,travel_text,mechanism_text;
@@ -7285,7 +7287,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
             };
             auto clear=[&]{
-                request_cancel();stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);work_stats->Enable(false);layer->Enable(false);
+                request_cancel();stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);work_stats->Enable(false);handoff->Enable(false);layer->Enable(false);
                 chart->SetBitmap(wxNullBitmap);preview->SetBitmap(wxNullBitmap);detail->Clear();
                 if(!job)status->SetLabel(_L("Recalculate actual variable sections after changing layer settings."));
             };
@@ -7319,7 +7321,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return o;
             };
             auto refresh=[&]{
-                vectors.reset();vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);work_stats->Enable(false);
+                vectors.reset();vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);work_stats->Enable(false);handoff->Enable(false);
                 if(!stack||!current())return;
                 try{
                     const size_t idx=size_t(layer->GetValue()-1);
@@ -7367,7 +7369,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         _L("Model / support / pad / merged area")+wxString::Format(": %.3f / %.3f / %.3f / %.3f mm²\n",row.model_area_mm2,row.support_area_mm2,row.pad_area_mm2,row.merged_area_mm2)+
                         _L("Merged geometry volume / peak area")+wxString::Format(": %.3f mm³ / %.3f mm²\n",stack->merged_volume_mm3,stack->peak_area_mm2)+
                         _L("Hatch segments")+wxString::Format(": %llu, %.3f mm",static_cast<unsigned long long>(vector.hatches.size()),vector.hatch_length_mm));
-                    vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);scene_preview->Enable(true);offline_plan->Enable(true);work_stats->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
+                    vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);scene_preview->Enable(true);offline_plan->Enable(true);work_stats->Enable(true);handoff->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
                 }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);detail->SetValue(from_u8(e.what()));dialog.Layout();}
             };
 
@@ -7931,6 +7933,77 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     });
                     viewer.SetSizer(lo);viewer.CentreOnParent();refresh_work();viewer.ShowModal();
                 }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
+            });
+
+            handoff->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(!stack||!vectors||!current()||!is_entropy_laser_sla_workspace())return;
+                wxDialog transfer(&dialog,wxID_ANY,_L("Original-slicer handoff ZIP"),wxDefaultPosition,FromDIP(wxSize(830,535)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                transfer.SetName("entropy-sla-handoff-dialog");auto* handoff_layout=new wxBoxSizer(wxVERTICAL);
+                auto* intro=new wxStaticText(&transfer,wxID_ANY,_L("Export the actual aligned model, supports and pad STL for your authorized original GnomeSlic, with offline planning and work statistics. Combined components are not Boolean welded; the original slicer may reposition or reslice them. Proprietary G-code is not generated because the target job protocol and coordinate calibration are not verified."));
+                intro->Wrap(FromDIP(780));handoff_layout->Add(intro,0,wxEXPAND|wxALL,FromDIP(8));
+                std::optional<sla::LaserMachineProfile> active_machine;
+                try{const auto bank=sla::decode_laser_machine_bank(wxGetApp().app_config->get("entropy_laser_machine_bank"));
+                    if(!bank.profiles.empty())active_machine=bank.profiles.at(bank.active);}
+                catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("Laser machine profiles"),wxOK|wxICON_WARNING,&transfer);}
+                auto* include_machine=new wxCheckBox(&transfer,wxID_ANY,_L("Include active offline laser machine reference (no hardware settings applied)"));
+                include_machine->SetName("entropy-sla-handoff-machine");include_machine->Enable(bool(active_machine));include_machine->SetValue(bool(active_machine));
+                handoff_layout->Add(include_machine,0,wxALL,FromDIP(6));
+                if(active_machine)handoff_layout->Add(new wxStaticText(&transfer,wxID_ANY,_L("Selected reference")+": "+from_u8(active_machine->name)),0,wxALL,FromDIP(4));
+                auto* evidence=new wxButton(&transfer,wxID_ANY,_L("Inspect an optional original ARC job as evidence"));evidence->SetName("entropy-sla-handoff-evidence");
+                handoff_layout->Add(evidence,0,wxALL|wxALIGN_LEFT,FromDIP(6));std::optional<ArcSlaJobInspection> source;
+                auto* information=new wxTextCtrl(&transfer,wxID_ANY,_L("Compatibility evidence still required: exact manufacturer job specification and firmware/model identity, verified coordinate units/origin and calibration, process parameter semantics and target-machine validation."),
+                    wxDefaultPosition,FromDIP(wxSize(775,150)),wxTE_MULTILINE|wxTE_READONLY);
+                information->SetName("entropy-sla-handoff-info");handoff_layout->Add(information,1,wxEXPAND|wxALL,FromDIP(6));
+                auto* actions=new wxBoxSizer(wxHORIZONTAL);auto* save=new wxButton(&transfer,wxID_ANY,_L("Export original-slicer handoff ZIP"));save->SetName("entropy-sla-handoff-save");actions->Add(save,0,wxALL,FromDIP(5));actions->AddStretchSpacer();actions->Add(new wxButton(&transfer,wxID_OK,_L("OK")),0,wxALL,FromDIP(5));handoff_layout->Add(actions,0,wxEXPAND);
+                auto* notice=new wxStaticText(&transfer,wxID_ANY,"");notice->SetName("entropy-sla-handoff-status");handoff_layout->Add(notice,0,wxEXPAND|wxALL,FromDIP(5));transfer.SetSizer(handoff_layout);transfer.CentreOnParent();
+                evidence->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    std::string path;bool source_smoke=false;wxString smoke,request,model;
+                    if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_HANDOFF_SOURCE",&request)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)){
+                        wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_HANDOFF_SOURCE");const auto p=into_path(request);
+                        if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-handoff-source.gcode"){path=into_u8(request);source_smoke=true;}
+                    }
+                    if(path.empty()){wxFileDialog file(&transfer,_L("Select legacy laser SLA job"),"","","G-code (*.gcode)|*.gcode",wxFD_OPEN|wxFD_FILE_MUST_EXIST);if(file.ShowModal()!=wxID_OK)return;path=into_u8(file.GetPath());}
+                    try{
+                        ArcSlaJobInspection parsed;
+                        if(source_smoke)parsed=inspect_arc_sla_job(path);
+                        else{wxProgressDialog progress(_L("Inspect an optional original ARC job as evidence"),_L("Reviewing original layer framing and XY records..."),100,&transfer,wxPD_APP_MODAL|wxPD_AUTO_HIDE|wxPD_CAN_ABORT);parsed=inspect_arc_sla_job(path,[&](uint64_t done,uint64_t total){return progress.Update(total?int((done*100)/total):0);});}
+                        if(parsed.canceled)return;
+                        information->SetValue(_L("Original source evidence only")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(parsed.file_size),static_cast<unsigned long long>(parsed.lines))+
+                            _L("Declared / observed legacy layers")+wxString::Format(": %u / %llu\n",parsed.declared_layers,static_cast<unsigned long long>(parsed.layers.size()))+
+                            _L("Physical XY range not checked; coordinate scale and origin are unverified.")+"\n"+
+                            _L("Target printer job protocol and parameter semantics still require manufacturer evidence."));
+                        source=std::move(parsed);
+                    }catch(const std::exception& e){source.reset();information->SetValue(from_u8(e.what()));}
+                });
+                save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    if(!current()||!is_entropy_laser_sla_workspace())return;std::string destination;bool smoke_mode=false;wxString smoke,request,model;
+                    if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_HANDOFF_ZIP",&request)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)){
+                        wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_HANDOFF_ZIP");const auto p=into_path(request);
+                        if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-original-handoff.zip"){destination=into_u8(request);smoke_mode=true;}
+                    }
+                    if(destination.empty()){wxFileDialog file(&transfer,_L("Export original-slicer handoff ZIP"),"","original-slicer-handoff.zip",_L("ZIP archive (*.zip)")+"|*.zip",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());}
+                    const auto dest=into_path(from_u8(destination)),temp=dest.parent_path()/boost::filesystem::unique_path("sla-handoff-%%%%.zip");
+                    try{
+                        if(!current())throw std::runtime_error("Native geometry changed during original-slicer handoff.");
+                        const auto components=m_plater->sla_print().geometry_components();
+                        const auto vo=vector_options();const auto refs=sla::parse_variable_process_profiles(into_u8(profile_text));
+                        const auto aux=sla::parse_variable_auxiliary_profiles(into_u8(auxiliary_text));const auto rules=sla::parse_variable_mechanisms(into_u8(mechanism_text));
+                        const auto reference=include_machine->GetValue()?active_machine:std::optional<sla::LaserMachineProfile>{};
+                        sla::LaserHandoffSummary result;
+                        {Zipper zip(temp.string(),Zipper::FAST_COMPRESSION);
+                         if(smoke_mode)result=sla::export_laser_original_handoff(zip,components,*stack,vo,refs,aux,rules,reference,source);
+                         else{
+                            wxProgressDialog progress(_L("Export original-slicer handoff ZIP"),_L("Calculating actual vector geometry..."),100,&transfer,wxPD_APP_MODAL|wxPD_AUTO_HIDE|wxPD_CAN_ABORT);
+                            int prior=-1;result=sla::export_laser_original_handoff(zip,components,*stack,vo,refs,aux,rules,reference,source,[&](size_t k,size_t n){
+                                const int value=int(100*k/n);if(!current())return false;if(value==prior)return true;prior=value;return progress.Update(value);});
+                         }
+                         zip.finalize();}
+                        if(!current())throw std::runtime_error("Native geometry changed during original-slicer handoff.");
+                        const auto ec=Slic3r::rename_file(temp.string(),dest.string());if(ec)throw std::runtime_error(ec.message());
+                        notice->SetLabel(_L("Original-slicer handoff saved. Not a printer job.")+wxString::Format(" | %llu",static_cast<unsigned long long>(result.files)));
+                    }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);notice->SetLabel(from_u8(e.what()));}
+                });
+                transfer.ShowModal();
             });
 
             auto persist_workspace=[&]()->bool{

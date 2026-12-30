@@ -45930,3 +45930,33 @@ msgstr "工作量统计 CSV 已保存，不是打印机作业。"
 
 msgid "Original file bytes / lines / command records"
 msgstr "原始作业字节数 / 行数 / 指令记录数"
+
+msgid "Original-slicer handoff ZIP"
+msgstr "原厂切片交接包 ZIP"
+
+msgid "Export the actual aligned model, supports and pad STL for your authorized original GnomeSlic, with offline planning and work statistics. Combined components are not Boolean welded; the original slicer may reposition or reslice them. Proprietary G-code is not generated because the target job protocol and coordinate calibration are not verified."
+msgstr "导出实际对齐的模型、支撑及底筏 STL 交由获授权的 GnomeSlic 原版切片软件，同时附离线规划与工作量统计。合并组件未布尔焊接，原版可能重新定位或切片。目标作业协议和坐标标定未验证，不生成专有 G-code。"
+
+msgid "Include active offline laser machine reference (no hardware settings applied)"
+msgstr "包含当前离线激光机型参考（不应用硬件设置）"
+
+msgid "Selected reference"
+msgstr "所选参考机型"
+
+msgid "Inspect an optional original ARC job as evidence"
+msgstr "可选：检查原厂 ARC 作业证据"
+
+msgid "Compatibility evidence still required: exact manufacturer job specification and firmware/model identity, verified coordinate units/origin and calibration, process parameter semantics and target-machine validation."
+msgstr "仍需兼容证据：厂家准确作业规范及固件/机型、经验证的坐标单位/原点及标定、工艺参数含义、目标设备验收。"
+
+msgid "Export original-slicer handoff ZIP"
+msgstr "导出原厂切片交接包 ZIP"
+
+msgid "Original source evidence only"
+msgstr "仅原始作业证据（字节/行）"
+
+msgid "Target printer job protocol and parameter semantics still require manufacturer evidence."
+msgstr "目标打印机作业协议和参数含义仍需厂家证据。"
+
+msgid "Original-slicer handoff saved. Not a printer job."
+msgstr "原厂切片交接包已保存，不是打印机作业。"

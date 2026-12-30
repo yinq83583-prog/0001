@@ -30,6 +30,8 @@
 #include "libslic3r/SLA/VariableWorkspaceState.hpp"
 #include "libslic3r/SLA/LaserMachineProfile.hpp"
 #include "libslic3r/SLA/VariableWorkStatistics.hpp"
+#include "libslic3r/SLA/LaserOriginalHandoff.hpp"
+#include "libslic3r/SLA/LaserOriginalHandoff.hpp"
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include <atomic>
 #include <map>
@@ -9945,6 +9947,43 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     CHECK(work.peak_area_mm2==Catch::Approx(supported.peak_area_mm2));
     CHECK(work.csv().find("neutral_vector_csv_lines,neutral_vector_csv_bytes")!=std::string::npos);
     CHECK_THROWS_AS(sla::inspect_variable_work_statistics(supported,travel_vectors,{reference},both_aux,mechanisms,[&](size_t i,size_t){return i<supported.sections.size()+1;}),SlicingError);
+    const auto handoff_components=print.geometry_components();
+    const auto handoff_combined=handoff_components.combined(true,true,true);
+    REQUIRE_FALSE(handoff_components.model.empty());REQUIRE_FALSE(handoff_components.supports.empty());REQUIRE_FALSE(handoff_components.pad.empty());
+    auto machine=sla::empty_laser_machine_profile("Synthetic machine");
+    sla::edit_laser_machine_reference(machine,{"default","dir"},std::string("C:/synthetic-private-path.stl"));
+    sla::edit_laser_machine_reference(machine,{"default","infilllaserpower"},std::string("0"));
+    ScopedTemporaryFile original_source(".gcode");
+    {std::ofstream out(original_source.string(),std::ios::binary);out<<"G5 L1\nG21\n;LAYER:1\n;TYPE:FILL\nG0 X1 Y2\nG1 X3 Y4\nG100\n";REQUIRE(bool(out));}
+    const auto source=inspect_arc_sla_job(original_source.string());REQUIRE(source.layers.size()==1);
+    ScopedTemporaryFile handoff_zip(".zip");sla::LaserHandoffSummary hs;
+    {Zipper zip(handoff_zip.string(),Zipper::NO_COMPRESSION);hs=sla::export_laser_original_handoff(zip,handoff_components,supported,travel_vectors,{reference},both_aux,mechanisms,machine,source);zip.finalize();}
+    CHECK(hs.layers==supported.sections.size());CHECK(hs.geometry_facets==handoff_combined.facets_count());CHECK(hs.machine_reference_included);CHECK(hs.source_evidence_included);
+    struct HandoffReader{mz_zip_archive zip{};~HandoffReader(){if(zip.m_pState)close_zip_reader(&zip);}} hz;
+    REQUIRE(open_zip_reader(&hz.zip,handoff_zip.string()));REQUIRE(mz_zip_reader_get_num_files(&hz.zip)==hs.files);
+    auto read_handoff=[&](const std::string& name){
+        const int id=mz_zip_reader_locate_file(&hz.zip,name.c_str(),nullptr,0);REQUIRE(id>=0);
+        mz_zip_archive_file_stat st{};REQUIRE(mz_zip_reader_file_stat(&hz.zip,mz_uint(id),&st));
+        std::string bytes(size_t(st.m_uncomp_size),'\0');REQUIRE(mz_zip_reader_extract_to_mem(&hz.zip,mz_uint(id),bytes.data(),bytes.size(),0));return bytes;
+    };
+    auto same_mesh=[&](const char* n,const TriangleMesh& mesh){
+        const auto bytes=read_handoff(n);REQUIRE(bytes.size()==84+50*mesh.facets_count());
+        ScopedTemporaryFile local(".stl");REQUIRE(mesh.write_binary(local.string().c_str()));
+        std::ifstream in(local.string(),std::ios::binary);const std::string exact((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+        REQUIRE(exact.size()==bytes.size());CHECK(exact.substr(80)==bytes.substr(80));
+    };
+    same_mesh("model.stl",handoff_components.model);same_mesh("supports.stl",handoff_components.supports);same_mesh("pad.stl",handoff_components.pad);same_mesh("aligned-combined.stl",handoff_combined);
+    CHECK(read_handoff("offline-plan.json")==sla::export_variable_offline_json(supported,travel_vectors,{reference},both_aux,{},mechanisms));
+    CHECK(read_handoff("work-statistics.csv")==work.csv());
+    const auto manifest=nlohmann::json::parse(read_handoff("handoff-manifest.json"));
+    CHECK(manifest.at("notPrinterJob").get<bool>());CHECK_FALSE(manifest.at("device_protocol_verified").get<bool>());CHECK(manifest.at("geometry").size()==4);
+    const auto reference_bank=sla::decode_laser_machine_bank(read_handoff("laser-reference.json"));REQUIRE(reference_bank.profiles.size()==1);
+    CHECK_FALSE(reference_bank.profiles.at(0).fields.at({"default","dir"}).current);
+    const auto evidence=nlohmann::json::parse(read_handoff("original-source-evidence.json"));CHECK(evidence.at("file_bytes")==source.file_size);CHECK_FALSE(evidence.at("coordinate_unit_verified").get<bool>());
+    CHECK(mz_zip_reader_locate_file(&hz.zip,"print.gcode",nullptr,0)<0);
+    ScopedTemporaryFile canceled_handoff(".zip");{Zipper zip(canceled_handoff.string(),Zipper::NO_COMPRESSION);
+       CHECK_THROWS_AS(sla::export_laser_original_handoff(zip,handoff_components,supported,travel_vectors,{reference},both_aux,mechanisms,machine,source,[](size_t,size_t){return false;}),SlicingError);}
+
 
 
 

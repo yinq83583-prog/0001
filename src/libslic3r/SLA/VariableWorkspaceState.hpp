@@ -10,6 +10,7 @@ struct VariableWorkspaceState {
     VariableSLAOptions layers;
     VariableLaserOptions vectors;
     std::string profiles; // exact user-entered, validated offline reference rows
+    std::string travel_reference; // explicit neutral travel and delay assumptions
     std::string segment_profiles; // explicit short and regular scan class references
     std::string overrides; // explicit physical layer ranges
     std::string auxiliary; // explicit auxiliary timing assumptions, never device commands
@@ -41,7 +42,7 @@ inline void validate_variable_workspace(const VariableWorkspaceState& s)
        (v.concentric&&(v.grid||v.alternate))||(v.grid&&v.alternate))
         throw SlicingError("Invalid variable SLA workspace vector options.");
     parse_variable_process_profiles(s.profiles);parse_variable_auxiliary_profiles(s.auxiliary);parse_variable_overrides(s.overrides);
-    parse_variable_segment_profiles(s.segment_profiles);
+    parse_variable_segment_profiles(s.segment_profiles);parse_variable_travel_reference(s.travel_reference);
 }
 inline std::string encode_variable_workspace(const VariableWorkspaceState& s)
 {
@@ -50,14 +51,14 @@ inline std::string encode_variable_workspace(const VariableWorkspaceState& s)
     nlohmann::json zones=nlohmann::json::array();
     for(const auto& z:l.zones)zones.push_back({z.bottom_mm,z.top_mm,z.height_mm});
     const nlohmann::json j={
-        {"version",4},
+        {"version",5},
         {"layers",{ {"min",l.min_mm},{"max",l.max_mm},{"base",l.base_mm},{"first",l.first_mm},
                     {"quality",l.quality},{"adhesion",l.adhesion_layers},{"smooth",l.smoothing_radius},
                     {"keep",l.keep_minimum},{"zones",zones}}},
         {"vectors",{{"spacing",v.spacing_mm},{"angle",v.angle_degrees},{"contour_gap",v.contour_gap_mm},
                     {"density",v.density_percent},{"short",v.short_threshold_mm},{"contour_passes",v.contour_passes},
                     {"first_passes",v.first_layer_passes},{"alternate",v.alternate},{"concentric",v.concentric},{"grid",v.grid}}},
-        {"profiles",s.profiles},{"auxiliary",s.auxiliary},{"overrides",s.overrides},{"segment_profiles",s.segment_profiles}
+        {"profiles",s.profiles},{"auxiliary",s.auxiliary},{"overrides",s.overrides},{"segment_profiles",s.segment_profiles},{"travel_reference",s.travel_reference}
     };
     const auto out=j.dump();
     if(out.size()>variable_workspace_max_bytes)throw SlicingError("Variable SLA workspace metadata exceeds size limit.");
@@ -71,7 +72,7 @@ inline VariableWorkspaceState decode_variable_workspace(const std::string& text)
         const auto j=nlohmann::json::parse(text);
         if(!j.is_object()||!j.at("version").is_number_integer())throw SlicingError("Unsupported variable SLA workspace metadata version.");
         const int version=j.at("version").get<int>();
-        if((version<1||version>4)||j.size()!=(version==1?4:version==2?5:version==3?6:7))throw SlicingError("Unsupported variable SLA workspace metadata version.");
+        if((version<1||version>5)||j.size()!=(version==1?4:version==2?5:version==3?6:version==4?7:8))throw SlicingError("Unsupported variable SLA workspace metadata version.");
         const auto& a=j.at("layers");const auto& b=j.at("vectors");
         if(!a.is_object()||a.size()!=9||!b.is_object()||b.size()!=10)
             throw SlicingError("Invalid variable SLA workspace metadata fields.");
@@ -96,6 +97,7 @@ inline VariableWorkspaceState decode_variable_workspace(const std::string& text)
         if(version>=2){if(!j.at("auxiliary").is_string())throw SlicingError("Invalid variable SLA workspace auxiliary metadata.");s.auxiliary=j.at("auxiliary").get<std::string>();}
         if(version>=3){if(!j.at("overrides").is_string())throw SlicingError("Invalid variable SLA physical layer override metadata.");s.overrides=j.at("overrides").get<std::string>();v.overrides=parse_variable_overrides(s.overrides);}
         if(version>=4){if(!j.at("segment_profiles").is_string())throw SlicingError("Invalid variable SLA segment reference metadata.");s.segment_profiles=j.at("segment_profiles").get<std::string>();v.segment_profiles=parse_variable_segment_profiles(s.segment_profiles);}
+        if(version>=5){if(!j.at("travel_reference").is_string())throw SlicingError("Invalid variable SLA travel reference metadata.");s.travel_reference=j.at("travel_reference").get<std::string>();v.travel_reference=parse_variable_travel_reference(s.travel_reference);}
         validate_variable_workspace(s);return s;
     }catch(const nlohmann::json::exception&){throw SlicingError("Invalid variable SLA workspace JSON.");}
 }

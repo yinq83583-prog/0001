@@ -7241,7 +7241,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             layout->Add(offline_plan,0,wxALIGN_RIGHT|wxALL,FromDIP(4));
             auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-variable-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
             dialog.SetSizer(layout);dialog.CentreOnParent();
-            std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;wxString profile_text,auxiliary_text,override_text,segment_text;
+            std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;wxString profile_text,auxiliary_text,override_text,segment_text,travel_text;
             auto numeric_text=[](double value){
                 std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(15)<<value;return from_u8(out.str());
             };
@@ -7260,7 +7260,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     angle->Enable(!v.concentric);alternate->Enable(!v.concentric&&!v.grid);
                     contour_passes->SetValue(int(v.contour_passes));contour_gap->ChangeValue(numeric_text(v.contour_gap_mm));contour_gap->Enable(v.contour_passes>1);
                     density->SetValue(int(std::lround(v.density_percent)));short_threshold->ChangeValue(numeric_text(v.short_threshold_mm));first_passes->SetValue(int(v.first_layer_passes));
-                    profile_text=from_u8(saved.profiles);auxiliary_text=from_u8(saved.auxiliary);override_text=from_u8(saved.overrides);segment_text=from_u8(saved.segment_profiles);
+                    profile_text=from_u8(saved.profiles);auxiliary_text=from_u8(saved.auxiliary);override_text=from_u8(saved.overrides);segment_text=from_u8(saved.segment_profiles);travel_text=from_u8(saved.travel_reference);
                     status->SetLabel(_L("Saved laser analysis settings restored for this plate."));
                 }
             }catch(const std::exception& e){status->SetLabel(_L("Could not restore plate laser analysis settings: ")+from_u8(e.what()));}
@@ -7309,7 +7309,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 sla::VariableLaserOptions o;
                 o.concentric=fill_mode->GetSelection()==1;o.grid=fill_mode->GetSelection()==2;
                 o.alternate=!o.concentric&&!o.grid&&alternate->GetValue();o.density_percent=density->GetValue();
-                o.contour_passes=size_t(contour_passes->GetValue());o.first_layer_passes=size_t(first_passes->GetValue());o.overrides=sla::parse_variable_overrides(into_u8(override_text));o.segment_profiles=sla::parse_variable_segment_profiles(into_u8(segment_text));
+                o.contour_passes=size_t(contour_passes->GetValue());o.first_layer_passes=size_t(first_passes->GetValue());o.overrides=sla::parse_variable_overrides(into_u8(override_text));o.segment_profiles=sla::parse_variable_segment_profiles(into_u8(segment_text));o.travel_reference=sla::parse_variable_travel_reference(into_u8(travel_text));
                 if(!spacing->GetValue().ToDouble(&o.spacing_mm)||(!o.concentric&&!angle->GetValue().ToDouble(&o.angle_degrees))||
                    (o.contour_passes>1&&!contour_gap->GetValue().ToDouble(&o.contour_gap_mm))||!short_threshold->GetValue().ToDouble(&o.short_threshold_mm))
                     throw std::runtime_error("Invalid variable vector geometry settings.");
@@ -7522,6 +7522,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxArrayString choices;choices.Add(_L("Component colors"));choices.Add(_L("Layer height"));choices.Add(_L("Reference exposure (uncalibrated)"));choices.Add(_L("Reference fill power (uncalibrated)"));choices.Add(_L("Reference fill speed (uncalibrated)"));
                     auto* colors=new wxChoice(&viewer,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(220,-1)),choices);colors->SetSelection(0);colors->SetName("entropy-sla-variable-3d-colors");top->Add(colors,0,wxALL,FromDIP(3));
                     auto* reset_view=new wxButton(&viewer,wxID_ANY,_L("Reset view"));top->Add(reset_view,0,wxALL,FromDIP(3));
+                    auto* show_travel=new wxCheckBox(&viewer,wxID_ANY,_L("Show neutral travel"));show_travel->SetName("entropy-sla-variable-3d-travel");top->Add(show_travel,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
                     layout3d->Add(top,0,wxEXPAND|wxALL,FromDIP(4));
                     constexpr int width=780,height=400;
                     auto* bitmap=new wxStaticBitmap(&viewer,wxID_ANY,wxNullBitmap,wxDefaultPosition,FromDIP(wxSize(width,height)));
@@ -7583,6 +7584,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                              };
                              for(const auto& f:faces){const wxPoint points[3]{pixel(f.p[0]),pixel(f.p[1]),pixel(f.p[2])};dc.SetBrush(wxBrush(tint(scene->triangles[f.i])));dc.DrawPolygon(3,points);}
                              const size_t visible=sla::variable_preview_visible_paths(scene->paths.size(),slider->GetValue());
+                             if(show_travel->GetValue()){
+                                 dc.SetPen(wxPen(wxColour(205,210,225),1,wxPENSTYLE_SHORT_DASH));
+                                 for(const auto& travel:scene->travel)if(travel.after_scan<visible)dc.DrawLine(pixel(project(travel.a)),pixel(project(travel.b)));
+                             }
                              for(size_t i=0;i<visible;++i){const auto& path=scene->paths[i];
                                  wxColour c=path.role==sla::VariablePreviewRole::Contour?wxColour(255,205,65):
                                      path.role==sla::VariablePreviewRole::CrossFill?wxColour(180,115,255):
@@ -7598,6 +7603,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             bitmap->SetBitmap(image);
                             note->SetValue(_L("Displayed physical layers")+wxString::Format(": %llu / %llu | Z %.3f mm\n",static_cast<unsigned long long>(scene->displayed_layers.size()),static_cast<unsigned long long>(scene->history_total+1),scene->z_mm)+
                                 _L("Visible neutral path segments")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(sla::variable_preview_visible_paths(scene->paths.size(),slider->GetValue())),static_cast<unsigned long long>(scene->paths.size()))+
+                                "\n"+_L("Visible neutral travel gaps")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(show_travel->GetValue()?std::count_if(scene->travel.begin(),scene->travel.end(),[&](const auto& g){return g.after_scan<sla::variable_preview_visible_paths(scene->paths.size(),slider->GetValue());}):0),static_cast<unsigned long long>(scene->travel.size()))+
                                 (colors->GetSelection()>=2?"\n"+_L("Gray means no explicit reference profile. No calibrated process is inferred."):wxString()));
                         }catch(const std::exception& e){bitmap->SetBitmap(wxNullBitmap);note->SetValue(from_u8(e.what()));}
                     };
@@ -7614,6 +7620,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     index->Bind(wxEVT_TEXT,[&](wxCommandEvent&){rebuild();});
                     sample->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){rebuild();});
                     history->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){rebuild();});colors->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){rebuild();});
+                    show_travel->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){paint();});
                     slider->Bind(wxEVT_SLIDER,[&](wxCommandEvent&){animation.Stop();play->SetLabel(_L("Play paths"));paint();});
                     animation.Bind(wxEVT_TIMER,[&](wxTimerEvent&){
                         const int next=std::min(1000,slider->GetValue()+20);slider->SetValue(next);paint();
@@ -7767,6 +7774,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 help->Wrap(FromDIP(812));layout_offline->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
                 auto* input=new wxTextCtrl(&planner,wxID_ANY,auxiliary_text,wxDefaultPosition,FromDIP(wxSize(810,120)),wxTE_MULTILINE);
                 input->SetName("entropy-sla-variable-offline-input");layout_offline->Add(input,0,wxEXPAND|wxALL,FromDIP(6));
+                auto* move_help=new wxStaticText(&planner,wxID_ANY,_L("Neutral non-printing travel assumptions: speed mm/s, jump wait seconds per gap, start and stop delay seconds per contiguous scan run. Use '-' for unknown; empty disables the timing assumptions. No home, cross-layer motion or actual laser control is inferred."));
+                move_help->Wrap(FromDIP(812));layout_offline->Add(move_help,0,wxEXPAND|wxALL,FromDIP(6));
+                auto* travel_input=new wxTextCtrl(&planner,wxID_ANY,travel_text);
+                travel_input->SetName("entropy-sla-variable-offline-travel");layout_offline->Add(travel_input,0,wxEXPAND|wxALL,FromDIP(5));
+
                 auto* review=new wxButton(&planner,wxID_ANY,_L("Review configured phase times"));review->SetName("entropy-sla-variable-offline-review");layout_offline->Add(review,0,wxALIGN_RIGHT|wxALL,FromDIP(4));
                 auto* summary=new wxTextCtrl(&planner,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(810,250)),wxTE_MULTILINE|wxTE_READONLY);
                 summary->SetName("entropy-sla-variable-offline-summary");layout_offline->Add(summary,1,wxEXPAND|wxALL,FromDIP(6));
@@ -7781,10 +7793,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     try{
                         if(!current())throw std::runtime_error("SLA geometry changed; reopen after slicing.");
                         const auto timing=sla::parse_variable_auxiliary_profiles(into_u8(input->GetValue()));
-                        const auto refs=sla::parse_variable_process_profiles(into_u8(profile_text));const auto vo=vector_options();
+                        const auto refs=sla::parse_variable_process_profiles(into_u8(profile_text));auto vo=vector_options();vo.travel_reference=sla::parse_variable_travel_reference(into_u8(travel_input->GetValue()));
                         wxString smoke;const bool smoke_mode=wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1";
                         sla::VariableOfflineReport data;
-                        if(refs.empty()||smoke_mode)data=sla::inspect_variable_offline_plan(*stack,vo,refs,timing);
+                        if((refs.empty()&&!vo.travel_reference)||smoke_mode)data=sla::inspect_variable_offline_plan(*stack,vo,refs,timing);
                         else{wxProgressDialog progress(_L("Review configured phase times"),_L("Calculating actual vector geometry..."),100,&planner,wxPD_AUTO_HIDE|wxPD_CAN_ABORT|wxPD_APP_MODAL);
                              int previous=-1;data=sla::inspect_variable_offline_plan(*stack,vo,refs,timing,[&](size_t i,size_t total){
                                  const int percent=int(100*i/total);if(!current())return false;if(percent==previous)return true;previous=percent;return progress.Update(percent);});}
@@ -7794,10 +7806,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             _L("Known auxiliary phase sum (seconds)")+wxString::Format(": %.6f\n",data.known_auxiliary_seconds)+
                             _L("Known configured phase sum (seconds)")+wxString::Format(": %.6f\n",data.known_phase_seconds)+
                             _L("Unknown input remains unknown. Exposure reference is metadata, not added again as a dwell. This sum is not measured printer time and excludes unmodeled hardware actions.")+"\n";
+                        if(data.process.has_travel_reference)
+                            out+=_L("Neutral non-printing gaps / runs")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(data.process.travel_gaps),static_cast<unsigned long long>(data.process.travel_runs))+
+                                _L("Weighted non-printing travel (mm)")+wxString::Format(": %.6f\n",data.process.weighted_travel_mm)+
+                                _L("Known travel and delay estimate (seconds)")+wxString::Format(": %.6f\n",data.process.known_travel_seconds)+
+                                _L("Missing travel phases")+wxString::Format(": %llu\n",static_cast<unsigned long long>(data.process.missing_travel_phases));
+                        else out+=_L("No travel timing assumptions configured.")+"\n";
                         summary->SetValue(out);report=std::move(data);export_json->Enable(true);state->SetLabel(_L("Offline geometry planning report ready. Not a printer job."));
                     }catch(const std::exception& e){summary->SetValue(from_u8(e.what()));state->SetLabel("");}
                 };
                 input->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();export_json->Enable(false);state->SetLabel(_L("Review configured phase times"));});
+                travel_input->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();export_json->Enable(false);state->SetLabel(_L("Review configured phase times"));});
                 review->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){refresh_offline();});
                 export_json->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     if(!report||!current())return;
@@ -7811,7 +7830,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     const auto target=into_path(from_u8(destination));const auto temp=target.parent_path()/boost::filesystem::unique_path("sla-offline-%%%%.tmp");
                     try{
                         const auto timing=sla::parse_variable_auxiliary_profiles(into_u8(input->GetValue()));
-                        const auto refs=sla::parse_variable_process_profiles(into_u8(profile_text));const auto vo=vector_options();
+                        const auto refs=sla::parse_variable_process_profiles(into_u8(profile_text));auto vo=vector_options();vo.travel_reference=sla::parse_variable_travel_reference(into_u8(travel_input->GetValue()));
                         std::string json;
                         if(smoke_mode)json=sla::export_variable_offline_json(*stack,vo,refs,timing);
                         else{wxProgressDialog progress(_L("Export planning-only JSON"),_L("Calculating actual vector geometry..."),100,&planner,wxPD_AUTO_HIDE|wxPD_CAN_ABORT|wxPD_APP_MODAL);
@@ -7822,12 +7841,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         state->SetLabel(_L("Offline planning JSON saved. Not a printer job."));
                     }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);state->SetLabel(from_u8(e.what()));}
                 });
-                refresh_offline();planner.ShowModal();auxiliary_text=input->GetValue();auxiliary_text.Replace("\r\n","\n");
+                refresh_offline();if(planner.ShowModal()==wxID_OK){auxiliary_text=input->GetValue();auxiliary_text.Replace("\r\n","\n");travel_text=travel_input->GetValue();}
             });
             auto persist_workspace=[&]()->bool{
                 try {
                     if(!current())throw std::runtime_error("SLA plate or geometry changed; settings not saved.");
-                    sla::VariableWorkspaceState state;state.layers=inputs();state.vectors=vector_options();state.profiles=into_u8(profile_text);state.auxiliary=into_u8(auxiliary_text);state.overrides=into_u8(override_text);state.segment_profiles=into_u8(segment_text);
+                    sla::VariableWorkspaceState state;state.layers=inputs();state.vectors=vector_options();state.profiles=into_u8(profile_text);state.auxiliary=into_u8(auxiliary_text);state.overrides=into_u8(override_text);state.segment_profiles=into_u8(segment_text);state.travel_reference=into_u8(travel_text);
                     // Remember valid inactive vector inputs without activating them.
                     double inactive=0.;
                     if(state.vectors.concentric&&angle->GetValue().ToDouble(&inactive)&&std::isfinite(inactive)&&inactive>=0.&&inactive<180.)state.vectors.angle_degrees=inactive;

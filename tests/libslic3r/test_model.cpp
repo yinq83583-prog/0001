@@ -9871,6 +9871,37 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     CHECK_THROWS_AS(sla::parse_variable_segment_profiles("N,0,0,40,10"),SlicingError);
     SLALaserVectorPlan exact_threshold;exact_threshold.short_fill_threshold_mm=2.;
     CHECK_FALSE(exact_threshold.is_short_fill(SLALaserVectorSegment{Vec2d(0.,0.),Vec2d(2.,0.)}));
+    // Travel geometry is composed solely of the actual ordered path endpoint
+    // gaps, including the real between-pass gap, never a guessed home move.
+    auto travel_vectors=classified;travel_vectors.travel_reference=sla::parse_variable_travel_reference("20,0.1,0.02,0.03");
+    const auto travel=sla::variable_neutral_travel(class_plan);
+    double gap_mm=0.;size_t actual_gaps=0;
+    for(size_t i=1;i<colored.paths.size();++i){
+        const double d=(colored.paths[i].a-colored.paths[i-1].b).norm();
+        if(d>1.e-9){gap_mm+=d;++actual_gaps;}
+    }
+    CHECK(travel.gaps==actual_gaps);CHECK(travel.gaps==colored.travel.size());CHECK(travel.weighted_gap_mm==Catch::Approx(gap_mm).margin(1.e-7));
+    for(const auto& gap:colored.travel){
+        REQUIRE(gap.after_scan>0);REQUIRE(gap.after_scan<colored.paths.size());
+        CHECK((gap.a-colored.paths[gap.after_scan-1].b).norm()==Catch::Approx(0.));
+        CHECK((gap.b-colored.paths[gap.after_scan].a).norm()==Catch::Approx(0.));
+    }
+    REQUIRE(travel.gaps>0);
+    const auto tt=sla::variable_neutral_travel_timing(class_plan,travel_vectors.travel_reference);
+    REQUIRE(tt.configured_sum);CHECK(tt.missing==0);
+    CHECK(*tt.configured_sum==Catch::Approx(gap_mm/20.+.1*travel.gaps+.05*travel.runs));
+    const auto unknown_travel=sla::variable_neutral_travel_timing(class_plan,sla::parse_variable_travel_reference("-,-,-,-"));
+    CHECK(unknown_travel.missing==4);CHECK_FALSE(unknown_travel.configured_sum);
+    CHECK_FALSE(sla::parse_variable_travel_reference(""));CHECK_THROWS_AS(sla::parse_variable_travel_reference("0,0,0,0"),SlicingError);
+    const auto travel_report=sla::inspect_variable_offline_plan(supported,travel_vectors,{reference},timing);
+    REQUIRE(travel_report.process.has_travel_reference);
+    CHECK(travel_report.process.layers[selected].travel.gaps==actual_gaps);
+    CHECK(travel_report.known_phase_seconds==Catch::Approx(travel_report.process.known_scan_only_seconds+travel_report.known_auxiliary_seconds+travel_report.process.known_travel_seconds));
+    const auto travel_json=nlohmann::json::parse(sla::export_variable_offline_json(supported,travel_vectors,{reference},timing));
+    const auto& gap_json=travel_json.at("layers").at(selected).at("non_printing_moves");
+    CHECK(gap_json.at("weighted_gap_count")==actual_gaps);CHECK(gap_json.at("weighted_gap_mm").get<double>()==Catch::Approx(gap_mm));
+    CHECK(gap_json.at("timing").at("configured_sum_s").get<double>()==Catch::Approx(*tt.configured_sum));
+
 
 
 
@@ -9887,12 +9918,13 @@ TEST_CASE("Plate local variable SLA analysis settings survive actual native two 
     a.auxiliary="A,0,-,2,1,3,0,1,2,2";
     a.overrides="2,3,4,2,0,20,25,10";a.vectors.overrides=parse_variable_overrides(a.overrides);
     a.segment_profiles="N,0,5,25,10";a.vectors.segment_profiles=parse_variable_segment_profiles(a.segment_profiles);a.vectors.short_threshold_mm=2.;
+    a.travel_reference="20,0.1,0.02,0.03";a.vectors.travel_reference=parse_variable_travel_reference(a.travel_reference);
     b.layers.quality=.23;b.vectors.concentric=true;b.vectors.spacing_mm=1.1;b.profiles="";
     const auto first=encode_variable_workspace(a),second=encode_variable_workspace(b);
     CHECK(first!=second);CHECK(encode_variable_workspace(decode_variable_workspace(first))==first);
     CHECK(decode_variable_workspace(first).auxiliary==a.auxiliary);
-    auto legacy=nlohmann::json::parse(first);legacy["version"]=1;legacy.erase("auxiliary");legacy.erase("overrides");legacy.erase("segment_profiles");
-    auto v2=nlohmann::json::parse(first);v2["version"]=2;v2.erase("overrides");v2.erase("segment_profiles");CHECK(decode_variable_workspace(v2.dump()).auxiliary==a.auxiliary);CHECK(decode_variable_workspace(v2.dump()).overrides.empty());
+    auto legacy=nlohmann::json::parse(first);legacy["version"]=1;legacy.erase("auxiliary");legacy.erase("overrides");legacy.erase("segment_profiles");legacy.erase("travel_reference");
+    auto v2=nlohmann::json::parse(first);v2["version"]=2;v2.erase("overrides");v2.erase("segment_profiles");v2.erase("travel_reference");CHECK(decode_variable_workspace(v2.dump()).auxiliary==a.auxiliary);CHECK(decode_variable_workspace(v2.dump()).overrides.empty());
     CHECK(decode_variable_workspace(legacy.dump()).auxiliary.empty());
     CHECK(decode_variable_workspace(legacy.dump()).profiles==a.profiles);
     CHECK(decode_variable_workspace(first).profiles==a.profiles);CHECK(decode_variable_workspace(second).vectors.concentric);
@@ -9923,7 +9955,9 @@ TEST_CASE("Plate local variable SLA analysis settings survive actual native two 
     CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).auxiliary==a.auxiliary);
     CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).overrides==a.overrides);
     CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).segment_profiles==a.segment_profiles);
-    auto v3=nlohmann::json::parse(first);v3["version"]=3;v3.erase("segment_profiles");CHECK(decode_variable_workspace(v3.dump()).segment_profiles.empty());
+    CHECK(decode_variable_workspace(plates[0]->variable_sla_workspace).travel_reference==a.travel_reference);
+    auto v4=nlohmann::json::parse(first);v4["version"]=4;v4.erase("travel_reference");CHECK(decode_variable_workspace(v4.dump()).travel_reference.empty());
+    auto v3=nlohmann::json::parse(first);v3["version"]=3;v3.erase("segment_profiles");v3.erase("travel_reference");CHECK(decode_variable_workspace(v3.dump()).segment_profiles.empty());
     REQUIRE(decode_variable_workspace(plates[0]->variable_sla_workspace).vectors.overrides.size()==1);
     CHECK(decode_variable_workspace(plates[1]->variable_sla_workspace).vectors.concentric);
     CHECK_FALSE(loaded.has("entropy_variable_sla_workspace_v1"));CHECK_FALSE(plates[0]->config.has("entropy_variable_sla_workspace_v1"));

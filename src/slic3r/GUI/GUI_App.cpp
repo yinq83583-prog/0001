@@ -10438,6 +10438,83 @@ void GUI_App::post_init()
                         }
                         if(!classified_paths)throw std::runtime_error("Actual segment preview did not contain fill paths.");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual short and regular segment reference classification and CSV verified, paths="<<classified_paths;
+                        const std::string travel_text="20,0.1,0.02,0.03";
+                        auto travel_vectors=class_saved.vectors;travel_vectors.travel_reference=sla::parse_variable_travel_reference(travel_text);
+                        const auto travel_report=sla::inspect_variable_offline_plan(actual_3d,travel_vectors,refs,auxiliary_rows);
+                        const auto expected_travel=sla::export_variable_offline_json(actual_3d,travel_vectors,refs,auxiliary_rows);
+                        if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_OFFLINE_JSON",from_path(offline_path)))throw std::runtime_error("Neutral travel JSON smoke destination failed.");
+                        auto travel_checked=std::make_shared<bool>(false);
+                        CallAfter([this,travel_checked,wait_variable,travel_text,gaps=travel_report.process.travel_gaps,runs=travel_report.process.travel_runs]{
+                            auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));if(!parent)return;
+                            auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);
+                            auto* open=wxWindow::FindWindowByName("entropy-sla-variable-offline-plan",parent);
+                            auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                            if(calc&&open){
+                                click(calc);
+                                if(wait_variable(parent,true)&&open->IsEnabled()){
+                                    CallAfter([travel_checked,travel_text,gaps,runs]{
+                                        auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-dialog"));if(!dlg)return;
+                                        auto* input=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-travel",dlg));
+                                        auto* review=wxWindow::FindWindowByName("entropy-sla-variable-offline-review",dlg);
+                                        auto* summary=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-summary",dlg));
+                                        auto* save=wxWindow::FindWindowByName("entropy-sla-variable-offline-save",dlg);
+                                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-status",dlg));
+                                        auto* ok=wxWindow::FindWindowById(wxID_OK,dlg);
+                                        auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                        if(input&&review&&summary&&save&&status&&ok){
+                                            input->SetValue(from_u8(travel_text));click(review);
+                                            const bool counts=summary->GetValue().Contains(_L("Neutral non-printing gaps / runs")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(gaps),static_cast<unsigned long long>(runs)));
+                                            if(counts&&save->IsEnabled()){click(save);*travel_checked=status->GetLabel().Contains(_L("Offline planning JSON saved. Not a printer job."));if(*travel_checked){click(ok);return;}}
+                                        }
+                                        dlg->EndModal(wxID_CANCEL);
+                                    });
+                                    click(open);
+                                }
+                            }
+                            if(*travel_checked){auto* ok=wxWindow::FindWindowById(wxID_OK,parent);if(ok){click(ok);return;}}
+                            *travel_checked=false;parent->EndModal(wxID_CANCEL);
+                        });
+                        wxCommandEvent travel_click(wxEVT_BUTTON,variable_button->GetId());travel_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(travel_click);
+                        const auto travel_saved=sla::decode_variable_workspace(workspace_plate->variable_sla_workspace());
+                        if(!*travel_checked||read(offline_path)!=expected_travel||travel_saved.travel_reference!=travel_text||!travel_saved.vectors.travel_reference)
+                            throw std::runtime_error("Actual neutral travel timing JSON or per-plate reference was not saved.");
+                        const size_t preview_gaps=class_scene.travel.size();
+                        if(preview_gaps==0)throw std::runtime_error("No actual endpoint gaps for travel display.");
+                        auto travel_view=std::make_shared<bool>(false);
+                        CallAfter([this,travel_view,wait_variable,preview_gaps,view_layer]{
+                            auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));if(!parent)return;
+                            auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);
+                            auto* open=wxWindow::FindWindowByName("entropy-sla-variable-3d",parent);
+                            auto* index=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-layer",parent));
+                            auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                            if(calc&&open&&index){
+                                click(calc);
+                                if(wait_variable(parent,true)&&open->IsEnabled()){
+                                    index->SetValue(int(view_layer+1));wxSpinEvent selected(wxEVT_SPINCTRL,index->GetId());selected.SetEventObject(index);index->GetEventHandler()->ProcessEvent(selected);
+                                    CallAfter([travel_view,preview_gaps]{
+                                        auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-3d-dialog"));if(!dlg)return;
+                                        auto* checkbox=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-variable-3d-travel",dlg));
+                                        auto* status=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-3d-status",dlg));
+                                        auto* bitmap=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-variable-3d-bitmap",dlg));
+                                        if(checkbox&&status&&bitmap&&bitmap->GetBitmap().IsOk()){
+                                            const auto before=bitmap->GetBitmap().ConvertToImage();
+                                            const bool off=status->GetValue().Contains(_L("Visible neutral travel gaps")+wxString::Format(": 0 / %llu",static_cast<unsigned long long>(preview_gaps)));
+                                            checkbox->SetValue(true);wxCommandEvent e(wxEVT_CHECKBOX,checkbox->GetId());e.SetEventObject(checkbox);checkbox->GetEventHandler()->ProcessEvent(e);
+                                            const auto after=bitmap->GetBitmap().ConvertToImage();
+                                            const bool on=status->GetValue().Contains(_L("Visible neutral travel gaps")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(preview_gaps),static_cast<unsigned long long>(preview_gaps)));
+                                            *travel_view=off&&on&&before.IsOk()&&after.IsOk()&&before.GetWidth()==after.GetWidth()&&before.GetHeight()==after.GetHeight()&&
+                                                std::memcmp(before.GetData(),after.GetData(),size_t(before.GetWidth())*before.GetHeight()*3)!=0;
+                                        }
+                                        dlg->EndModal(*travel_view?wxID_OK:wxID_CANCEL);
+                                    });click(open);
+                                }
+                            }
+                            parent->EndModal(*travel_view?wxID_OK:wxID_CANCEL);
+                        });
+                        wxCommandEvent travel_view_click(wxEVT_BUTTON,variable_button->GetId());travel_view_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(travel_view_click);
+                        if(!*travel_view)throw std::runtime_error("Actual neutral travel visibility did not match endpoint gap count or rendered pixels.");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual neutral non-printing travel visibility and timing JSON verified, gaps="<<preview_gaps;
+
 
 
 

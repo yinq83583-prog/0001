@@ -92,7 +92,7 @@ inline VariableOfflineRow variable_offline_row(const VariableProcessRow& process
         if(v){if(!std::isfinite(*v)||*v<0.)throw SlicingError("Invalid auxiliary timing estimate.");row.known_auxiliary_seconds+=*v;}
         else ++row.missing_auxiliary;
     }
-    if(row.missing_auxiliary==0&&process.reference_complete&&process.scan_only_seconds)row.configured_phase_sum_seconds=row.known_auxiliary_seconds+*process.scan_only_seconds;
+    if(row.missing_auxiliary==0&&process.reference_complete&&process.scan_only_seconds&&(!process.travel.enabled||process.travel.configured_sum))row.configured_phase_sum_seconds=row.known_auxiliary_seconds+*process.scan_only_seconds+(process.travel.configured_sum?*process.travel.configured_sum:0.);
     return row;
 }
 inline VariableOfflineReport inspect_variable_offline_plan(const VariableSLAStack& stack,const VariableLaserOptions& vectors,
@@ -111,7 +111,7 @@ inline VariableOfflineReport inspect_variable_offline_plan(const VariableSLAStac
         if(row.configured_phase_sum_seconds)++report.complete_input_layers;else ++report.missing_input_layers;
         report.rows.emplace_back(std::move(row));
     }
-    report.known_phase_seconds=report.process.known_scan_only_seconds+report.known_auxiliary_seconds;
+    report.known_phase_seconds=report.process.known_scan_only_seconds+report.known_auxiliary_seconds+report.process.known_travel_seconds;
     return report;
 }
 
@@ -134,6 +134,8 @@ inline std::string export_variable_offline_json(const VariableSLAStack& stack,co
     for(const auto& r:vectors.overrides){nlohmann::json refs=nlohmann::json::array();for(const auto& v:r.values)refs.push_back(optional(v));override_rows.push_back({{"first",r.first},{"last",r.last},{"passes",r.passes?nlohmann::json(*r.passes):nlohmann::json(nullptr)},{"reference_fields",refs}});}
     nlohmann::json segment_rows=nlohmann::json::array();
     for(const auto& r:vectors.segment_profiles){nlohmann::json v=nlohmann::json::array();for(const auto& item:r.values)v.push_back(optional(item));segment_rows.push_back({{"role",r.adhesion?"adhesion":"normal"},{"short_power_speed_regular_power_speed",v}});}
+    nlohmann::json travel_reference=nullptr;
+    if(vectors.travel_reference){const auto& r=*vectors.travel_reference;travel_reference={{"speed_mm_s",optional(r.speed_mm_s)},{"jump_s_per_gap",optional(r.jump_seconds)},{"start_s_per_run",optional(r.start_seconds)},{"stop_s_per_run",optional(r.stop_seconds)}};}
     const nlohmann::json root={
         {"schema","entropy.variable_sla.offline_plan.v1"},{"planningOnly",true},{"notPrinterJob",true},
         {"note","Explicit input assumptions and actual neutral geometry only. Not calibrated; incomplete phases remain null. No device commands; no real acceleration, sensor delays or actual print duration."},
@@ -143,11 +145,11 @@ inline std::string export_variable_offline_json(const VariableSLAStack& stack,co
         {"vector_settings",{{"spacing_mm",vectors.spacing_mm},{"angle_degrees",vectors.angle_degrees},{"concentric",vectors.concentric},
             {"grid",vectors.grid},{"alternate",vectors.alternate},{"density_percent",vectors.density_percent},{"contour_passes",vectors.contour_passes},
             {"contour_gap_mm",vectors.contour_gap_mm},{"short_threshold_mm",vectors.short_threshold_mm},{"first_layer_passes",vectors.first_layer_passes}}},
-        {"auxiliary_assumptions",timing},{"physical_layer_overrides",override_rows},{"segment_class_references",segment_rows},{"segment_class_enabled",report.process.has_segment_profiles},
+        {"auxiliary_assumptions",timing},{"physical_layer_overrides",override_rows},{"segment_class_references",segment_rows},{"segment_class_enabled",report.process.has_segment_profiles},{"travel_reference",travel_reference},
         {"summary",{{"layers",count},{"explicit_process_layers",report.process.explicit_rows+report.process.zero_power},{"zero_power_layers",report.process.zero_power},
             {"missing_process_layers",report.process.missing},{"partial_process_layers",report.process.partial},{"overridden_layers",report.process.overridden},{"complete_input_layers",report.complete_input_layers},{"missing_input_layers",report.missing_input_layers},
             {"missing_auxiliary_phases",report.missing_auxiliary_phases},{"known_scan_only_s",report.process.known_scan_only_seconds},
-            {"short_segments",report.process.short_segments},{"regular_segments",report.process.regular_segments},{"weighted_short_mm",report.process.weighted_short_mm},{"weighted_regular_mm",report.process.weighted_regular_mm},{"known_short_scan_s",report.process.known_short_scan_seconds},{"known_regular_scan_s",report.process.known_regular_scan_seconds},{"known_auxiliary_s",report.known_auxiliary_seconds},{"known_configured_phase_sum_s",report.known_phase_seconds}}}
+            {"short_segments",report.process.short_segments},{"regular_segments",report.process.regular_segments},{"weighted_short_mm",report.process.weighted_short_mm},{"weighted_regular_mm",report.process.weighted_regular_mm},{"known_short_scan_s",report.process.known_short_scan_seconds},{"known_regular_scan_s",report.process.known_regular_scan_seconds},{"travel_reference_enabled",report.process.has_travel_reference},{"neutral_gaps",report.process.has_travel_reference?nlohmann::json(report.process.travel_gaps):nlohmann::json(nullptr)},{"neutral_runs",report.process.has_travel_reference?nlohmann::json(report.process.travel_runs):nlohmann::json(nullptr)},{"weighted_travel_mm",report.process.has_travel_reference?nlohmann::json(report.process.weighted_travel_mm):nlohmann::json(nullptr)},{"missing_travel_phases",report.process.has_travel_reference?nlohmann::json(report.process.missing_travel_phases):nlohmann::json(nullptr)},{"known_travel_s",report.process.has_travel_reference?nlohmann::json(report.process.known_travel_seconds):nlohmann::json(nullptr)},{"known_auxiliary_s",report.known_auxiliary_seconds},{"known_configured_phase_sum_s",report.known_phase_seconds}}}
     };
     std::string output=root.dump();output.pop_back();output+=",\"layers\":[";
     constexpr size_t byte_limit=150ULL*1024*1024,segment_limit=2000000;size_t segments=0;
@@ -165,6 +167,10 @@ inline std::string export_variable_offline_json(const VariableSLAStack& stack,co
         auto segment=[](const SLALaserVectorSegment& v){return nlohmann::json::array({v.start.x(),v.start.y(),v.end.x(),v.end.y()});};
         for(const auto& v:plan.contours)contour.push_back(segment(v));
         for(const auto& v:plan.hatches){fill.push_back(segment(v));if(report.process.has_segment_profiles)fill_classes.push_back(plan.is_short_fill(v)?"short":"regular");}
+        const auto gaps=variable_neutral_travel(plan);
+        auto gap_json=[](const VariableNeutralGap& g){return nlohmann::json{{"after_scan",g.after},{"xy",{g.from.x(),g.from.y(),g.to.x(),g.to.y()}},{"length_mm",g.length_mm}};};
+        nlohmann::json within=nlohmann::json::array();for(const auto& g:gaps.within_pass)within.push_back(gap_json(g));
+        const auto& travel=process.travel;
         const nlohmann::json row={
             {"layer",i+1},{"bottom_mm",layer.bottom_mm},{"top_mm",layer.top_mm},{"sample_z_mm",layer.sample_mm},{"height_mm",layer.height_mm},
             {"role",layer.adhesion?"adhesion":"normal"},{"manual_zone",layer.manual},
@@ -176,6 +182,10 @@ inline std::string export_variable_offline_json(const VariableSLAStack& stack,co
                 {"contour_scan_s",optional(process.contour_scan_seconds)}}},{"range_first",process.override_first?nlohmann::json(process.override_first):nlohmann::json(nullptr)},{"range_last",process.override_last?nlohmann::json(process.override_last):nlohmann::json(nullptr)},{"scan_only_s",optional(process.scan_only_seconds)},
             {"auxiliary_s",{{"up",optional(auxrow.auxiliary_seconds[0])},{"down",optional(auxrow.auxiliary_seconds[1])},{"wait",optional(auxrow.auxiliary_seconds[2])},
                  {"liquid_level",optional(auxrow.auxiliary_seconds[3])},{"recoat",optional(auxrow.auxiliary_seconds[4])},{"pump",optional(auxrow.auxiliary_seconds[5])}}},
+            {"non_printing_moves",{{"note","Endpoint gaps inside one layer; no home, machine or cross-layer motion. Repeated within-pass gaps and between-pass gap count by physical passes."},
+                {"within_pass",within},{"between_passes",gaps.repeat_gap?gap_json(*gaps.repeat_gap):nlohmann::json(nullptr)},
+                {"weighted_gap_count",gaps.gaps},{"assumed_contiguous_runs",gaps.runs},{"weighted_gap_mm",gaps.weighted_gap_mm},
+                {"timing",travel.enabled?nlohmann::json{{"movement_s",optional(travel.phases[0])},{"jump_delay_s",optional(travel.phases[1])},{"start_delay_s",optional(travel.phases[2])},{"stop_delay_s",optional(travel.phases[3])},{"missing_phases",travel.missing},{"known_s",travel.known_seconds},{"configured_sum_s",optional(travel.configured_sum)}}:nlohmann::json(nullptr)}}},
             {"missing_auxiliary_phases",auxrow.missing_auxiliary},{"known_auxiliary_s",auxrow.known_auxiliary_seconds},{"configured_phase_sum_s",optional(auxrow.configured_phase_sum_seconds)},
             {"neutral_vectors",{{"xy_unit","mm"},{"contour_segments",contour},{"fill_segments",fill},{"fill_classes",fill_classes},{"geometry_passes",plan.geometry_passes},
                {"weighted_contour_length_mm",plan.weighted_contour_length_mm()},{"weighted_fill_length_mm",plan.weighted_fill_length_mm()},

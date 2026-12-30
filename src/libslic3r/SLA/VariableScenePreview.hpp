@@ -23,6 +23,7 @@ struct VariablePreviewSegment {
     VariablePreviewRole role=VariablePreviewRole::Contour;
     std::optional<double> power_reference,speed_reference;
 };
+struct VariablePreviewTravel {Vec3d a=Vec3d::Zero(),b=Vec3d::Zero();size_t after_scan=0;};
 struct VariablePreviewBounds {
     Vec3d low=Vec3d::Constant(std::numeric_limits<double>::infinity()),
           high=Vec3d::Constant(-std::numeric_limits<double>::infinity());
@@ -35,6 +36,7 @@ struct VariablePreviewBounds {
 struct VariablePreviewScene {
     std::vector<VariablePreviewTriangle> triangles;
     std::vector<VariablePreviewSegment> paths;
+    std::vector<VariablePreviewTravel> travel;
     std::vector<size_t> displayed_layers;
     size_t history_total=0,visible_paths=0;
     double z_mm=0.;
@@ -132,6 +134,8 @@ inline VariablePreviewScene variable_preview_scene(const VariableSLAStack& stack
         out.paths.push_back({Vec3d(v.start.x(),v.start.y(),z),Vec3d(v.end.x(),v.end.y(),z),role,class_refs[k],class_refs[k+1]});
     }
     }
+    for(size_t i=1;i<out.paths.size();++i)if((out.paths[i].a-out.paths[i-1].b).norm()>1.e-9)
+        out.travel.push_back({out.paths[i-1].b,out.paths[i].a,i});
     return out;
 }
 inline size_t variable_preview_visible_paths(size_t count,int permille)

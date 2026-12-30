@@ -4,6 +4,7 @@
 #include "libslic3r/SLA/VariableLayerPlan.hpp"
 #include "libslic3r/SLA/VariableLayerOverrides.hpp"
 #include "libslic3r/SLA/VariableSegmentProfile.hpp"
+#include "libslic3r/SLA/VariableNeutralTravel.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Zipper.hpp"
 #include <functional>
@@ -15,6 +16,7 @@ struct VariableLaserOptions {
     bool alternate=false,concentric=false,grid=false;
     std::vector<VariableLayerOverride> overrides;
     std::vector<VariableSegmentProfile> segment_profiles;
+    std::optional<VariableTravelReference> travel_reference;
 };
 inline SLALaserVectorPlan variable_laser_layer(const VariableSLAStack& stack,size_t i,const VariableLaserOptions& o)
 {
@@ -24,6 +26,7 @@ inline SLALaserVectorPlan variable_laser_layer(const VariableSLAStack& stack,siz
         throw SlicingError("Invalid variable SLA geometric mode or first-layer repetition.");
     validate_variable_overrides(o.overrides,stack.sections.size());
     validate_variable_segment_profiles(o.segment_profiles);
+    if(o.travel_reference)validate_variable_travel_reference(*o.travel_reference);
     const double angle=o.concentric?0.:sla_laser_vector_angle(o.angle_degrees,o.alternate,i);
     auto plan=plan_sla_laser_section(stack.sections[i].merged,o.spacing_mm,angle,o.concentric,o.contour_passes,
                                      o.contour_gap_mm,o.grid,o.density_percent,o.short_threshold_mm);

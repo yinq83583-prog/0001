@@ -45831,3 +45831,27 @@ msgstr "重复加权短线 / 常规线长度（mm）"
 
 msgid "Known short / regular fill time (seconds)"
 msgstr "已知短线 / 常规线估时（秒）"
+
+msgid "Neutral non-printing travel assumptions: speed mm/s, jump wait seconds per gap, start and stop delay seconds per contiguous scan run. Use '-' for unknown; empty disables the timing assumptions. No home, cross-layer motion or actual laser control is inferred."
+msgstr "离线非打印移动参考：移动速度 mm/s、每次跳转等待秒数、每个连续扫描段组的开启和关闭延时秒数。未知填 '-'，空白停用估时。不推断回零、跨层移动或实际激光控制。"
+
+msgid "Neutral non-printing gaps / runs"
+msgstr "非打印跳转间隙 / 连续扫描段组"
+
+msgid "Weighted non-printing travel (mm)"
+msgstr "重复加权非打印移动距离（mm）"
+
+msgid "Known travel and delay estimate (seconds)"
+msgstr "已知非打印移动与延时估时（秒）"
+
+msgid "Missing travel phases"
+msgstr "缺失移动阶段"
+
+msgid "No travel timing assumptions configured."
+msgstr "未配置非打印移动估时参考。"
+
+msgid "Show neutral travel"
+msgstr "显示非打印移动"
+
+msgid "Visible neutral travel gaps"
+msgstr "可见非打印移动线段"

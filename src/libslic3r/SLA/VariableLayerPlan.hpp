@@ -44,9 +44,9 @@ struct VariableSLAStack {
     std::string csv() const {
         if(sections.size()!=schedule.layers.size())throw SlicingError("Variable SLA section count mismatch.");
         std::ostringstream out;out.imbue(std::locale::classic());out<<std::fixed<<std::setprecision(6);
-        out<<"layer,bottom_mm,top_mm,sample_mm,height_mm,model_area_mm2,support_area_mm2,pad_area_mm2,merged_area_mm2,adhesion,manual,planning_only\\n";
+        out<<"layer,bottom_mm,top_mm,sample_mm,height_mm,model_area_mm2,support_area_mm2,pad_area_mm2,merged_area_mm2,adhesion,manual,planning_only\n";
         for(size_t i=0;i<sections.size();++i){const auto& l=schedule.layers[i];const auto& s=sections[i];
-            out<<i+1<<','<<l.bottom_mm<<','<<l.top_mm<<','<<l.sample_mm<<','<<l.height_mm<<','<<s.model_area_mm2<<','<<s.support_area_mm2<<','<<s.pad_area_mm2<<','<<s.merged_area_mm2<<','<<int(l.adhesion)<<','<<int(l.manual)<<",1\\n";
+            out<<i+1<<','<<l.bottom_mm<<','<<l.top_mm<<','<<l.sample_mm<<','<<l.height_mm<<','<<s.model_area_mm2<<','<<s.support_area_mm2<<','<<s.pad_area_mm2<<','<<s.merged_area_mm2<<','<<int(l.adhesion)<<','<<int(l.manual)<<",1\n";
         }return out.str();
     }
 };

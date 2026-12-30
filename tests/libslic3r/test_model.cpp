@@ -26,7 +26,7 @@
 #include "libslic3r/Measure.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/OfficialCycleEstimate.hpp"
-#include "libslic3r/SLA/VariableLaserVector.hpp"
+#include "libslic3r/SLA/VariableProcessProfile.hpp"
 #include <map>
 #include "libslic3r/SLA/Rotfinder.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
@@ -9574,6 +9574,11 @@ TEST_CASE("Variable SLA common physical layer schedule follows actual plate tria
     CHECK_THROWS_AS(print.variable_sla_plan(invalid),SlicingError);
     invalid=adaptive;invalid.zones={{0.,.5,.03}};CHECK_THROWS_AS(print.variable_sla_plan(invalid),SlicingError);
     invalid=adaptive;invalid.min_mm=.027;CHECK_THROWS_AS(print.variable_sla_plan(invalid),SlicingError);
+    // Explicit capacity guard; never silently downsample this input.
+    indexed_triangle_set oversized;oversized.indices.resize(1000001);
+    std::vector<sla::VariableSLAFacet> facets;double top=0.;
+    CHECK_THROWS_AS(sla::add_variable_sla_facets(facets,oversized,0.,10.,top),SlicingError);
+    CHECK(facets.empty());CHECK(top==0.);CHECK(print.print_report().layers.size()==fixed.layers.size());
 }
 
 TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus native support and pad on one grid", "[Model][SLA]")
@@ -9674,4 +9679,28 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     ScopedTemporaryFile canceled(".zip");
     {Zipper zip(canceled.string(),Zipper::NO_COMPRESSION);const auto partial=sla::export_variable_laser_stack(supported,zip,vectors,[](size_t i,size_t){return i<2;});
      CHECK_FALSE(partial.complete);CHECK(partial.layers==2);}
+    const auto no_profiles=sla::inspect_variable_process(supported,vectors,{});
+    REQUIRE(no_profiles.layers.size()==supported.sections.size());
+    CHECK(no_profiles.missing==supported.sections.size());CHECK(no_profiles.explicit_rows==0);CHECK(no_profiles.known_scan_only_seconds==0.);
+    for(const auto& row:no_profiles.layers){CHECK_FALSE(row.profile);CHECK_FALSE(row.scan_only_seconds);}
+    // Synthetic numeric test metadata only, deliberately no suggested defaults.
+    const auto slab=supported.schedule.layers[size_t(chosen_size)];
+    sla::VariableProcessProfile supplied{slab.adhesion,slab.height_mm,2.,30.,10.,25.,8.};
+    const auto reviewed=sla::inspect_variable_process(supported,vectors,{supplied});
+    REQUIRE(reviewed.layers.size()==supported.sections.size());CHECK(reviewed.explicit_rows>0);CHECK(reviewed.missing>0);
+    const auto& actual_row=reviewed.layers[size_t(chosen_size)];
+    REQUIRE(actual_row.profile);REQUIRE(actual_row.scan_only_seconds);
+    const auto vector=sla::variable_laser_layer(supported,size_t(chosen_size),vectors);
+    CHECK(*actual_row.scan_only_seconds==Catch::Approx(vector.weighted_contour_length_mm()/8.+vector.weighted_fill_length_mm()/10.));
+    CHECK(actual_row.profile->exposure_seconds==2.);CHECK(actual_row.profile->fill_power_percent==30.);
+    supplied.fill_power_percent=0.;
+    const auto zero=sla::inspect_variable_process(supported,vectors,{supplied});
+    CHECK(zero.explicit_rows==0);CHECK(zero.zero_power==reviewed.explicit_rows);
+    REQUIRE(zero.layers[size_t(chosen_size)].profile);CHECK(zero.layers[size_t(chosen_size)].profile->fill_power_percent==0.);
+    CHECK(zero.csv().find("zero_power")!=std::string::npos);CHECK(zero.csv().find("planning_only")!=std::string::npos);
+    CHECK_THROWS_AS(sla::inspect_variable_process(supported,vectors,{supplied,supplied}),SlicingError);
+    CHECK_THROWS_AS(sla::parse_variable_process_profiles("N,0.05,2,30,0,25,8"),SlicingError);
+    CHECK_THROWS_AS(sla::parse_variable_process_profiles("N,0.05,2,0,10,25,8\nN,0.05,2,30,10,25,8"),SlicingError);
+    const auto parsed=sla::parse_variable_process_profiles("N,0.05,2,0,10,25,8");
+    REQUIRE(parsed.size()==1);CHECK(parsed.front().fill_power_percent==0.);
 }

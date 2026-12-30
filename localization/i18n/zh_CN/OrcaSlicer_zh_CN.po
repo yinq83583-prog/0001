@@ -45309,3 +45309,60 @@ msgstr "正在计算实际矢量几何…"
 
 msgid "Export canceled."
 msgstr "已取消导出。"
+
+msgid "Layer process profiles (offline)"
+msgstr "分层工艺表（离线）"
+
+msgid "Enter only your own validated reference values: A (adhesion) or N (normal), actual thickness mm, exposure seconds, fill power %, fill speed mm/s, contour power %, contour speed mm/s. One row per role and exact thickness. Blank stays missing; zero power stays zero. This is offline planning metadata, never a device job."
+msgstr "仅填写您自己已验证的参考值：A（粘附）或 N（普通）、实际层厚 mm、曝光秒数、填充功率 %、填充速度 mm/s、轮廓功率 %、轮廓速度 mm/s。每个角色与实际层厚一行。空白保持缺失，零功率保持为零。仅离线规划资料，不是设备作业。"
+
+msgid "Review actual layer profiles"
+msgstr "核对实际分层工艺"
+
+msgid "Load reference profile CSV"
+msgstr "读取参考工艺 CSV"
+
+msgid "Save reference profile CSV"
+msgstr "保存参考工艺 CSV"
+
+msgid "Export offline layer process CSV"
+msgstr "导出离线分层工艺 CSV"
+
+msgid "Explicit / missing / zero-power layers"
+msgstr "已填写 / 未配置 / 零功率层数"
+
+msgid "Known scan-only estimate (seconds)"
+msgstr "已知纯扫描估时（秒）"
+
+msgid "Only actual vector length divided by explicitly supplied speed, including geometric repetitions. No acceleration, travel, dwell, fluid motion or total print time; no calibration."
+msgstr "仅按实际矢量长度除以您明确填写的速度估算（含几何重复次数）。不含加速、空程、等待、液体运动或总打印时间，也不是标定。"
+
+msgid "Actual required role and layer thickness"
+msgstr "实际需要的角色和层厚"
+
+msgid "Missing profile"
+msgstr "工艺未配置"
+
+msgid "Explicit zero power"
+msgstr "明确零功率"
+
+msgid "Explicit, not calibrated"
+msgstr "已填写，未标定"
+
+msgid "Offline layer metadata reviewed. Not a printer job."
+msgstr "离线分层资料已核对。非打印作业。"
+
+msgid "Offline profile CSV saved. Not a printer job."
+msgstr "离线工艺 CSV 已保存。非打印作业。"
+
+msgid "Variable geometry limits: planning 1M triangle profiles, sections 120M triangle-layer work and 12,000 layers. Over-limit geometry is refused, not simplified. Fixed LCD slicing is unchanged."
+msgstr "可变层几何限制：规划 100 万三角面记录，真实剖面 1.2 亿面×层工作量、12000 层。超限直接拒绝，不静默简化，固定 LCD 切片不变。"
+
+msgid "Variable layer planning exceeds the triangle budget. No geometry was simplified."
+msgstr "可变层规划超过三角面上限，未简化源几何。"
+
+msgid "Variable layer exact sectioning exceeds the triangle-layer budget. Fixed LCD data is unchanged."
+msgstr "可变层真实剖切超过面×层工作上限，原固定 LCD 数据不变。"
+
+msgid "Variable layer exact sectioning exceeds the layer count budget."
+msgstr "可变层真实剖切超过层数上限。"

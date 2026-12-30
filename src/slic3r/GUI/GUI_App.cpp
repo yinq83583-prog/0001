@@ -9,7 +9,7 @@
 #include "GUI_Utils.hpp"
 #include "BackgroundSlicingProcess.hpp"
 #include "libslic3r/SLAPrint.hpp"
-#include "libslic3r/SLA/VariableLaserVector.hpp"
+#include "libslic3r/SLA/VariableProcessProfile.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Format/SL1.hpp"
 #include "libslic3r/Format/GOO.hpp"
@@ -9990,6 +9990,59 @@ void GUI_App::post_init()
                             if(extract(sla_laser_vector_entry_name(i))!=sla::variable_laser_layer(actual,i,advanced).csv())
                                 throw std::runtime_error("Actual variable vector stack advanced geometry differs from native");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA advanced vector ZIP matched all physical layers, layers="<<actual.sections.size();
+                        // Offline reference metadata is user-supplied, not a
+                        // fabricated calibration or device execution. Test values
+                        // are a synthetic fixture tied to one actual role/height.
+                        const auto& chosen=actual.schedule.layers[selected];
+                        sla::VariableProcessProfile supplied{chosen.adhesion,chosen.height_mm,2.,30.,10.,25.,8.};
+                        const auto expected_process=sla::inspect_variable_process(actual,sla::VariableLaserOptions{}, {supplied});
+                        if(expected_process.missing==0||expected_process.explicit_rows==0)
+                            throw std::runtime_error("Expected a genuine mixture of missing and explicit variable-process layers");
+                        const auto process_file=into_path(model_path).parent_path()/"workspace-variable-process.csv";
+                        if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_PROCESS",from_path(process_file)))
+                            throw std::runtime_error("Variable process CSV smoke destination failed");
+                        std::ostringstream input_line;input_line.imbue(std::locale::classic());input_line<<std::fixed<<std::setprecision(3)
+                            <<(chosen.adhesion?"A":"N")<<','<<chosen.height_mm<<",2,30,10,25,8";
+                        auto process_checked=std::make_shared<bool>(false);
+                        CallAfter([this,process_checked,input_text=from_u8(input_line.str()),explicit_count=expected_process.explicit_rows,missing_count=expected_process.missing]{
+                            auto* variable_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));
+                            if(!variable_dialog)return;
+                            auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",variable_dialog);
+                            auto* action=wxWindow::FindWindowByName("entropy-sla-variable-process",variable_dialog);
+                            if(calc&&action){
+                                auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                click(calc);
+                                if(action->IsEnabled()){
+                                    CallAfter([process_checked,input_text,explicit_count,missing_count]{
+                                        auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-process-dialog"));
+                                        if(!dialog)return;
+                                        auto* input=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-process-input",dialog));
+                                        auto* review=wxWindow::FindWindowByName("entropy-sla-variable-process-review",dialog);
+                                        auto* summary=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-process-summary",dialog));
+                                        auto* save=wxWindow::FindWindowByName("entropy-sla-variable-process-save",dialog);
+                                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-process-status",dialog));
+                                        if(input&&review&&summary&&save&&status){
+                                            input->SetValue(input_text);
+                                            auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                            click(review);
+                                            if(save->IsEnabled()&&summary->GetValue().Contains(_L("Explicit / missing / zero-power layers")+
+                                               wxString::Format(": %llu / %llu / 0",static_cast<unsigned long long>(explicit_count),static_cast<unsigned long long>(missing_count)))){
+                                                click(save);*process_checked=status->GetLabel().Contains(_L("Offline profile CSV saved. Not a printer job."));
+                                            }
+                                        }
+                                        dialog->EndModal(*process_checked?wxID_OK:wxID_CANCEL);
+                                    });
+                                    click(action);
+                                }
+                            }
+                            variable_dialog->EndModal(*process_checked?wxID_OK:wxID_CANCEL);
+                        });
+                        wxCommandEvent process_click(wxEVT_BUTTON,variable_button->GetId());process_click.SetEventObject(variable_button);
+                        variable_button->GetEventHandler()->ProcessEvent(process_click);
+                        if(!*process_checked||read(process_file)!=expected_process.csv())
+                            throw std::runtime_error("Actual variable process profile coverage and CSV did not match offline native metadata");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA offline process profile missing and explicit rows verified, layers="<<actual.sections.size();
+
 
                     }
 

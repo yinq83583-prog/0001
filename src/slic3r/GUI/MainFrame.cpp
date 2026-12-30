@@ -1,5 +1,5 @@
 #include "libslic3r/SLA/MeshRepair.hpp"
-#include "libslic3r/SLA/VariableLaserVector.hpp"
+#include "libslic3r/SLA/VariableProcessProfile.hpp"
 #include <locale>
 #include <cctype>
 #include "MainFrame.hpp"
@@ -7116,6 +7116,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* layout=new wxBoxSizer(wxVERTICAL);
             auto* help=new wxStaticText(&dialog,wxID_ANY,_L("One physical Z schedule for models, hollow cavities, drain holes, supports and pads. Geometry analysis only; not calibrated exposure, laser power or a printer job."));
             help->Wrap(FromDIP(790));layout->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* capacity=new wxStaticText(&dialog,wxID_ANY,_L("Variable geometry limits: planning 1M triangle profiles, sections 120M triangle-layer work and 12,000 layers. Over-limit geometry is refused, not simplified. Fixed LCD slicing is unchanged."));
+            capacity->Wrap(FromDIP(790));layout->Add(capacity,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(6));
             auto* heights=new wxBoxSizer(wxHORIZONTAL);
             auto text=[&](wxBoxSizer* row,const wxString& label,const wxString& value,const char* name){
                 row->Add(new wxStaticText(&dialog,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
@@ -7176,13 +7178,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* csv=new wxButton(&dialog,wxID_ANY,_L("Export variable layer CSV"));csv->SetName("entropy-sla-variable-csv");csv->Enable(false);
             auto* vector_save=new wxButton(&dialog,wxID_ANY,_L("Export vector analysis CSV"));vector_save->SetName("entropy-sla-variable-vector-csv");vector_save->Enable(false);
             auto* stack_save=new wxButton(&dialog,wxID_ANY,_L("Export all layers vector ZIP"));stack_save->SetName("entropy-sla-variable-vector-zip");stack_save->Enable(false);
-            bottom->Add(csv,0,wxALL,FromDIP(3));bottom->Add(vector_save,0,wxALL,FromDIP(3));bottom->Add(stack_save,0,wxALL,FromDIP(3));bottom->AddStretchSpacer();
+            auto* process=new wxButton(&dialog,wxID_ANY,_L("Layer process profiles (offline)"));process->SetName("entropy-sla-variable-process");process->Enable(false);
+            bottom->Add(csv,0,wxALL,FromDIP(3));bottom->Add(vector_save,0,wxALL,FromDIP(3));bottom->Add(stack_save,0,wxALL,FromDIP(3));bottom->Add(process,0,wxALL,FromDIP(3));bottom->AddStretchSpacer();
             bottom->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(3));layout->Add(bottom,0,wxEXPAND|wxALL,FromDIP(4));
             auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-variable-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
             dialog.SetSizer(layout);dialog.CentreOnParent();
-            std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;
+            std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;wxString profile_text;
             auto clear=[&]{
-                stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);layer->Enable(false);
+                stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);layer->Enable(false);
                 chart->SetBitmap(wxNullBitmap);preview->SetBitmap(wxNullBitmap);detail->Clear();
                 status->SetLabel(_L("Recalculate actual variable sections after changing layer settings."));
             };
@@ -7216,7 +7219,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return o;
             };
             auto refresh=[&]{
-                vectors.reset();vector_save->Enable(false);stack_save->Enable(false);
+                vectors.reset();vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);
                 if(!stack||!current())return;
                 try{
                     const size_t idx=size_t(layer->GetValue()-1);
@@ -7264,7 +7267,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         _L("Model / support / pad / merged area")+wxString::Format(": %.3f / %.3f / %.3f / %.3f mm²\n",row.model_area_mm2,row.support_area_mm2,row.pad_area_mm2,row.merged_area_mm2)+
                         _L("Merged geometry volume / peak area")+wxString::Format(": %.3f mm³ / %.3f mm²\n",stack->merged_volume_mm3,stack->peak_area_mm2)+
                         _L("Hatch segments")+wxString::Format(": %llu, %.3f mm",static_cast<unsigned long long>(vector.hatches.size()),vector.hatch_length_mm));
-                    vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
+                    vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
                 }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);detail->SetValue(from_u8(e.what()));dialog.Layout();}
             };
             calculate->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
@@ -7275,7 +7278,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     const auto first_valid=std::find_if(result.sections.begin(),result.sections.end(),[](const auto& row){return row.merged_area_mm2>0.;});
                     const auto selected=int(std::distance(result.sections.begin(),first_valid))+1;
                     stack=std::move(result);layer->SetRange(1,int(stack->sections.size()));layer->SetValue(selected);layer->Enable(true);csv->Enable(true);refresh();
-                }catch(const std::exception& e){clear();detail->SetValue(from_u8(e.what()));dialog.Layout();}
+                }catch(const std::exception& e){clear();const std::string error=e.what();
+                    detail->SetValue(error=="Variable SLA geometry exceeds the triangle budget."?_L("Variable layer planning exceeds the triangle budget. No geometry was simplified."):
+                        error=="Variable SLA mesh-layer work budget exceeded."?_L("Variable layer exact sectioning exceeds the triangle-layer budget. Fixed LCD data is unchanged."):
+                        error=="Variable SLA geometry exceeds the layer budget."?_L("Variable layer exact sectioning exceeds the layer count budget."):from_u8(error));dialog.Layout();}
             });
             auto stale=[&](wxCommandEvent&){clear();dialog.Layout();};
             for(auto* c:{minimum,maximum,base,first,zones})c->Bind(wxEVT_TEXT,stale);
@@ -7336,6 +7342,103 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     const auto error=Slic3r::rename_file(temp.string(),destination);if(error)throw std::runtime_error(error.message());
                     status->SetLabel(_L("Complete vector analysis ZIP saved. Not a printer job."));
                 }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));}
+            });
+
+            process->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(!stack||!vectors||!current())return;
+                wxDialog profiles(&dialog,wxID_ANY,_L("Layer process profiles (offline)"),wxDefaultPosition,FromDIP(wxSize(820,610)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                profiles.SetName("entropy-sla-variable-process-dialog");
+                auto* panel=new wxBoxSizer(wxVERTICAL);
+                auto* instructions=new wxStaticText(&profiles,wxID_ANY,_L("Enter only your own validated reference values: A (adhesion) or N (normal), actual thickness mm, exposure seconds, fill power %, fill speed mm/s, contour power %, contour speed mm/s. One row per role and exact thickness. Blank stays missing; zero power stays zero. This is offline planning metadata, never a device job."));
+                instructions->Wrap(FromDIP(770));panel->Add(instructions,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* input=new wxTextCtrl(&profiles,wxID_ANY,profile_text,wxDefaultPosition,FromDIP(wxSize(770,120)),wxTE_MULTILINE);
+                input->SetName("entropy-sla-variable-process-input");panel->Add(input,0,wxEXPAND|wxALL,FromDIP(6));
+                auto* row=new wxBoxSizer(wxHORIZONTAL);
+                auto* review=new wxButton(&profiles,wxID_ANY,_L("Review actual layer profiles"));review->SetName("entropy-sla-variable-process-review");
+                row->Add(review,0,wxALL,FromDIP(3));
+                auto* load_profile=new wxButton(&profiles,wxID_ANY,_L("Load reference profile CSV"));row->Add(load_profile,0,wxALL,FromDIP(3));
+                auto* save_profile=new wxButton(&profiles,wxID_ANY,_L("Save reference profile CSV"));row->Add(save_profile,0,wxALL,FromDIP(3));
+                panel->Add(row,0,wxEXPAND|wxALL,FromDIP(3));
+                auto* summary=new wxTextCtrl(&profiles,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(770,250)),wxTE_MULTILINE|wxTE_READONLY);
+                summary->SetName("entropy-sla-variable-process-summary");panel->Add(summary,1,wxEXPAND|wxALL,FromDIP(6));
+                auto* footer=new wxBoxSizer(wxHORIZONTAL);
+                auto* report_save=new wxButton(&profiles,wxID_ANY,_L("Export offline layer process CSV"));report_save->SetName("entropy-sla-variable-process-save");report_save->Enable(false);
+                footer->Add(report_save,0,wxALL,FromDIP(3));footer->AddStretchSpacer();footer->Add(new wxButton(&profiles,wxID_OK,_L("OK")),0,wxALL,FromDIP(3));
+                panel->Add(footer,0,wxEXPAND|wxALL,FromDIP(4));
+                auto* process_status=new wxStaticText(&profiles,wxID_ANY,"");process_status->SetName("entropy-sla-variable-process-status");panel->Add(process_status,0,wxEXPAND|wxALL,FromDIP(5));
+                profiles.SetSizer(panel);profiles.CentreOnParent();
+                std::optional<sla::VariableProcessReport> report;
+                auto refresh_profiles=[&]{
+                    report.reset();report_save->Enable(false);
+                    try{
+                        if(!current())throw std::runtime_error("SLA geometry changed; reopen after slicing.");
+                        const auto table=sla::parse_variable_process_profiles(into_u8(input->GetValue()));
+                        const auto vector=vector_options();
+                        bool smoke_mode=false;wxString smoke;
+                        smoke_mode=wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1";
+                        sla::VariableProcessReport result;
+                        if(table.empty()||smoke_mode)result=sla::inspect_variable_process(*stack,vector,table);
+                        else{
+                            wxProgressDialog progress(_L("Review actual layer profiles"),_L("Calculating actual vector geometry..."),100,&profiles,wxPD_AUTO_HIDE|wxPD_CAN_ABORT|wxPD_APP_MODAL);
+                            int last=-1;
+                            result=sla::inspect_variable_process(*stack,vector,table,[&](size_t i,size_t total){
+                                const int percent=int(100*i/total);if(!current())return false;
+                                if(percent==last)return true;last=percent;return progress.Update(percent);
+                            });
+                        }
+                        wxString out=_L("Explicit / missing / zero-power layers")+wxString::Format(": %llu / %llu / %llu\n",static_cast<unsigned long long>(result.explicit_rows),static_cast<unsigned long long>(result.missing),static_cast<unsigned long long>(result.zero_power))+
+                            _L("Known scan-only estimate (seconds)")+wxString::Format(": %.6f\n",result.known_scan_only_seconds)+
+                            _L("Only actual vector length divided by explicitly supplied speed, including geometric repetitions. No acceleration, travel, dwell, fluid motion or total print time; no calibration.")+"\n\n"+
+                            _L("Actual required role and layer thickness")+"\n";
+                        using Key=std::pair<bool,int>;struct Count{size_t n=0;const sla::VariableProcessRow* first=nullptr;};
+                        std::map<Key,Count> counts;
+                        for(const auto& layer:result.layers){auto& c=counts[{layer.slab.adhesion,sla::variable_process_height_um(layer.slab.height_mm)}];++c.n;if(!c.first)c.first=&layer;}
+                        for(const auto& kv:counts){const auto* v=kv.second.first;
+                            out+=wxString(kv.first.first?"A":"N")+wxString::Format(" %.3f mm | %llu | ",kv.first.second*.001,static_cast<unsigned long long>(kv.second.n))+
+                                (v->status==sla::VariableProcessStatus::Missing?_L("Missing profile"):v->status==sla::VariableProcessStatus::ZeroPower?_L("Explicit zero power"):_L("Explicit, not calibrated"))+"\n";
+                        }
+                        summary->SetValue(out);report=std::move(result);report_save->Enable(true);
+                        process_status->SetLabel(_L("Offline layer metadata reviewed. Not a printer job."));
+                    }catch(const std::exception& e){summary->SetValue(from_u8(e.what()));process_status->SetLabel("");}
+                };
+                input->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();report_save->Enable(false);process_status->SetLabel(_L("Review actual layer profiles"));});
+                review->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){refresh_profiles();});
+                load_profile->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    wxFileDialog file(&profiles,_L("Load reference profile CSV"),"","","CSV (*.csv)|*.csv",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                    if(file.ShowModal()!=wxID_OK)return;
+                    try{const auto path=into_path(file.GetPath());if(boost::filesystem::file_size(path)>65536)throw std::runtime_error("Profile CSV exceeds input limit.");
+                        std::ifstream in(std::filesystem::u8path(path.string()),std::ios::binary);
+                        if(!in)throw std::runtime_error("Cannot read profile CSV.");
+                        const std::string bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+                        sla::parse_variable_process_profiles(bytes);input->SetValue(from_u8(bytes));refresh_profiles();
+                    }catch(const std::exception& e){process_status->SetLabel(from_u8(e.what()));}
+                });
+                auto save_text=[&](bool is_report){
+                    if(!current()||(is_report&&!report))return;
+                    std::string destination;wxString smoke,request,model;
+                    if(is_report&&wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_PROCESS",&request)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)){
+                        wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_PROCESS");const auto p=into_path(request);
+                        if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-variable-process.csv")destination=into_u8(request);
+                    }
+                    try{
+                        const auto bytes=is_report?report->csv():into_u8(input->GetValue());
+                        if(!is_report)sla::parse_variable_process_profiles(bytes);
+                        if(destination.empty()){
+                            wxFileDialog file(&profiles,is_report?_L("Export offline layer process CSV"):_L("Save reference profile CSV"),"",
+                                is_report?"sla-variable-layer-process.csv":"sla-variable-reference-profiles.csv","CSV (*.csv)|*.csv",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                            if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());
+                        }
+                        const auto target=into_path(from_u8(destination));const auto temp=target.parent_path()/boost::filesystem::unique_path("sla-variable-process-%%%%.tmp");
+                        try{std::ofstream out(std::filesystem::u8path(temp.string()),std::ios::binary|std::ios::trunc);out.write(bytes.data(),std::streamsize(bytes.size()));out.close();
+                            if(!out)throw std::runtime_error("Cannot write offline profile CSV.");
+                            const auto error=Slic3r::rename_file(temp.string(),destination);if(error)throw std::runtime_error(error.message());
+                        }catch(...){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);throw;}
+                        process_status->SetLabel(_L("Offline profile CSV saved. Not a printer job."));
+                    }catch(const std::exception& e){process_status->SetLabel(from_u8(e.what()));}
+                };
+                report_save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){save_text(true);});
+                save_profile->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){save_text(false);});
+                refresh_profiles();profiles.ShowModal();profile_text=input->GetValue();
             });
             dialog.ShowModal();
         });

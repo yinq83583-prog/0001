@@ -1,5 +1,6 @@
 #include "libslic3r/SLA/MeshRepair.hpp"
 #include "libslic3r/SLA/VariableScenePreview.hpp"
+#include "libslic3r/SLA/VariableWorkspaceState.hpp"
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include <thread>
 #include <atomic>
@@ -7191,11 +7192,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* stack_save=new wxButton(&dialog,wxID_ANY,_L("Export all layers vector ZIP"));stack_save->SetName("entropy-sla-variable-vector-zip");stack_save->Enable(false);
             auto* process=new wxButton(&dialog,wxID_ANY,_L("Layer process profiles (offline)"));process->SetName("entropy-sla-variable-process");process->Enable(false);
             auto* scene_preview=new wxButton(&dialog,wxID_ANY,_L("3D physical layer preview"));scene_preview->SetName("entropy-sla-variable-3d");scene_preview->Enable(false);
+            auto* offline_plan=new wxButton(&dialog,wxID_ANY,_L("Complete offline planning report"));offline_plan->SetName("entropy-sla-variable-offline-plan");offline_plan->Enable(false);
             bottom->Add(csv,0,wxALL,FromDIP(3));bottom->Add(vector_save,0,wxALL,FromDIP(3));bottom->Add(stack_save,0,wxALL,FromDIP(3));bottom->Add(process,0,wxALL,FromDIP(3));bottom->Add(scene_preview,0,wxALL,FromDIP(3));bottom->AddStretchSpacer();
             bottom->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(3));layout->Add(bottom,0,wxEXPAND|wxALL,FromDIP(4));
+            layout->Add(offline_plan,0,wxALIGN_RIGHT|wxALL,FromDIP(4));
             auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-variable-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
             dialog.SetSizer(layout);dialog.CentreOnParent();
-            std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;wxString profile_text;
+            std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;wxString profile_text,auxiliary_text;
             auto numeric_text=[](double value){
                 std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(15)<<value;return from_u8(out.str());
             };
@@ -7214,7 +7217,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     angle->Enable(!v.concentric);alternate->Enable(!v.concentric&&!v.grid);
                     contour_passes->SetValue(int(v.contour_passes));contour_gap->ChangeValue(numeric_text(v.contour_gap_mm));contour_gap->Enable(v.contour_passes>1);
                     density->SetValue(int(std::lround(v.density_percent)));short_threshold->ChangeValue(numeric_text(v.short_threshold_mm));first_passes->SetValue(int(v.first_layer_passes));
-                    profile_text=from_u8(saved.profiles);
+                    profile_text=from_u8(saved.profiles);auxiliary_text=from_u8(saved.auxiliary);
                     status->SetLabel(_L("Saved laser analysis settings restored for this plate."));
                 }
             }catch(const std::exception& e){status->SetLabel(_L("Could not restore plate laser analysis settings: ")+from_u8(e.what()));}
@@ -7236,7 +7239,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
             };
             auto clear=[&]{
-                request_cancel();stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);layer->Enable(false);
+                request_cancel();stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);layer->Enable(false);
                 chart->SetBitmap(wxNullBitmap);preview->SetBitmap(wxNullBitmap);detail->Clear();
                 if(!job)status->SetLabel(_L("Recalculate actual variable sections after changing layer settings."));
             };
@@ -7270,7 +7273,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return o;
             };
             auto refresh=[&]{
-                vectors.reset();vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);
+                vectors.reset();vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);
                 if(!stack||!current())return;
                 try{
                     const size_t idx=size_t(layer->GetValue()-1);
@@ -7318,7 +7321,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         _L("Model / support / pad / merged area")+wxString::Format(": %.3f / %.3f / %.3f / %.3f mm²\n",row.model_area_mm2,row.support_area_mm2,row.pad_area_mm2,row.merged_area_mm2)+
                         _L("Merged geometry volume / peak area")+wxString::Format(": %.3f mm³ / %.3f mm²\n",stack->merged_volume_mm3,stack->peak_area_mm2)+
                         _L("Hatch segments")+wxString::Format(": %llu, %.3f mm",static_cast<unsigned long long>(vector.hatches.size()),vector.hatch_length_mm));
-                    vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);scene_preview->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
+                    vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);scene_preview->Enable(true);offline_plan->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
                 }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);detail->SetValue(from_u8(e.what()));dialog.Layout();}
             };
 
@@ -7675,10 +7678,77 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 save_profile->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){save_text(false);});
                 refresh_profiles();profiles.ShowModal();profile_text=input->GetValue();
             });
+
+            offline_plan->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(!stack||!vectors||!current())return;
+                wxDialog planner(&dialog,wxID_ANY,_L("Complete offline planning report"),wxDefaultPosition,FromDIP(wxSize(860,650)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                planner.SetName("entropy-sla-variable-offline-dialog");
+                auto* layout_offline=new wxBoxSizer(wxVERTICAL);
+                auto* help=new wxStaticText(&planner,wxID_ANY,_L("Explicit offline assumptions only. One row per A (adhesion) or N (normal): upward distance mm, upward speed mm/s, downward distance mm, downward speed mm/s, wait s, liquid-level s, recoating s, pump s, pump interval in physical layers. Use '-' for unknown, 0 duration/distance to explicitly disable. A configured interval counts from physical layer one. No device commands or calibrated settings."));
+                help->Wrap(FromDIP(812));layout_offline->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* input=new wxTextCtrl(&planner,wxID_ANY,auxiliary_text,wxDefaultPosition,FromDIP(wxSize(810,120)),wxTE_MULTILINE);
+                input->SetName("entropy-sla-variable-offline-input");layout_offline->Add(input,0,wxEXPAND|wxALL,FromDIP(6));
+                auto* review=new wxButton(&planner,wxID_ANY,_L("Review configured phase times"));review->SetName("entropy-sla-variable-offline-review");layout_offline->Add(review,0,wxALIGN_RIGHT|wxALL,FromDIP(4));
+                auto* summary=new wxTextCtrl(&planner,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(810,250)),wxTE_MULTILINE|wxTE_READONLY);
+                summary->SetName("entropy-sla-variable-offline-summary");layout_offline->Add(summary,1,wxEXPAND|wxALL,FromDIP(6));
+                auto* buttons=new wxBoxSizer(wxHORIZONTAL);
+                auto* export_json=new wxButton(&planner,wxID_ANY,_L("Export planning-only JSON"));export_json->SetName("entropy-sla-variable-offline-save");export_json->Enable(false);
+                buttons->Add(export_json,0,wxALL,FromDIP(4));buttons->AddStretchSpacer();buttons->Add(new wxButton(&planner,wxID_OK,_L("OK")),0,wxALL,FromDIP(4));
+                layout_offline->Add(buttons,0,wxEXPAND|wxALL,FromDIP(4));auto* state=new wxStaticText(&planner,wxID_ANY,"");
+                state->SetName("entropy-sla-variable-offline-status");layout_offline->Add(state,0,wxEXPAND|wxALL,FromDIP(4));planner.SetSizer(layout_offline);planner.CentreOnParent();
+                std::optional<sla::VariableOfflineReport> report;
+                auto refresh_offline=[&]{
+                    report.reset();export_json->Enable(false);
+                    try{
+                        if(!current())throw std::runtime_error("SLA geometry changed; reopen after slicing.");
+                        const auto timing=sla::parse_variable_auxiliary_profiles(into_u8(input->GetValue()));
+                        const auto refs=sla::parse_variable_process_profiles(into_u8(profile_text));const auto vo=vector_options();
+                        wxString smoke;const bool smoke_mode=wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1";
+                        sla::VariableOfflineReport data;
+                        if(refs.empty()||smoke_mode)data=sla::inspect_variable_offline_plan(*stack,vo,refs,timing);
+                        else{wxProgressDialog progress(_L("Review configured phase times"),_L("Calculating actual vector geometry..."),100,&planner,wxPD_AUTO_HIDE|wxPD_CAN_ABORT|wxPD_APP_MODAL);
+                             int previous=-1;data=sla::inspect_variable_offline_plan(*stack,vo,refs,timing,[&](size_t i,size_t total){
+                                 const int percent=int(100*i/total);if(!current())return false;if(percent==previous)return true;previous=percent;return progress.Update(percent);});}
+                        wxString out=_L("Complete / incomplete-input layers")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(data.complete_input_layers),static_cast<unsigned long long>(data.missing_input_layers))+
+                            _L("Missing auxiliary phases")+wxString::Format(": %llu\n",static_cast<unsigned long long>(data.missing_auxiliary_phases))+
+                            _L("Known scan-only estimate (seconds)")+wxString::Format(": %.6f\n",data.process.known_scan_only_seconds)+
+                            _L("Known auxiliary phase sum (seconds)")+wxString::Format(": %.6f\n",data.known_auxiliary_seconds)+
+                            _L("Known configured phase sum (seconds)")+wxString::Format(": %.6f\n",data.known_phase_seconds)+
+                            _L("Unknown input remains unknown. Exposure reference is metadata, not added again as a dwell. This sum is not measured printer time and excludes unmodeled hardware actions.")+"\n";
+                        summary->SetValue(out);report=std::move(data);export_json->Enable(true);state->SetLabel(_L("Offline geometry planning report ready. Not a printer job."));
+                    }catch(const std::exception& e){summary->SetValue(from_u8(e.what()));state->SetLabel("");}
+                };
+                input->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();export_json->Enable(false);state->SetLabel(_L("Review configured phase times"));});
+                review->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){refresh_offline();});
+                export_json->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    if(!report||!current())return;
+                    std::string destination;bool smoke_mode=false;wxString smoke,request,model;
+                    if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_OFFLINE_JSON",&request)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)){
+                        wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_OFFLINE_JSON");const auto p=into_path(request);
+                        if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-variable-offline.json"){destination=into_u8(request);smoke_mode=true;}
+                    }
+                    if(destination.empty()){wxFileDialog file(&planner,_L("Export planning-only JSON"),"","sla-variable-offline-plan.json","JSON (*.json)|*.json",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                        if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());}
+                    const auto target=into_path(from_u8(destination));const auto temp=target.parent_path()/boost::filesystem::unique_path("sla-offline-%%%%.tmp");
+                    try{
+                        const auto timing=sla::parse_variable_auxiliary_profiles(into_u8(input->GetValue()));
+                        const auto refs=sla::parse_variable_process_profiles(into_u8(profile_text));const auto vo=vector_options();
+                        std::string json;
+                        if(smoke_mode)json=sla::export_variable_offline_json(*stack,vo,refs,timing);
+                        else{wxProgressDialog progress(_L("Export planning-only JSON"),_L("Calculating actual vector geometry..."),100,&planner,wxPD_AUTO_HIDE|wxPD_CAN_ABORT|wxPD_APP_MODAL);
+                             int previous=-1;json=sla::export_variable_offline_json(*stack,vo,refs,timing,[&](size_t i,size_t n){const int percent=int(100*i/n);if(!current())return false;if(percent==previous)return true;previous=percent;return progress.Update(percent);});}
+                        if(!current())throw std::runtime_error("SLA geometry changed during offline export.");
+                        std::ofstream out(std::filesystem::u8path(temp.string()),std::ios::binary|std::ios::trunc);out.write(json.data(),std::streamsize(json.size()));out.close();if(!out)throw std::runtime_error("Cannot write offline JSON.");
+                        const auto error=Slic3r::rename_file(temp.string(),destination);if(error)throw std::runtime_error(error.message());
+                        state->SetLabel(_L("Offline planning JSON saved. Not a printer job."));
+                    }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);state->SetLabel(from_u8(e.what()));}
+                });
+                refresh_offline();planner.ShowModal();auxiliary_text=input->GetValue();
+            });
             auto persist_workspace=[&]()->bool{
                 try {
                     if(!current())throw std::runtime_error("SLA plate or geometry changed; settings not saved.");
-                    sla::VariableWorkspaceState state;state.layers=inputs();state.vectors=vector_options();state.profiles=into_u8(profile_text);
+                    sla::VariableWorkspaceState state;state.layers=inputs();state.vectors=vector_options();state.profiles=into_u8(profile_text);state.auxiliary=into_u8(auxiliary_text);
                     // Remember valid inactive vector inputs without activating them.
                     double inactive=0.;
                     if(state.vectors.concentric&&angle->GetValue().ToDouble(&inactive)&&std::isfinite(inactive)&&inactive>=0.&&inactive<180.)state.vectors.angle_degrees=inactive;

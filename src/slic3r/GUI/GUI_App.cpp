@@ -10,6 +10,7 @@
 #include "BackgroundSlicingProcess.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/VariableScenePreview.hpp"
+#include "libslic3r/SLA/VariableWorkspaceState.hpp"
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Format/SL1.hpp"
@@ -10163,6 +10164,50 @@ void GUI_App::post_init()
                         wxCommandEvent spatial_click(wxEVT_BUTTON,variable_button->GetId());spatial_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(spatial_click);
                         if(!*spatial_checked)throw std::runtime_error("Actual variable SLA 3D orbit/path progress preview did not match native path count.");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA 3D geometry orbit and path progress verified, paths="<<path_count;
+                        const auto offline_path=into_path(model_path).parent_path()/"workspace-variable-offline.json";
+                        if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_OFFLINE_JSON",from_path(offline_path)))
+                            throw std::runtime_error("Variable offline JSON smoke destination failed");
+                        const std::string auxiliary="A,0,-,2,1,3,0,1,2,2\nN,0,-,2,1,3,0,1,2,2";
+                        const auto auxiliary_rows=sla::parse_variable_auxiliary_profiles(auxiliary);
+                        const auto refs=sla::parse_variable_process_profiles(state.profiles);
+                        const auto offline=sla::inspect_variable_offline_plan(actual_3d,state.vectors,refs,auxiliary_rows);
+                        const auto expected_offline=sla::export_variable_offline_json(actual_3d,state.vectors,refs,auxiliary_rows);
+                        auto offline_checked=std::make_shared<bool>(false);
+                        CallAfter([this,offline_checked,wait_variable,auxiliary,complete=offline.complete_input_layers,incomplete=offline.missing_input_layers]{
+                            auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));
+                            if(!parent)return;
+                            auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);
+                            auto* open=wxWindow::FindWindowByName("entropy-sla-variable-offline-plan",parent);
+                            if(calc&&open){
+                                auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                click(calc);
+                                if(wait_variable(parent,true)&&open->IsEnabled()){
+                                    CallAfter([offline_checked,auxiliary,complete,incomplete]{
+                                        auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-dialog"));
+                                        if(!dialog)return;
+                                        auto* input=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-input",dialog));
+                                        auto* review=wxWindow::FindWindowByName("entropy-sla-variable-offline-review",dialog);
+                                        auto* save=wxWindow::FindWindowByName("entropy-sla-variable-offline-save",dialog);
+                                        auto* summary=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-summary",dialog));
+                                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-status",dialog));
+                                        if(input&&review&&save&&summary&&status){
+                                            auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                                            input->SetValue(from_u8(auxiliary));click(review);
+                                            const bool counts=summary->GetValue().Contains(_L("Complete / incomplete-input layers")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(complete),static_cast<unsigned long long>(incomplete)));
+                                            if(counts&&save->IsEnabled()){click(save);*offline_checked=status->GetLabel().Contains(_L("Offline planning JSON saved. Not a printer job."));}
+                                        }
+                                        dialog->EndModal(*offline_checked?wxID_OK:wxID_CANCEL);
+                                    });
+                                    click(open);
+                                }
+                            }
+                            parent->EndModal(*offline_checked?wxID_OK:wxID_CANCEL);
+                        });
+                        wxCommandEvent offline_click(wxEVT_BUTTON,variable_button->GetId());offline_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(offline_click);
+                        if(!*offline_checked||read(offline_path)!=expected_offline||sla::decode_variable_workspace(workspace_plate->variable_sla_workspace()).auxiliary!=auxiliary)
+                            throw std::runtime_error("Actual variable SLA offline timing JSON or plate persistence did not match native plan.");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA offline timing JSON matched native planning, layers="<<actual_3d.sections.size();
+
 
 
 

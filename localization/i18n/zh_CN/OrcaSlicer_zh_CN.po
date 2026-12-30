@@ -45450,3 +45450,36 @@ msgstr "可变层切片已取消，原固定 LCD 结果不变。"
 
 msgid "Capturing current plate geometry snapshot"
 msgstr "正在获取当前盘几何快照"
+
+msgid "Complete offline planning report"
+msgstr "完整离线规划报告"
+
+msgid "Explicit offline assumptions only. One row per A (adhesion) or N (normal): upward distance mm, upward speed mm/s, downward distance mm, downward speed mm/s, wait s, liquid-level s, recoating s, pump s, pump interval in physical layers. Use '-' for unknown, 0 duration/distance to explicitly disable. A configured interval counts from physical layer one. No device commands or calibrated settings."
+msgstr "仅填写明确的离线假设。每类一行：A（附着层）或 N（普通层），上升距离 mm、上升速度 mm/s、下降距离 mm、下降速度 mm/s、等待 s、液位 s、铺液 s、泵时长 s、泵间隔（物理层数）。未知填 '-'；时长或距离为 0 表示明确禁用。间隔从物理第 1 层计数。无设备指令或标定参数。"
+
+msgid "Review configured phase times"
+msgstr "检查已填写的各阶段时间"
+
+msgid "Export planning-only JSON"
+msgstr "导出仅供规划的 JSON"
+
+msgid "Complete / incomplete-input layers"
+msgstr "输入完整 / 不完整层数"
+
+msgid "Missing auxiliary phases"
+msgstr "缺失辅助阶段数"
+
+msgid "Known auxiliary phase sum (seconds)"
+msgstr "已知辅助阶段合计（秒）"
+
+msgid "Known configured phase sum (seconds)"
+msgstr "已填写阶段合计（秒）"
+
+msgid "Unknown input remains unknown. Exposure reference is metadata, not added again as a dwell. This sum is not measured printer time and excludes unmodeled hardware actions."
+msgstr "未知输入保留未知状态。曝光参考是元数据，不重复计为停留时间。此合计并非实测打印机时间，不含未建模的硬件动作。"
+
+msgid "Offline geometry planning report ready. Not a printer job."
+msgstr "离线几何规划报告已就绪。不是打印机作业文件。"
+
+msgid "Offline planning JSON saved. Not a printer job."
+msgstr "离线规划 JSON 已保存。不是打印机作业文件。"

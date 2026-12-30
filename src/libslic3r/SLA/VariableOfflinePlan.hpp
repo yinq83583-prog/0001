@@ -1,0 +1,182 @@
+#pragma once
+// Explicit user-supplied auxiliary-time assumptions and neutral geometry
+// planning. No hardware actions, device commands or calibrated settings.
+#include "libslic3r/SLA/VariableProcessProfile.hpp"
+#include <nlohmann/json.hpp>
+#include <array>
+
+namespace Slic3r::sla {
+struct VariableAuxiliaryProfile {
+    bool adhesion=false;
+    std::optional<double> up_distance_mm,up_speed_mm_s,down_distance_mm,down_speed_mm_s;
+    std::optional<double> wait_seconds,level_seconds,recoat_seconds,pump_seconds;
+    std::optional<size_t> pump_every;
+};
+inline void validate_variable_auxiliary(const VariableAuxiliaryProfile& p)
+{
+    auto valid=[](const std::optional<double>& v,double low,double high){
+        return !v||(std::isfinite(*v)&&*v>=low&&*v<=high);
+    };
+    if(!valid(p.up_distance_mm,0.,10000.)||!valid(p.down_distance_mm,0.,10000.)||
+       !valid(p.up_speed_mm_s,.001,100000.)||!valid(p.down_speed_mm_s,.001,100000.)||
+       !valid(p.wait_seconds,0.,86400.)||!valid(p.level_seconds,0.,86400.)||
+       !valid(p.recoat_seconds,0.,86400.)||!valid(p.pump_seconds,0.,86400.)||
+       (p.pump_every&&(*p.pump_every==0||*p.pump_every>12000)))
+        throw SlicingError("Invalid explicitly supplied auxiliary timing assumption.");
+}
+inline std::vector<VariableAuxiliaryProfile> parse_variable_auxiliary_profiles(const std::string& text)
+{
+    if(text.size()>8192)throw SlicingError("Auxiliary timing text exceeds limit.");
+    std::vector<VariableAuxiliaryProfile> rows;std::istringstream lines(text);lines.imbue(std::locale::classic());std::string line;
+    auto number=[](const std::string& token)->std::optional<double>{
+        if(token=="-")return {};
+        std::istringstream stream(token);stream.imbue(std::locale::classic());double value=0.;std::string extra;
+        if(!(stream>>value)||(stream>>extra)||!std::isfinite(value))throw SlicingError("Invalid auxiliary timing numeric value.");
+        return value;
+    };
+    while(std::getline(lines,line)){
+        if(line.find_first_not_of(" \t\r")==std::string::npos)continue;
+        std::replace(line.begin(),line.end(),',',' ');std::istringstream input(line);input.imbue(std::locale::classic());
+        std::string role,extra;std::array<std::string,9> tokens;
+        if(!(input>>role)||(role!="A"&&role!="N"))throw SlicingError("Auxiliary timing role must be A or N.");
+        for(auto& t:tokens)if(!(input>>t))throw SlicingError("Auxiliary timing row requires nine values or hyphens.");
+        if(input>>extra)throw SlicingError("Unexpected auxiliary timing field.");
+        VariableAuxiliaryProfile p;p.adhesion=role=="A";
+        p.up_distance_mm=number(tokens[0]);p.up_speed_mm_s=number(tokens[1]);p.down_distance_mm=number(tokens[2]);p.down_speed_mm_s=number(tokens[3]);
+        p.wait_seconds=number(tokens[4]);p.level_seconds=number(tokens[5]);p.recoat_seconds=number(tokens[6]);p.pump_seconds=number(tokens[7]);
+        if(const auto interval=number(tokens[8])){
+            if(*interval<1.||*interval>12000.||std::floor(*interval)!=*interval)throw SlicingError("Auxiliary pump interval must be a positive integer.");
+            p.pump_every=size_t(*interval);
+        }
+        validate_variable_auxiliary(p);
+        if(std::any_of(rows.begin(),rows.end(),[&](const auto& r){return r.adhesion==p.adhesion;}))throw SlicingError("Duplicate auxiliary timing role.");
+        rows.push_back(p);
+    }return rows;
+}
+
+struct VariableOfflineRow {
+    std::array<std::optional<double>,6> auxiliary_seconds{};
+    double known_auxiliary_seconds=0.;
+    size_t missing_auxiliary=0;
+    std::optional<double> configured_phase_sum_seconds;
+};
+struct VariableOfflineReport {
+    VariableProcessReport process;
+    std::vector<VariableOfflineRow> rows;
+    size_t complete_input_layers=0,missing_input_layers=0,missing_auxiliary_phases=0;
+    double known_auxiliary_seconds=0.,known_phase_seconds=0.;
+};
+inline std::optional<double> variable_offline_travel(const std::optional<double>& distance,const std::optional<double>& speed)
+{
+    if(!distance)return {};
+    if(*distance==0.)return 0.; // explicitly disabled, not inferred
+    if(!speed)return {};
+    return *distance / *speed;
+}
+inline VariableOfflineRow variable_offline_row(const VariableProcessRow& process,const VariableAuxiliaryProfile* p)
+{
+    VariableOfflineRow row;
+    if(p){
+        row.auxiliary_seconds[0]=variable_offline_travel(p->up_distance_mm,p->up_speed_mm_s);
+        row.auxiliary_seconds[1]=variable_offline_travel(p->down_distance_mm,p->down_speed_mm_s);
+        row.auxiliary_seconds[2]=p->wait_seconds;row.auxiliary_seconds[3]=p->level_seconds;
+        row.auxiliary_seconds[4]=p->recoat_seconds;
+        // Explicit zero disables the phase. Otherwise the supplied interval
+        // counts from physical layer one, not a firmware-specific threshold.
+        if(p->pump_seconds){
+            if(*p->pump_seconds==0.)row.auxiliary_seconds[5]=0.;
+            else if(p->pump_every)row.auxiliary_seconds[5]=process.layer%*p->pump_every==0?*p->pump_seconds:0.;
+        }
+    }
+    for(const auto& v:row.auxiliary_seconds){
+        if(v){if(!std::isfinite(*v)||*v<0.)throw SlicingError("Invalid auxiliary timing estimate.");row.known_auxiliary_seconds+=*v;}
+        else ++row.missing_auxiliary;
+    }
+    if(row.missing_auxiliary==0&&process.scan_only_seconds)row.configured_phase_sum_seconds=row.known_auxiliary_seconds+*process.scan_only_seconds;
+    return row;
+}
+inline VariableOfflineReport inspect_variable_offline_plan(const VariableSLAStack& stack,const VariableLaserOptions& vectors,
+    const std::vector<VariableProcessProfile>& profiles,const std::vector<VariableAuxiliaryProfile>& aux,
+    const std::function<bool(size_t,size_t)>& progress={})
+{
+    if(aux.size()>2)throw SlicingError("Too many auxiliary timing roles.");
+    const VariableAuxiliaryProfile* roles[2]{nullptr,nullptr};
+    for(const auto& p:aux){validate_variable_auxiliary(p);auto& role=roles[p.adhesion?1:0];if(role)throw SlicingError("Duplicate auxiliary timing role.");role=&p;}
+    VariableOfflineReport report;
+    report.process=inspect_variable_process(stack,vectors,profiles,progress);
+    report.rows.reserve(report.process.layers.size());
+    for(const auto& layer:report.process.layers){
+        auto row=variable_offline_row(layer,roles[layer.slab.adhesion?1:0]);
+        report.known_auxiliary_seconds+=row.known_auxiliary_seconds;report.missing_auxiliary_phases+=row.missing_auxiliary;
+        if(row.configured_phase_sum_seconds)++report.complete_input_layers;else ++report.missing_input_layers;
+        report.rows.emplace_back(std::move(row));
+    }
+    report.known_phase_seconds=report.process.known_scan_only_seconds+report.known_auxiliary_seconds;
+    return report;
+}
+
+inline std::string export_variable_offline_json(const VariableSLAStack& stack,const VariableLaserOptions& vectors,
+    const std::vector<VariableProcessProfile>& profiles,const std::vector<VariableAuxiliaryProfile>& aux,
+    const std::function<bool(size_t,size_t)>& progress={})
+{
+    const size_t count=stack.sections.size();
+    if(count==0||count>12000)throw SlicingError("Incomplete variable offline plan geometry.");
+    auto review_progress=[&](size_t i,size_t){return !progress||progress(i,2*count);};
+    const auto report=inspect_variable_offline_plan(stack,vectors,profiles,aux,review_progress);
+    auto optional=[](const std::optional<double>& v){return v?nlohmann::json(*v):nlohmann::json(nullptr);};
+    nlohmann::json timing=nlohmann::json::array();
+    for(const auto& p:aux)timing.push_back({{"role",p.adhesion?"adhesion":"normal"},
+        {"up_distance_mm",optional(p.up_distance_mm)},{"up_speed_mm_s",optional(p.up_speed_mm_s)},
+        {"down_distance_mm",optional(p.down_distance_mm)},{"down_speed_mm_s",optional(p.down_speed_mm_s)},
+        {"wait_s",optional(p.wait_seconds)},{"level_s",optional(p.level_seconds)},{"recoat_s",optional(p.recoat_seconds)},
+        {"pump_s",optional(p.pump_seconds)},{"pump_every",p.pump_every?nlohmann::json(*p.pump_every):nlohmann::json(nullptr)}});
+    const nlohmann::json root={
+        {"schema","entropy.variable_sla.offline_plan.v1"},{"planningOnly",true},{"notPrinterJob",true},
+        {"note","Explicit input assumptions and actual neutral geometry only. Not calibrated; incomplete phases remain null. No device commands; no real acceleration, sensor delays or actual print duration."},
+        {"geometry",{{"total_height_mm",stack.schedule.total_height_mm},{"model_volume_mm3",stack.model_volume_mm3},
+            {"support_volume_mm3",stack.support_volume_mm3},{"pad_volume_mm3",stack.pad_volume_mm3},{"merged_volume_mm3",stack.merged_volume_mm3},
+            {"peak_area_mm2",stack.peak_area_mm2}}},
+        {"vector_settings",{{"spacing_mm",vectors.spacing_mm},{"angle_degrees",vectors.angle_degrees},{"concentric",vectors.concentric},
+            {"grid",vectors.grid},{"alternate",vectors.alternate},{"density_percent",vectors.density_percent},{"contour_passes",vectors.contour_passes},
+            {"contour_gap_mm",vectors.contour_gap_mm},{"short_threshold_mm",vectors.short_threshold_mm},{"first_layer_passes",vectors.first_layer_passes}}},
+        {"auxiliary_assumptions",timing},
+        {"summary",{{"layers",count},{"explicit_process_layers",report.process.explicit_rows+report.process.zero_power},{"zero_power_layers",report.process.zero_power},
+            {"missing_process_layers",report.process.missing},{"complete_input_layers",report.complete_input_layers},{"missing_input_layers",report.missing_input_layers},
+            {"missing_auxiliary_phases",report.missing_auxiliary_phases},{"known_scan_only_s",report.process.known_scan_only_seconds},
+            {"known_auxiliary_s",report.known_auxiliary_seconds},{"known_configured_phase_sum_s",report.known_phase_seconds}}}
+    };
+    std::string output=root.dump();output.pop_back();output+=",\"layers\":[";
+    constexpr size_t byte_limit=150ULL*1024*1024,segment_limit=2000000;size_t segments=0;
+    for(size_t i=0;i<count;++i){
+        if(progress&&!progress(count+i,2*count))throw SlicingError("Variable offline plan export canceled.");
+        const auto& process=report.process.layers[i];const auto& auxrow=report.rows[i];const auto& layer=process.slab;const auto& section=stack.sections[i];
+        const auto plan=variable_laser_layer(stack,i,vectors);const size_t work=plan.contours.size()+plan.hatches.size();
+        if(work>segment_limit-segments)throw SlicingError("Variable offline JSON exceeds vector segment budget.");segments+=work;
+        nlohmann::json metadata=nullptr;
+        if(process.profile){const auto& p=*process.profile;metadata={{"exposure_s",p.exposure_seconds},{"fill_power_percent",p.fill_power_percent},
+            {"fill_speed_mm_s",p.fill_speed_mm_s},{"contour_power_percent",p.contour_power_percent},{"contour_speed_mm_s",p.contour_speed_mm_s}};}
+        nlohmann::json contour=nlohmann::json::array(),fill=nlohmann::json::array();
+        auto segment=[](const SLALaserVectorSegment& v){return nlohmann::json::array({v.start.x(),v.start.y(),v.end.x(),v.end.y()});};
+        for(const auto& v:plan.contours)contour.push_back(segment(v));
+        for(const auto& v:plan.hatches)fill.push_back(segment(v));
+        const nlohmann::json row={
+            {"layer",i+1},{"bottom_mm",layer.bottom_mm},{"top_mm",layer.top_mm},{"sample_z_mm",layer.sample_mm},{"height_mm",layer.height_mm},
+            {"role",layer.adhesion?"adhesion":"normal"},{"manual_zone",layer.manual},
+            {"area_mm2",{{"model",section.model_area_mm2},{"support",section.support_area_mm2},{"pad",section.pad_area_mm2},{"merged",section.merged_area_mm2}}},
+            {"profile_status",process.status==VariableProcessStatus::Missing?"missing":process.status==VariableProcessStatus::ZeroPower?"zero_power":"explicit_uncalibrated"},
+            {"process_reference",metadata},{"scan_only_s",optional(process.scan_only_seconds)},
+            {"auxiliary_s",{{"up",optional(auxrow.auxiliary_seconds[0])},{"down",optional(auxrow.auxiliary_seconds[1])},{"wait",optional(auxrow.auxiliary_seconds[2])},
+                 {"liquid_level",optional(auxrow.auxiliary_seconds[3])},{"recoat",optional(auxrow.auxiliary_seconds[4])},{"pump",optional(auxrow.auxiliary_seconds[5])}}},
+            {"missing_auxiliary_phases",auxrow.missing_auxiliary},{"known_auxiliary_s",auxrow.known_auxiliary_seconds},{"configured_phase_sum_s",optional(auxrow.configured_phase_sum_seconds)},
+            {"neutral_vectors",{{"xy_unit","mm"},{"contour_segments",contour},{"fill_segments",fill},{"geometry_passes",plan.geometry_passes},
+               {"weighted_contour_length_mm",plan.weighted_contour_length_mm()},{"weighted_fill_length_mm",plan.weighted_fill_length_mm()},
+               {"grid_primary_segments",plan.grid_primary_segments},{"effective_spacing_mm",plan.spacing_mm},{"angle_degrees",plan.angle_degrees}}}
+        };
+        const auto bytes=row.dump();
+        if(output.size()>byte_limit-3||bytes.size()>byte_limit-output.size()-3)throw SlicingError("Variable offline JSON exceeds output budget.");
+        if(i)output+=',';output+=bytes;
+    }
+    if(progress&&!progress(2*count,2*count))throw SlicingError("Variable offline plan export canceled.");
+    output+="]}";return output;
+}
+}

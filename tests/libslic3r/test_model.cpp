@@ -9246,3 +9246,82 @@ TEST_CASE("Native SLA resin slow and high-viscosity cycle estimates update actua
     REQUIRE(restored_config.option<ConfigOptionFloat>("high_viscosity_tilt_time"));
     CHECK(restored_config.option<ConfigOptionFloat>("high_viscosity_tilt_time")->value==Catch::Approx(12.));
 }
+
+TEST_CASE("Native SL1 SVG exposure archive preserves real contour holes orientation grid and completed layer ordering", "[Model][SLA]")
+{
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;
+    options.display_width.value=10.;options.display_height.value=8.;
+    options.display_orientation.value=sladoLandscape;options.display_mirror_x.value=false;options.display_mirror_y.value=false;
+    options.sla_archive_format.value="SL1SVG";options.sla_output_precision.value=.1;
+    const Point origin(scaled(20.),scaled(30.));
+    auto rect=[&](double x,double y,double w,double h){
+        return Polygon(Points{Point(scaled(x)+origin.x(),scaled(y)+origin.y()),Point(scaled(x+w)+origin.x(),scaled(y)+origin.y()),
+                              Point(scaled(x+w)+origin.x(),scaled(y+h)+origin.y()),Point(scaled(x)+origin.x(),scaled(y+h)+origin.y())});
+    };
+    ExPolygon ring(rect(1,1,5,5));auto cut=rect(2,2,2,2);cut.make_clockwise();ring.holes.push_back(cut);
+    const ExPolygons shape{ring,ExPolygon(rect(7,1,2,2))};
+    const auto svg=sla_svg_exposure_layer(shape,origin,options);
+    CHECK(svg.find("width=\"10mm\" height=\"8mm\"")!=std::string::npos);
+    CHECK(svg.find("viewBox=\"0 0 100 80\"")!=std::string::npos);
+    CHECK(svg.find("10 70")!=std::string::npos);CHECK(svg.find("60 20")!=std::string::npos);
+    CHECK(svg.find("20 60")!=std::string::npos);CHECK(svg.find("40 40")!=std::string::npos);
+    const auto paths=[](const std::string& text,const std::string& token){
+        size_t count=0,pos=0;while((pos=text.find(token,pos))!=std::string::npos){++count;pos+=token.size();}return count;
+    };
+    CHECK(paths(svg,"<path d=")==2);CHECK(paths(svg," Z ")==3);
+    CHECK(svg.find("fill-rule: nonzero")!=std::string::npos);
+    options.display_orientation.value=sladoPortrait;
+    const auto portrait=sla_svg_exposure_layer(shape,origin,options);
+    CHECK(portrait.find("viewBox=\"0 0 80 100\"")!=std::string::npos);CHECK(paths(portrait," Z ")==3);
+    options.display_orientation.value=sladoLandscape;options.display_mirror_x.value=true;
+    const auto mirrored=sla_svg_exposure_layer(shape,origin,options);
+    CHECK(mirrored.find("90 70")!=std::string::npos);
+    options.display_mirror_x.value=false;options.sla_output_precision.value=.05;
+    const auto fine=sla_svg_exposure_layer(shape,origin,options);CHECK(fine.find("viewBox=\"0 0 200 160\"")!=std::string::npos);
+    CHECK_THROWS_AS(sla_svg_exposure_layer(ExPolygons{ExPolygon(rect(-1,1,2,2))},origin,options),SlicingError);
+    options.sla_output_precision.value=1.;
+    CHECK_THROWS_AS(sla_svg_exposure_layer(ExPolygons{ExPolygon(rect(1,1,.05,.05))},origin,options),SlicingError);
+    options.sla_output_precision.value=0.;
+    CHECK_THROWS_AS(sla_svg_exposure_layer(shape,origin,options),SlicingError);
+
+    Model model;auto* object=model.add_object();
+    object->add_volume(make_cube(10.,10.,4.),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(30.,30.,0.));
+    object->config.set_key_value("supports_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
+    object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
+    options.display_width.value=120.;options.display_height.value=80.;
+    options.display_pixels_x.value=240;options.display_pixels_y.value=160;
+    options.layer_height.value=.5;options.initial_layer_height.value=.5;options.absolute_correction.value=0.;options.elefant_foot_compensation.value=0.;
+    options.sla_output_precision.value=.01;
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    auto config=DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options));
+    config.set_key_value("sla_archive_format",new ConfigOptionString("SL1SVG"));config.set_key_value("sla_output_precision",new ConfigOptionFloat(.01));
+    print.apply(model,config);print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+    REQUIRE(print.exposure_stack_ready());REQUIRE(print.print_layers().size()>=5);
+    CHECK(std::filesystem::path(print.output_filename("vector_test")).extension()==".sl1_svg");
+    ScopedTemporaryFile file(".sl1_svg");
+    {Zipper zip(file.string(),Zipper::TIGHT_COMPRESSION);REQUIRE_NOTHROW(archive.export_svg_print(zip,print,"vector_test"));zip.finalize();}
+    struct Reader{mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+    REQUIRE(open_zip_reader(&reader.zip,file.string()));REQUIRE(mz_zip_reader_get_num_files(&reader.zip)==print.print_layers().size()+2);
+    auto read=[&](const std::string& name){
+        size_t size=0;auto* bytes=mz_zip_reader_extract_file_to_heap(&reader.zip,name.c_str(),&size,0);
+        REQUIRE(bytes!=nullptr);const std::string result(static_cast<const char*>(bytes),size);mz_free(bytes);return result;
+    };
+    CHECK(read("config.ini").find("layerHeight = ")!=std::string::npos);
+    const auto profile=read("prusaslicer.ini");
+    CHECK(profile.find("sla_archive_format = SL1SVG")!=std::string::npos);CHECK(profile.find("sla_output_precision = 0.01")!=std::string::npos);
+    for(size_t i=0;i<print.print_layers().size();++i){
+        char name[64];std::snprintf(name,sizeof(name),"vector_test%05u.svg",unsigned(i));
+        CHECK(read(name)==sla_svg_exposure_layer(print.print_layers()[i].transformed_slices(),print.plate_origin(),print.printer_config()));
+    }
+    CHECK(print.exposure_layer(0).size()>0);
+    ScopedSlic3rTemporaryDir temp("entropy_sla_svg_project");
+    const auto legacy=(temp.path()/"svg-format.3mf").string();REQUIRE(store_3mf(legacy.c_str(),&model,&config,false));
+    Model restored;DynamicPrintConfig loaded;ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(legacy.c_str(),loaded,ctxt,&restored,false));
+    REQUIRE(loaded.option<ConfigOptionString>("sla_archive_format"));
+    CHECK(loaded.option<ConfigOptionString>("sla_archive_format")->value=="SL1SVG");
+    REQUIRE(loaded.option<ConfigOptionFloat>("sla_output_precision"));
+    CHECK(loaded.option<ConfigOptionFloat>("sla_output_precision")->value==Catch::Approx(.01));
+}

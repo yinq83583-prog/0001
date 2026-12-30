@@ -2426,6 +2426,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPoints,                     printable_area))
     ((ConfigOptionFloat,                      printable_height))
     ((ConfigOptionFloat,                      display_width))
+    ((ConfigOptionString,                     sla_archive_format))
+    ((ConfigOptionFloat,                      sla_output_precision))
     ((ConfigOptionFloat,                      display_height))
     ((ConfigOptionInt,                        display_pixels_x))
     ((ConfigOptionInt,                        display_pixels_y))

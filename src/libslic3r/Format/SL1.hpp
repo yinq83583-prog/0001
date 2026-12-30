@@ -21,6 +21,11 @@
 
 namespace Slic3r {
 
+// Render actual model/support/pad sections into the documented SL1SVG
+// physical grid. Pure offline geometry: no device or motion commands.
+std::string sla_svg_exposure_layer(const ExPolygons& sections, const Point& plate_origin,
+                                   const SLAPrinterConfig& cfg);
+
 class SL1Archive: public SLAArchive {
     SLAPrinterConfig m_cfg;
     
@@ -38,6 +43,7 @@ public:
     void validate_export(const SLAPrint &print) const;
 
     void export_print(Zipper &zipper, const SLAPrint &print, const std::string &projectname = "");
+    void export_svg_print(Zipper &zipper, const SLAPrint &print, const std::string &projectname = "");
     void export_print(const std::string &fname, const SLAPrint &print, const std::string &projectname = "")
     {
         validate_export(print);

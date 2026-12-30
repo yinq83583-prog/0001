@@ -31,6 +31,7 @@
 #include <sstream>
 #include <set>
 #include <locale>
+#include <iomanip>
 #include <optional>
 #include <limits>
 #include <iterator>
@@ -885,6 +886,88 @@ void fill_slicerconf(ConfMap &m, const SLAPrint &print)
 
 } // namespace
 
+std::string sla_svg_exposure_layer(const ExPolygons& sections,const Point& plate_origin,const SLAPrinterConfig& cfg)
+{
+    // The physical grid and orientation follow the published PrusaSlicer
+    // 2.9.7 SL1_SVG.cpp (AGPL-3.0-or-later). Compose real holes into one
+    // nonzero-winding path per region and reject collapsed contours.
+    double width=cfg.display_width.value,height=cfg.display_height.value;
+    const double precision=cfg.sla_output_precision.value;
+    if(!std::isfinite(width)||!std::isfinite(height)||width<=0.||height<=0.||width>1.e5||height>1.e5||
+       !std::isfinite(precision)||precision<0.000001||precision>1.)
+        throw SlicingError(I18N::translate("Invalid SVG exposure coordinate precision."));
+    const bool portrait=cfg.display_orientation.value==sladoPortrait;
+    const sla::RasterBase::Trafo tr(portrait?sla::RasterBase::roPortrait:sla::RasterBase::roLandscape,
+        {cfg.display_mirror_x.value,cfg.display_mirror_y.value});
+    if(portrait)std::swap(width,height);
+    const double columns=std::round(width/precision),rows=std::round(height/precision);
+    if(columns<1.||rows<1.||columns>1.e9||rows>1.e9)
+        throw SlicingError(I18N::translate("SVG exposure grid exceeds supported dimensions."));
+    const coord_t gx=coord_t(columns),gy=coord_t(rows);
+    constexpr size_t max_vertices=1500000,max_bytes=50000000;
+    size_t budget=0;
+    auto convert=[&](const Polygon& source,bool hole){
+        Polygon result;
+        if(source.points.size()>max_vertices-budget)
+            throw SlicingError(I18N::translate("SVG exposure layer exceeds geometry budget."));
+        budget+=source.points.size();
+        result.points.reserve(source.points.size());
+        for(const auto& pt:source.points){
+            double x=unscaled<double>(pt.x())-unscaled<double>(plate_origin.x()),
+                   y=unscaled<double>(pt.y())-unscaled<double>(plate_origin.y());
+            if(tr.flipXY)std::swap(x,y);
+            if(tr.mirror_x)x=width-x;
+            if(tr.mirror_y)y=height-y;
+            constexpr double epsilon=1.e-6;
+            if(!std::isfinite(x)||!std::isfinite(y)||x< -epsilon||y< -epsilon||x>width+epsilon||y>height+epsilon)
+                throw SlicingError(I18N::translate("SVG exposure geometry extends outside the physical display."));
+            const Point q(coord_t(std::llround(std::clamp(x,0.,width)*columns/width)),
+                          coord_t(std::llround(std::clamp(y,0.,height)*rows/height)));
+            if(result.points.empty()||result.points.back()!=q)result.points.push_back(q);
+        }
+        if(result.points.size()>1&&result.points.front()==result.points.back())result.points.pop_back();
+        if(result.points.size()<3||std::abs(result.area())<.5)
+            throw SlicingError(I18N::translate("SVG exposure precision collapses a contour."));
+        if(hole)result.make_clockwise();else result.make_counter_clockwise();
+        return result;
+    };
+    ExPolygons grid;
+    grid.reserve(sections.size());
+    size_t holes=0;double expected_area=0.;
+    for(const auto& region:sections){
+        if(region.contour.points.empty())continue;
+        ExPolygon q;
+        q.contour=convert(region.contour,false);
+        for(const auto& hole:region.holes){q.holes.emplace_back(convert(hole,true));++holes;}
+        if(q.area()<=0.)
+            throw SlicingError(I18N::translate("SVG exposure precision collapses a contour."));
+        expected_area+=q.area();
+        grid.emplace_back(std::move(q));
+    }
+    const auto merged=union_ex(grid);
+    size_t merged_holes=0;double merged_area=0.;
+    for(const auto& region:merged){merged_holes+=region.holes.size();merged_area+=region.area();}
+    if(merged.size()!=grid.size()||merged_holes!=holes||std::abs(expected_area-merged_area)>.5)
+        throw SlicingError(I18N::translate("SVG exposure precision changes contour topology."));
+    std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(12);
+    out<<"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+       <<"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\""<<width<<"mm\" height=\""<<height
+       <<"mm\" viewBox=\"0 0 "<<gx<<' '<<gy<<"\" style=\"fill: white; stroke: none; fill-rule: nonzero\">\n";
+    auto ring=[&](const Polygon& poly){
+        const auto& pts=poly.points;
+        out<<"M "<<pts.front().x()<<' '<<pts.front().y();
+        for(size_t i=1;i<pts.size();++i)out<<" L "<<pts[i].x()<<' '<<pts[i].y();
+        out<<" Z ";
+    };
+    for(const auto& region:grid){
+        out<<"<path d=\"";ring(region.contour);for(const auto& hole:region.holes)ring(hole);
+        out<<"\"/>\n";
+        if(out.tellp()>std::streamoff(max_bytes))
+            throw SlicingError(I18N::translate("SVG exposure layer exceeds output budget."));
+    }
+    out<<"</svg>\n";return out.str();
+}
+
 std::unique_ptr<sla::RasterBase> SL1Archive::create_raster() const
 {
     sla::Resolution res;
@@ -946,6 +1029,7 @@ void SL1Archive::export_print(Zipper& zipper,
     iniconf["jobDir"] = project;
 
     fill_slicerconf(slicerconf, print);
+    slicerconf["sla_archive_format"]="SL1"; // This explicit writer always writes PNG exposure layers.
 
     try {
         zipper.add_entry("config.ini");
@@ -965,6 +1049,38 @@ void SL1Archive::export_print(Zipper& zipper,
         BOOST_LOG_TRIVIAL(error) << e.what();
         // Rethrow the exception
         throw;
+    }
+}
+
+void SL1Archive::export_svg_print(Zipper& zipper,const SLAPrint& print,const std::string& prjname)
+{
+    validate_export(print);
+    const auto& cfg=print.printer_config();
+    if(cfg.sla_archive_format.value!="SL1SVG"||boost::filesystem::path(zipper.get_filename()).extension()!=".sl1_svg")
+        throw SlicingError(I18N::translate("SL1 SVG exposure archive must use the .sl1_svg extension."));
+    const auto& layers=print.print_layers();
+    if(layers.empty()||layers.size()>12000)
+        throw SlicingError(I18N::translate("SVG exposure archive exceeds output budget."));
+    // Render the entire validated stack before adding any archive entries.
+    // Bounded staging makes topology/precision failures explicit, rather than
+    // exporting a truncated or partially guessed archive.
+    size_t total=0;constexpr size_t max_total=500000000;
+    std::vector<std::string> rendered;rendered.reserve(layers.size());
+    for(const auto& layer:layers){
+        if(print.canceled())throw SlicingError(I18N::translate("SLA export canceled."));
+        auto svg=sla_svg_exposure_layer(layer.transformed_slices(),print.plate_origin(),cfg);
+        if(svg.size()>max_total-total)throw SlicingError(I18N::translate("SVG exposure archive exceeds output budget."));
+        total+=svg.size();rendered.emplace_back(std::move(svg));
+    }
+    const std::string project=prjname.empty()?boost::filesystem::path(zipper.get_filename()).stem().string():prjname;
+    ConfMap iniconf,slicerconf;fill_iniconf(iniconf,print);iniconf["jobDir"]=project;
+    fill_slicerconf(slicerconf,print);slicerconf["sla_archive_format"]="SL1SVG";
+    zipper.add_entry("config.ini");zipper<<to_ini(iniconf);
+    zipper.add_entry("prusaslicer.ini");zipper<<to_ini(slicerconf);
+    for(size_t i=0;i<rendered.size();++i){
+        const std::string name=project+string_printf("%.5d",int(i))+".svg";
+        const auto& svg=rendered[i];
+        zipper.add_entry(name.c_str(),reinterpret_cast<const uint8_t*>(svg.data()),svg.size());
     }
 }
 

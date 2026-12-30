@@ -45090,3 +45090,60 @@ msgstr "SLA剥离面积阈值无效。"
 
 msgid "Offline cycle estimate"
 msgstr "离线层周期估算"
+
+msgid "SLA exposure archive format"
+msgstr "SLA 曝光归档格式"
+
+msgid "SL1 uses the original PNG exposure stack. SL1 SVG is a vector exposure archive for compatible equipment only; no compatibility or device calibration is assumed."
+msgstr "SL1 使用原生 PNG 曝光层；SL1 SVG 为矢量曝光归档，仅限兼容设备，不代表已经验证机型兼容性或标定。"
+
+msgid "SL1 PNG archive"
+msgstr "SL1 PNG 曝光包"
+
+msgid "SL1 SVG archive"
+msgstr "SL1 SVG 矢量曝光包"
+
+msgid "SVG exposure coordinate precision"
+msgstr "SVG 曝光坐标精度"
+
+msgid "Coordinate grid in millimeters for the selected SVG exposure archive. The current PNG raster resolution is unchanged. Degenerate or out-of-bounds contours are rejected."
+msgstr "选定 SVG 矢量曝光归档的坐标网格精度（毫米）。不更改现有 PNG 屏幕分辨率；拒绝退化或越界轮廓。"
+
+msgid "Unsupported SLA exposure archive format."
+msgstr "不支持的 SLA 曝光归档格式。"
+
+msgid "Invalid SVG exposure coordinate precision."
+msgstr "无效的 SVG 曝光坐标精度。"
+
+msgid "SVG exposure grid exceeds supported dimensions."
+msgstr "SVG 曝光网格超出支持尺寸。"
+
+msgid "SVG exposure layer exceeds geometry budget."
+msgstr "SVG 曝光层超出几何计算容量。"
+
+msgid "SVG exposure geometry extends outside the physical display."
+msgstr "SVG 曝光几何超出物理屏幕区域。"
+
+msgid "SVG exposure precision collapses a contour."
+msgstr "SVG 曝光精度使轮廓退化。"
+
+msgid "SVG exposure precision changes contour topology."
+msgstr "SVG 曝光精度改变轮廓拓扑。"
+
+msgid "SVG exposure layer exceeds output budget."
+msgstr "SVG 曝光层超出输出容量。"
+
+msgid "SVG exposure archive exceeds output budget."
+msgstr "SVG 曝光归档超出输出容量。"
+
+msgid "SLA export canceled."
+msgstr "SLA 导出已取消。"
+
+msgid "SVG archive device upload is not verified; export locally."
+msgstr "未核验 SVG 归档的设备上传，请先本地导出。"
+
+msgid "SL1 SVG archive (*.sl1_svg)"
+msgstr "SL1 SVG 矢量曝光包 (*.sl1_svg)"
+
+msgid "SL1 SVG exposure archive must use the .sl1_svg extension."
+msgstr "SL1 SVG 曝光归档必须使用 .sl1_svg 扩展名。"

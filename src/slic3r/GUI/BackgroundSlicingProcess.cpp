@@ -374,7 +374,10 @@ void BackgroundSlicingProcess::process_sla()
 
             m_sla_archive.validate_export(*m_sla_print);
             Zipper zipper(export_path);
-            m_sla_archive.export_print(zipper, *m_sla_print); // true, false, true, true); // renders also supports and pad
+            if(m_sla_print->printer_config().sla_archive_format.value=="SL1SVG")
+                m_sla_archive.export_svg_print(zipper,*m_sla_print);
+            else
+                m_sla_archive.export_print(zipper, *m_sla_print); // native PNG stack remains the default
             for (const ThumbnailData& data : thumbnails)
                 if (data.is_valid())
                     write_thumbnail(zipper, data);
@@ -1064,6 +1067,10 @@ void BackgroundSlicingProcess::prepare_upload()
             }
         }
     } else {
+        // Only the local SVG archive workflow is verified. Never upload it
+        // as a different device job or silently convert it to PNG.
+        if(m_sla_print->printer_config().sla_archive_format.value=="SL1SVG")
+            throw Slic3r::SlicingError(_utf8(L("SVG archive device upload is not verified; export locally.")));
         m_upload_job.upload_data.upload_path = m_sla_print->print_statistics().finalize_output_path(
             m_upload_job.upload_data.upload_path.string());
 

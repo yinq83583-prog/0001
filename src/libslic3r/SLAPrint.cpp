@@ -736,7 +736,10 @@ void SLAPrint::finalize()
 std::string SLAPrint::output_filename(const std::string &filename_base) const
 {
     DynamicConfig config = this->finished() ? this->print_statistics().config() : this->print_statistics().placeholders();
-    return this->PrintBase::output_filename(m_print_config.filename_format.value, ".sl1", filename_base, &config);
+    const std::string ext=m_printer_config.sla_archive_format.value=="SL1SVG"?".sl1_svg":".sl1";
+    auto name=this->PrintBase::output_filename(m_print_config.filename_format.value, ext, filename_base, &config);
+    if(ext==".sl1_svg")return boost::filesystem::path(name).replace_extension(ext).string();
+    return name;
 }
 
 StringObjectException SLAPrint::validate(std::vector<StringObjectException> *warnings, Polygons *collison_polygons, std::vector<std::pair<Polygon, float>> *height_polygons) const
@@ -781,6 +784,10 @@ StringObjectException SLAPrint::validate(std::vector<StringObjectException> *war
         if (!pval.empty()) return {pval, po};
     }
 
+    if (m_printer_config.sla_archive_format.value!="SL1"&&m_printer_config.sla_archive_format.value!="SL1SVG")
+        return {L("Unsupported SLA exposure archive format.")};
+    if(m_printer_config.sla_archive_format.value=="SL1SVG"&&(!std::isfinite(m_printer_config.sla_output_precision.value)||m_printer_config.sla_output_precision.value<0.000001||m_printer_config.sla_output_precision.value>1.))
+        return {L("Invalid SVG exposure coordinate precision.")};
     for (const double time : {m_printer_config.fast_tilt_time.value, m_printer_config.slow_tilt_time.value, m_printer_config.high_viscosity_tilt_time.value})
         if (!std::isfinite(time) || time < 0.) return {L("Invalid SLA tilt duration estimate.")};
     if (!std::isfinite(m_printer_config.area_fill.value) || m_printer_config.area_fill.value < 0. || m_printer_config.area_fill.value > 100.)
@@ -3594,6 +3601,8 @@ bool SLAPrint::invalidate_state_by_config_options(const std::vector<t_config_opt
         "printable_area",
         "printable_height",
         "printer_technology",
+        "sla_archive_format",
+        "sla_output_precision",
         "filename_format",
         "bottle_cost",
         "bottle_volume",

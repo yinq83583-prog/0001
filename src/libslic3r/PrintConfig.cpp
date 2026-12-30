@@ -9229,6 +9229,25 @@ void PrintConfigDef::init_sla_params()
 
     // SLA Printer settings
 
+    def = this->add("sla_archive_format", coString);
+    def->label = L("SLA exposure archive format");
+    def->tooltip = L("SL1 uses the original PNG exposure stack. SL1 SVG is a vector exposure archive for compatible equipment only; no compatibility or device calibration is assumed.");
+    def->gui_type = ConfigOptionDef::GUIType::f_enum_open;
+    def->gui_flags = "show_value";
+    def->enum_values = {"SL1", "SL1SVG"};
+    def->enum_labels = {L("SL1 PNG archive"), L("SL1 SVG archive")};
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString("SL1"));
+
+    def = this->add("sla_output_precision", coFloat);
+    def->label = L("SVG exposure coordinate precision");
+    def->tooltip = L("Coordinate grid in millimeters for the selected SVG exposure archive. The current PNG raster resolution is unchanged. Degenerate or out-of-bounds contours are rejected.");
+    def->sidetext = "mm";
+    def->min = 0.000001;
+    def->max = 1.;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.001));
+
     def = this->add("display_width", coFloat);
     //def->label = L("");
     //def->tooltip = L("");

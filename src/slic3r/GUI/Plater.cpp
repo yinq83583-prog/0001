@@ -19684,7 +19684,7 @@ void Plater::export_gcode(bool prefer_removable)
         wxFileDialog dlg(this, (printer_technology() == ptFFF) ? _L("Save G-code file as:") : _L("Save SLA file as:"),
             start_dir,
             from_path(default_output_file.filename()),
-            GUI::file_wildcards((printer_technology() == ptFFF) ? FT_GCODE : FT_SL1, ext),
+            (printer_technology()==ptSLA&&ext==".sl1_svg") ? _L("SL1 SVG archive (*.sl1_svg)")+"|*.sl1_svg" : GUI::file_wildcards((printer_technology() == ptFFF) ? FT_GCODE : FT_SL1, ext),
             wxFD_SAVE | wxFD_OVERWRITE_PROMPT
         );
         if (dlg.ShowModal() == wxID_OK) {
@@ -19704,6 +19704,9 @@ void Plater::export_gcode(bool prefer_removable)
     }
 
     if (! output_path.empty()) {
+        if(printer_technology()==ptSLA&&default_output_file.extension()==".sl1_svg"&&output_path.extension()!=".sl1_svg"){
+            show_error(this,_L("SL1 SVG exposure archive must use the .sl1_svg extension."),false);return;
+        }
         bool path_on_removable_media = removable_drive_manager.set_and_verify_last_save_path(output_path.string());
         //bool path_on_removable_media = false;
         p->notification_manager->new_export_began(path_on_removable_media);

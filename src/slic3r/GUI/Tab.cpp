@@ -5882,6 +5882,10 @@ void TabPrinter::build_sla()
                             "min_initial_exposure_time", "max_initial_exposure_time"})
         if (m_config->option(key)) optgroup->append_single_option_line(key);
 
+    optgroup = page->new_optgroup(L("SLA exposure archive format"));
+    for (const char* key : {"sla_archive_format", "sla_output_precision"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
+
     optgroup = page->new_optgroup(L("Offline cycle estimate"));
     for (const char* key : {"fast_tilt_time", "slow_tilt_time", "high_viscosity_tilt_time", "area_fill"})
         if (m_config->option(key)) optgroup->append_single_option_line(key);

@@ -1097,7 +1097,7 @@ ModelVolumeType type_from_string(const std::string &s)
             add_error("Error while reading SLA resin metadata");
             return;
         }
-        const std::array<std::string,8> allowed{"zcorrection_layers","material_notes","material_uuid","material_print_speed","fast_tilt_time","slow_tilt_time","high_viscosity_tilt_time","area_fill"};
+        const std::array<std::string,10> allowed{"zcorrection_layers","material_notes","material_uuid","material_print_speed","fast_tilt_time","slow_tilt_time","high_viscosity_tilt_time","area_fill","sla_archive_format","sla_output_precision"};
         std::map<std::string,std::string> fields;
         std::istringstream input(buffer);
         for(std::string line;std::getline(input,line);){
@@ -1128,6 +1128,13 @@ ModelVolumeType type_from_string(const std::string &s)
                    (!std::isfinite(value->value)||value->value<0.||(std::string(key)=="area_fill"&&value->value>100.))){
                     add_error("Invalid legacy SLA cycle estimate metadata");return;
                 }
+            if(const auto* format=parsed.option<ConfigOptionString>("sla_archive_format");format&&format->value!="SL1"&&format->value!="SL1SVG"){
+                add_error("Unsupported legacy SLA archive format");return;
+            }
+            if(const auto* precision=parsed.option<ConfigOptionFloat>("sla_output_precision");precision&&
+               (!std::isfinite(precision->value)||precision->value<0.000001||precision->value>1.)){
+                add_error("Invalid legacy SLA archive precision");return;
+            }
         }catch(const std::exception&){
             add_error("Invalid legacy SLA resin metadata");return;
         }

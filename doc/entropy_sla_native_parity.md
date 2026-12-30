@@ -621,3 +621,7 @@ Build258进一步定位测试假定Y不成立的实质原因：第二个fixture 
 Build263额外真实归档审计：原版2.9.7 Format/SL1.cpp 的expUserProfile明确fast=0、slow=1、high_viscosity=2。本fork旧二值写入会把新增high粘度选择静默写成0，必须在交付前修补并实际检查三个原生SL1归档config.ini。这里仅是已知官方文件字段回读，不能宣称任何具体机器/树脂标定或执行已验证；不新增运动字节。
 
 Build263首轮全部编译通过，原生137组只有历史metadata-only测试的旧假设失败：它同时改printable_height和过去被忽略的material_print_speed，要求无需重算。拆开两种真实行为：单改高度原门仍要求保留完成栈；修改已实装的树脂档必须使时间统计失效重算，原模型/支撑时间戳、全层原生PNG字节必须完全保留，真实估时变化及SL1归档再次检查。保留全部历史像素、几何及GUI门，而不是把新的重算要求恢复成空字段。
+
+### Build 264 — 原版SL1SVG矢量曝光归档及真实精度
+
+对照官方固定Prusa 2.9.7 Format/SL1_SVG.cpp与SLAArchiveFormatRegistry使用真实SL1SVG id、.sl1_svg扩展和真实MM坐标精度。保留原始SL1 PNG曝光栈/预览及所有已验收原生/GUI门，独立本地归档使用真实模型+支撑+底筏合并截面及原生plate origin/镜像/portrait变换，闭合compound path非零绕向保留孔洞，不产生跨区、层重排或设备动作；有效网格/输出预算、退化孔/轮廓、拓扑改变与屏幕越界明确拒绝。真实原生选择和本地扩展名，SVG不静默上传或冒充PNG。Native测试含真实孔洞/两岛、实际物理镜像/portrait/精度/退化、完整真模型层序、逐层SVG原生对照和实际归档参数。需实际Windows x64全门通过方交付，专有机型兼容和实机仍待验证；完整原版SVG回读/导入另核对。

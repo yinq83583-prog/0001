@@ -1,6 +1,7 @@
 #include <map>
 #include <tuple>
 #include "SLAPrint.hpp"
+#include "SLA/VariableLayerPlan.hpp"
 #include "SLA/OfficialCycleEstimate.hpp"
 #include "PrintConfig.hpp"
 #include "SLA/SupportTree.hpp"
@@ -2864,6 +2865,54 @@ SLAGeometryComponents SLAPrint::geometry_components() const
     for(const auto& solid:cross_mini_plate_solids())result.supports.merge(solid);
     if(result.model.empty())throw SlicingError(L("No printable SLA model geometry."));
     return result;
+}
+
+
+sla::VariableSLAPlan SLAPrint::variable_sla_plan(const sla::VariableSLAOptions& options) const
+{
+    if(!exposure_stack_ready())
+        throw SlicingError(L("Complete SLA slicing before planning variable layers."));
+    std::vector<sla::VariableSLAFacet> facets;
+    std::vector<double> boundaries;
+    double top=0.;
+    for(const auto* object:m_objects) {
+        if(!object||object->instances().empty())continue;
+        const auto& shell=object->transformed_mesh();
+        if(shell.empty())continue;
+        const auto box=shell.bounding_box();
+        // This is the exact per-object bed origin used by Steps::slice_model.
+        // XY rotation/reflection and translations do not change Z inclinations.
+        const double bed=box.min.z()-object->get_elevation();
+        const double shell_top=box.max.z()-bed;
+        auto add=[&](const TriangleMesh& mesh) {
+            if(mesh.empty())return;
+            const auto bounds=mesh.bounding_box();
+            const double cap=bounds.max.z()-bed;
+            if(!std::isfinite(cap)||cap>1800.)throw SlicingError("Variable SLA height exceeds planning range.");
+            sla::add_variable_sla_facets(facets,mesh.its,bed,cap,top);
+        };
+        add(shell);
+        const auto& interior=object->hollowed_interior_mesh();
+        if(!interior.indices.empty())sla::add_variable_sla_facets(facets,interior,bed,shell_top,top,false);
+        const auto& support=object->support_mesh();add(support);
+        const auto& pad=object->pad_mesh();add(pad);
+        if(!pad.empty())boundaries.push_back(pad.bounding_box().max.z()-bed);
+        // Include actual hole inclinations within the original object/support
+        // envelope; drill tool length must never increase the part's height.
+        const double local_top=std::max({shell_top,support.empty()?0.:support.bounding_box().max.z()-bed,
+                                         pad.empty()?0.:pad.bounding_box().max.z()-bed});
+        for(const auto& hole:object->transformed_drainhole_points())
+            sla::add_variable_sla_facets(facets,hole.to_mesh(),bed,local_top,top,false);
+    }
+    // Cross-object miniature solid supports are already bed-relative.
+    for(const auto& mesh:cross_mini_plate_solids()) {
+        if(mesh.empty())continue;
+        const double cap=mesh.bounding_box().max.z();
+        if(!std::isfinite(cap)||cap>1800.)throw SlicingError("Variable SLA height exceeds planning range.");
+        sla::add_variable_sla_facets(facets,mesh.its,0.,cap,top);
+    }
+    if(facets.empty())throw SlicingError("No actual SLA geometry for variable layer planning.");
+    return sla::plan_variable_sla(top,facets,options,boundaries);
 }
 
 SLAPlateCollisionReport review_sla_component_collisions(const std::vector<SLAGeometryComponents>& instances,

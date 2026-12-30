@@ -26,6 +26,7 @@
 #include "libslic3r/Measure.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/SLA/OfficialCycleEstimate.hpp"
+#include "libslic3r/SLA/VariableLayerPlan.hpp"
 #include <map>
 #include "libslic3r/SLA/Rotfinder.hpp"
 #include "libslic3r/SLA/Hollowing.hpp"
@@ -9503,4 +9504,63 @@ TEST_CASE("Official Prusa dual timing profiles estimate actual SLA layers withou
     bytes=mz_zip_reader_extract_file_to_heap(&generic_reader.zip,"prusaslicer.ini",&size,0);REQUIRE(bytes!=nullptr);
     const std::string generic_ini(static_cast<const char*>(bytes),size);mz_free(bytes);
     for(const char* key:sla::official_timing_keys)CHECK(generic_ini.find(std::string(key)+" = ")==std::string::npos);
+}
+
+TEST_CASE("Variable SLA common physical layer schedule follows actual plate triangle inclination and exact manual boundaries", "[Model][SLA]")
+{
+    // Distinct real flat caps at different heights; both use one physical bed.
+    Model model;
+    auto* a=model.add_object();a->add_volume(make_cube(10.,10.,6.013),ModelVolumeType::MODEL_PART,false);
+    a->add_instance()->set_offset(Vec3d(25.,25.,0.));
+    auto* b=model.add_object();b->add_volume(make_cube(8.,8.,3.4),ModelVolumeType::MODEL_PART,false);
+    b->add_instance()->set_offset(Vec3d(65.,25.,0.));
+    for(auto* object:model.objects)
+        for(const char* key:{"supports_enable","pad_enable","hollowing_enable"})object->config.set_key_value(key,new ConfigOptionBool(false));
+    SLAFullPrintConfig options;options.printer_technology.value=ptSLA;
+    options.display_width.value=120.;options.display_height.value=80.;
+    options.display_pixels_x.value=240;options.display_pixels_y.value=160;
+    options.display_orientation.value=sladoLandscape;options.layer_height.value=.1;options.initial_layer_height.value=.1;
+    auto cfg=DynamicPrintConfig(static_cast<const SLAPrinterConfig&>(options));
+    SL1Archive archive;SLAPrint print;print.set_printer(&archive);
+    sla::VariableSLAOptions adaptive;
+    CHECK_THROWS_AS(print.variable_sla_plan(adaptive),SlicingError);
+    print.apply(model,cfg);print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
+    REQUIRE(print.exposure_stack_ready());REQUIRE(print.objects().size()==2);
+    const auto stamp=print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp;
+    const auto fixed=print.print_report();
+    adaptive.quality=1.;adaptive.first_mm=.03;adaptive.base_mm=.05;
+    adaptive.zones={{2.,2.35,.03}};
+    const auto plan=print.variable_sla_plan(adaptive);
+    REQUIRE(plan.layers.size()>30);CHECK(plan.total_height_mm==Catch::Approx(6.013).margin(.001));
+    CHECK(plan.layers.front().height_mm==Catch::Approx(.03));CHECK(plan.layers[1].height_mm==Catch::Approx(.05));
+    CHECK(plan.layers[2].height_mm==Catch::Approx(.05));CHECK(plan.layers[2].adhesion);
+    bool reached_manual_begin=false,reached_manual_end=false,coarse=false,cap_refined=false;
+    double previous=0.,sum=0.;
+    for(const auto& layer:plan.layers) {
+        CHECK(layer.bottom_mm==Catch::Approx(previous).margin(1e-9));
+        CHECK(layer.top_mm>layer.bottom_mm);CHECK(layer.height_mm==Catch::Approx(layer.top_mm-layer.bottom_mm).margin(1e-9));
+        CHECK(layer.sample_mm==Catch::Approx((layer.bottom_mm+layer.top_mm)*.5).margin(1e-9));
+        CHECK(layer.height_mm<=.150001);
+        if(std::abs(layer.bottom_mm-2.)<1e-9)reached_manual_begin=true;
+        if(std::abs(layer.top_mm-2.35)<1e-9)reached_manual_end=true;
+        if(layer.bottom_mm>=2.-1e-9&&layer.top_mm<=2.35+1e-9){CHECK(layer.manual);CHECK(layer.height_mm<=.030001);}
+        if(layer.bottom_mm>1.&&layer.top_mm<1.8&&layer.height_mm>.09)coarse=true;
+        if(layer.bottom_mm<3.4&&layer.top_mm>=3.4&&layer.height_mm<=.030001)cap_refined=true;
+        sum+=layer.height_mm;previous=layer.top_mm;
+    }
+    CHECK(reached_manual_begin);CHECK(reached_manual_end);CHECK(coarse);CHECK(cap_refined);
+    CHECK(sum==Catch::Approx(plan.total_height_mm).margin(1e-9));
+    CHECK(previous==Catch::Approx(plan.total_height_mm).margin(1e-9));
+    CHECK(print.objects().front()->step_state_with_timestamp(slaposObjectSlice).timestamp==stamp);
+    CHECK(print.print_report().layers.size()==fixed.layers.size());
+    // Shared exact raft boundary and final partial thickness, no dropped slab.
+    auto basic=adaptive;basic.zones.clear();
+    const auto boundaries=sla::plan_variable_sla(.817,{{0.,.817,0.}},basic,{.263,.527});
+    REQUIRE_FALSE(boundaries.layers.empty());CHECK(boundaries.layers.back().top_mm==Catch::Approx(.817));
+    for(const double z:{.263,.527})
+        CHECK(std::any_of(boundaries.layers.begin(),boundaries.layers.end(),[z](const auto& l){return std::abs(l.top_mm-z)<1e-9;}));
+    auto invalid=adaptive;invalid.zones.push_back({2.2,2.6,.05});
+    CHECK_THROWS_AS(print.variable_sla_plan(invalid),SlicingError);
+    invalid=adaptive;invalid.zones={{0.,.5,.03}};CHECK_THROWS_AS(print.variable_sla_plan(invalid),SlicingError);
+    invalid=adaptive;invalid.min_mm=.027;CHECK_THROWS_AS(print.variable_sla_plan(invalid),SlicingError);
 }

@@ -737,7 +737,14 @@ std::string SLAPrint::output_filename(const std::string &filename_base) const
 {
     DynamicConfig config = this->finished() ? this->print_statistics().config() : this->print_statistics().placeholders();
     const std::string ext=m_printer_config.sla_archive_format.value=="SL1SVG"?".sl1_svg":".sl1";
-    auto name=this->PrintBase::output_filename(m_print_config.filename_format.value, ext, filename_base, &config);
+    // The shared filename_format definition defaults to an FDM-only
+    // filament/initial-tool template. SLA has neither placeholder.
+    // Keep user-defined SLA templates (and their explicit error reporting),
+    // but replace exactly the inherited FDM default with the native base.
+    const std::string& configured=m_print_config.filename_format.value;
+    const std::string format=configured=="{input_filename_base}_{filament_type[initial_tool]}_{print_time}.gcode"?
+        "{input_filename_base}":configured;
+    auto name=this->PrintBase::output_filename(format, ext, filename_base, &config);
     if(ext==".sl1_svg")return boost::filesystem::path(name).replace_extension(ext).string();
     return name;
 }

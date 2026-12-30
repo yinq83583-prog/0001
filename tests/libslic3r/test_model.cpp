@@ -9300,6 +9300,14 @@ TEST_CASE("Native SL1 SVG exposure archive preserves real contour holes orientat
     print.apply(model,config);print.set_task(PrintBase::TaskParams{});print.process();print.finalize();
     REQUIRE(print.exposure_stack_ready());REQUIRE(print.print_layers().size()>=5);
     CHECK(std::filesystem::path(print.output_filename("vector_test")).extension()==".sl1_svg");
+    CHECK(std::filesystem::path(print.output_filename("vector_test")).filename()=="vector_test.sl1_svg");
+    // The shared FDM-only default must no longer prevent SVG or normal
+    // SLA export. A real explicit SLA template still gets evaluated.
+    auto named_config=config;
+    named_config.set_key_value("filename_format",new ConfigOptionString("{input_filename_base}_custom"));
+    print.apply(model,named_config);
+    CHECK(std::filesystem::path(print.output_filename("vector_test")).filename()=="vector_test_custom.sl1_svg");
+    print.apply(model,config);REQUIRE(print.exposure_stack_ready());
     ScopedTemporaryFile file(".sl1_svg");
     {Zipper zip(file.string(),Zipper::TIGHT_COMPRESSION);REQUIRE_NOTHROW(archive.export_svg_print(zip,print,"vector_test"));zip.finalize();}
     struct Reader{mz_zip_archive zip{};~Reader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;

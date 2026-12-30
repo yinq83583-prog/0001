@@ -625,3 +625,5 @@ Build263首轮全部编译通过，原生137组只有历史metadata-only测试�
 ### Build 264 — 原版SL1SVG矢量曝光归档及真实精度
 
 对照官方固定Prusa 2.9.7 Format/SL1_SVG.cpp与SLAArchiveFormatRegistry使用真实SL1SVG id、.sl1_svg扩展和真实MM坐标精度。保留原始SL1 PNG曝光栈/预览及所有已验收原生/GUI门，独立本地归档使用真实模型+支撑+底筏合并截面及原生plate origin/镜像/portrait变换，闭合compound path非零绕向保留孔洞，不产生跨区、层重排或设备动作；有效网格/输出预算、退化孔/轮廓、拓扑改变与屏幕越界明确拒绝。真实原生选择和本地扩展名，SVG不静默上传或冒充PNG。Native测试含真实孔洞/两岛、实际物理镜像/portrait/精度/退化、完整真模型层序、逐层SVG原生对照和实际归档参数。需实际Windows x64全门通过方交付，专有机型兼容和实机仍待验证；完整原版SVG回读/导入另核对。
+
+264首轮实际Windows编译通过；原生真实SVG形状、镜像、网格、退化等已过，旧共享filename_format默认继承FDM的filament_type[initial_tool]占位符，SLA无此变量，原生输出命名报错。修复只对确切旧FDM默认模板回退SLA原生文件基名，保持用户自定义SLA模板原样评估/明确报错，并对实际SVG默认名和独立自定义SLA模板补强回归；不跳过实际归档完整验证。

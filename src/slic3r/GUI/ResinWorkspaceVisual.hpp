@@ -9,6 +9,7 @@
 #include <wx/dialog.h>
 #include <wx/dcmemory.h>
 #include <wx/statbmp.h>
+#include <wx/stattext.h>
 #include <wx/textctrl.h>
 #include <wx/grid.h>
 #include <wx/msgdlg.h>

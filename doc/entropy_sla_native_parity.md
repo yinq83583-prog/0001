@@ -774,3 +774,6 @@ Extract literal reference recipe from a complete original sample spanning both o
 
 ### Build 292 chart readability follow-up (carried forward)
 - Review of Build 291's actual Windows screenshots confirmed the full chart and legible group list. Add real numerical layer-height/section-area scales, physical Z ticks and selected-layer values to the existing native curve (never fabricated time/cost), compact the preview bitmap without changing native geometry/export, require both chart and whole section bitmap to fit visible pages in GUI regression, and translate the faded-layer atlas label. Screenshot-driven changes are prospective until Windows accepted.
+
+### Build 292 Windows compilation correction
+- Initial exact Windows run 52933413568 failed during MainFrame compilation because the shared table helper used wxStaticText without its own include and two report lambdas captured structured bindings, which are not legal C++17. Include wx/stattext.h directly and use ordinary named page/layout pointers from returned pairs. No logic, parser, render, export or regression gates were removed. Validate all existing and new tests in the corrected build.

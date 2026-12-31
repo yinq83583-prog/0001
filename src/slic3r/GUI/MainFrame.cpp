@@ -7898,10 +7898,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     auto* p=new wxScrolledWindow(profile_pages,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxHSCROLL);
                     p->SetScrollRate(FromDIP(10),FromDIP(10));auto* layout=new wxBoxSizer(wxVERTICAL);p->SetSizer(layout);profile_pages->AddPage(p,caption);return std::make_pair(p,layout);
                 };
-                auto [reference_page,reference_layout]=page(_L("Role and thickness"));
-                auto [override_page,override_layout]=page(_L("Physical layer overrides"));
-                auto [segment_page,segment_layout]=page(_L("Segment class references"));
-                auto [report_page,report_layout]=page(_L("Review and chart"));
+                auto reference_page_pair=page(_L("Role and thickness"));auto* reference_page=reference_page_pair.first;auto* reference_layout=reference_page_pair.second;
+                auto override_page_pair=page(_L("Physical layer overrides"));auto* override_page=override_page_pair.first;auto* override_layout=override_page_pair.second;
+                auto segment_page_pair=page(_L("Segment class references"));auto* segment_page=segment_page_pair.first;auto* segment_layout=segment_page_pair.second;
+                auto report_page_pair=page(_L("Review and chart"));auto* report_page=report_page_pair.first;auto* report_layout=report_page_pair.second;
                 profile_pages->SetMinSize(FromDIP(wxSize(510,310)));
 
                 auto* instructions=new wxStaticText(reference_page,wxID_ANY,_L("Enter only your own validated reference values: A (adhesion) or N (normal), actual thickness mm, exposure seconds, fill power %, fill speed mm/s, contour power %, contour speed mm/s. One row per role and exact thickness. Blank stays missing; zero power stays zero. This is offline planning metadata, never a device job."));
@@ -8045,10 +8045,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     auto* p=new wxScrolledWindow(planning_pages,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxHSCROLL);
                     p->SetScrollRate(FromDIP(10),FromDIP(10));auto* layout=new wxBoxSizer(wxVERTICAL);p->SetSizer(layout);planning_pages->AddPage(p,caption);return std::make_pair(p,layout);
                 };
-                auto [aux_page,aux_layout]=page(_L("Auxiliary timing"));
-                auto [travel_page,travel_layout]=page(_L("Neutral travel"));
-                auto [mechanism_page,mechanism_layout]=page(_L("Mechanism schedule"));
-                auto [report_page,report_layout]=page(_L("Review and chart"));
+                auto aux_page_pair=page(_L("Auxiliary timing"));auto* aux_page=aux_page_pair.first;auto* aux_layout=aux_page_pair.second;
+                auto travel_page_pair=page(_L("Neutral travel"));auto* travel_page=travel_page_pair.first;auto* travel_layout=travel_page_pair.second;
+                auto mechanism_page_pair=page(_L("Mechanism schedule"));auto* mechanism_page=mechanism_page_pair.first;auto* mechanism_layout=mechanism_page_pair.second;
+                auto report_page_pair=page(_L("Review and chart"));auto* report_page=report_page_pair.first;auto* report_layout=report_page_pair.second;
                 planning_pages->SetMinSize(FromDIP(wxSize(510,310)));
 
                 auto* help=new wxStaticText(aux_page,wxID_ANY,_L("Explicit offline assumptions only. One row per A (adhesion) or N (normal): upward distance mm, upward speed mm/s, downward distance mm, downward speed mm/s, wait s, liquid-level s, recoating s, pump s, pump interval in physical layers. Use '-' for unknown, 0 duration/distance to explicitly disable. A configured interval counts from physical layer one. No device commands or calibrated settings."));

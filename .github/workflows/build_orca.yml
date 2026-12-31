@@ -547,6 +547,16 @@ jobs:
         # the checkout cpack re-installs from when it builds the NSIS installer.
         run: scripts\build_preset_cache.bat --prune-source "%BUILD_DIR%" "resources\profiles" "%BUILD_DIR%\OrcaSlicer\resources\profiles"
 
+      - name: Verify packaged Simplified Chinese resin UI catalog (Windows x64)
+        if: runner.os == 'Windows' && inputs.arch == 'x64' && github.repository == 'yinq83583-prog/0001'
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          $catalog = Join-Path $env:BUILD_DIR 'OrcaSlicer/resources/i18n/zh_CN/OrcaSlicer.mo'
+          if (-not (Test-Path -LiteralPath $catalog -PathType Leaf)) { throw "Missing installed zh_CN catalog: $catalog" }
+          python scripts/check_resin_zh_catalog.py $catalog
+          if ($LASTEXITCODE -ne 0) { throw "Installed zh_CN resin catalog regression failed" }
+
       - name: Exercise actual FDM and SLA/LCD GUI workspaces (Windows x64)
         if: runner.os == 'Windows' && inputs.arch == 'x64' && github.repository == 'yinq83583-prog/0001'
         shell: pwsh

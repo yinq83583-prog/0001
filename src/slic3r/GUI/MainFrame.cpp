@@ -1443,7 +1443,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 content+="\n"+from_u8(entry.name)+"\n";
                 if(!entry.checked){content+=_L("Source geometry could not be verified.")+"\n";continue;}
                 const Vec3d size=entry.hi-entry.lo;
-                content+=wxString::Format("%.2f × %.2f × %.2f mm\n",size.x(),size.y(),size.z());
+                content+=wxString::Format(L"%.2f × %.2f × %.2f mm\n",size.x(),size.y(),size.z());
                 if(entry.outside)content+=_L("Risk: exceeds the build volume or is not fully contained on the actual plate.")+"\n";
                 if(entry.lifted)content+=_L("Risk: source model is elevated. Check supports.")+wxString::Format(" %.2f mm\n",entry.lo.z()-bed.min.z());
                 const auto& q=entry.topology;
@@ -1452,7 +1452,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }
             for(const auto& pair:result.possible_overlaps)
                 content+="\n"+_L("Possible bounding-box overlap")+": "+from_u8(result.entries[pair.first].name)+" / "+from_u8(result.entries[pair.second].name)+
-                    wxString::Format(" (%.2f × %.2f × %.2f mm)\n",pair.positive_overlap.x(),pair.positive_overlap.y(),pair.positive_overlap.z());
+                    wxString::Format(L" (%.2f × %.2f × %.2f mm)\n",pair.positive_overlap.x(),pair.positive_overlap.y(),pair.positive_overlap.z());
             if(result.limited)content+="\n"+_L("Preflight work limit reached; unverified geometry is not reported as safe.");
             content+="\n"+_L("This is source geometry before slicing, not an exact collision, support or print validation. Use the existing native print report after slicing.");
             wxDialog dialog(this,wxID_ANY,_L("SLA plate preflight"),wxDefaultPosition,FromDIP(wxSize(620,560)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
@@ -2636,7 +2636,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             for(size_t i=0;i<report.bases.size();++i){
                 const auto& b=report.bases[i];select->Append(wxString::Format("#%llu  X %.2f  Y %.2f  Z %.2f | ",
                     static_cast<unsigned long long>(i+1),b.base.x(),b.base.y(),b.base.z())+
-                    (b.actual_square?_L("Square side")+wxString::Format(" %.2f × %.2f mm",b.actual_diameter,b.actual_height):wxString::Format("Ø %.2f × %.2f mm",b.actual_diameter,b.actual_height)));
+                    (b.actual_square?_L("Square side")+wxString::Format(L" %.2f × %.2f mm",b.actual_diameter,b.actual_height):wxString::Format(L"Ø %.2f × %.2f mm",b.actual_diameter,b.actual_height)));
             }
             layout->Add(select,0,wxEXPAND|wxALL,FromDIP(8));
             auto* dimensions=new wxStaticText(&dialog,wxID_ANY,wxEmptyString);dimensions->SetName("entropy-sla-base-dimensions");
@@ -4175,7 +4175,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     FromDIP(wxSize(790,710)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 edit.SetName("entropy-sla-manual-brace-dialog");
                 auto* box=new wxBoxSizer(wxVERTICAL);
-                auto* operation=new wxChoice(&edit,wxID_ANY);
+                // Keep Preview and Apply/Cancel visible on small Windows
+                // displays. Long parameter and reference text scroll separately.
+                auto* parameter_viewport=new wxScrolledWindow(&edit,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxHSCROLL);
+                parameter_viewport->SetName("entropy-sla-manual-parameter-viewport");
+                parameter_viewport->SetScrollRate(FromDIP(10),FromDIP(10));parameter_viewport->SetMinSize(FromDIP(wxSize(480,260)));
+                auto* parameter_box=new wxBoxSizer(wxVERTICAL);parameter_viewport->SetSizer(parameter_box);
+                auto* operation=new wxChoice(parameter_viewport,wxID_ANY);
                 operation->SetName("entropy-sla-manual-operation");
                 operation->Append(_L("Add connection to one generated manual rod, pillar or automatic brace"));
                 for(size_t i=0;i<manual_links.size();++i) {
@@ -4210,69 +4216,70 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     return cascades[size_t(op-first_move)].root;
                 };
                 operation->SetSelection(available_pillars.size()>=2?0:1);
-                box->Add(operation,0,wxEXPAND|wxALL,FromDIP(8));
-                auto* dependency_summary=new wxStaticText(&edit,wxID_ANY,_L("Verified support dependencies")+wxString::Format(": %llu | %llu / %llu",
+                parameter_box->Add(operation,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* dependency_summary=new wxStaticText(parameter_viewport,wxID_ANY,_L("Verified support dependencies")+wxString::Format(": %llu | %llu / %llu",
                     static_cast<unsigned long long>(dependency_graph.verified_edges),static_cast<unsigned long long>(dependency_graph.verified_outputs),static_cast<unsigned long long>(manual_links.size()))+
                     (dependency_graph.complete?wxString{}:" | "+_L("Incomplete graph; subtree removal disabled")));
-                dependency_summary->SetName("entropy-sla-manual-dependency-summary");box->Add(dependency_summary,0,wxLEFT|wxRIGHT,FromDIP(8));
-                auto* dependency_view=new wxButton(&edit,wxID_ANY,_L("View actual support dependency tree"));
+                dependency_summary->SetName("entropy-sla-manual-dependency-summary");parameter_box->Add(dependency_summary,0,wxLEFT|wxRIGHT,FromDIP(8));
+                auto* dependency_view=new wxButton(parameter_viewport,wxID_ANY,_L("View actual support dependency tree"));
                 dependency_view->SetName("entropy-sla-manual-dependency-tree-open");dependency_view->Enable(!manual_links.empty());
-                box->Add(dependency_view,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
+                parameter_box->Add(dependency_view,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
                 auto* grid=new wxFlexGridSizer(2,FromDIP(6),FromDIP(6));grid->AddGrowableCol(1,1);
-                auto* first=new wxChoice(&edit,wxID_ANY);first->SetName("entropy-sla-manual-first");
-                auto* second=new wxChoice(&edit,wxID_ANY);second->SetName("entropy-sla-manual-second");
+                auto* first=new wxChoice(parameter_viewport,wxID_ANY);first->SetName("entropy-sla-manual-first");
+                auto* second=new wxChoice(parameter_viewport,wxID_ANY);second->SetName("entropy-sla-manual-second");
                 for(const auto& row:available_pillars){
                     wxString axis_token;for(const auto n:row.key)axis_token+=wxString::Format("%lld,",static_cast<long long>(n));
                     first->Append(row.label,new wxStringClientData(axis_token));second->Append(row.label,new wxStringClientData(axis_token));
                 }
                 if(available_pillars.size()>=2){first->SetSelection(0);second->SetSelection(1);}
-                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("First generated support member")),0,wxALIGN_CENTER_VERTICAL);
+                grid->Add(new wxStaticText(parameter_viewport,wxID_ANY,_L("First generated support member")),0,wxALIGN_CENTER_VERTICAL);
                 grid->Add(first,1,wxEXPAND);
-                auto* first_height=new wxTextCtrl(&edit,wxID_ANY,"23");first_height->SetName("entropy-sla-manual-first-height");
-                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("First position along axis A–B (%)")),0,wxALIGN_CENTER_VERTICAL);
+                auto* first_height=new wxTextCtrl(parameter_viewport,wxID_ANY,"23");first_height->SetName("entropy-sla-manual-first-height");
+                grid->Add(new wxStaticText(parameter_viewport,wxID_ANY,_L("First position along axis A–B (%)")),0,wxALIGN_CENTER_VERTICAL);
                 grid->Add(first_height,1,wxEXPAND);
-                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Second generated support member")),0,wxALIGN_CENTER_VERTICAL);
+                grid->Add(new wxStaticText(parameter_viewport,wxID_ANY,_L("Second generated support member")),0,wxALIGN_CENTER_VERTICAL);
                 grid->Add(second,1,wxEXPAND);
-                auto* second_height=new wxTextCtrl(&edit,wxID_ANY,"79");second_height->SetName("entropy-sla-manual-second-height");
-                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Second position along axis A–B (%)")),0,wxALIGN_CENTER_VERTICAL);
+                auto* second_height=new wxTextCtrl(parameter_viewport,wxID_ANY,"79");second_height->SetName("entropy-sla-manual-second-height");
+                grid->Add(new wxStaticText(parameter_viewport,wxID_ANY,_L("Second position along axis A–B (%)")),0,wxALIGN_CENTER_VERTICAL);
                 grid->Add(second_height,1,wxEXPAND);
-                auto* diameter=new wxTextCtrl(&edit,wxID_ANY,"80");diameter->SetName("entropy-sla-manual-diameter");
-                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Diameter relative to smaller pillar (%)")),0,wxALIGN_CENTER_VERTICAL);
+                auto* diameter=new wxTextCtrl(parameter_viewport,wxID_ANY,"80");diameter->SetName("entropy-sla-manual-diameter");
+                grid->Add(new wxStaticText(parameter_viewport,wxID_ANY,_L("Diameter relative to smaller pillar (%)")),0,wxALIGN_CENTER_VERTICAL);
                 grid->Add(diameter,1,wxEXPAND);
-                auto* repeat=new wxTextCtrl(&edit,wxID_ANY,"1");repeat->SetName("entropy-sla-manual-repeat");
-                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Number of repeated links (1–5)")),0,wxALIGN_CENTER_VERTICAL);
+                auto* repeat=new wxTextCtrl(parameter_viewport,wxID_ANY,"1");repeat->SetName("entropy-sla-manual-repeat");
+                grid->Add(new wxStaticText(parameter_viewport,wxID_ANY,_L("Number of repeated links (1–5)")),0,wxALIGN_CENTER_VERTICAL);
                 grid->Add(repeat,1,wxEXPAND);
-                auto* repeat_step=new wxTextCtrl(&edit,wxID_ANY,"15");repeat_step->SetName("entropy-sla-manual-repeat-step");
-                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Height step per link (%)")),0,wxALIGN_CENTER_VERTICAL);
+                auto* repeat_step=new wxTextCtrl(parameter_viewport,wxID_ANY,"15");repeat_step->SetName("entropy-sla-manual-repeat-step");
+                grid->Add(new wxStaticText(parameter_viewport,wxID_ANY,_L("Height step per link (%)")),0,wxALIGN_CENTER_VERTICAL);
                 grid->Add(repeat_step,1,wxEXPAND);
-                auto* joint_percent=new wxTextCtrl(&edit,wxID_ANY,"0");joint_percent->SetName("entropy-sla-manual-joint-percent");
-                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Split joint position (0 = straight, 20–80%)")),0,wxALIGN_CENTER_VERTICAL);
+                auto* joint_percent=new wxTextCtrl(parameter_viewport,wxID_ANY,"0");joint_percent->SetName("entropy-sla-manual-joint-percent");
+                grid->Add(new wxStaticText(parameter_viewport,wxID_ANY,_L("Split joint position (0 = straight, 20–80%)")),0,wxALIGN_CENTER_VERTICAL);
                 grid->Add(joint_percent,1,wxEXPAND);
-                grid->Add(new wxStaticText(&edit,wxID_ANY,_L("Joint X / Y / Z offset (mm, ±3)")),0,wxALIGN_CENTER_VERTICAL);
+                grid->Add(new wxStaticText(parameter_viewport,wxID_ANY,_L("Joint X / Y / Z offset (mm, ±3)")),0,wxALIGN_CENTER_VERTICAL);
                 auto* offsets=new wxBoxSizer(wxHORIZONTAL);
-                auto* joint_x=new wxTextCtrl(&edit,wxID_ANY,"0");joint_x->SetName("entropy-sla-manual-joint-x");
-                auto* joint_y=new wxTextCtrl(&edit,wxID_ANY,"0");joint_y->SetName("entropy-sla-manual-joint-y");
-                auto* joint_z=new wxTextCtrl(&edit,wxID_ANY,"0");joint_z->SetName("entropy-sla-manual-joint-z");
+                auto* joint_x=new wxTextCtrl(parameter_viewport,wxID_ANY,"0");joint_x->SetName("entropy-sla-manual-joint-x");
+                auto* joint_y=new wxTextCtrl(parameter_viewport,wxID_ANY,"0");joint_y->SetName("entropy-sla-manual-joint-y");
+                auto* joint_z=new wxTextCtrl(parameter_viewport,wxID_ANY,"0");joint_z->SetName("entropy-sla-manual-joint-z");
                 for(auto* field:{joint_x,joint_y,joint_z})offsets->Add(field,1,wxEXPAND|wxRIGHT,FromDIP(4));
                 grid->Add(offsets,1,wxEXPAND);
-                box->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
-                auto* joint_hint=new wxStaticText(&edit,wxID_ANY,_L("A split uses two actual pillars, one intermediate native junction and two downward rods. Joint offsets are in print coordinates. Set position and offsets to zero to merge back to a straight connection. Every section must pass clearance; review the generated count."));
-                joint_hint->Wrap(FromDIP(600));box->Add(joint_hint,0,wxEXPAND|wxALL,FromDIP(4));
-                auto* series_hint=new wxStaticText(&edit,wxID_ANY,_L("New links can repeat up or down along both pillars. All planned links must fit, clear the model and stay separated before saving. Actual generation still verifies each link."));
-                series_hint->Wrap(FromDIP(550));box->Add(series_hint,0,wxEXPAND|wxALL,FromDIP(8));
-                auto* hint=new wxStaticText(&edit,wxID_ANY,_L("Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."));
-                hint->Wrap(FromDIP(550));box->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
-                auto* scale_subtree=new wxCheckBox(&edit,wxID_ANY,_L("Scale descendant diameters with selected subtree root"));
+                parameter_box->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* joint_hint=new wxStaticText(parameter_viewport,wxID_ANY,_L("A split uses two actual pillars, one intermediate native junction and two downward rods. Joint offsets are in print coordinates. Set position and offsets to zero to merge back to a straight connection. Every section must pass clearance; review the generated count."));
+                joint_hint->Wrap(FromDIP(600));parameter_box->Add(joint_hint,0,wxEXPAND|wxALL,FromDIP(4));
+                auto* series_hint=new wxStaticText(parameter_viewport,wxID_ANY,_L("New links can repeat up or down along both pillars. All planned links must fit, clear the model and stay separated before saving. Actual generation still verifies each link."));
+                series_hint->Wrap(FromDIP(550));parameter_box->Add(series_hint,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* hint=new wxStaticText(parameter_viewport,wxID_ANY,_L("Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."));
+                hint->Wrap(FromDIP(550));parameter_box->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* scale_subtree=new wxCheckBox(parameter_viewport,wxID_ANY,_L("Scale descendant diameters with selected subtree root"));
                 scale_subtree->SetName("entropy-sla-manual-scale-descendants");scale_subtree->SetValue(false);
-                box->Add(scale_subtree,0,wxALL|wxEXPAND,FromDIP(4));
-                auto* reanchor=new wxCheckBox(&edit,wxID_ANY,_L("Re-anchor external end of selected dependent subtree"));
+                parameter_box->Add(scale_subtree,0,wxALL|wxEXPAND,FromDIP(4));
+                auto* reanchor=new wxCheckBox(parameter_viewport,wxID_ANY,_L("Re-anchor external end of selected dependent subtree"));
                 reanchor->SetName("entropy-sla-manual-reanchor-external");reanchor->SetValue(false);
                 reanchor->SetToolTip(_L("External re-anchoring may reposition descendant attachments along their same physical anchors to remain clear. Review the actual preview and maximum adjustment before applying."));
-                box->Add(reanchor,0,wxALL|wxEXPAND,FromDIP(4));
-                auto* reparent=new wxCheckBox(&edit,wxID_ANY,_L("Re-anchor manual parent of selected dependent subtree"));
+                parameter_box->Add(reanchor,0,wxALL|wxEXPAND,FromDIP(4));
+                auto* reparent=new wxCheckBox(parameter_viewport,wxID_ANY,_L("Re-anchor manual parent of selected dependent subtree"));
                 reparent->SetName("entropy-sla-manual-reanchor-parent");reparent->SetValue(false);
                 reparent->SetToolTip(_L("Select a verified manual rod outside this subtree. Parent attachment provenance and all descendants are rechecked."));
-                box->Add(reparent,0,wxALL|wxEXPAND,FromDIP(4));
+                parameter_box->Add(reparent,0,wxALL|wxEXPAND,FromDIP(4));
+                box->Add(parameter_viewport,1,wxEXPAND|wxALL,FromDIP(3));
                 auto* preview_link=new wxButton(&edit,wxID_ANY,_L("Preview actual connection geometry"));
                 preview_link->SetName("entropy-sla-manual-preview");box->Add(preview_link,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
                 auto* preview_row=new wxBoxSizer(wxHORIZONTAL);
@@ -4556,7 +4563,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 });
 
                 box->Add(edit.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
-                edit.SetSizer(box);edit.CentreOnParent();
+                edit.SetSizer(box);edit.SetMinSize(FromDIP(wxSize(700,520)));edit.Layout();parameter_viewport->FitInside();edit.CentreOnParent();
                 if(resin_ui::show_dialog(edit)!=wxID_OK)return;
                 auto next=manual_links;
                 const int op=operation->GetSelection();

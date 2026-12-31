@@ -514,22 +514,34 @@ inline void edit_reference_table(wxWindow* parent,wxTextCtrl* target,const wxStr
 }
 inline wxBitmap metric_bars(wxWindow* parent,const std::vector<std::pair<wxString,double>>& data,const wxString& unit)
 {
-    const auto size=parent->FromDIP(wxSize(680,int(14+26*std::max<size_t>(1,data.size()))));
+    // The chart follows the actual dialog width instead of forcing 680 DIP
+    // onto a small tool dialog and hiding the corresponding numeric values.
+    const int width=std::clamp(parent->GetClientSize().x-parent->FromDIP(44),parent->FromDIP(310),parent->FromDIP(680));
+    const wxSize size(width,parent->FromDIP(int(14+26*std::max<size_t>(1,data.size()))));
     wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);const auto bg=panel_background(),fg=panel_foreground();
     dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(parent->GetFont());
     double maximum=1.;for(const auto& row:data)if(std::isfinite(row.second))maximum=std::max(maximum,row.second);
     static const wxColour colors[]={wxColour(39,151,185),wxColour(217,149,43),wxColour(66,166,132),wxColour(164,112,209),wxColour(205,73,80)};
-    const double scale=size.x/680.;auto p=[&](double a){return int(std::lround(a*scale));};
+    auto p=[&](int dip){return parent->FromDIP(dip);};
+    auto value_text=[&](double value){return !std::isfinite(value)||value<0.?_L("Unknown"):
+        unit.empty()?wxString::Format("%.0f",value):wxString::Format("%.2f",value)+" "+unit;};
+    int max_value=p(46);for(const auto& row:data)max_value=std::max(max_value,dc.GetTextExtent(value_text(row.second)).x);
+    const int value_x=size.x-p(6)-max_value,bar_start=std::min(p(235),std::max(p(92),size.x*42/100));
+    const int bar_width=std::max(p(8),value_x-bar_start-p(7));
     for(size_t i=0;i<data.size();++i){
-        const int y=p(6+26*i);auto label=data[i].first;
-        while(label.size()>4&&dc.GetTextExtent(label).x>p(222))label=label.Left(label.size()-2)+"...";
+        const int y=p(6+26*int(i));auto label=data[i].first;
+        const int label_limit=bar_start-p(12);
+        if(dc.GetTextExtent(label).x>label_limit){
+            while(!label.empty()&&dc.GetTextExtent(label+"...").x>label_limit)label=label.Left(label.size()-1);
+            label+="...";
+        }
         dc.DrawText(label,p(6),y);
         const auto value=data[i].second;
-        if(!std::isfinite(value)||value<0.){dc.DrawText(_L("Unknown"),p(236),y);continue;}
-        const auto color=colors[i%5];dc.SetPen(wxPen(color));dc.SetBrush(wxBrush(color));
-        if(value>0.)dc.DrawRectangle(p(235),y+2,std::max(1,p(310*value/maximum)),p(16));
-        const auto number=unit.empty()?wxString::Format("%.0f",value):wxString::Format("%.2f",value)+" "+unit;
-        dc.DrawText(number,p(553),y);
+        if(std::isfinite(value)&&value>0.){
+            const auto color=colors[i%5];dc.SetPen(wxPen(color));dc.SetBrush(wxBrush(color));
+            dc.DrawRectangle(bar_start,y+p(2),std::max(1,int(std::lround(bar_width*value/maximum))),p(16));
+        }
+        dc.DrawText(value_text(value),value_x,y);
     }
     dc.SelectObject(wxNullBitmap);return bitmap;
 }

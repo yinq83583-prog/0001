@@ -409,7 +409,7 @@ static bool entropy_check_report_chart(wxWindow* parent,const char* id,const cha
     auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName(wxString::FromUTF8(id),parent));
     if(!chart||!chart->GetBitmap().IsOk()||!chart->IsShownOnScreen())return false;
     const auto image=chart->GetBitmap().ConvertToImage();
-    if(!image.IsOk()||image.GetWidth()<200||image.GetHeight()<50)return false;
+    if(!image.IsOk()||image.GetWidth()<200||image.GetHeight()<50||image.GetWidth()>parent->GetClientSize().x)return false;
     const std::string screenshot=std::string("chart-")+label;entropy_capture_gui_fixture(parent,screenshot.c_str());
     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native resin metric chart "<<label;return true;
 }
@@ -7530,7 +7530,12 @@ void GUI_App::post_init()
                                 wxGetApp().CallAfter([checked,first_index,second_index] {
                                     auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
                                     if(!edit)return;
-                                if(!entropy_check_report_chart(edit,"entropy-sla-manual-preview-bitmap","manual brace requested geometry")){edit->EndModal(wxID_CANCEL);return;}
+                                auto* viewport=wxWindow::FindWindowByName("entropy-sla-manual-parameter-viewport",edit);
+                                    auto* ok_button=wxWindow::FindWindowById(wxID_OK,edit);
+                                    auto* preview_image=wxWindow::FindWindowByName("entropy-sla-manual-preview-bitmap",edit);
+                                    if(!viewport||!viewport->IsShownOnScreen()||!ok_button||!preview_image||
+                                       !edit->GetScreenRect().Contains(ok_button->GetScreenRect())||!edit->GetScreenRect().Contains(preview_image->GetScreenRect())||
+                                       !entropy_check_report_chart(edit,"entropy-sla-manual-preview-bitmap","manual brace requested geometry")){edit->EndModal(wxID_CANCEL);return;}
                                     auto* operation=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
                                     auto* first=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-first",edit));
                                     auto* second=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-second",edit));

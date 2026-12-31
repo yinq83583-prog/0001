@@ -8059,7 +8059,10 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual native tree has no auxiliary component for exact review");
                             const auto expected_aux=printed->exact_support_component_overlap(0,aux_id);
                             timer->Stop();auto checked=std::make_shared<bool>(false);
-                            CallAfter([checked,fi,si,ha,hb,expected_member,mesh_steps,expected_aux,aux_id]{
+                            auto axis_token=[](const auto& key){wxString value;for(const auto n:key)value+=wxString::Format("%lld,",static_cast<long long>(n));return value;};
+                            const auto first_key=axis_token(*sla::crossbrace_axis_key(choices[size_t(fi)].start,choices[size_t(fi)].end));
+                            const auto second_key=axis_token(*sla::crossbrace_axis_key(choices[size_t(si)].start,choices[size_t(si)].end));
+                            CallAfter([checked,first_key,second_key,ha,hb,expected_member,mesh_steps,expected_aux,aux_id]{
                                 auto* quality_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
                                 if(!quality_dialog)return;
                                 auto* first_member=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-support-member-choice",quality_dialog));
@@ -8096,7 +8099,7 @@ void GUI_App::post_init()
                                 BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real native auxiliary component exact overlap inspected, valid="<<static_cast<int>(expected_aux.valid);
                                 auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",quality_dialog);
                                 if(!button||!button->IsEnabled()){quality_dialog->EndModal(wxID_CANCEL);return;}
-                                wxGetApp().CallAfter([checked,fi,si,ha,hb]{
+                                wxGetApp().CallAfter([checked,first_key,second_key,ha,hb]{
                                     auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
                                     if(!edit)return;
                                     auto* first=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-first",edit));
@@ -8104,8 +8107,15 @@ void GUI_App::post_init()
                                     auto* h1=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-first-height",edit));
                                     auto* h2=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-second-height",edit));
                                     auto* d=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-diameter",edit));
-                                    if(first&&second&&h1&&h2&&d&&size_t(fi)<first->GetCount()&&size_t(si)<second->GetCount()&&first->GetString(fi).Contains(_L("Automatic crossbrace"))&&second->GetString(si).Contains(_L("Automatic crossbrace"))){
-                                        first->SetSelection(fi);second->SetSelection(si);h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));d->SetValue("50");*checked=true;
+                                    auto exact_choice=[](wxChoice* choice,const wxString& key){
+                                        int found=wxNOT_FOUND;if(!choice)return found;
+                                        for(unsigned i=0;i<choice->GetCount();++i)if(auto* data=dynamic_cast<wxStringClientData*>(choice->GetClientObject(i));data&&data->GetData()==key){
+                                            if(found!=wxNOT_FOUND)return wxNOT_FOUND;found=int(i);
+                                        }return found;
+                                    };
+                                    const int ai=exact_choice(first,first_key),bi=exact_choice(second,second_key);
+                                    if(first&&second&&h1&&h2&&d&&ai!=wxNOT_FOUND&&bi!=wxNOT_FOUND&&first->GetString(ai).Contains(_L("Automatic crossbrace"))&&second->GetString(bi).Contains(_L("Automatic crossbrace"))){
+                                        first->SetSelection(ai);second->SetSelection(bi);h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));d->SetValue("50");*checked=true;
                                     }
                                     edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
                                 });
@@ -8190,7 +8200,10 @@ void GUI_App::post_init()
                             const auto expected_repair=sla::propose_crossbrace_model_repairs(printed->get_mesh_to_print(),all,report.mesh_steps,
                                 config.manual_crossbrace_links,config.crossbrace_suppressions);
                             timer->Stop();auto checked=std::make_shared<bool>(false);
-                            CallAfter([checked,fi,si,ha,hb,selected_offset,expected_repair]{
+                            auto axis_token=[](const auto& key){wxString value;for(const auto n:key)value+=wxString::Format("%lld,",static_cast<long long>(n));return value;};
+                            const auto first_key=axis_token(*sla::crossbrace_axis_key(choices[size_t(fi)].start,choices[size_t(fi)].end));
+                            const auto second_key=axis_token(*sla::crossbrace_axis_key(choices[size_t(si)].start,choices[size_t(si)].end));
+                            CallAfter([checked,first_key,second_key,ha,hb,selected_offset,expected_repair]{
                                 auto* quality_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
                                 if(!quality_dialog)return;
                                 auto* plan=wxWindow::FindWindowByName("entropy-sla-model-brace-repair-plan",quality_dialog);
@@ -8208,7 +8221,7 @@ void GUI_App::post_init()
                                 BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual redundant model collision repair plan reviewed, recommended="<<expected_repair.recommended.size();
                                 auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",quality_dialog);
                                 if(!button||!button->IsEnabled()){quality_dialog->EndModal(wxID_CANCEL);return;}
-                                wxGetApp().CallAfter([checked,fi,si,ha,hb,selected_offset]{
+                                wxGetApp().CallAfter([checked,first_key,second_key,ha,hb,selected_offset]{
                                     auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
                                     if(!edit)return;
                                     auto* first=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-first",edit));
@@ -8220,8 +8233,16 @@ void GUI_App::post_init()
                                     auto* jx=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-joint-x",edit));
                                     auto* jy=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-joint-y",edit));
                                     auto* jz=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-joint-z",edit));
-                                    if(first&&second&&h1&&h2&&d&&jp&&jx&&jy&&jz&&size_t(fi)<first->GetCount()&&size_t(si)<second->GetCount()){
-                                        first->SetSelection(fi);second->SetSelection(si);h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));d->SetValue("50");
+                                    auto exact_choice=[](wxChoice* choice,const wxString& key){
+                                        int found=wxNOT_FOUND;if(!choice)return found;
+                                        for(unsigned i=0;i<choice->GetCount();++i)if(auto* data=dynamic_cast<wxStringClientData*>(choice->GetClientObject(i));data&&data->GetData()==key){
+                                            if(found!=wxNOT_FOUND)return wxNOT_FOUND;found=int(i);
+                                        }return found;
+                                    };
+                                    const int ai=exact_choice(first,first_key),bi=exact_choice(second,second_key);
+                                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: exact split axes first="<<ai<<", second="<<bi;
+                                    if(first&&second&&h1&&h2&&d&&jp&&jx&&jy&&jz&&ai!=wxNOT_FOUND&&bi!=wxNOT_FOUND){
+                                        first->SetSelection(ai);second->SetSelection(bi);h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));d->SetValue("50");
                                         jp->SetValue("50");jx->SetValue(wxString::Format("%.3f",double(selected_offset[0])*.001));
                                         jy->SetValue(wxString::Format("%.3f",double(selected_offset[1])*.001));jz->SetValue(wxString::Format("%.3f",double(selected_offset[2])*.001));
                                         auto* preview=wxWindow::FindWindowByName("entropy-sla-manual-preview",edit);
@@ -8239,12 +8260,25 @@ void GUI_App::post_init()
                                                     if(img.GetRed(x,y)==56&&img.GetGreen(x,y)==216&&img.GetBlue(x,y)==237)++cyan;
                                                 *checked=cyan>0;
                                             }
-                                            jx->SetValue("4");*checked=*checked&&detail->GetValue().empty()&&!bitmap->GetBitmap().IsOk();
+                                            // Editing must remove all verified geometry, but the new
+                                            // deliberately labelled input schematic remains visible.
+                                            const auto verified_image=bitmap->GetBitmap().ConvertToImage();
+                                            auto same_image=[](const wxImage& a,const wxImage& b){
+                                                if(!a.IsOk()||!b.IsOk()||a.GetSize()!=b.GetSize())return false;
+                                                return std::equal(a.GetData(),a.GetData()+size_t(a.GetWidth())*a.GetHeight()*3,b.GetData());
+                                            };
+                                            jx->SetValue("4");
+                                            const auto schematic_image=bitmap->GetBitmap().ConvertToImage();
+                                            *checked=*checked&&detail->GetValue().Contains(_L("Requested connection schematic; click Preview to verify actual geometry."))&&
+                                                !detail->GetValue().Contains(_L("Proposed physical sections"))&&schematic_image.IsOk()&&!same_image(verified_image,schematic_image);
                                             preview->GetEventHandler()->ProcessEvent(draw);
-                                            *checked=*checked&&detail->GetValue().Contains(_L("Enter valid single-link parameters. Repeated links are validated when saved."))&&!bitmap->GetBitmap().IsOk();
+                                            *checked=*checked&&detail->GetValue().Contains(_L("Enter valid single-link parameters. Repeated links are validated when saved."))&&
+                                                !detail->GetValue().Contains(_L("Proposed physical sections"))&&same_image(schematic_image,bitmap->GetBitmap().ConvertToImage());
                                             jx->SetValue(wxString::Format("%.3f",double(selected_offset[0])*.001));
                                             preview->GetEventHandler()->ProcessEvent(draw);
-                                            *checked=*checked&&detail->GetValue().Contains(_L("Proposed physical sections")+": 2")&&bitmap->GetBitmap().IsOk();
+                                            *checked=*checked&&detail->GetValue().Contains(_L("Proposed physical sections")+": 2")&&
+                                                detail->GetValue().Contains(_L("Model envelope screening")+": "+_L("Envelope clear"))&&same_image(verified_image,bitmap->GetBitmap().ConvertToImage());
+                                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual split preview invalidated to distinct schematic and restored="<<*checked;
                                             if(*checked)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual support joint preview drew native legs, rejected invalid input and restored valid route";
                                         }
 

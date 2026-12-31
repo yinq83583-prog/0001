@@ -45,6 +45,15 @@ void increment(std::map<std::string,uint64_t>& counts,std::string_view name){
     if(it==counts.end()){require(counts.size()<max_tags,"Too many distinct legacy SLA record labels.");counts.emplace(std::string(name),1);}
     else ++it->second;
 }
+void record_raw_reference(ArcSlaJobInspection& report,const std::string& kind,const std::string& value)
+{
+    if(value.empty()||value.size()>100){report.raw_reference_counts_limited=true;return;}
+    auto& values=report.raw_reference_counts[kind];
+    auto it=values.find(value);
+    if(it!=values.end())++it->second;
+    else if(values.size()<256)values.emplace(value,1);
+    else report.raw_reference_counts_limited=true;
+}
 void record_statistics(ArcSlaLayerInfo& layer,bool g1,double x,double y,bool previous,double px,double py){
     if(g1)++layer.g1_records;else ++layer.g0_records;
     if(!layer.has_xy){layer.has_xy=true;layer.min_x=layer.max_x=x;layer.min_y=layer.max_y=y;}
@@ -120,6 +129,7 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
             if(code=="G5") {
                 while(!v.empty()){
                     const auto token=next_token(v);if(token.empty())break;
+                    if(token.front()=='H')record_raw_reference(report,report.layers.empty()?"G5 H (header)":"G5 H (layer)",std::string(token));
                     if(token.front()=='L'){
                         require(report.layers.empty()&&!report.declared_layers,"Duplicate or late legacy SLA layer declaration.");
                         report.declared_layers=integer(token.substr(1));
@@ -127,13 +137,15 @@ ArcSlaJobInspection inspect_arc_sla_job(const std::string& filename,const std::f
                     }
                 }
             }else if(code=="G0"||code=="G1"){
-                bool has_x=false,has_y=false;double x=0.,y=0.;
+                bool has_x=false,has_y=false;double x=0.,y=0.;std::string ef;
                 while(!v.empty()){
                     const auto token=next_token(v);if(token.empty())break;
                     if(token.front()=='X'){require(!has_x,"Duplicate legacy SLA X record.");has_x=true;x=coordinate(token.substr(1));}
                     else if(token.front()=='Y'){require(!has_y,"Duplicate legacy SLA Y record.");has_y=true;y=coordinate(token.substr(1));}
+                    else if(token.front()=='E'||token.front()=='F'){if(ef.size()<101){if(!ef.empty())ef+=' ';ef+=token;}}
                 }
                 if(has_x&&has_y){
+                    if(!ef.empty())record_raw_reference(report,code=="G0"?"G0 XY E/F":"G1 XY E/F",ef);
                     if(report.layers.empty())++report.unlayered_xy_records;
                     else{
                         ++report.layer_xy_records;++report.layers.back().xy_records;
@@ -321,5 +333,36 @@ bool save_arc_sla_layer_statistics_csv(const std::string& source,const ArcSlaJob
     std::filesystem::create_hard_link(temp.file,target);
 #endif
     return true;
+}
+ArcSlaJobComparison compare_arc_sla_jobs(const std::string& reference,const std::string& variant,
+    const std::function<bool(uint64_t,uint64_t)>& progress)
+{
+    ArcSlaJobComparison out;
+    auto stage=[&](uint64_t offset,uint64_t done,uint64_t total){
+        return !progress||progress(offset+(total?std::min(done,total)*1000/total:0),3000);
+    };
+    out.reference=inspect_arc_sla_job(reference,[&](uint64_t d,uint64_t t){return stage(0,d,t);});
+    if(out.reference.canceled){out.canceled=true;return out;}
+    out.variant=inspect_arc_sla_job(variant,[&](uint64_t d,uint64_t t){return stage(1000,d,t);});
+    if(out.variant.canceled){out.canceled=true;return out;}
+    out.comparable_layers=out.reference.declared_layers==out.variant.declared_layers;
+    if(out.comparable_layers){
+        const auto n=out.reference.layers.size();
+        for(size_t i=0;i<n;++i){
+            if(!stage(2000,i,n)){out.canceled=true;return out;}
+            // Parse and verify the original byte window for both sources even when counts differ.
+            const auto a=read_arc_sla_layer(reference,out.reference,i);
+            const auto b=read_arc_sla_layer(variant,out.variant,i);
+            if(a.partial_xy_records||b.partial_xy_records){++out.incomplete_xy_layers;continue;}
+            const bool same=a.groups==b.groups&&
+                a.records.size()==b.records.size()&&std::equal(a.records.begin(),a.records.end(),b.records.begin(),
+                    [](const auto& x,const auto& y){return x.x==y.x&&x.y==y.y&&x.group==y.group&&
+                        x.g1==y.g1&&x.connected_to_previous==y.connected_to_previous;});
+            if(same)++out.equal_xy_layers;
+            else{++out.different_xy_layers;if(!out.first_different_layer)out.first_different_layer=i+1;}
+        }
+    }
+    if(!stage(2000,1,1))out.canceled=true;
+    return out;
 }
 } // namespace Slic3r

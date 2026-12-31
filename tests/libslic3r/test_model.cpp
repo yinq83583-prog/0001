@@ -10083,3 +10083,30 @@ TEST_CASE("Independent laser machine profile preserves all original reference fi
     {std::ofstream out(cfg.string(),std::ios::binary|std::ios::trunc);out<<"[default]\nrepeatlayer1=1\nrepeatlayer1=2\n";}
     CHECK_THROWS(import_laser_machine_profile(inspect_arc_factory_cfg(cfg.string()),"Duplicate source"));
 }
+
+
+TEST_CASE("Original ARC sample comparison distinguishes raw fields and geometry without inferring layer alignment", "[Model][SLA]")
+{
+    const auto dir=boost::filesystem::temp_directory_path()/boost::filesystem::unique_path("arc-diff-%%%%-%%%%");
+    boost::filesystem::create_directories(dir);
+    ScopeGuard cleanup([&]{boost::system::error_code error;boost::filesystem::remove_all(dir,error);});
+    const auto base=dir/"base.gcode",variant=dir/"variant.gcode",shorter=dir/"shorter.gcode";
+    const std::string first="G5 L3\nG5 H10\n;LAYER:1\n;TYPE:FILL\nG0 X1 Y2 E2 F3\nG1 X3 Y4\n"
+        ";LAYER:2\n;TYPE:FILL\nG0 X4 Y5\nG1 X5 Y6 E4 F6\n;LAYER:3\nG0 X7 Y8\nG1 X9\nG100\n";
+    std::string second=first;second.replace(second.find("E2 F3"),5,"E7 F8");second.replace(second.find("X5 Y6"),5,"X5 Y9");
+    const std::string short_source="G5 L1\nG5 H20\n;LAYER:1\nG0 X1 Y2\nG1 X3 Y4\nG100\n";
+    auto write=[](const auto& p,const auto& s){std::ofstream f(std::filesystem::u8path(p.string()),std::ios::binary);f<<s;};
+    auto read=[](const auto& p){std::ifstream f(std::filesystem::u8path(p.string()),std::ios::binary);return std::string((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());};
+    write(base,first);write(variant,second);write(shorter,short_source);
+    const auto comparison=compare_arc_sla_jobs(base.string(),variant.string());
+    REQUIRE_FALSE(comparison.canceled);REQUIRE(comparison.comparable_layers);
+    CHECK(comparison.equal_xy_layers==1);CHECK(comparison.different_xy_layers==1);CHECK(comparison.incomplete_xy_layers==1);CHECK(comparison.first_different_layer==2);
+    CHECK(comparison.reference.raw_reference_counts.at("G5 H (header)").at("H10")==1);
+    CHECK(comparison.variant.raw_reference_counts.at("G0 XY E/F").at("E7 F8")==1);
+    CHECK(comparison.reference.raw_reference_counts.at("G1 XY E/F").at("E4 F6")==1);
+    const auto unmatched=compare_arc_sla_jobs(base.string(),shorter.string());
+    CHECK_FALSE(unmatched.comparable_layers);CHECK(unmatched.equal_xy_layers==0);CHECK(unmatched.different_xy_layers==0);
+    CHECK(unmatched.variant.raw_reference_counts.at("G5 H (header)").at("H20")==1);
+    CHECK(compare_arc_sla_jobs(base.string(),variant.string(),[](uint64_t d,uint64_t){return d<2000;}).canceled);
+    CHECK(read(base)==first);CHECK(read(variant)==second);CHECK(read(shorter)==short_source);
+}

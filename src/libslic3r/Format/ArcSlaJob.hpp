@@ -45,6 +45,9 @@ struct ArcSlaJobInspection {
     std::vector<ArcSlaLayerInfo> layers;
     std::vector<ArcSlaFirstGroup> first_groups;
     std::map<std::string,uint64_t> command_counts,type_counts;
+    // Explicit raw tokens only; no units, modal inheritance or meaning inferred.
+    std::map<std::string,std::map<std::string,uint64_t>> raw_reference_counts;
+    bool raw_reference_counts_limited=false;
     std::map<std::string,ArcSlaLabelTrace> label_traces;
     ArcSlaLabelTrace unlabeled_trace;
 };
@@ -75,5 +78,14 @@ ArcSlaGroupTraceSummary summarize_arc_sla_layer_group(const ArcSlaLayerPath& pat
 // Offline original record statistics only; coordinates have raw source units.
 std::string arc_sla_layer_statistics_csv(const ArcSlaJobInspection& inspected);
 bool save_arc_sla_layer_statistics_csv(const std::string& source,const ArcSlaJobInspection& inspected,const std::string& destination,
+    const std::function<bool(uint64_t,uint64_t)>& progress={});
+// Same-index ordered comparison is allowed only for equal declared layer counts.
+// Comparison is raw source evidence, not proof of physical alignment or printer compatibility.
+struct ArcSlaJobComparison {
+    bool canceled=false, comparable_layers=false;
+    size_t equal_xy_layers=0, different_xy_layers=0, incomplete_xy_layers=0, first_different_layer=0;
+    ArcSlaJobInspection reference, variant;
+};
+ArcSlaJobComparison compare_arc_sla_jobs(const std::string& reference,const std::string& variant,
     const std::function<bool(uint64_t,uint64_t)>& progress={});
 } // namespace Slic3r

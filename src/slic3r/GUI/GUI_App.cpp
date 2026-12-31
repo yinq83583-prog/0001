@@ -3219,6 +3219,11 @@ void GUI_App::post_init()
                                 if(!out)throw std::runtime_error("Legacy laser job smoke fixture could not be written");
                             }
                             const auto arc_csv=arc_file.parent_path()/"workspace-arc-statistics.csv";boost::filesystem::remove(arc_csv);
+                            const auto arc_compare_file=arc_file.parent_path()/"workspace-arc-compare.gcode";
+                            std::string compare_fixture=legacy;
+                            compare_fixture.replace(compare_fixture.find("G1 X7 Y9"),std::string("G1 X7 Y9").size(),"G1 X7 Y10 E9 F8");
+                            {std::ofstream out(std::filesystem::u8path(arc_compare_file.string()),std::ios::binary);out<<compare_fixture;if(!out)throw std::runtime_error("Cannot write ARC comparison fixture");}
+                            if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_COMPARE",from_path(arc_compare_file)))throw std::runtime_error("Cannot set ARC comparison fixture");
                             const auto arc_summary=inspect_arc_sla_job(arc_file.string());
                             if(arc_summary.total_connected_segments!=8||arc_summary.longest_trace_layer!=1)
                                 throw std::runtime_error("Actual ARC raw trace summary mismatch");
@@ -3294,6 +3299,13 @@ void GUI_App::post_init()
                                     wxCommandEvent save(wxEVT_BUTTON,export_stats->GetId());save.SetEventObject(export_stats);export_stats->GetEventHandler()->ProcessEvent(save);
                                     *arc_checked=*arc_checked&&layer_detail->GetValue().Contains(_L("Original layer statistics CSV saved. Raw XY units, not a printer job."));
                                 }else *arc_checked=false;
+                                auto* compare=wxWindow::FindWindowByName("entropy-sla-arc-compare",dialog);
+                                if(*arc_checked&&compare&&detail){
+                                    wxCommandEvent click_compare(wxEVT_BUTTON,compare->GetId());click_compare.SetEventObject(compare);compare->GetEventHandler()->ProcessEvent(click_compare);
+                                    const auto compared=detail->GetValue();
+                                    *arc_checked=compared.Contains(_L("Same-index layers: equal / different / incomplete XY")+": 0 / 1 / 1")&&
+                                        compared.Contains(_L("First differing XY layer")+": 1")&&compared.Contains("E9 F8 | 1");
+                                }else *arc_checked=false;
                                 dialog->EndModal(*arc_checked?wxID_OK:wxID_CANCEL);
                             });
                             wxCommandEvent arc_click(wxEVT_BUTTON,arc->GetId());arc_click.SetEventObject(arc);
@@ -3311,6 +3323,10 @@ void GUI_App::post_init()
                                 stats_csv.find("\n2,2,1,1,1,1,1,1,")==std::string::npos)
                                 throw std::runtime_error("Actual ARC original layer CSV statistics mismatch");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real ARC whole-job raw trace chart, longest layer and verified CSV exported";
+                            {std::ifstream check_compare(std::filesystem::u8path(arc_compare_file.string()),std::ios::binary);
+                            const std::string after_compare((std::istreambuf_iterator<char>(check_compare)),std::istreambuf_iterator<char>());
+                            if(after_compare!=compare_fixture)throw std::runtime_error("Original ARC comparison altered a source");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual ARC comparison preserved sources and identified raw fields and differing layers";}
                             // New offline synthetic fixture intentionally lacks the observed reference ending.
                             // The original smoke fixture was verified above; no genuine user file is modified.
                             arc_source.close();

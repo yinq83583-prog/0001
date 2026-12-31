@@ -6738,6 +6738,48 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 longest->Enable(result.longest_trace_layer>0);
                 auto* save_stats=new wxButton(&dialog,wxID_ANY,_L("Export original layer statistics CSV"));save_stats->SetName("entropy-sla-arc-statistics-save");
                 stats_actions->Add(longest,0,wxALL,FromDIP(3));stats_actions->Add(save_stats,0,wxALL,FromDIP(3));
+                auto* compare_job=new wxButton(&dialog,wxID_ANY,_L("Compare original ARC job"));compare_job->SetName("entropy-sla-arc-compare");
+                stats_actions->Add(compare_job,0,wxALL,FromDIP(3));
+                compare_job->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    std::string variant;wxString requested_compare;
+                    if(smoke_mode&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_COMPARE",&requested_compare)){
+                        wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_COMPARE");
+                        const auto p=into_path(requested_compare);
+                        if(p.parent_path()==into_path(from_u8(path)).parent_path()&&p.filename()=="workspace-arc-compare.gcode")variant=into_u8(requested_compare);
+                    }
+                    if(variant.empty()){
+                        wxFileDialog file(&dialog,_L("Select another original ARC job"),"","","G-code (*.gcode)|*.gcode",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                        if(file.ShowModal()!=wxID_OK)return;variant=into_u8(file.GetPath());
+                    }
+                    try{
+                        ArcSlaJobComparison comparison;
+                        if(smoke_mode)comparison=compare_arc_sla_jobs(path,variant);
+                        else{
+                            wxProgressDialog progress(_L("Compare original ARC job"),_L("Comparing explicit original records..."),100,&dialog,wxPD_AUTO_HIDE|wxPD_CAN_ABORT|wxPD_APP_MODAL);
+                            comparison=compare_arc_sla_jobs(path,variant,[&](uint64_t done,uint64_t total){return progress.Update(total?int(done*100/total):0);});
+                        }
+                        if(comparison.canceled)return;
+                        wxString review="\n\n"+_L("Original ARC sample comparison (read-only)")+"\n";
+                        const auto& ref=comparison.reference;const auto& other=comparison.variant;
+                        review+=_L("Reference / comparison layers")+wxString::Format(": %u / %u\n",ref.declared_layers,other.declared_layers);
+                        review+=_L("Reference / comparison explicit XY records")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(ref.layer_xy_records),static_cast<unsigned long long>(other.layer_xy_records));
+                        if(comparison.comparable_layers){
+                            review+=_L("Same-index layers: equal / different / incomplete XY")+wxString::Format(": %llu / %llu / %llu\n",static_cast<unsigned long long>(comparison.equal_xy_layers),static_cast<unsigned long long>(comparison.different_xy_layers),static_cast<unsigned long long>(comparison.incomplete_xy_layers));
+                            if(comparison.first_different_layer)review+=_L("First differing XY layer")+wxString::Format(": %llu\n",static_cast<unsigned long long>(comparison.first_different_layer));
+                        }else review+=_L("Different layer counts; no same-index geometry equivalence inferred.")+"\n";
+                        auto append=[&](const wxString& title,const ArcSlaJobInspection& job){
+                            review+="\n"+title+"\n";
+                            for(const auto& [tag,values]:job.raw_reference_counts){
+                                review+=from_u8(tag)+":\n";
+                                for(const auto& [token,count]:values)review+="  "+from_u8(token)+wxString::Format(" | %llu\n",static_cast<unsigned long long>(count));
+                            }
+                            if(job.raw_reference_counts_limited)review+=_L("Raw reference value count limited; evidence is incomplete.")+"\n";
+                        };
+                        append(_L("Reference sample raw fields"),ref);append(_L("Comparison sample raw fields"),other);
+                        review+=_L("Raw values only; physical units, machine calibration and device protocol are not verified.");
+                        box->ChangeValue(detail+review);box->SetInsertionPointEnd();
+                    }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("Compare original ARC job"),wxOK|wxICON_ERROR,&dialog);}
+                });
                 right->Add(stats_actions,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
                 auto* group=new wxChoice(&dialog,wxID_ANY);group->SetName("entropy-sla-arc-group");
                 right->Add(group,0,wxEXPAND|wxALL,FromDIP(5));

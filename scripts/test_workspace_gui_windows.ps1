@@ -204,6 +204,7 @@ try {
                 $log -notmatch 'Workspace smoke: real legacy ARC SLA job inspection checked layer order and distinct first-layer repeats' -or
                 $log -notmatch 'Workspace smoke: real original ARC SLA layer preview drew two record colors and switched layers and groups' -or
                 $log -notmatch 'Workspace smoke: real ARC whole-job raw trace chart, longest layer and verified CSV exported' -or
+                $log -notmatch 'Workspace smoke: actual ARC comparison preserved sources and identified raw fields and differing layers' -or
                 $log -notmatch 'Workspace smoke: actual ARC support-only mixed layers and unverified ending remained read-only' -or
                 $log -notmatch 'Workspace smoke: actual ARC selected support group excluded hidden incoming segment and matched raw statistics' -or
                 $log -notmatch 'Workspace smoke: actual ARC label totals and raw trace chart preserved mixed support groups' -or

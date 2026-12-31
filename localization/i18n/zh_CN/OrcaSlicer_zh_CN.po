@@ -45960,3 +45960,55 @@ msgstr "目标打印机作业协议和参数含义仍需厂家证据。"
 
 msgid "Original-slicer handoff saved. Not a printer job."
 msgstr "原厂切片交接包已保存，不是打印机作业。"
+
+
+msgid "Compare original ARC job"
+msgstr "对比原厂 ARC 作业"
+
+
+msgid "Select another original ARC job"
+msgstr "选择另一份原厂 ARC 作业"
+
+
+msgid "Comparing explicit original records..."
+msgstr "正在对比原始明确记录…"
+
+
+msgid "Original ARC sample comparison (read-only)"
+msgstr "原厂 ARC 样本对比（只读）"
+
+
+msgid "Reference / comparison layers"
+msgstr "基准／对照层数"
+
+
+msgid "Reference / comparison explicit XY records"
+msgstr "基准／对照明确 XY 记录数"
+
+
+msgid "Same-index layers: equal / different / incomplete XY"
+msgstr "同序号层：XY 相同／不同／不完整"
+
+
+msgid "First differing XY layer"
+msgstr "第一个 XY 不同的层"
+
+
+msgid "Different layer counts; no same-index geometry equivalence inferred."
+msgstr "层数不同，不推断同序号层的几何等价性。"
+
+
+msgid "Raw reference value count limited; evidence is incomplete."
+msgstr "原始参考值数量受限，证据不完整。"
+
+
+msgid "Reference sample raw fields"
+msgstr "基准样本原始字段"
+
+
+msgid "Comparison sample raw fields"
+msgstr "对照样本原始字段"
+
+
+msgid "Raw values only; physical units, machine calibration and device protocol are not verified."
+msgstr "仅为原始数值，物理单位、机器标定和设备协议尚未验证。"

@@ -31,6 +31,7 @@
 #include "libslic3r/SLA/LaserMachineProfile.hpp"
 #include "libslic3r/SLA/VariableWorkStatistics.hpp"
 #include "libslic3r/SLA/LaserOriginalHandoff.hpp"
+#include "libslic3r/SLA/VariableArcScanDraft.hpp"
 #include "libslic3r/SLA/LaserOriginalHandoff.hpp"
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include <atomic>
@@ -9981,6 +9982,32 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     CHECK_FALSE(reference_bank.profiles.at(0).fields.at({"default","dir"}).current);
     const auto evidence=nlohmann::json::parse(read_handoff("original-source-evidence.json"));CHECK(evidence.at("file_bytes")==source.file_size);CHECK_FALSE(evidence.at("coordinate_unit_verified").get<bool>());
     CHECK(mz_zip_reader_locate_file(&hz.zip,"print.gcode",nullptr,0)<0);
+    ArcDraftConfig draft_config;draft_config.offset_x=1000.;draft_config.offset_y=1000.;draft_config.width=2000.;draft_config.height=2000.;
+    ScopedTemporaryFile draft_zip(".zip");sla::VariableArcDraftSummary draft_summary;
+    {Zipper zip(draft_zip.string(),Zipper::NO_COMPRESSION);draft_summary=sla::export_variable_arc_scan_draft(zip,supported,travel_vectors,draft_config);zip.finalize();}
+    CHECK(draft_summary.layers==supported.sections.size());CHECK(draft_summary.visits==visits);CHECK(draft_summary.xy_records==2*visits);
+    HandoffReader dz;REQUIRE(open_zip_reader(&dz.zip,draft_zip.string()));
+    auto draft_entry=[&](const char* name){
+        const int id=mz_zip_reader_locate_file(&dz.zip,name,nullptr,0);REQUIRE(id>=0);mz_zip_archive_file_stat st{};
+        REQUIRE(mz_zip_reader_file_stat(&dz.zip,mz_uint(id),&st));std::string out(size_t(st.m_uncomp_size),'\0');
+        REQUIRE(mz_zip_reader_extract_to_mem(&dz.zip,mz_uint(id),out.data(),out.size(),0));return out;
+    };
+    const auto draft_raw=draft_entry("scan-draft.gcode.txt");const auto draft_manifest=nlohmann::json::parse(draft_entry("arc-draft-manifest.json"));
+    CHECK(draft_raw.size()==draft_summary.bytes);CHECK(draft_manifest.at("notPrinterJob").get<bool>());CHECK_FALSE(draft_manifest.at("device_protocol_verified").get<bool>());
+    CHECK(draft_manifest.at("roundtrip_legacy_parser_verified").get<bool>());CHECK(mz_zip_reader_locate_file(&dz.zip,"print.gcode",nullptr,0)<0);
+    ScopedTemporaryFile draft_source(".txt");{std::ofstream out(draft_source.string(),std::ios::binary);out<<draft_raw;}
+    const auto parsed_draft=inspect_arc_sla_job(draft_source.string());CHECK_FALSE(parsed_draft.observed_terminal_at_end);CHECK(parsed_draft.observed_terminal_tags==0);
+    for(size_t i=0;i<supported.sections.size();++i){
+        const auto plan=sla::variable_laser_layer(supported,i,travel_vectors);const auto decoded=read_arc_sla_layer(draft_source.string(),parsed_draft,i);size_t ix=0;
+        auto expected=[&](const auto& s){REQUIRE(ix+1<decoded.records.size());const auto& a=decoded.records[ix++];const auto& b=decoded.records[ix++];
+            CHECK_FALSE(a.g1);CHECK(b.g1);CHECK(a.x==Catch::Approx(std::llround((s.start.x()+1000.)*1000.)/1000.));
+            CHECK(a.y==Catch::Approx(std::llround((s.start.y()+1000.)*1000.)/1000.));CHECK(b.x==Catch::Approx(std::llround((s.end.x()+1000.)*1000.)/1000.));CHECK(b.y==Catch::Approx(std::llround((s.end.y()+1000.)*1000.)/1000.));};
+        for(size_t pass=0;pass<plan.geometry_passes;++pass){for(const auto& r:plan.contours)expected(r);for(const auto& r:plan.hatches)expected(r);}
+        CHECK(ix==decoded.records.size());
+    }
+    ScopedTemporaryFile draft_cancel(".zip");{Zipper zip(draft_cancel.string(),Zipper::NO_COMPRESSION);
+       CHECK_THROWS_AS(sla::export_variable_arc_scan_draft(zip,supported,travel_vectors,draft_config,[](size_t,size_t){return false;}),SlicingError);}
+
     ScopedTemporaryFile canceled_handoff(".zip");{Zipper zip(canceled_handoff.string(),Zipper::NO_COMPRESSION);
        CHECK_THROWS_AS(sla::export_laser_original_handoff(zip,handoff_components,supported,travel_vectors,{reference},both_aux,mechanisms,machine,source,[](size_t,size_t){return false;}),SlicingError);}
 
@@ -10109,4 +10136,17 @@ TEST_CASE("Original ARC sample comparison distinguishes raw fields and geometry 
     CHECK(unmatched.variant.raw_reference_counts.at("G5 H (header)").at("H20")==1);
     CHECK(compare_arc_sla_jobs(base.string(),variant.string(),[](uint64_t d,uint64_t){return d<2000;}).canceled);
     CHECK(read(base)==first);CHECK(read(variant)==second);CHECK(read(shorter)==short_source);
+}
+
+TEST_CASE("ARC offline scan writer keeps exact raw geometry and reference token boundaries","[Model][SLA]")
+{
+    ArcDraftConfig config;ArcScanDraftWriter writer(2,config);
+    writer.begin_layer(.05,.05);writer.add(1.2344,2.3456,3.4564,4.5676,ArcDraftRole::Contour);
+    writer.add(10.,11.,12.,13.,ArcDraftRole::Fill);writer.begin_layer(.1,.05);
+    writer.add(1.,2.,1.0001,2.0001,ArcDraftRole::ShortFill);
+    const auto draft=writer.finish();CHECK(draft.find("G0 X1.234 Y2.346\nG1 X3.456 Y4.568 E40 F1000")!=std::string::npos);
+    CHECK(draft.find("G1 X1.000 Y2.000 E30 F1000")!=std::string::npos);CHECK(draft.find("G100")==std::string::npos);CHECK(writer.layers()[1].collapsed_visits==1);
+    CHECK(writer.visits()==3);CHECK_THROWS(writer.finish());
+    ArcScanDraftWriter rejected(1,config);rejected.begin_layer(.05,.05);CHECK_THROWS(rejected.add(-1.,1.,2.,3.,ArcDraftRole::Fill));
+    config.first.f=0;CHECK_THROWS(validate_arc_draft_config(config));
 }

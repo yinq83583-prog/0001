@@ -46012,3 +46012,35 @@ msgstr "对照样本原始字段"
 
 msgid "Raw values only; physical units, machine calibration and device protocol are not verified."
 msgstr "仅为原始数值，物理单位、机器标定和设备协议尚未验证。"
+
+
+msgid "ARC offline scan draft ZIP"
+msgstr "ARC 离线扫描草案 ZIP"
+
+
+msgid "Offline lexical draft only. Actual native scan segments will be written as observed ARC XY record forms and re-read for verification. No machine initialization, Z motion, laser switching, auxiliary mechanisms or terminal record is generated. Do not send this draft to a printer."
+msgstr "仅用于离线格式草案。真实原生扫描线段将转换为观察到的 ARC XY 记录格式并回读验证。不会生成设备初始化、Z 运动、激光开关、辅助机构或结束指令。禁止直接上机。"
+
+
+msgid "Raw coordinate assumption: scale, offset X, offset Y, max X, max Y (not calibrated)"
+msgstr "原始坐标参考：比例、X 偏移、Y 偏移、X 上限、Y 上限（未标定）"
+
+
+msgid "Raw reference E/F tokens: first layer, contour, fill (six integers)"
+msgstr "原始 E/F 参考：首层、轮廓、填充（六个整数）"
+
+
+msgid "Optional short-fill raw E/F (empty inherits fill)"
+msgstr "短填充线原始 E/F（可选，空则继承填充）"
+
+
+msgid "Export ARC offline scan draft ZIP"
+msgstr "导出 ARC 离线扫描草案 ZIP"
+
+
+msgid "ARC draft saved and re-read. Not a printer job."
+msgstr "ARC 草案已保存并回读，不是打印机作业。"
+
+
+msgid "Collapsed at raw precision"
+msgstr "原始精度下重合段数"

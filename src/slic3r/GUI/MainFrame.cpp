@@ -4,6 +4,7 @@
 #include "libslic3r/SLA/LaserMachineProfile.hpp"
 #include "libslic3r/SLA/VariableWorkStatistics.hpp"
 #include "libslic3r/SLA/LaserOriginalHandoff.hpp"
+#include "libslic3r/SLA/VariableArcScanDraft.hpp"
 #include <wx/grid.h>
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include <thread>
@@ -7285,7 +7286,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             bottom->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(3));layout->Add(bottom,0,wxEXPAND|wxALL,FromDIP(4));
             auto* work_stats=new wxButton(&dialog,wxID_ANY,_L("Offline work statistics"));work_stats->SetName("entropy-sla-variable-work-statistics");work_stats->Enable(false);
             auto* handoff=new wxButton(&dialog,wxID_ANY,_L("Original-slicer handoff ZIP"));handoff->SetName("entropy-sla-variable-handoff");handoff->Enable(false);
-            auto* report_row=new wxBoxSizer(wxHORIZONTAL);report_row->AddStretchSpacer();report_row->Add(handoff,0,wxALL,FromDIP(4));report_row->Add(work_stats,0,wxALL,FromDIP(4));report_row->Add(offline_plan,0,wxALL,FromDIP(4));layout->Add(report_row,0,wxEXPAND);
+            auto* arc_draft=new wxButton(&dialog,wxID_ANY,_L("ARC offline scan draft ZIP"));arc_draft->SetName("entropy-sla-variable-arc-draft");arc_draft->Enable(false);
+            auto* report_row=new wxBoxSizer(wxHORIZONTAL);report_row->AddStretchSpacer();report_row->Add(arc_draft,0,wxALL,FromDIP(4));report_row->Add(handoff,0,wxALL,FromDIP(4));report_row->Add(work_stats,0,wxALL,FromDIP(4));report_row->Add(offline_plan,0,wxALL,FromDIP(4));layout->Add(report_row,0,wxEXPAND);
             auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-variable-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
             dialog.SetSizer(layout);dialog.CentreOnParent();
             std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;wxString profile_text,auxiliary_text,override_text,segment_text,travel_text,mechanism_text;
@@ -7329,7 +7331,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
             };
             auto clear=[&]{
-                request_cancel();stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);work_stats->Enable(false);handoff->Enable(false);layer->Enable(false);
+                request_cancel();stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);work_stats->Enable(false);handoff->Enable(false);arc_draft->Enable(false);layer->Enable(false);
                 chart->SetBitmap(wxNullBitmap);preview->SetBitmap(wxNullBitmap);detail->Clear();
                 if(!job)status->SetLabel(_L("Recalculate actual variable sections after changing layer settings."));
             };
@@ -7363,7 +7365,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return o;
             };
             auto refresh=[&]{
-                vectors.reset();vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);work_stats->Enable(false);handoff->Enable(false);
+                vectors.reset();vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);work_stats->Enable(false);handoff->Enable(false);arc_draft->Enable(false);
                 if(!stack||!current())return;
                 try{
                     const size_t idx=size_t(layer->GetValue()-1);
@@ -7411,7 +7413,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         _L("Model / support / pad / merged area")+wxString::Format(": %.3f / %.3f / %.3f / %.3f mm²\n",row.model_area_mm2,row.support_area_mm2,row.pad_area_mm2,row.merged_area_mm2)+
                         _L("Merged geometry volume / peak area")+wxString::Format(": %.3f mm³ / %.3f mm²\n",stack->merged_volume_mm3,stack->peak_area_mm2)+
                         _L("Hatch segments")+wxString::Format(": %llu, %.3f mm",static_cast<unsigned long long>(vector.hatches.size()),vector.hatch_length_mm));
-                    vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);scene_preview->Enable(true);offline_plan->Enable(true);work_stats->Enable(true);handoff->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
+                    vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);scene_preview->Enable(true);offline_plan->Enable(true);work_stats->Enable(true);handoff->Enable(true);arc_draft->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
                 }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);detail->SetValue(from_u8(e.what()));dialog.Layout();}
             };
 
@@ -8046,6 +8048,67 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);notice->SetLabel(from_u8(e.what()));}
                 });
                 transfer.ShowModal();
+            });
+
+            arc_draft->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                if(!stack||!vectors||!current()||!is_entropy_laser_sla_workspace())return;
+                wxDialog draft(&dialog,wxID_ANY,_L("ARC offline scan draft ZIP"),wxDefaultPosition,FromDIP(wxSize(780,420)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                draft.SetName("entropy-sla-arc-draft-dialog");auto* panel=new wxBoxSizer(wxVERTICAL);
+                auto* intro=new wxStaticText(&draft,wxID_ANY,_L("Offline lexical draft only. Actual native scan segments will be written as observed ARC XY record forms and re-read for verification. No machine initialization, Z motion, laser switching, auxiliary mechanisms or terminal record is generated. Do not send this draft to a printer."));
+                intro->Wrap(FromDIP(730));panel->Add(intro,0,wxEXPAND|wxALL,FromDIP(7));
+                const auto bounds=sla::variable_preview_bounds(*stack);
+                const double ox=65.-(bounds.low.x()+bounds.high.x())*.5,oy=65.-(bounds.low.y()+bounds.high.y())*.5;
+                auto field=[&](const wxString& caption,const wxString& value,const char* name){
+                    panel->Add(new wxStaticText(&draft,wxID_ANY,caption),0,wxLEFT|wxTOP,FromDIP(5));
+                    auto* c=new wxTextCtrl(&draft,wxID_ANY,value);c->SetName(name);panel->Add(c,0,wxEXPAND|wxALL,FromDIP(5));return c;};
+                auto* mapping=field(_L("Raw coordinate assumption: scale, offset X, offset Y, max X, max Y (not calibrated)"),
+                    "1,"+numeric_text(ox)+","+numeric_text(oy)+",130,130","entropy-sla-arc-draft-map");
+                auto* tokens=field(_L("Raw reference E/F tokens: first layer, contour, fill (six integers)"),"40,1000,20,500,30,1000","entropy-sla-arc-draft-pairs");
+                auto* short_pair=field(_L("Optional short-fill raw E/F (empty inherits fill)"),"","entropy-sla-arc-draft-short");
+                auto* status_draft=new wxStaticText(&draft,wxID_ANY,"");status_draft->SetName("entropy-sla-arc-draft-status");panel->Add(status_draft,0,wxEXPAND|wxALL,FromDIP(5));
+                auto* buttons=new wxBoxSizer(wxHORIZONTAL);auto* save_draft=new wxButton(&draft,wxID_ANY,_L("Export ARC offline scan draft ZIP"));save_draft->SetName("entropy-sla-arc-draft-save");
+                buttons->Add(save_draft,0,wxALL,FromDIP(5));buttons->AddStretchSpacer();buttons->Add(new wxButton(&draft,wxID_OK,_L("OK")),0,wxALL,FromDIP(5));panel->Add(buttons,0,wxEXPAND);draft.SetSizer(panel);draft.CentreOnParent();
+                save_draft->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    if(!current()||!is_entropy_laser_sla_workspace())return;
+                    try{
+                        auto values=[](const wxString& value){std::string s=into_u8(value);std::replace(s.begin(),s.end(),',',' ');return s;};
+                        ArcDraftConfig config;std::string extra;std::istringstream map_input(values(mapping->GetValue()));map_input.imbue(std::locale::classic());
+                        if(!(map_input>>config.scale>>config.offset_x>>config.offset_y>>config.width>>config.height)||(map_input>>extra))
+                            throw std::runtime_error("Expected five explicit raw coordinate mapping values.");
+                        auto parse_pair=[](long long e,long long f){if(e<0||e>1000000||f<1||f>1000000)throw std::runtime_error("Invalid raw E/F reference.");return ArcDraftRawPair{unsigned(e),unsigned(f)};};
+                        std::istringstream token_input(values(tokens->GetValue()));long long fe,ff,ce,cf,ie,iff;
+                        if(!(token_input>>fe>>ff>>ce>>cf>>ie>>iff)||(token_input>>extra))throw std::runtime_error("Expected six raw integer E/F reference values.");
+                        config.first=parse_pair(fe,ff);config.contour=parse_pair(ce,cf);config.fill=parse_pair(ie,iff);
+                        if(!short_pair->GetValue().IsEmpty()){
+                            std::istringstream short_input(values(short_pair->GetValue()));long long se,sf;
+                            if(!(short_input>>se>>sf)||(short_input>>extra))throw std::runtime_error("Expected two short-fill raw integer E/F values.");
+                            config.short_fill=parse_pair(se,sf);
+                        }
+                        validate_arc_draft_config(config);
+                        std::string destination;bool smoke_mode=false;wxString smoke,request,model;
+                        if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_DRAFT_ZIP",&request)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)){
+                            wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_DRAFT_ZIP");const auto p=into_path(request);
+                            if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-arc-offline-draft.zip"){destination=into_u8(request);smoke_mode=true;}
+                        }
+                        if(destination.empty()){
+                            wxFileDialog file(&draft,_L("Export ARC offline scan draft ZIP"),"","arc-offline-scan-draft.zip",_L("ZIP archive (*.zip)")+"|*.zip",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                            if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());
+                        }
+                        const auto dest=into_path(from_u8(destination)),temp=dest.parent_path()/boost::filesystem::unique_path("arc-offline-draft-%%%%.zip");
+                        try{
+                            sla::VariableArcDraftSummary result;const auto vo=vector_options();
+                            {Zipper zip(temp.string(),Zipper::FAST_COMPRESSION);
+                             if(smoke_mode)result=sla::export_variable_arc_scan_draft(zip,*stack,vo,config);
+                             else{wxProgressDialog progress(_L("Export ARC offline scan draft ZIP"),_L("Calculating actual vector geometry..."),100,&draft,wxPD_APP_MODAL|wxPD_AUTO_HIDE|wxPD_CAN_ABORT);
+                                  int previous=-1;result=sla::export_variable_arc_scan_draft(zip,*stack,vo,config,[&](size_t k,size_t n){if(!current())return false;const int value=int(k*100/n);if(value==previous)return true;previous=value;return progress.Update(value);});}
+                             zip.finalize();}
+                            if(!current())throw std::runtime_error("Native geometry changed during ARC offline draft.");
+                            const auto error=Slic3r::rename_file(temp.string(),dest.string());if(error)throw std::runtime_error(error.message());
+                            status_draft->SetLabel(_L("ARC draft saved and re-read. Not a printer job.")+wxString::Format(" | %llu XY",static_cast<unsigned long long>(result.xy_records))+" | "+_L("Collapsed at raw precision")+wxString::Format(": %llu",static_cast<unsigned long long>(result.collapsed_visits)));
+                        }catch(...){boost::system::error_code error;boost::filesystem::remove(temp,error);throw;}
+                    }catch(const std::exception& e){status_draft->SetLabel(from_u8(e.what()));}
+                });
+                draft.ShowModal();
             });
 
             auto persist_workspace=[&]()->bool{

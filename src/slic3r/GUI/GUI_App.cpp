@@ -14,6 +14,7 @@
 #include "libslic3r/SLA/LaserMachineProfile.hpp"
 #include "libslic3r/SLA/VariableWorkStatistics.hpp"
 #include "libslic3r/SLA/LaserOriginalHandoff.hpp"
+#include "libslic3r/SLA/VariableArcScanDraft.hpp"
 #include <wx/grid.h>
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -10631,8 +10632,10 @@ void GUI_App::post_init()
                         const auto source_evidence=inspect_arc_sla_job(source_path.string());
                         if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_HANDOFF_ZIP",from_path(handoff_path))||!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_HANDOFF_SOURCE",from_path(source_path)))
                             throw std::runtime_error("Handoff smoke paths unavailable.");
-                        auto handoff_checked=std::make_shared<bool>(false);
-                        CallAfter([this,handoff_checked,wait_variable,size=source_evidence.file_size,lines=source_evidence.lines]{
+                        const auto arc_draft_path=into_path(model_path).parent_path()/"workspace-arc-offline-draft.zip";
+                        if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_DRAFT_ZIP",from_path(arc_draft_path)))throw std::runtime_error("ARC draft smoke destination failed.");
+                        auto handoff_checked=std::make_shared<bool>(false),arc_draft_checked=std::make_shared<bool>(false);
+                        CallAfter([this,handoff_checked,arc_draft_checked,wait_variable,size=source_evidence.file_size,lines=source_evidence.lines]{
                             auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));if(!parent)return;
                             auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);auto* open=wxWindow::FindWindowByName("entropy-sla-variable-handoff",parent);
                             auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
@@ -10656,7 +10659,25 @@ void GUI_App::post_init()
                                     });click(open);
                                 }
                             }
-                            parent->EndModal(*handoff_checked?wxID_OK:wxID_CANCEL);
+                            if(*handoff_checked){
+                                auto* open_draft=wxWindow::FindWindowByName("entropy-sla-variable-arc-draft",parent);
+                                if(open_draft&&open_draft->IsEnabled()){
+                                    CallAfter([arc_draft_checked]{
+                                        auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-arc-draft-dialog"));if(!dlg)return;
+                                        auto* mapping=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-draft-map",dlg));
+                                        auto* tokens=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-draft-pairs",dlg));
+                                        auto* save=wxWindow::FindWindowByName("entropy-sla-arc-draft-save",dlg);
+                                        auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-arc-draft-status",dlg));
+                                        if(mapping&&tokens&&save&&status){
+                                            mapping->ChangeValue("1,1000,1000,2000,2000");tokens->ChangeValue("44,1000,26,490,39,890");
+                                            wxCommandEvent e(wxEVT_BUTTON,save->GetId());e.SetEventObject(save);save->GetEventHandler()->ProcessEvent(e);
+                                            *arc_draft_checked=status->GetLabel().Contains(_L("ARC draft saved and re-read. Not a printer job."));
+                                        }
+                                        dlg->EndModal(*arc_draft_checked?wxID_OK:wxID_CANCEL);
+                                    });click(open_draft);
+                                }
+                            }
+                            parent->EndModal(*handoff_checked&&*arc_draft_checked?wxID_OK:wxID_CANCEL);
                         });
                         wxCommandEvent handoff_click(wxEVT_BUTTON,variable_button->GetId());handoff_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(handoff_click);
                         struct HandoffZipReader{mz_zip_archive zip{};~HandoffZipReader(){if(zip.m_pState)close_zip_reader(&zip);}} handoff_reader;
@@ -10683,6 +10704,30 @@ void GUI_App::post_init()
                            read(source_path)!=handoff_source||mz_zip_reader_locate_file(&handoff_reader.zip,"print.gcode",nullptr,0)>=0)
                             throw std::runtime_error("Actual original-slicer handoff evidence boundary or source integrity failed.");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual original-slicer handoff aligned STL neutral plan and source evidence verified, layers="<<actual_3d.sections.size();
+                        HandoffZipReader draft_reader;
+                        if(!*arc_draft_checked||!open_zip_reader(&draft_reader.zip,arc_draft_path.string()))throw std::runtime_error("Actual ARC offline draft ZIP unavailable.");
+                        auto draft_entry=[&](const char* name){
+                            const int id=mz_zip_reader_locate_file(&draft_reader.zip,name,nullptr,0);mz_zip_archive_file_stat st{};
+                            if(id<0||!mz_zip_reader_file_stat(&draft_reader.zip,mz_uint(id),&st)||st.m_uncomp_size>150ULL*1024*1024)
+                                throw std::runtime_error("Missing ARC draft entry.");
+                            std::string out(size_t(st.m_uncomp_size),'\0');
+                            if(!mz_zip_reader_extract_to_mem(&draft_reader.zip,mz_uint(id),out.data(),out.size(),0))throw std::runtime_error("Cannot read ARC draft entry.");return out;
+                        };
+                        const auto draft_bytes=draft_entry("scan-draft.gcode.txt");
+                        const auto draft_manifest=nlohmann::json::parse(draft_entry("arc-draft-manifest.json"));
+                        const auto draft_verify=arc_draft_path.parent_path()/"workspace-arc-draft-readback.txt";
+                        {std::ofstream out(std::filesystem::u8path(draft_verify.string()),std::ios::binary);out<<draft_bytes;if(!out)throw std::runtime_error("Cannot read back native ARC draft.");}
+                        const auto draft_parsed=inspect_arc_sla_job(draft_verify.string());
+                        if(!draft_manifest.at("notPrinterJob").get<bool>()||!draft_manifest.at("roundtrip_legacy_parser_verified").get<bool>()||
+                           draft_manifest.at("device_protocol_verified").get<bool>()||draft_manifest.at("coordinate_calibration_verified").get<bool>()||
+                           draft_parsed.observed_terminal_tags||draft_parsed.partial_xy_records||draft_parsed.declared_layers!=actual_3d.sections.size()||
+                           draft_parsed.layer_xy_records!=2*expected_stats.scan_visits||draft_manifest.at("draft_bytes")!=draft_bytes.size()||
+                           draft_manifest.at("raw_reference_pairs").at("fill").at("E")!=39||mz_zip_reader_locate_file(&draft_reader.zip,"print.gcode",nullptr,0)>=0)
+                            throw std::runtime_error("Actual ARC source syntax draft did not match raw geometry or verification boundaries.");
+                        for(size_t k=0;k<expected_stats.layers.size();++k)
+                            if(draft_parsed.layers.at(k).xy_records!=2*expected_stats.layers.at(k).scan_visits)throw std::runtime_error("ARC draft layer work mismatch.");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native ARC offline scan draft re-read exact layer visits and reference tokens, layers="<<actual_3d.sections.size();
+
 
 
 

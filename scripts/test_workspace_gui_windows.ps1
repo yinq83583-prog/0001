@@ -256,6 +256,11 @@ try {
                 $log -notmatch 'Workspace smoke: actual variable SLA offline timing JSON matched native planning, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: separate SLA laser and LCD workspaces preserve native geometry and isolate file actions' -or
                 $log -notmatch 'Workspace smoke: actual six resin ribbon categories and 37 native action glyphs verified' -or
+                $log -notmatch 'Workspace smoke: real nine-mode brush parameter diagram changed and cancel preserved settings' -or
+                $log -notmatch 'Workspace smoke: actual precise cut angle diagram changed with native fields' -or
+                $log -notmatch 'Workspace smoke: actual drain profile diagram changed with native diameter depth and tilt' -or
+                $log -notmatch 'Workspace smoke: actual hollow lattice diagram changed when native lattice enabled' -or
+                $log -notmatch 'Workspace smoke: actual variable laser chart preview and report pages each visible' -or
                 $log -notmatch 'Workspace smoke: real native resin visual parameter center rendered all 18 preset groups' -or
                 $log -notmatch 'Workspace smoke: actual isolated laser machine profile 71 known keys import edit restore persisted' -or
                 $log -notmatch 'Workspace smoke: actual physical layer override repeat metadata and CSV verified, layers=[1-9]' -or

@@ -6,6 +6,18 @@
 #include <wx/colour.h>
 #include <wx/image.h>
 #include <wx/tooltip.h>
+#include <wx/dialog.h>
+#include <wx/dcmemory.h>
+#include <wx/statbmp.h>
+#include <wx/sizer.h>
+#include <wx/display.h>
+#include <wx/wrapsizer.h>
+#include <functional>
+#include <initializer_list>
+#include <cmath>
+#include <algorithm>
+#include <limits>
+#include "I18N.hpp"
 #include <vector>
 #include "nanosvg/nanosvg.h"
 #include "nanosvg/nanosvgrast.h"
@@ -66,6 +78,18 @@ inline wxBitmapBundle glyph(const char* id, int dip=24)
         {"config","M5 4h14 M5 12h14 M5 20h14 M8 2v4 M15 10v4 M10 18v4"},
         {"hub","M3 3h8v8H3Z M13 3h8v8h-8Z M3 13h8v8H3Z M13 13h8v8h-8Z"},
         {"notes","M5 3h14v18H5Z M8 7h8 M8 11h8 M8 15h6"},
+        {"accept","M4 12l5 5L20 6"},
+        {"close","M5 5l14 14 M19 5L5 19"},
+        {"refresh","M20 11a8 8 0 1 0-2 7 M20 4v7h-7"},
+        {"import","M4 4h16v16H4Z M12 3v11 M8 10l4 4 4-4"},
+        {"save","M4 3h13l4 4v14H4Z M8 3v7h9V3 M8 21v-7h9v7"},
+        {"delete","M4 6h16 M8 6V3h8v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7"},
+        {"plus","M12 4v16 M4 12h16"},
+        {"minus","M4 12h16"},
+        {"next","M5 12h14 M13 6l6 6-6 6"},
+        {"previous","M19 12H5 M11 6l-6 6 6 6"},
+        {"play","M6 3l15 9-15 9Z"},
+        {"stop","M5 5h14v14H5Z"},
         {"geometry","M12 2l8 4v9l-8 4-8-4V6Z M4 6l8 4 8-4 M12 10v9 M12 21h10 M19 18l3 3-3 3"},
     };
     const char* path=art[0].path;
@@ -99,4 +123,151 @@ inline void decorate(wxButton* button,const char* id,int dip=24)
     button->SetBitmapMargins(button->FromDIP(4),button->FromDIP(3));
     if(!button->GetToolTip())button->SetToolTip(button->GetLabelText());
 }
+
+// Style only native named resin dialogs; platform file dialogs and FDM are untouched.
+inline const char* action_glyph(const wxButton* b)
+{
+    switch(b->GetId()){
+    case wxID_OK:case wxID_APPLY:case wxID_YES:return "accept";
+    case wxID_CANCEL:case wxID_CLOSE:case wxID_NO:return "close";
+    case wxID_SAVE:return "save";
+    case wxID_OPEN:return "import";
+    case wxID_DELETE:return "delete";
+    default:break;
+    }
+    const wxString id=b->GetName().Lower()+" "+b->GetLabelText().Lower();
+    auto any=[&](std::initializer_list<const char*> list){for(auto s:list)if(id.Contains(wxString::FromUTF8(s)))return true;return false;};
+    if(any({"delete","remove","erase","clear","删除","清除","移除"}))return "delete";
+    if(any({"export","download","输出","导出","下载"}))return "output";
+    if(any({"save","保存"}))return "save";
+    if(any({"import","open","load","导入","打开","读取"}))return "import";
+    if(any({"cancel","close","取消","关闭"}))return "close";
+    if(any({"previous","prev","上一个","上一层"}))return "previous";
+    if(any({"next","下一个","下一层"}))return "next";
+    if(any({"restore","refresh","reset","reload","重置","还原","刷新"}))return "refresh";
+    if(any({"add","new","insert","新增","添加"}))return "plus";
+    if(any({"stop","pause","停止","暂停"}))return "stop";
+    if(any({"play","start","执行","播放"}))return "play";
+    if(any({"edit","adjust","configure","修改","编辑","配置"}))return "edit";
+    if(any({"preview","view","inspect","review","check","compare","检查","预览","对比"}))return "inspect";
+    if(any({"apply","confirm","确定","应用","确认"}))return "accept";
+    if(any({"calculate","analy","statistics","计算","分析","统计"}))return "report";
+    if(any({"select","选择","选中"}))return "regions";
+    return "diagram";
+}
+inline void decorate_dialog_tree(wxWindow* parent)
+{
+    for(auto* child:parent->GetChildren()){
+        if(auto* button=dynamic_cast<wxButton*>(child)){
+            if(!button->GetBitmap().IsOk())decorate(button,action_glyph(button),16);
+        }
+        if(!child->GetChildren().IsEmpty())decorate_dialog_tree(child);
+    }
+}
+inline int show_dialog(wxDialog& dialog)
+{
+    if(dialog.GetName().StartsWith("entropy-")&&dialog.GetSizer()){
+        decorate_dialog_tree(&dialog);
+        // Honor an existing resizable dialog's dimensions. Grow only when the
+        // control minimum fits the actual display; do not clamp a legacy
+        // fixed form to a size that would conceal buttons.
+        dialog.Layout();
+        const wxSize desired=dialog.GetSizer()->GetMinSize();
+        const wxSize current=dialog.GetClientSize();
+        int display=wxDisplay::GetFromWindow(&dialog);if(display==wxNOT_FOUND)display=0;
+        if(unsigned(display)<wxDisplay::GetCount()){
+            const wxSize work=wxDisplay(unsigned(display)).GetClientArea().GetSize();
+            const wxSize border=dialog.GetSize()-current;
+            const wxSize limit(work.x-border.x-dialog.FromDIP(24),work.y-border.y-dialog.FromDIP(24));
+            wxSize next=current;
+            if(desired.x<=limit.x)next.x=std::max(next.x,desired.x);
+            if(desired.y<=limit.y)next.y=std::max(next.y,desired.y);
+            if(next!=current)dialog.SetClientSize(next);
+        }
+        dialog.Layout();
+    }
+    return dialog.ShowModal();
+}
+
+// Small native live tool schematic. Geometry is deliberately illustrative,
+// but dimension labels are read from the exact visible controls on every edit.
+class ToolDiagram final : public wxStaticBitmap {
+    std::string kind_;
+    std::function<std::vector<double>()> values_;
+public:
+    ToolDiagram(wxWindow* parent,const char* kind,std::function<std::vector<double>()> values)
+        :wxStaticBitmap(parent,wxID_ANY,wxBitmap(1,1)),kind_(kind),values_(std::move(values)){
+        SetName("entropy-resin-tool-diagram-"+wxString::FromUTF8(kind));
+        SetMinSize(FromDIP(wxSize(320,124)));
+        SetToolTip(_L("Live tool parameter schematic; not a generated model."));
+        refresh();
+    }
+    void refresh(){
+        const auto values=values_();
+        auto v=[&](size_t i,double fallback=0.){return i<values.size()&&std::isfinite(values[i])?values[i]:fallback;};
+        const auto size=FromDIP(wxSize(320,124));wxBitmap bmp(size.x,size.y,24);wxMemoryDC dc(bmp);
+        const auto bg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW),fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+        const wxColour cyan(48,158,196),cyanlight(109,197,219),amber(218,150,43),red(205,68,70);
+        dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(GetFont());
+        const double factor=size.x/320.;
+        auto p=[&](double a){return int(std::lround(a*factor));};
+        auto line=[&](double x,double y,double xx,double yy,const wxColour& c,int weight=1){dc.SetPen(wxPen(c,std::max(1,p(weight))));dc.DrawLine(p(x),p(y),p(xx),p(yy));};
+        auto rect=[&](double x,double y,double w,double h,const wxColour& c){dc.SetPen(wxPen(c));dc.SetBrush(wxBrush(c));dc.DrawRectangle(p(x),p(y),std::max(1,p(w)),std::max(1,p(h)));};
+        auto circle=[&](double x,double y,double r,const wxColour& c,bool filled){dc.SetPen(wxPen(c,std::max(1,p(1))));dc.SetBrush(filled?wxBrush(c):*wxTRANSPARENT_BRUSH);dc.DrawCircle(p(x),p(y),std::max(1,p(r)));};
+        auto label=[&](const wxString& s,double x,double y){dc.DrawText(s,p(x),p(y));};
+        auto dim=[&](double x,double y,double xx,double yy){line(x,y,xx,yy,amber);if(x==xx){line(x-3,y,x+3,y,amber);line(x-3,yy,x+3,yy,amber);}else{line(x,y-3,x,y+3,amber);line(xx,yy-3,xx,yy+3,amber);}};
+        auto value=[&](const wxString& name,double n,const wxString& unit,double y){label(name,126,y);label(wxString::Format("%.2f",n)+unit,126,y+16);};
+        if(values.empty()||std::any_of(values.begin(),values.end(),[](double x){return !std::isfinite(x);})){
+            label(_L("Invalid or incomplete input"),10,42);
+        }else if(kind_=="brush"){
+            const int mode=int(v(0));const double spacing=v(1,1),diameter=v(2,.9);
+            const double sep=std::clamp(8.+spacing*3.,9.,36.);
+            const double radius=std::clamp(diameter*2.4,.8,6.);
+            if(mode==0){line(20,20,93,100,fg,2);line(93,20,20,100,fg,2);}
+            else if(mode==1||mode==2){
+                if(mode==2)circle(56,56,std::clamp(12.+spacing*2.,13.,45.),red,false);
+                for(double y=29;y<=91;y+=sep)for(double x=24;x<=93;x+=sep)circle(x,y,radius,mode==2&&std::hypot(x-56,y-56)<22?red:cyan,true);
+                dim(24,12,24+sep,12);
+            }else if(mode==3||mode==4){
+                line(20,92,52,16,cyan,2);line(52,16,100,85,cyan,2);line(100,85,20,92,cyan,2);
+                for(double y=35;y<88;y+=sep)for(double x=29;x<91;x+=sep){
+                    const bool inside=x>=20+(92-y)*32/76.&&x<=100-(85-y)*48/69.;
+                    if((mode==4&&inside)||(mode==3&&std::abs(x-(20+(92-y)*32/76.))<sep))circle(x,y,radius,cyan,true);
+                }
+            }else{
+                for(int i=0;i<4;++i){line(13,22+i*24,108,22+i*24,cyanlight);line(13+i*30,22,13+i*30,94,cyanlight);}
+                for(int i=0;i<4;++i)for(int j=0;j<3;++j)if(mode>=7||i+j<4)circle(18+i*27,26+j*30,radius,cyan,true);
+            }
+            value(mode==2?_L("Erase brush radius"):_L("Minimum point spacing"),spacing," mm",7);
+            value(_L("Support tip diameter"),diameter," mm",48);
+            label(_L("Schematic, not actual contacts"),10,106);
+        }else if(kind_=="cut"){
+            const double tilt=std::clamp(v(0),0.,90.),azimuth=v(1),height=v(2),span=std::max(.01,v(3,1));
+            const double cy=95-70*std::clamp(height/span,0.,1.),a=tilt*3.141592653589793/180.;
+            dc.SetPen(wxPen(cyan));dc.SetBrush(*wxTRANSPARENT_BRUSH);dc.DrawRectangle(p(17),p(15),p(92),p(84));
+            const double len=45;line(63-len*std::cos(a),cy+len*std::sin(a),63+len*std::cos(a),cy-len*std::sin(a),amber,2);
+            dim(9,99,9,cy);value(_L("Plane tilt"),tilt,"°",3);value(_L("Plane azimuth"),azimuth,"°",41);value(_L("Cut distance"),height," mm",79);
+        }else if(kind_=="lattice"){
+            const double pitch=std::max(.1,v(0,8)),width=std::max(0.,v(1,1.5));
+            const bool enabled=v(2)>0.5;const double spacing=std::clamp(pitch*2.,14.,40.);
+            const wxColour ink=width>pitch/3.?red:cyan;
+            dc.SetPen(wxPen(cyan));dc.SetBrush(*wxTRANSPARENT_BRUSH);dc.DrawRectangle(p(12),p(15),p(100),p(90));
+            if(enabled)for(double x=18;x<106;x+=spacing){rect(x,16,std::max(1.,spacing*width/pitch),88,ink);}
+            if(enabled)for(double y=21;y<101;y+=spacing){rect(13,y,98,std::max(1.,spacing*width/pitch),ink);}
+            dim(18,9,18+spacing,9);value(_L("Lattice pitch"),pitch," mm",3);value(_L("Lattice strut width"),width," mm",41);
+            label(enabled?(width>pitch/3.?_L("Width exceeds one third of pitch"):_L("Open lattice")):_L("Lattice disabled"),126,85);
+        }else if(kind_=="drain"){
+            const double entry=std::max(0.,v(0)),inner=std::max(0.,v(1)),depth=std::max(0.,v(2)),tilt=v(3);
+            const double r1=std::clamp(entry*5.,4.,35.),r2=std::clamp(inner*5.,4.,35.);
+            const bool automatic=v(4)>0.5,relative=v(5,1)>0.5;const double len=automatic?56.:std::clamp(depth*4.,12.,77.);
+            rect(12,15,100,90,cyanlight);
+            dc.SetPen(wxPen(bg));dc.SetBrush(wxBrush(bg));wxPoint verts[4]={{p(62-r1),p(15)},{p(62+r1),p(15)},{p(62+r2),p(15+len)},{p(62-r2),p(15+len)}};dc.DrawPolygon(4,verts);
+            dim(62-r1,7,62+r1,7);dim(10,15,10,15+len);
+            value(_L("Entry diameter"),entry," mm",3);value(_L("Inner diameter"),inner," mm",40);
+            if(automatic){label(_L("Automatic depth"),126,77);label(_L("Calculated on surface"),126,93);}else value(_L("Hole depth"),depth," mm",77);
+            if(relative)label(wxString::Format("%.1f°",tilt),70,108);
+        }
+        dc.SelectObject(wxNullBitmap);SetBitmap(bmp);Refresh(false);
+    }
+};
 }

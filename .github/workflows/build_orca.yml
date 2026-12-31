@@ -555,6 +555,15 @@ jobs:
           $gui = Join-Path $env:BUILD_DIR 'OrcaSlicer/orca-slicer.exe'
           & .\scripts\test_workspace_gui_windows.ps1 -Exe $gui
 
+      - name: Retain actual native resin GUI screenshots
+        if: always() && runner.os == 'Windows' && inputs.arch == 'x64' && github.repository == 'yinq83583-prog/0001'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ github.sha }}-native-resin-ui-screenshots
+          path: ${{ runner.temp }}/entropy-workspace-*/workspace-ui-*.png
+          retention-days: 14
+          if-no-files-found: warn
+
       # Taken after the build because the token lasts an hour, which covers signing, the installer
       # build and the checks.
       - name: Authenticate to Google Cloud for code signing

@@ -1,3 +1,9 @@
+#include <wx/notebook.h>
+#ifdef __WXMSW__
+#include <wx/dcscreen.h>
+#include <wx/dcmemory.h>
+#include <wx/display.h>
+#endif
 #include <wx/listctrl.h>
 #include <wx/listbox.h>
 #include "CloudProvider.hpp"
@@ -379,6 +385,40 @@ namespace Slic3r {
 namespace GUI {
 
 class MainFrame;
+
+// Record only the visible synthetic GUI-smoke fixture on Windows. This is
+// optional diagnostic evidence: no generated mockup / no user's model data.
+static void entropy_capture_gui_fixture(wxWindow* window,const char* label)
+{
+#ifdef __WXMSW__
+    wxString model_path;
+    if(!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model_path)||model_path.empty()||!window||!window->IsShownOnScreen())return;
+    try{
+        window->Update();
+        const wxRect area=window->GetScreenRect();
+        if(area.width<100||area.height<100)return;
+        const int display=wxDisplay::GetFromWindow(window);
+        if(display==wxNOT_FOUND||!wxDisplay(unsigned(display)).GetGeometry().Contains(area))return;
+        wxScreenDC screen;wxBitmap bitmap(area.width,area.height,24);wxMemoryDC dc(bitmap);
+        const bool copied=screen.IsOk()&&dc.Blit(0,0,area.width,area.height,&screen,area.x,area.y);
+        dc.SelectObject(wxNullBitmap);
+        if(!copied)return;
+        const auto image=bitmap.ConvertToImage();if(!image.IsOk())return;
+        unsigned lo=255,hi=0;
+        for(int y=0;y<image.GetHeight();y+=7)for(int x=0;x<image.GetWidth();x+=7){
+            const unsigned lum=(unsigned(image.GetRed(x,y))+image.GetGreen(x,y)+image.GetBlue(x,y))/3;
+            lo=std::min(lo,lum);hi=std::max(hi,lum);
+        }
+        if(hi-lo<20)return; // avoid blank/solid desktop images
+        wxFileName destination(model_path);destination.SetFullName("workspace-ui-"+wxString::FromUTF8(label)+".png");
+        if(image.SaveFile(destination.GetFullPath(),wxBITMAP_TYPE_PNG))
+            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: captured visible synthetic Windows GUI fixture "<<label;
+    }catch(const std::exception& e){BOOST_LOG_TRIVIAL(warning)<<"Workspace GUI screenshot unavailable: "<<e.what();}
+#else
+    (void)window;(void)label;
+#endif
+}
+
 
 // The OrcaCloud agent behind the shared NetworkAgent, or null when networking/OrcaCloud is not
 // available (e.g. stealth mode or the network plugin still loading).
@@ -1413,6 +1453,38 @@ void GUI_App::post_init()
                             auto* brush = wxWindow::FindWindowByName("entropy-sla-support-brush", mainframe);
                             if (brush) brush->UpdateWindowUI();
                             if (!brush || !brush->IsEnabled()) throw std::runtime_error("Support brush control unavailable");
+                            if(mode==1){
+                                timer->Stop();
+                                const int before_mode=view->sla_support_brush_mode();
+                                const double before_spacing=view->sla_support_brush_distance(),before_tip=view->sla_support_brush_tip_diameter();
+                                auto verified=std::make_shared<bool>(false);
+                                CallAfter([verified]{
+                                    auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-brush-settings"));
+                                    if(!dialog)return;
+                                    auto* choice=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-brush-settings-mode",dialog));
+                                    auto* spacing=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-brush-settings-distance",dialog));
+                                    auto* diameter=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-brush-settings-diameter",dialog));
+                                    auto* diagram=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-resin-tool-diagram-brush",dialog));
+                                    auto* okay=dynamic_cast<wxButton*>(dialog->FindWindow(wxID_OK));
+                                    if(choice&&spacing&&diameter&&diagram&&okay&&okay->GetBitmap().IsOk()&&diagram->GetBitmap().IsOk()&&choice->GetCount()==9){
+                                        auto change=[&](int mode){choice->SetSelection(mode);wxCommandEvent event(wxEVT_CHOICE,choice->GetId());event.SetEventObject(choice);event.SetInt(mode);choice->GetEventHandler()->ProcessEvent(event);};
+                                        change(1);const auto old=diagram->GetBitmap().ConvertToImage();
+                                        spacing->SetValue("5");diameter->SetValue("1.6");const auto next=diagram->GetBitmap().ConvertToImage();
+                                        entropy_capture_gui_fixture(dialog,"visual-support-brush");
+                                        const bool rendered=old.IsOk()&&next.IsOk()&&old.GetSize()==next.GetSize()&&
+                                            std::memcmp(old.GetData(),next.GetData(),size_t(old.GetWidth())*old.GetHeight()*3)!=0;
+                                        change(2);const bool erase=spacing->IsEnabled()&&!diameter->IsEnabled();
+                                        change(0);const bool disabled=!spacing->IsEnabled()&&!diameter->IsEnabled();
+                                        *verified=rendered&&erase&&disabled;
+                                    }
+                                    dialog->EndModal(wxID_CANCEL);
+                                });
+                                wxCommandEvent open_brush(wxEVT_BUTTON,brush->GetId());open_brush.SetEventObject(brush);brush->GetEventHandler()->ProcessEvent(open_brush);
+                                if(!*verified||view->sla_support_brush_mode()!=before_mode||view->sla_support_brush_distance()!=before_spacing||view->sla_support_brush_tip_diameter()!=before_tip)
+                                    throw std::runtime_error("Actual visual support brush dialog did not preserve original settings on cancel");
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real nine-mode brush parameter diagram changed and cancel preserved settings";
+                                timer->Start(1800);
+                            }
                             plater_->select_all();
                             view->select_view("top");
                             view->zoom_to_selection();
@@ -2421,7 +2493,13 @@ void GUI_App::post_init()
                                 auto* height=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-precise-cut-height",dialog));
                                 auto* tilt=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-precise-cut-tilt",dialog));
                                 auto* azimuth=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-precise-cut-azimuth",dialog));
-                                if(height&&tilt&&azimuth){tilt->SetValue("90");azimuth->SetValue("0");height->SetValue(wxString::Format("%.6f",distance));*configured=true;}
+                                auto* diagram=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-resin-tool-diagram-cut",dialog));
+                                if(height&&tilt&&azimuth&&diagram&&diagram->GetBitmap().IsOk()){
+                                    const auto before=diagram->GetBitmap().ConvertToImage();
+                                    tilt->SetValue("90");azimuth->SetValue("0");height->SetValue(wxString::Format("%.6f",distance));
+                                    const auto after=diagram->GetBitmap().ConvertToImage();
+                                    *configured=before.IsOk()&&after.IsOk()&&before.GetSize()==after.GetSize()&&std::memcmp(before.GetData(),after.GetData(),size_t(before.GetWidth())*before.GetHeight()*3)!=0;
+                                }
                                 dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
                             });
                             wxCommandEvent click(wxEVT_BUTTON,cut->GetId());click.SetEventObject(cut);
@@ -2438,6 +2516,7 @@ void GUI_App::post_init()
                             if(volumes.size()!=2 || std::abs(volumes[0]-356.)>.05 || std::abs(volumes[1]-356.)>.05)
                                 throw std::runtime_error("Actual 90-degree SLA plane did not split the symmetric cup evenly");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real SLA vertical plane cut produced two 356 mm3 pieces";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual precise cut angle diagram changed with native fields";
                             if(!plater_->can_undo())throw std::runtime_error("Actual vertical cut not undoable");
                             *repair_stage=216;plater_->undo();timer->Start(1800);return;
                         }
@@ -5283,9 +5362,12 @@ void GUI_App::post_init()
                                 auto* dep=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-depth",dialog));
                                 auto* tilt=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-tilt",dialog));
                                 auto* az=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-azimuth",dialog));
-                                if (dia && dep && tilt && az) {
-                                    dia->SetValue("2.0"); dep->SetValue("5.0"); tilt->SetValue("30.0"); az->SetValue("0.0");
-                                    *configured=true;
+                                auto* diagram=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-resin-tool-diagram-drain",dialog));
+                                if(dia&&dep&&tilt&&az&&diagram&&diagram->GetBitmap().IsOk()){
+                                    const auto before=diagram->GetBitmap().ConvertToImage();
+                                    dia->SetValue("2.0");dep->SetValue("5.0");tilt->SetValue("30.0");az->SetValue("0.0");
+                                    const auto after=diagram->GetBitmap().ConvertToImage();
+                                    *configured=before.IsOk()&&after.IsOk()&&before.GetSize()==after.GetSize()&&std::memcmp(before.GetData(),after.GetData(),size_t(before.GetWidth())*before.GetHeight()*3)!=0;
                                 }
                                 dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
                             });
@@ -5295,6 +5377,7 @@ void GUI_App::post_init()
                             if (!*configured || std::abs(view->sla_drain_tilt()-30.)>1e-6 ||
                                 std::abs(view->sla_drain_diameter()-2.)>1e-6 || std::abs(view->sla_drain_depth()-5.)>1e-6)
                                 throw std::runtime_error("Actual SLA drain dialog did not apply configured angle and size");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual drain profile diagram changed with native diameter depth and tilt";
                             plater_->select_all();
                             view->select_view("top");
                             view->zoom_to_selection();
@@ -9422,12 +9505,17 @@ void GUI_App::post_init()
                                 auto* enable=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-hollow-lattice",dialog));
                                 auto* pitch=dynamic_cast<wxSpinCtrlDouble*>(wxWindow::FindWindowByName("entropy-sla-hollow-lattice-pitch",dialog));
                                 auto* width=dynamic_cast<wxSpinCtrlDouble*>(wxWindow::FindWindowByName("entropy-sla-hollow-lattice-width",dialog));
-                                if(keep && !keep->GetValue() && enable && !enable->GetValue() && pitch && width &&
-                                   !pitch->IsEnabled() && !width->IsEnabled()) {
+                                auto* diagram=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-resin-tool-diagram-lattice",dialog));
+                                if(keep&&!keep->GetValue()&&enable&&!enable->GetValue()&&pitch&&width&&!pitch->IsEnabled()&&!width->IsEnabled()&&diagram&&diagram->GetBitmap().IsOk()){
+                                    const auto before=diagram->GetBitmap().ConvertToImage();
                                     enable->SetValue(true);
                                     wxCommandEvent event(wxEVT_CHECKBOX,enable->GetId());event.SetEventObject(enable);event.SetInt(1);
                                     enable->GetEventHandler()->ProcessEvent(event);
-                                    if(pitch->IsEnabled() && width->IsEnabled()) {pitch->SetValue(8.);width->SetValue(1.5);*checked=true;}
+                                    if(pitch->IsEnabled()&&width->IsEnabled()){
+                                        pitch->SetValue(8.);width->SetValue(1.5);
+                                        const auto after=diagram->GetBitmap().ConvertToImage();
+                                        *checked=before.IsOk()&&after.IsOk()&&before.GetSize()==after.GetSize()&&std::memcmp(before.GetData(),after.GetData(),size_t(before.GetWidth())*before.GetHeight()*3)!=0;
+                                    }
                                 }
                                 dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
                             });
@@ -9436,6 +9524,7 @@ void GUI_App::post_init()
                             object=find_object();
                             const auto* enable=object?object->config.get().option<ConfigOptionBool>("hollowing_lattice_enable"):nullptr;
                             if(!*checked || !enable || !enable->value)throw std::runtime_error("Actual GUI lattice selection did not apply");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual hollow lattice diagram changed when native lattice enabled";
                             *repair_stage=175;timer->Start(1800);return;
                         }
                         if(*repair_stage==175 || *repair_stage==177) {
@@ -9961,8 +10050,8 @@ void GUI_App::post_init()
                             }
                         }
                         if(visual_tools!=37)throw std::runtime_error("Native resin tool registry count changed");
-                        switch_resin_workspace(false);verify_visibility(false);
-                        switch_resin_workspace(true);verify_visibility(true);
+                        switch_resin_workspace(false);verify_visibility(false);entropy_capture_gui_fixture(mainframe,"lcd-workspace");
+                        switch_resin_workspace(true);verify_visibility(true);entropy_capture_gui_fixture(mainframe,"sla-workspace");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual six resin ribbon categories and 37 native action glyphs verified";
                         auto* atlas=wxWindow::FindWindowByName("entropy-resin-parameter-atlas-open",mainframe);
                         if(!atlas)throw std::runtime_error("Missing native resin parameter center");
@@ -9978,7 +10067,7 @@ void GUI_App::post_init()
                                 wxCommandEvent select(wxEVT_LISTBOX,list->GetId());select.SetEventObject(list);select.SetInt(group);list->GetEventHandler()->ProcessEvent(select);
                                 auto* bitmap=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-resin-atlas-diagram",dialog));
                                 if(!bitmap||!bitmap->GetBitmap().IsOk()||values->GetItemCount()==0){ok=false;break;}
-                                if(group==0){auto* tab=wxGetApp().get_tab(Preset::TYPE_SLA_PRINT);const auto* value=tab&&tab->get_config()?tab->get_config()->option("layer_height"):nullptr;if(!value||values->GetItemText(0,1)!=from_u8(value->serialize())){ok=false;break;}}
+                                if(group==0){entropy_capture_gui_fixture(dialog,"parameter-atlas");auto* tab=wxGetApp().get_tab(Preset::TYPE_SLA_PRINT);const auto* value=tab&&tab->get_config()?tab->get_config()->option("layer_height"):nullptr;if(!value||values->GetItemText(0,1)!=from_u8(value->serialize())){ok=false;break;}}
                             }
                             *atlas_ok=ok;dialog->EndModal(wxID_CANCEL);
                         });
@@ -10149,7 +10238,8 @@ void GUI_App::post_init()
                             auto* csv=wxWindow::FindWindowByName("entropy-sla-variable-csv",dialog);
                             auto* vector_csv=wxWindow::FindWindowByName("entropy-sla-variable-vector-csv",dialog);
                             auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-status",dialog));
-                            if(calc&&layer&&chart&&preview&&detail&&csv&&vector_csv&&status){
+                            auto* book=dynamic_cast<wxNotebook*>(wxWindow::FindWindowByName("entropy-sla-variable-visual-pages",dialog));
+                            if(calc&&layer&&chart&&preview&&detail&&csv&&vector_csv&&status&&book&&book->GetPageCount()==3){
                                 auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
                                 auto* cancel=wxWindow::FindWindowByName("entropy-sla-variable-cancel",dialog);
                                 click(calc);
@@ -10165,7 +10255,10 @@ void GUI_App::post_init()
                                             cyan|=r<100&&g>175&&b>175;gold|=r>200&&g>150&&b<100;
                                         }
                                     }
-                                    if(chart->GetBitmap().IsOk()&&cyan&&gold&&csv->IsEnabled()&&vector_csv->IsEnabled()&&
+                                    book->SetSelection(1);const bool preview_visible=book->GetSelection()==1&&preview->IsShownOnScreen();entropy_capture_gui_fixture(dialog,"laser-section-preview");
+                                    book->SetSelection(2);const bool detail_visible=book->GetSelection()==2&&detail->IsShownOnScreen();
+                                    book->SetSelection(0);const bool chart_visible=book->GetSelection()==0&&chart->IsShownOnScreen();entropy_capture_gui_fixture(dialog,"laser-layer-chart");
+                                    if(preview_visible&&detail_visible&&chart_visible&&chart->GetBitmap().IsOk()&&cyan&&gold&&csv->IsEnabled()&&vector_csv->IsEnabled()&&
                                        detail->GetValue().Contains(_L("Variable geometry layers")+wxString::Format(": %llu",static_cast<unsigned long long>(count)))&&
                                        detail->GetValue().Contains(_L("Hatch segments")+wxString::Format(": %llu",static_cast<unsigned long long>(hatches)))){
                                         click(csv);const bool first_ok=status->GetLabel().Contains(_L("Variable geometry CSV saved. Not a printer job."));
@@ -10182,6 +10275,7 @@ void GUI_App::post_init()
                         if(!*checked||!*async_checked||read(summary_file)!=actual.csv()||read(vectors_file)!=expected.csv())
                             throw std::runtime_error("Variable SLA GUI chart, vector preview or exports did not match actual variable sections");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA layer chart and neutral CSV matched geometry, layers="<<actual.sections.size();
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable laser chart preview and report pages each visible";
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA background calculation cancel and restart verified, layers="<<actual.sections.size();
                         const auto zip_file=into_path(model_path).parent_path()/"workspace-variable-vector-stack.zip";
                         if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_ZIP",from_path(zip_file)))

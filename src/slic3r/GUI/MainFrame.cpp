@@ -802,7 +802,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if (names.size() > 1 && !smoke) {
                     wxSingleChoiceDialog dialog(this, _L("Select a printer for the workspace"),
                         _L("Print technology"), labels);
-                    if (dialog.ShowModal() != wxID_OK)
+                    if (resin_ui::show_dialog(dialog) != wxID_OK)
                         return;
                     selected = dialog.GetSelection();
                 }
@@ -1161,7 +1161,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }catch(const std::exception& ex){details->ChangeValue(info+"\n"+from_u8(ex.what()));dialog.Layout();}
                 });
                 layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));dialog.SetSizer(layout);dialog.CentreOnParent();
-                if(dialog.ShowModal()!=wxID_OK||!orientation_ready())return;
+                if(resin_ui::show_dialog(dialog)!=wxID_OK||!orientation_ready())return;
                 const int choice=options->GetSelection();
                 if(choice<=0||choice>=int(report.options.size()))return;
                 const auto& proposal=report.options[size_t(choice)];if(std::abs(proposal.radians)<1.e-10)return;
@@ -1236,18 +1236,26 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 span=hi-lo;return std::isfinite(span)&&span>.02;
             };
+            auto* cut_diagram=new resin_ui::ToolDiagram(&dialog,"cut",[&]{
+                Vec3d normal;double span=0.,t=0.,az=0.,h=0.;
+                if(!calculate(normal,span)||!tilt->GetValue().ToDouble(&t)||!azimuth->GetValue().ToDouble(&az)||!height->GetValue().ToDouble(&h))
+                    return std::vector<double>{};
+                return std::vector<double>{t,az,h,span};
+            });
+            layout->Add(cut_diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(6));
             auto update_range=[&]{
                 Vec3d normal;double span=0.;
                 range->SetLabel(calculate(normal,span)?_L("Distance from the lowest projection along the plane normal (mm)")+
                     wxString::Format(": 0.01 - %.3f",span-.01):_L("Enter valid plane angles."));
-                range->Wrap(FromDIP(430));dialog.Layout();
+                range->Wrap(FromDIP(430));cut_diagram->refresh();dialog.Layout();
             };
             tilt->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update_range();});
             azimuth->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update_range();});
+            height->Bind(wxEVT_TEXT,[&](wxCommandEvent&){cut_diagram->refresh();});
             update_range();
             layout->Add(dialog.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxALL|wxEXPAND,FromDIP(8));
             dialog.SetSizerAndFit(layout);
-            if(dialog.ShowModal()!=wxID_OK)return;
+            if(resin_ui::show_dialog(dialog)!=wxID_OK)return;
             double h=0.,span=0.;Vec3d normal;
             if(!calculate(normal,span) || !height->GetValue().ToDouble(&h) || !std::isfinite(h) || h<=.01 || h>=span-.01) {
                 wxMessageBox(_L("Enter a height strictly inside the selected model."),_L("Precise SLA cut"),wxOK|wxICON_INFORMATION,this);return;
@@ -1326,7 +1334,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             grid->AddGrowableCol(1,1);layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
             layout->Add(dialog.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
             dialog.SetSizerAndFit(layout);
-            if(dialog.ShowModal()!=wxID_OK || !boolean_ready() ||
+            if(resin_ui::show_dialog(dialog)!=wxID_OK || !boolean_ready() ||
                m_plater->get_partplate_list().get_curr_plate_index()!=plate_index)return;
             const int i=first->GetSelection(),j=second->GetSelection(),op=operation->GetSelection();
             if(i<0 || j<0 || i==j || op<0 || op>2 || size_t(i)>=operands.size() || size_t(j)>=operands.size())return;
@@ -1439,7 +1447,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             follow->Bind(wxEVT_BUTTON,[&dialog](wxCommandEvent&){dialog.EndModal(wxID_MORE);});
             row->Add(follow,0,wxALL,FromDIP(5));row->AddStretchSpacer();row->Add(new wxButton(&dialog,wxID_OK,_L("Close")),0,wxALL,FromDIP(5));
             layout->Add(row,0,wxEXPAND|wxALL,FromDIP(4));dialog.SetSizer(layout);dialog.CentreOnParent();
-            if(dialog.ShowModal()!=wxID_MORE)return;
+            if(resin_ui::show_dialog(dialog)!=wxID_MORE)return;
             report_button=wxWindow::FindWindowByName("entropy-sla-print-report",this);
             if(report_button){report_button->UpdateWindowUI();if(report_button->IsEnabled()){wxCommandEvent e(wxEVT_BUTTON,report_button->GetId());e.SetEventObject(report_button);report_button->GetEventHandler()->ProcessEvent(e);}}
         });
@@ -1523,7 +1531,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 details->SetValue(text);apply->Enable(mutable_source&&plan->evaluated&&plan->changed);
             });
             dialog.SetSizer(layout);dialog.CentreOnParent();
-            if(dialog.ShowModal()!=wxID_OK||!plan||!plan->evaluated||!plan->changed||!points_ready())return;
+            if(resin_ui::show_dialog(dialog)!=wxID_OK||!plan||!plan->evaluated||!plan->changed||!points_ready())return;
             if(index<0||size_t(index)>=objects.size())return;
             object=objects[size_t(index)];
             if(object->id()!=object_id||object->volumes.size()!=1||object->instances.size()!=1||!safe_replace(*object))return;
@@ -1656,7 +1664,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Lattice strut width (mm)")),0,wxALIGN_CENTER_VERTICAL);
             grid->Add(width,1,wxEXPAND);
             box->Add(grid,0,wxEXPAND|wxALL,FromDIP(10));
-            auto set_lattice_controls=[&](){pitch->Enable(lattice_check->GetValue());width->Enable(lattice_check->GetValue());};
+            auto* lattice_diagram=new resin_ui::ToolDiagram(&dialog,"lattice",[&]{
+                return std::vector<double>{pitch->GetValue(),width->GetValue(),lattice_check->GetValue()?1.:0.};
+            });
+            box->Add(lattice_diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            auto set_lattice_controls=[&](){pitch->Enable(lattice_check->GetValue());width->Enable(lattice_check->GetValue());lattice_diagram->refresh();};
+            pitch->Bind(wxEVT_SPINCTRLDOUBLE,[&](wxSpinDoubleEvent&){lattice_diagram->refresh();});
+            width->Bind(wxEVT_SPINCTRLDOUBLE,[&](wxSpinDoubleEvent&){lattice_diagram->refresh();});
             lattice_check->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){set_lattice_controls();});set_lattice_controls();
             auto* lattice_hint=new wxStaticText(&dialog,wxID_ANY,_L("Native X/Y/Z ribs are clipped to the hollow interior. Strut width must not exceed one third of the pitch. Check remaining drainage paths and supports after slicing; an open grid is not a flow or strength guarantee."));
             lattice_hint->Wrap(FromDIP(510));box->Add(lattice_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
@@ -1667,8 +1681,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 box->Add(new wxStaticText(&dialog,wxID_ANY,status),0,wxALL,FromDIP(10));
             }
             box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
-            dialog.SetSizer(box);dialog.CentreOnParent();
-            if(dialog.ShowModal()!=wxID_OK || !points_ready() ||
+            dialog.SetSizerAndFit(box);dialog.CentreOnParent();
+            if(resin_ui::show_dialog(dialog)!=wxID_OK || !points_ready() ||
                !m_plater->get_selection().is_from_single_object() || m_plater->get_selection().get_object_idx()!=index ||
                size_t(index)>=objects.size() || objects[size_t(index)]->id()!=id)return;
             const bool requested=choice->GetValue(),lattice_requested=lattice_check->GetValue();
@@ -1721,7 +1735,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Controls slice polygon winding for this object and all its instances. Hollowing interior and drain geometry retain their own subtraction rules. Reslicing may change layer geometry; review before printing."));
             note->Wrap(FromDIP(445));box->Add(note,0,wxEXPAND|wxALL,FromDIP(10));
             box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(10));dialog.SetSizer(box);dialog.CentreOnParent();
-            if(dialog.ShowModal()!=wxID_OK||!points_ready()||!m_plater->get_selection().is_from_single_object()||
+            if(resin_ui::show_dialog(dialog)!=wxID_OK||!points_ready()||!m_plater->get_selection().is_from_single_object()||
                m_plater->get_selection().get_object_idx()!=index||size_t(index)>=objects.size()||objects[size_t(index)]->id()!=id)return;
             const int selected=mode->GetSelection();if(selected<0||selected>3||selected==current)return;
             auto& object=*objects[size_t(index)];m_plater->take_snapshot("SLA object slicing mode");
@@ -1817,7 +1831,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             inherit->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){mode->SetSelection(0);for(auto& f:fields){f.override_box->SetValue(false);if(f.text)f.text->Enable(false);if(f.choice)f.choice->Enable(false);}});
             layout->Add(inherit,0,wxALL,FromDIP(8));layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
             dialog.SetSizer(layout);dialog.CentreOnParent();
-            if(dialog.ShowModal()!=wxID_OK||!points_ready()||!m_plater->get_selection().is_from_single_object()||
+            if(resin_ui::show_dialog(dialog)!=wxID_OK||!points_ready()||!m_plater->get_selection().is_from_single_object()||
                m_plater->get_selection().get_object_idx()!=index||size_t(index)>=objects.size()||objects[size_t(index)]->id()!=id)return;
             const int selected=mode->GetSelection();if(selected<0||selected>2)return;
             std::vector<std::unique_ptr<ConfigOption>> values;values.reserve(fields.size());
@@ -1900,7 +1914,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const int enforce_id=add_enf->GetId(),block_id=add_blk->GetId();
             add_enf->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){dialog.EndModal(enforce_id);});add_blk->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){dialog.EndModal(block_id);});
             box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));dialog.SetSizer(box);dialog.CentreOnParent();
-            const int action=dialog.ShowModal();
+            const int action=resin_ui::show_dialog(dialog);
             if((action!=wxID_OK&&action!=enforce_id&&action!=block_id)||!points_ready()||!m_plater->get_selection().is_from_single_object()||
                m_plater->get_selection().get_object_idx()!=index||size_t(index)>=objects.size()||objects[size_t(index)]->id()!=id)return;
             auto& object=*objects[size_t(index)];
@@ -2058,7 +2072,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             update();
             layout->Add(dialog.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
             dialog.SetSizerAndFit(layout);
-            if(dialog.ShowModal()!=wxID_OK)return;
+            if(resin_ui::show_dialog(dialog)!=wxID_OK)return;
             wxArrayInt selected;for(unsigned i=0;i<list->GetCount();++i)if(list->IsChecked(i))selected.Add(int(i));
             if(selected.empty())return;
             const bool resize=operation->GetSelection()==1;
@@ -2312,7 +2326,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(wxMessageBox(_L("Clear all saved miniature support requests? Other supports are unchanged."),_L("Miniature model-to-model supports"),wxYES_NO|wxNO_DEFAULT|wxICON_QUESTION,&dialog)==wxYES)dialog.EndModal(wxID_DELETE);
             });
             dialog.SetSizerAndFit(layout);dialog.CentreOnParent();
-            const int result=dialog.ShowModal();if(result!=wxID_OK&&result!=wxID_APPLY&&result!=wxID_DELETE&&result!=replace_mini_result&&result!=remove_mini_result)return;
+            const int result=resin_ui::show_dialog(dialog);if(result!=wxID_OK&&result!=wxID_APPLY&&result!=wxID_DELETE&&result!=replace_mini_result&&result!=remove_mini_result)return;
             if(!points_ready()||!m_plater->get_selection().is_single_full_instance()||m_plater->get_selection().get_object_idx()!=oi||
                 m_plater->get_selection().get_instance_idx()!=ii||size_t(oi)>=objects.size()||!(objects[size_t(oi)]->id()==id)||
                 objects[size_t(oi)]->instances.size()!=1||objects[size_t(oi)]->instances.front()->id().id!=inst)return;
@@ -2521,7 +2535,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 source->config.set_key_value("support_cross_mini_links",new ConfigOptionString(""));
                 dialog.EndModal(wxID_OK);m_plater->changed_objects({size_t(oi)});m_plater->reslice_SLA_supports(*source);
             });
-            dialog.SetSizerAndFit(layout);dialog.CentreOnParent();dialog.ShowModal();
+            dialog.SetSizerAndFit(layout);dialog.CentreOnParent();resin_ui::show_dialog(dialog);
             view->clear_sla_member_inspection();
         });
         auto* base_sizes=new wxButton(groups[SupportParameters],wxID_ANY,_L("Individual support base sizes"));
@@ -2643,7 +2657,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             });
             if(select->GetCount())select->SetSelection(0);load();
             dialog.SetSizerAndFit(layout);dialog.CentreOnParent();
-            if(dialog.ShowModal()!=wxID_OK||!pending||!points_ready()||!m_plater->get_selection().is_single_full_instance()||
+            if(resin_ui::show_dialog(dialog)!=wxID_OK||!pending||!points_ready()||!m_plater->get_selection().is_single_full_instance()||
                 m_plater->get_selection().get_object_idx()!=oi||m_plater->get_selection().get_instance_idx()!=ii||size_t(oi)>=objects.size()||
                 !(objects[size_t(oi)]->id()==id)||objects[size_t(oi)]->instances.size()!=1||objects[size_t(oi)]->instances.front()->id().id!=instance)return;
             const auto* now=m_plater->sla_print().get_print_object_by_model_object_id(id);
@@ -2801,7 +2815,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             restore_all->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!original.empty())finish({});});
             if(choice->GetCount())choice->SetSelection(0);load();
             dialog.SetSizerAndFit(layout);dialog.CentreOnParent();
-            if(dialog.ShowModal()!=wxID_OK||(!pending&&!pending_default)||!points_ready()||!m_plater->get_selection().is_single_full_instance()||
+            if(resin_ui::show_dialog(dialog)!=wxID_OK||(!pending&&!pending_default)||!points_ready()||!m_plater->get_selection().is_single_full_instance()||
                 m_plater->get_selection().get_object_idx()!=oi||m_plater->get_selection().get_instance_idx()!=ii||size_t(oi)>=objects.size()||
                 !(objects[size_t(oi)]->id()==id)||objects[size_t(oi)]->instances.size()!=1||objects[size_t(oi)]->instances.front()->id().id!=instance)return;
             object=objects[size_t(oi)];const auto* current=object->config.get().option<ConfigOptionString>("support_manual_head_widths");
@@ -2858,7 +2872,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Shows actual contact markers through the model, not support solids. Native data has an island flag only; other contacts are not classified as overhang, stabilization or reinforcement. Hiding markers never deletes supports."));
             note->Wrap(FromDIP(460));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
             layout->Add(dialog.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));dialog.SetSizerAndFit(layout);dialog.CentreOnParent();
-            if(dialog.ShowModal()!=wxID_OK||!points_ready())return;
+            if(resin_ui::show_dialog(dialog)!=wxID_OK||!points_ready())return;
             if(!selection.is_from_single_instance()||selection.get_object_idx()!=oi||selection.get_instance_idx()!=ii||
                 size_t(oi)>=objects.size()||!(objects[size_t(oi)]->id()==id)||size_t(ii)>=objects[size_t(oi)]->instances.size()||
                 objects[size_t(oi)]->instances[size_t(ii)]->id().id!=instance_id)return;
@@ -2914,7 +2928,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             restore->Enable(current_mask.has_value());restore->Bind(wxEVT_BUTTON,[&dialog](wxCommandEvent&){dialog.EndModal(wxID_RESET);});
             row->Add(restore,0,wxALL,FromDIP(4));row->AddStretchSpacer();row->Add(new wxButton(&dialog,wxID_OK,_L("Apply display")),0,wxALL,FromDIP(4));row->Add(new wxButton(&dialog,wxID_CANCEL,_L("Cancel")),0,wxALL,FromDIP(4));
             layout->Add(row,0,wxEXPAND|wxALL,FromDIP(4));dialog.SetSizerAndFit(layout);dialog.CentreOnParent();
-            const int result=dialog.ShowModal();if(result==wxID_RESET){canvas->clear_sla_solid_display();return;}
+            const int result=resin_ui::show_dialog(dialog);if(result==wxID_RESET){canvas->clear_sla_solid_display();return;}
             if(result!=wxID_OK||!points_ready()||!m_plater->get_selection().is_from_single_instance()||
                 m_plater->get_selection().get_object_idx()!=oi||m_plater->get_selection().get_instance_idx()!=ii||size_t(oi)>=objects.size()||
                 !(objects[size_t(oi)]->id()==id)||size_t(ii)>=objects[size_t(oi)]->instances.size()||objects[size_t(oi)]->instances[size_t(ii)]->id().id!=instance_id)return;
@@ -2958,33 +2972,50 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             modes.Add(_L("Fill entire connected mesh plane (including hidden parts)"));
             modes.Add(_L("Fill connected smooth curved patch"));
             modes.Add(_L("Fill full connected smooth surface (360-degree wrap)"));
-            wxSingleChoiceDialog select(this, _L("Hold Ctrl+Alt and drag or draw a closed lasso. For plane modes, click a visible facet. Mesh plane mode fills its original edge-connected planar triangles, including parts hidden from the camera. Curved patch mode follows manifold edges with up to 30 degrees between adjacent faces and 60 degrees from the clicked normal, including hidden parts. Review the added contacts.")+"\n\n"+
-                _L("Smooth wrap can reach every connected face through smooth manifold edges without a seed normal limit. It may add contacts on hidden sides, including upper-facing surfaces. Review the generated supports before printing."), _L("Support brush"), modes);
-            select.SetSelection(canvas->sla_support_brush_mode());
-            if (select.ShowModal() != wxID_OK || !points_ready() ||
-                canvas != m_plater->get_view3D_canvas3D()) return;
-            const int mode = select.GetSelection();
-            if (mode == 0) { canvas->configure_sla_support_brush(0, canvas->sla_support_brush_distance(), canvas->sla_support_brush_tip_diameter()); return; }
-            if (mode < 1 || mode > 8) return;
-            double distance = 0., diameter = canvas->sla_support_brush_tip_diameter();
-            wxTextEntryDialog amount(this, mode != 2 ? _L("Minimum point spacing (0.2 - 30 mm)") :
-                _L("Erase brush radius (0.2 - 30 mm)"), _L("Support brush"),
-                wxString::Format("%.2f", canvas->sla_support_brush_distance()));
-            if (amount.ShowModal() != wxID_OK) return;
-            if (!amount.GetValue().ToDouble(&distance) || !std::isfinite(distance) || distance < 0.2 || distance > 30.) {
-                wxMessageBox(_L("Enter a valid distance from 0.2 to 30 mm."), _L("Support brush"), wxOK | wxICON_WARNING, this);
-                return;
-            }
-            if (mode != 2) {
-                wxTextEntryDialog tip(this, _L("Support tip diameter in mm (0.05 - 5.0)"), _L("Support brush"), wxString::Format("%.3f", diameter));
-                if (tip.ShowModal() != wxID_OK) return;
-                if (!tip.GetValue().ToDouble(&diameter) || !std::isfinite(diameter) || diameter < 0.05 || diameter > 5.) {
-                    wxMessageBox(_L("Enter a valid diameter between 0.05 and 5.0 mm."), _L("Support tip diameter"), wxOK | wxICON_WARNING, this);
-                    return;
-                }
-            }
-            if (!points_ready() || canvas != m_plater->get_view3D_canvas3D()) return;
-            canvas->configure_sla_support_brush(mode, distance, diameter);
+            wxDialog brush_dialog(this,wxID_ANY,_L("Support brush"),wxDefaultPosition,FromDIP(wxSize(660,430)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            brush_dialog.SetName("entropy-sla-brush-settings");
+            auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto* mode_field=new wxChoice(&brush_dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,modes);
+            mode_field->SetName("entropy-sla-brush-settings-mode");mode_field->SetSelection(canvas->sla_support_brush_mode());
+            layout->Add(mode_field,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* controls=new wxFlexGridSizer(2,FromDIP(8),FromDIP(8));controls->AddGrowableCol(1);
+            auto* distance_label=new wxStaticText(&brush_dialog,wxID_ANY,_L("Minimum point spacing (0.2 - 30 mm)"));
+            controls->Add(distance_label,0,wxALIGN_CENTER_VERTICAL);
+            auto* distance_field=new wxTextCtrl(&brush_dialog,wxID_ANY,wxString::Format("%.2f",canvas->sla_support_brush_distance()));
+            distance_field->SetName("entropy-sla-brush-settings-distance");controls->Add(distance_field,1,wxEXPAND);
+            controls->Add(new wxStaticText(&brush_dialog,wxID_ANY,_L("Support tip diameter in mm (0.05 - 5.0)")),0,wxALIGN_CENTER_VERTICAL);
+            auto* diameter_field=new wxTextCtrl(&brush_dialog,wxID_ANY,wxString::Format("%.3f",canvas->sla_support_brush_tip_diameter()));
+            diameter_field->SetName("entropy-sla-brush-settings-diameter");controls->Add(diameter_field,1,wxEXPAND);
+            layout->Add(controls,0,wxEXPAND|wxALL,FromDIP(8));
+            auto read=[](wxTextCtrl* field){double n=0.;return field->GetValue().ToDouble(&n)?n:std::numeric_limits<double>::quiet_NaN();};
+            auto* diagram=new resin_ui::ToolDiagram(&brush_dialog,"brush",[&]{
+                return std::vector<double>{double(mode_field->GetSelection()),read(distance_field),read(diameter_field)};
+            });
+            layout->Add(diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(6));
+            auto* info=new wxStaticText(&brush_dialog,wxID_ANY,_L("Hold Ctrl+Alt and drag or draw a closed lasso. For plane modes, click a visible facet. Mesh plane mode fills its original edge-connected planar triangles, including parts hidden from the camera. Curved patch mode follows manifold edges with up to 30 degrees between adjacent faces and 60 degrees from the clicked normal, including hidden parts. Review the added contacts.")+"\n"+
+                _L("Smooth wrap can reach every connected face through smooth manifold edges without a seed normal limit. It may add contacts on hidden sides, including upper-facing surfaces. Review the generated supports before printing."));
+            info->Wrap(FromDIP(610));layout->Add(info,0,wxEXPAND|wxALL,FromDIP(8));
+            layout->Add(brush_dialog.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
+            auto update=[&]{
+                const int mode=mode_field->GetSelection();
+                distance_label->SetLabel(mode==2?_L("Erase brush radius (0.2 - 30 mm)"):_L("Minimum point spacing (0.2 - 30 mm)"));
+                distance_field->Enable(mode>0);diameter_field->Enable(mode>0&&mode!=2);
+                const double d=read(distance_field),tip=read(diameter_field);
+                const bool valid=mode==0||(mode>=1&&mode<=8&&std::isfinite(d)&&d>=.2&&d<=30.&&
+                    (mode==2||(std::isfinite(tip)&&tip>=.05&&tip<=5.)));
+                if(auto* ok=brush_dialog.FindWindow(wxID_OK))ok->Enable(valid);
+                diagram->refresh();brush_dialog.Layout();
+            };
+            mode_field->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){update();});
+            distance_field->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update();});
+            diameter_field->Bind(wxEVT_TEXT,[&](wxCommandEvent&){update();});
+            brush_dialog.SetSizerAndFit(layout);brush_dialog.CentreOnParent();update();
+            if (resin_ui::show_dialog(brush_dialog)!=wxID_OK || !points_ready() || canvas!=m_plater->get_view3D_canvas3D()) return;
+            const int mode=mode_field->GetSelection();
+            if(mode==0){canvas->configure_sla_support_brush(0,canvas->sla_support_brush_distance(),canvas->sla_support_brush_tip_diameter());return;}
+            const double distance=read(distance_field),diameter=mode==2?canvas->sla_support_brush_tip_diameter():read(diameter_field);
+            if(mode<1||mode>8||!std::isfinite(distance)||distance<.2||distance>30.||!std::isfinite(diameter)||diameter<.05||diameter>5.)return;
+            canvas->configure_sla_support_brush(mode,distance,diameter);
         });
 
         // Native resin drain-hole editor. The model stores all holes in local
@@ -3096,7 +3127,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 refresh();
                 action.CentreOnParent();
                 BOOST_LOG_TRIVIAL(info) << "SLA drain edit: opened combined operation dialog, holes=" << original.size();
-                if (action.ShowModal()!=wxID_OK || !still_ready()) return;
+                if (resin_ui::show_dialog(action)!=wxID_OK || !still_ready()) return;
                 op=operation->GetSelection();
                 if (op<0 || op>4) return;
                 if (op>0) {
@@ -3173,6 +3204,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     dep->Enable(!through->GetValue());
                 });
                 layout->Add(through,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
+                auto* drain_diagram=new resin_ui::ToolDiagram(body,"drain",[&]{
+                    double entry=0.,inner=0.,depth=0.,angle=0.;
+                    const bool relative=axis_mode->GetSelection()==0,automatic=through->GetValue();
+                    if(!dia->GetValue().ToDouble(&entry)||!end_dia->GetValue().ToDouble(&inner)||
+                       (!automatic&&!dep->GetValue().ToDouble(&depth))||(relative&&!tilt->GetValue().ToDouble(&angle)))return std::vector<double>{};
+                    if(inner==0.)inner=entry;
+                    return std::vector<double>{entry,inner,depth,angle,automatic?1.:0.,relative?1.:0.};
+                });
+                layout->Add(drain_diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+                for(auto* field:{dia,end_dia,dep,tilt})field->Bind(wxEVT_TEXT,[&](wxCommandEvent&){drain_diagram->refresh();});
+                through->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent& e){drain_diagram->refresh();e.Skip();});
+                axis_mode->Bind(wxEVT_CHOICE,[&](wxCommandEvent& e){drain_diagram->refresh();e.Skip();});
                 auto* through_hint=new wxStaticText(body,wxID_ANY,_L("Automatic depth is calculated at the clicked original surface using the conservative entry-diameter envelope. A taper may pass through multiple shells; its inner diameter is at the calculated far cap. All copies share the saved depth; check the resulting slice."));
                 through_hint->Wrap(FromDIP(420));
                 layout->Add(through_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
@@ -3186,7 +3229,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 outer->Add(config.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(10));
                 config.SetSizer(outer);config.SetMinSize(FromDIP(wxSize(470,420)));
                 config.Layout();config.CentreOnParent();
-                if (config.ShowModal()!=wxID_OK || !still_ready()) return;
+                if (resin_ui::show_dialog(config)!=wxID_OK || !still_ready()) return;
                 const int direction_mode=axis_mode->GetSelection();
                 double wx_angle=canvas->sla_drain_world_x(),wy_angle=canvas->sla_drain_world_y();
                 double diameter=0.,depth=canvas->sla_drain_depth(),angle=0.,bearing=0.,inner=0.,polygon_sides=0.,polygon_rotation=0.;
@@ -3380,7 +3423,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             taper_hint->Wrap(FromDIP(480));layout->Add(taper_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
             dialog.SetSizer(layout); dialog.CentreOnParent();
-            if (dialog.ShowModal()!=wxID_OK || !plugs_ready()) return;
+            if (resin_ui::show_dialog(dialog)!=wxID_OK || !plugs_ready()) return;
             double clearance=0.,max_length=0.;
             const auto& objects=m_plater->model().objects;
             if (m_plater->get_selection().get_object_idx()!=index || size_t(index)>=objects.size() ||
@@ -4420,12 +4463,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     };
                     edit_node->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(selected&&edit_node->IsEnabled())apply_action(int(manual_links.size()+1+*selected));});
                     remove_node->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(remove_node->IsEnabled())apply_action(removal_action);});
-                    hierarchy.SetSizer(pane);tree->ExpandAll();tree->SelectItem(root);hierarchy.CentreOnParent();hierarchy.ShowModal();
+                    hierarchy.SetSizer(pane);tree->ExpandAll();tree->SelectItem(root);hierarchy.CentreOnParent();resin_ui::show_dialog(hierarchy);
                 });
 
                 box->Add(edit.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
                 edit.SetSizer(box);edit.CentreOnParent();
-                if(edit.ShowModal()!=wxID_OK)return;
+                if(resin_ui::show_dialog(edit)!=wxID_OK)return;
                 auto next=manual_links;
                 const int op=operation->GetSelection();
                 bool valid=false;
@@ -4547,7 +4590,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             layout->Add(dialog.CreateButtonSizer(wxOK), 0, wxEXPAND | wxALL, FromDIP(8));
             dialog.SetSizer(layout);
             dialog.CentreOnParent();
-            if(dialog.ShowModal()!=wxID_OK || !points_ready() || !view ||
+            if(resin_ui::show_dialog(dialog)!=wxID_OK || !points_ready() || !view ||
                 view!=m_plater->get_view3D_canvas3D())return;
             if(!overlay->GetValue())view->clear_sla_support_quality_markers();
             if(member_choice->GetSelection()<=0)view->clear_sla_member_inspection();
@@ -4851,7 +4894,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                 };
                 show->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){render_layer();});
-                render_layer();dialog.ShowModal();
+                render_layer();resin_ui::show_dialog(dialog);
             }catch(const std::exception& e) {wxMessageBox(from_u8(e.what()),_L("PHZ archive validation failed"),wxOK|wxICON_ERROR,this);}
         });
         auto* ctb_check=new wxButton(groups[OutputTools],wxID_ANY,_L("Check CTB / CBDDLP / Photon / PWS / PW0"));
@@ -5080,7 +5123,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                 };
                 show->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){render_layer();});
-                render_layer();dialog.ShowModal();
+                render_layer();resin_ui::show_dialog(dialog);
             }catch(const std::exception& e) {wxMessageBox(from_u8(e.what()),_L("CTB archive validation failed"),wxOK|wxICON_ERROR,this);}
         });
         auto* goo_check=new wxButton(groups[OutputTools],wxID_ANY,_L("Check GOO archive"));
@@ -5260,7 +5303,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                 };
                 show->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){render_layer();});
-                render_layer();dialog.ShowModal();
+                render_layer();resin_ui::show_dialog(dialog);
             }catch(const std::exception& e) {
                 wxMessageBox(from_u8(e.what()),_L("GOO archive validation failed"),wxOK|wxICON_ERROR,this);
             }
@@ -5444,7 +5487,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                 });
                 content->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
-                dialog.SetSizer(content);show_layer();dialog.CentreOnParent();dialog.ShowModal();
+                dialog.SetSizer(content);show_layer();dialog.CentreOnParent();resin_ui::show_dialog(dialog);
             } catch(const std::exception& e) {
                 wxMessageBox(from_u8(e.what()),_L("SL1 archive validation failed"),wxOK|wxICON_ERROR,this);
             }
@@ -6158,7 +6201,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             dialog.SetSizer(layout);
             run();
             dialog.CentreOnParent();
-            dialog.ShowModal();
+            resin_ui::show_dialog(dialog);
             if(m_plater)if(auto* v=m_plater->get_view3D_canvas3D())v->clear_sla_bore_preview();
             if(*committed_bore&&m_plater)for(auto* current:m_plater->model().objects)if(current&&current->id()==object_id){m_plater->changed_object(*current);m_plater->reslice_SLA_hollowing(*current);break;}
         });
@@ -6184,7 +6227,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const int plate = m_plater->get_partplate_list().get_curr_plate_index();
             wxFileDialog dialog(this, _L("Export exposure PNGs"), "", "lcd-exposure.zip",
                                 _L("ZIP archive (*.zip)") + "|*.zip", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-            if (dialog.ShowModal() != wxID_OK || !exposure_ready() ||
+            if (resin_ui::show_dialog(dialog) != wxID_OK || !exposure_ready() ||
                 plate != m_plater->get_partplate_list().get_curr_plate_index()) return;
             const auto dest = into_path(dialog.GetPath());
             const auto temp = dest.parent_path() / boost::filesystem::unique_path("lcd-exposure-%%%%-%%%%-%%%%.tmp");
@@ -6646,7 +6689,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             });
             dialog.SetSizer(layout);
             dialog.CentreOnParent();
-            dialog.ShowModal();
+            resin_ui::show_dialog(dialog);
             if(focus_layer && exposure_ready() && m_plater->get_partplate_list().get_curr_plate_index()==report_plate &&
                m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp==report_stamp){
                 if(focus_origin){m_plater->show_sla_island_layers(source_layers,0.,*focus_layer);
@@ -6923,7 +6966,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto invalidate=[&]{if(current&&current->layer==uint32_t(layer->GetValue()))return;current.reset();preview->SetBitmap(wxNullBitmap);group->Enable(false);status->SetValue(_L("Load the selected original layer to refresh the preview."));prev->Enable(layer->GetValue()>1);next->Enable(layer->GetValue()<int(result.layers.size()));};
                 layer->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){invalidate();});
                 layer->Bind(wxEVT_TEXT,[&](wxCommandEvent&){invalidate();});
-                refresh();dialog.CentreOnParent();dialog.ShowModal();
+                refresh();dialog.CentreOnParent();resin_ui::show_dialog(dialog);
             }catch(const std::exception& e){
                 wxMessageBox(from_u8(e.what()),_L("Legacy laser SLA job inspection"),wxOK|wxICON_ERROR,this);
             }
@@ -7002,7 +7045,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* box=new wxTextCtrl(&dialog,wxID_ANY,detail,wxDefaultPosition,wxDefaultSize,wxTE_MULTILINE|wxTE_READONLY);
                 box->SetName("entropy-sla-arc-config-detail");layout->Add(box,1,wxEXPAND|wxALL,FromDIP(8));
                 layout->Add(dialog.CreateSeparatedButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
-                dialog.SetSizer(layout);dialog.CentreOnParent();dialog.ShowModal();
+                dialog.SetSizer(layout);dialog.CentreOnParent();resin_ui::show_dialog(dialog);
             }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("ARC configuration source inspection"),wxOK|wxICON_ERROR,this);}
         });
 
@@ -7238,7 +7281,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 dialog.Layout();
             });
-            refresh();dialog.ShowModal();
+            refresh();resin_ui::show_dialog(dialog);
         });
 
         // A separate analysis workspace keeps legacy evidence and new slice
@@ -7256,18 +7299,19 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto current=[&]{return exposure_ready()&&plate==m_plater->get_partplate_list().get_curr_plate_index()&&
                 workspace_plate==m_plater->get_partplate_list().get_curr_plate()&&
                 stamp==m_plater->sla_print().step_state_with_timestamp(slapsRasterize).timestamp;};
-            wxDialog dialog(this,wxID_ANY,_L("Variable layer SLA analysis"),wxDefaultPosition,FromDIP(wxSize(920,820)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+            wxDialog dialog(this,wxID_ANY,_L("Variable layer SLA analysis"),wxDefaultPosition,FromDIP(wxSize(850,690)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-variable-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
             auto* help=new wxStaticText(&dialog,wxID_ANY,_L("One physical Z schedule for models, hollow cavities, drain holes, supports and pads. Geometry analysis only; not calibrated exposure, laser power or a printer job."));
-            help->Wrap(FromDIP(790));layout->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
+            help->Wrap(FromDIP(680));layout->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
             auto* capacity=new wxStaticText(&dialog,wxID_ANY,_L("Variable geometry limits: planning 1M triangle profiles, sections 120M triangle-layer work and 12,000 layers. Over-limit geometry is refused, not simplified. Fixed LCD slicing is unchanged."));
-            capacity->Wrap(FromDIP(790));layout->Add(capacity,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(6));
-            auto* heights=new wxBoxSizer(wxHORIZONTAL);
+            capacity->Wrap(FromDIP(680));layout->Add(capacity,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(6));
+            auto* heights=new wxWrapSizer(wxHORIZONTAL);
             auto text=[&](wxBoxSizer* row,const wxString& label,const wxString& value,const char* name){
-                row->Add(new wxStaticText(&dialog,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
+                auto* pair=new wxBoxSizer(wxHORIZONTAL);
+                pair->Add(new wxStaticText(&dialog,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
                 auto* control=new wxTextCtrl(&dialog,wxID_ANY,value,wxDefaultPosition,FromDIP(wxSize(65,-1)));
-                control->SetName(name);row->Add(control,0,wxALL,FromDIP(3));return control;
+                control->SetName(name);pair->Add(control,0,wxALL,FromDIP(3));row->Add(pair,0,wxALIGN_CENTER_VERTICAL);return control;
             };
             auto* minimum=text(heights,_L("Minimum layer height (mm)"),"0.025","entropy-sla-variable-min");
             auto* maximum=text(heights,_L("Maximum layer height (mm)"),"0.15","entropy-sla-variable-max");
@@ -7276,11 +7320,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             layout->Add(heights,0,wxEXPAND|wxALL,FromDIP(3));
             auto* detail_heights=new wxStaticText(&dialog,wxID_ANY,_L("Allowed heights: 0.025 / 0.03 / 0.05 / 0.10 / 0.15 mm."));
             layout->Add(detail_heights,0,wxLEFT|wxRIGHT,FromDIP(8));
-            auto* settings=new wxBoxSizer(wxHORIZONTAL);
+            auto* settings=new wxWrapSizer(wxHORIZONTAL);
             auto spin=[&](wxBoxSizer* row,const wxString& label,int min,int max,int value,const char* name){
-                row->Add(new wxStaticText(&dialog,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
+                auto* pair=new wxBoxSizer(wxHORIZONTAL);
+                pair->Add(new wxStaticText(&dialog,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
                 auto* ctl=new wxSpinCtrl(&dialog,wxID_ANY,wxString::Format("%d",value),wxDefaultPosition,FromDIP(wxSize(75,-1)),wxSP_ARROW_KEYS,min,max,value);
-                ctl->SetName(name);row->Add(ctl,0,wxALL,FromDIP(3));return ctl;
+                ctl->SetName(name);pair->Add(ctl,0,wxALL,FromDIP(3));row->Add(pair,0,wxALIGN_CENTER_VERTICAL);return ctl;
             };
             auto* quality=spin(settings,_L("Geometry quality (%)"),0,100,65,"entropy-sla-variable-quality");
             auto* adhesion=spin(settings,_L("Adhesion layers"),0,100,3,"entropy-sla-variable-adhesion");
@@ -7289,9 +7334,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             keep->SetName("entropy-sla-variable-keep");settings->Add(keep,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
             layout->Add(settings,0,wxEXPAND|wxALL,FromDIP(3));
             layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Manual zones: bottom, top, height (mm), one per line; leave empty for automatic.")),0,wxLEFT|wxRIGHT,FromDIP(8));
-            auto* zones=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(790,45)),wxTE_MULTILINE);
+            auto* zones=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(540,42)),wxTE_MULTILINE);
             zones->SetName("entropy-sla-variable-zones");layout->Add(zones,0,wxEXPAND|wxALL,FromDIP(5));
-            auto* actions=new wxBoxSizer(wxHORIZONTAL);
+            auto* actions=new wxWrapSizer(wxHORIZONTAL);
             auto* calculate=new wxButton(&dialog,wxID_ANY,_L("Calculate actual variable sections"));calculate->SetName("entropy-sla-variable-calculate");
             actions->Add(calculate,0,wxALL,FromDIP(4));
             auto* cancel_calculation=new wxButton(&dialog,wxID_ANY,_L("Cancel variable calculation"));cancel_calculation->SetName("entropy-sla-variable-cancel");cancel_calculation->Enable(false);
@@ -7302,42 +7347,55 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             alternate->SetName("entropy-sla-variable-alternate");
             layout->Add(actions,0,wxEXPAND|wxALL,FromDIP(3));
             auto* progress_row=new wxBoxSizer(wxHORIZONTAL);
-            auto* geometry_progress=new wxGauge(&dialog,wxID_ANY,100,wxDefaultPosition,FromDIP(wxSize(640,14)));geometry_progress->SetName("entropy-sla-variable-progress-gauge");geometry_progress->SetValue(0);
+            auto* geometry_progress=new wxGauge(&dialog,wxID_ANY,100,wxDefaultPosition,FromDIP(wxSize(240,14)));geometry_progress->SetName("entropy-sla-variable-progress-gauge");geometry_progress->SetValue(0);
             progress_row->Add(geometry_progress,1,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));progress_row->Add(cancel_calculation,0,wxALL,FromDIP(3));layout->Add(progress_row,0,wxEXPAND|wxALL,FromDIP(3));
-            auto* fill_options=new wxBoxSizer(wxHORIZONTAL);
+            auto* fill_options=new wxWrapSizer(wxHORIZONTAL);
             wxArrayString fill_modes;fill_modes.Add(_L("Clipped hatch"));fill_modes.Add(_L("Concentric inward-offset geometry"));fill_modes.Add(_L("Cross-grid fill"));
             auto* fill_mode=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(165,-1)),fill_modes);fill_mode->SetSelection(0);
             fill_mode->SetName("entropy-sla-variable-mode");fill_options->Add(fill_mode,0,wxALL,FromDIP(3));fill_options->Add(alternate,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
             auto* contour_passes=spin(fill_options,_L("Contour passes (0–10)"),0,10,1,"entropy-sla-variable-contour-passes");
             auto* contour_gap=text(fill_options,_L("Contour gap (mm)"),"0.4","entropy-sla-variable-contour-gap");
             contour_gap->Enable(false);layout->Add(fill_options,0,wxEXPAND|wxALL,FromDIP(3));
-            auto* fine_options=new wxBoxSizer(wxHORIZONTAL);
+            auto* fine_options=new wxWrapSizer(wxHORIZONTAL);
             auto* density=spin(fine_options,_L("Fill density (%)"),5,100,100,"entropy-sla-variable-density");
             auto* short_threshold=text(fine_options,_L("Short fill threshold (mm, zero disables)"),"0","entropy-sla-variable-short");
             auto* first_passes=spin(fine_options,_L("First layer geometric passes (1–10)"),1,10,1,"entropy-sla-variable-first-passes");
             layout->Add(fine_options,0,wxEXPAND|wxALL,FromDIP(3));
-            layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Chart: cyan layer height, gold merged area, magenta selected Z. Preview: gold model, magenta support, green pad, cyan fill.")),0,wxALL,FromDIP(4));
-            auto* chart=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);chart->SetName("entropy-sla-variable-chart");
-            layout->Add(chart,0,wxALIGN_CENTER|wxALL,FromDIP(4));
-            auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-variable-preview");
-            layout->Add(preview,0,wxALIGN_CENTER|wxALL,FromDIP(4));
-            auto* detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(790,100)),wxTE_MULTILINE|wxTE_READONLY);
-            detail->SetName("entropy-sla-variable-detail");layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(6));
-            auto* bottom=new wxBoxSizer(wxHORIZONTAL);
+            auto* legend=new wxStaticText(&dialog,wxID_ANY,_L("Chart: cyan layer height, gold merged area, magenta selected Z. Preview: gold model, magenta support, green pad, cyan fill."));legend->Wrap(FromDIP(680));layout->Add(legend,0,wxALL,FromDIP(4));
+            // Keep the real high-resolution chart and preview, but don't force
+            // both on-screen above the export controls on a small monitor.
+            auto* analysis_book=new wxNotebook(&dialog,wxID_ANY);analysis_book->SetName("entropy-sla-variable-visual-pages");
+            auto* chart_page=new wxScrolledWindow(analysis_book,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
+            chart_page->SetScrollRate(FromDIP(10),FromDIP(10));
+            auto* chart_layout=new wxBoxSizer(wxVERTICAL);chart_page->SetSizer(chart_layout);
+            auto* chart=new wxStaticBitmap(chart_page,wxID_ANY,wxNullBitmap);chart->SetName("entropy-sla-variable-chart");
+            chart_layout->Add(chart,0,wxALL,FromDIP(4));analysis_book->AddPage(chart_page,_L("Layer height and area"),true);
+            auto* preview_page=new wxScrolledWindow(analysis_book,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
+            preview_page->SetScrollRate(FromDIP(10),FromDIP(10));
+            auto* preview_layout=new wxBoxSizer(wxVERTICAL);preview_page->SetSizer(preview_layout);
+            auto* preview=new wxStaticBitmap(preview_page,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-variable-preview");
+            preview_layout->Add(preview,0,wxALL,FromDIP(4));analysis_book->AddPage(preview_page,_L("Section and path preview"));
+            auto* detail_page=new wxPanel(analysis_book,wxID_ANY);
+            auto* detail_layout=new wxBoxSizer(wxVERTICAL);detail_page->SetSizer(detail_layout);
+            auto* detail=new wxTextCtrl(detail_page,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(460,110)),wxTE_MULTILINE|wxTE_READONLY);
+            detail->SetName("entropy-sla-variable-detail");detail_layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(6));
+            analysis_book->AddPage(detail_page,_L("Detailed report"));analysis_book->SetMinSize(FromDIP(wxSize(460,210)));
+            layout->Add(analysis_book,1,wxEXPAND|wxALL,FromDIP(5));
+            auto* bottom=new wxWrapSizer(wxHORIZONTAL);
             auto* csv=new wxButton(&dialog,wxID_ANY,_L("Export variable layer CSV"));csv->SetName("entropy-sla-variable-csv");csv->Enable(false);
             auto* vector_save=new wxButton(&dialog,wxID_ANY,_L("Export vector analysis CSV"));vector_save->SetName("entropy-sla-variable-vector-csv");vector_save->Enable(false);
             auto* stack_save=new wxButton(&dialog,wxID_ANY,_L("Export all layers vector ZIP"));stack_save->SetName("entropy-sla-variable-vector-zip");stack_save->Enable(false);
             auto* process=new wxButton(&dialog,wxID_ANY,_L("Layer process profiles (offline)"));process->SetName("entropy-sla-variable-process");process->Enable(false);
             auto* scene_preview=new wxButton(&dialog,wxID_ANY,_L("3D physical layer preview"));scene_preview->SetName("entropy-sla-variable-3d");scene_preview->Enable(false);
             auto* offline_plan=new wxButton(&dialog,wxID_ANY,_L("Complete offline planning report"));offline_plan->SetName("entropy-sla-variable-offline-plan");offline_plan->Enable(false);
-            bottom->Add(csv,0,wxALL,FromDIP(3));bottom->Add(vector_save,0,wxALL,FromDIP(3));bottom->Add(stack_save,0,wxALL,FromDIP(3));bottom->Add(process,0,wxALL,FromDIP(3));bottom->Add(scene_preview,0,wxALL,FromDIP(3));bottom->AddStretchSpacer();
+            bottom->Add(csv,0,wxALL,FromDIP(3));bottom->Add(vector_save,0,wxALL,FromDIP(3));bottom->Add(stack_save,0,wxALL,FromDIP(3));bottom->Add(process,0,wxALL,FromDIP(3));bottom->Add(scene_preview,0,wxALL,FromDIP(3));
             bottom->Add(new wxButton(&dialog,wxID_OK,_L("OK")),0,wxALL,FromDIP(3));layout->Add(bottom,0,wxEXPAND|wxALL,FromDIP(4));
             auto* work_stats=new wxButton(&dialog,wxID_ANY,_L("Offline work statistics"));work_stats->SetName("entropy-sla-variable-work-statistics");work_stats->Enable(false);
             auto* handoff=new wxButton(&dialog,wxID_ANY,_L("Original-slicer handoff ZIP"));handoff->SetName("entropy-sla-variable-handoff");handoff->Enable(false);
             auto* arc_draft=new wxButton(&dialog,wxID_ANY,_L("ARC offline scan draft ZIP"));arc_draft->SetName("entropy-sla-variable-arc-draft");arc_draft->Enable(false);
-            auto* report_row=new wxBoxSizer(wxHORIZONTAL);report_row->AddStretchSpacer();report_row->Add(arc_draft,0,wxALL,FromDIP(4));report_row->Add(handoff,0,wxALL,FromDIP(4));report_row->Add(work_stats,0,wxALL,FromDIP(4));report_row->Add(offline_plan,0,wxALL,FromDIP(4));layout->Add(report_row,0,wxEXPAND);
+            auto* report_row=new wxWrapSizer(wxHORIZONTAL);report_row->Add(arc_draft,0,wxALL,FromDIP(4));report_row->Add(handoff,0,wxALL,FromDIP(4));report_row->Add(work_stats,0,wxALL,FromDIP(4));report_row->Add(offline_plan,0,wxALL,FromDIP(4));layout->Add(report_row,0,wxEXPAND);
             auto* status=new wxStaticText(&dialog,wxID_ANY,"");status->SetName("entropy-sla-variable-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
-            dialog.SetSizer(layout);dialog.CentreOnParent();
+            dialog.SetSizer(layout);dialog.SetMinSize(FromDIP(wxSize(700,550)));dialog.CentreOnParent();
             std::optional<sla::VariableSLAStack> stack;std::optional<SLALaserVectorPlan> vectors;wxString profile_text,auxiliary_text,override_text,segment_text,travel_text,mechanism_text;
             auto numeric_text=[](double value){
                 std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(15)<<value;return from_u8(out.str());
@@ -7380,7 +7438,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             };
             auto clear=[&]{
                 request_cancel();stack.reset();vectors.reset();csv->Enable(false);vector_save->Enable(false);stack_save->Enable(false);process->Enable(false);scene_preview->Enable(false);offline_plan->Enable(false);work_stats->Enable(false);handoff->Enable(false);arc_draft->Enable(false);layer->Enable(false);
-                chart->SetBitmap(wxNullBitmap);preview->SetBitmap(wxNullBitmap);detail->Clear();
+                chart->SetBitmap(wxNullBitmap);preview->SetBitmap(wxNullBitmap);chart_page->FitInside();preview_page->FitInside();detail->Clear();
                 if(!job)status->SetLabel(_L("Recalculate actual variable sections after changing layer settings."));
             };
             auto inputs=[&]{
@@ -7433,7 +7491,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                          if(i+1<all.size()){dc.SetPen(wxPen(wxColour(56,216,237),1));dc.DrawLine(x(v.top_mm),y(v.height_mm),x(v.top_mm),y(all[i+1].height_mm));}
                      }
                      dc.SetPen(wxPen(wxColour(238,94,212),2));dc.DrawLine(x(slab.sample_mm),4,x(slab.sample_mm),ch-4);dc.SelectObject(wxNullBitmap);}
-                    chart->SetBitmap(plot);
+                    chart->SetBitmap(plot);chart_page->FitInside();
                     auto vector=sla::variable_laser_layer(*stack,idx,vector_options());
                     constexpr int pw=720,ph=230;wxBitmap geometry(pw,ph,24);
                     {wxMemoryDC dc(geometry);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
@@ -7455,7 +7513,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                          };
                          draw(row.pad,wxColour(112,191,112));draw(row.support,wxColour(238,94,212));draw(row.model,wxColour(255,205,65));
                      }dc.SelectObject(wxNullBitmap);}
-                    preview->SetBitmap(geometry);
+                    preview->SetBitmap(geometry);preview_page->FitInside();
                     detail->SetValue(_L("Variable geometry layers")+wxString::Format(": %llu | Z %.3f mm\n",static_cast<unsigned long long>(all.size()),stack->schedule.total_height_mm)+
                         _L("Selected physical layer")+wxString::Format(": %llu | %.3f – %.3f mm | %.3f mm\n",static_cast<unsigned long long>(idx+1),slab.bottom_mm,slab.top_mm,slab.height_mm)+
                         _L("Model / support / pad / merged area")+wxString::Format(": %.3f / %.3f / %.3f / %.3f mm²\n",row.model_area_mm2,row.support_area_mm2,row.pad_area_mm2,row.merged_area_mm2)+
@@ -7736,7 +7794,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     bitmap->Bind(wxEVT_MOUSE_CAPTURE_LOST,[&](wxMouseCaptureLostEvent&){dragging=false;});
                     bitmap->Bind(wxEVT_MOUSEWHEEL,[&](wxMouseEvent& e){zoom=std::clamp(zoom*std::pow(1.12,e.GetWheelRotation()/120.),.3,5.);paint();});
                     reset_view->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){yaw=.70;pitch=.57;zoom=1.;paint();});
-                    rebuild();viewer.ShowModal();animation.Stop();if(bitmap->HasCapture())bitmap->ReleaseMouse();
+                    rebuild();resin_ui::show_dialog(viewer);animation.Stop();if(bitmap->HasCapture())bitmap->ReleaseMouse();
                 }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
             });
             process->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
@@ -7859,7 +7917,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     sla::validate_variable_overrides(sla::parse_variable_overrides(into_u8(overrides->GetValue())),stack->sections.size());
                     sla::parse_variable_segment_profiles(into_u8(segment_input->GetValue()));profiles.EndModal(wxID_OK);
                 }catch(const std::exception& e){process_status->SetLabel(from_u8(e.what()));}},wxID_OK);
-                if(profiles.ShowModal()==wxID_OK){profile_text=input->GetValue();override_text=overrides->GetValue();override_text.Replace("\r\n","\n");segment_text=segment_input->GetValue();segment_text.Replace("\r\n","\n");refresh();}
+                if(resin_ui::show_dialog(profiles)==wxID_OK){profile_text=input->GetValue();override_text=overrides->GetValue();override_text.Replace("\r\n","\n");segment_text=segment_input->GetValue();segment_text.Replace("\r\n","\n");refresh();}
             });
 
             offline_plan->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
@@ -7953,7 +8011,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     sla::parse_variable_auxiliary_profiles(into_u8(input->GetValue()));sla::parse_variable_travel_reference(into_u8(travel_input->GetValue()));
                     sla::validate_variable_mechanisms(sla::parse_variable_mechanisms(into_u8(mechanism_input->GetValue())),stack->sections.size());planner.EndModal(wxID_OK);
                 }catch(const std::exception& e){state->SetLabel(from_u8(e.what()));}},wxID_OK);
-                refresh_offline();if(planner.ShowModal()==wxID_OK){auxiliary_text=input->GetValue();auxiliary_text.Replace("\r\n","\n");travel_text=travel_input->GetValue();mechanism_text=mechanism_input->GetValue();mechanism_text.Replace("\r\n","\n");}
+                refresh_offline();if(resin_ui::show_dialog(planner)==wxID_OK){auxiliary_text=input->GetValue();auxiliary_text.Replace("\r\n","\n");travel_text=travel_input->GetValue();mechanism_text=mechanism_input->GetValue();mechanism_text.Replace("\r\n","\n");}
             });
             work_stats->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                 if(!stack||!vectors||!current())return;
@@ -8023,7 +8081,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             const auto ec=Slic3r::rename_file(temp.string(),dest.string());if(ec)throw std::runtime_error(ec.message());state->SetLabel(_L("Work statistics CSV saved. Not a printer job.")+wxString::Format(" | %llu bytes",num(bytes.size())));
                         }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);state->SetLabel(from_u8(e.what()));}
                     });
-                    viewer.SetSizer(lo);viewer.CentreOnParent();refresh_work();viewer.ShowModal();
+                    viewer.SetSizer(lo);viewer.CentreOnParent();refresh_work();resin_ui::show_dialog(viewer);
                 }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
             });
 
@@ -8095,7 +8153,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         notice->SetLabel(_L("Original-slicer handoff saved. Not a printer job.")+wxString::Format(" | %llu",static_cast<unsigned long long>(result.files)));
                     }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);notice->SetLabel(from_u8(e.what()));}
                 });
-                transfer.ShowModal();
+                resin_ui::show_dialog(transfer);
             });
 
             arc_draft->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
@@ -8241,7 +8299,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         }catch(...){boost::system::error_code error;boost::filesystem::remove(temp,error);throw;}
                     }catch(const std::exception& e){status_draft->SetLabel(from_u8(e.what()));}
                 });
-                draft.ShowModal();
+                resin_ui::show_dialog(draft);
             });
 
             auto persist_workspace=[&]()->bool{
@@ -8276,7 +8334,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(wxMessageBox(_L("Some laser analysis settings are invalid. Close without saving those changes?"),_L("Variable layer SLA analysis"),wxYES_NO|wxNO_DEFAULT|wxICON_WARNING,&dialog)==wxYES){event.Skip();return;}
                 if(event.CanVeto())event.Veto();
             });
-            dialog.ShowModal();job_timer.Stop();
+            resin_ui::show_dialog(dialog);job_timer.Stop();
             if(job){job->cancel.store(true,std::memory_order_release);if(job->worker.joinable())job->worker.join();job.reset();}
         });
 
@@ -8438,7 +8496,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     try{wxGetApp().app_config->set("entropy_laser_machine_bank",sla::encode_laser_machine_bank(bank));dlg.EndModal(wxID_OK);}
                     catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
                 },wxID_OK);
-                refresh();dlg.ShowModal();
+                refresh();resin_ui::show_dialog(dlg);
             }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("Laser machine profiles"),wxOK|wxICON_ERROR,this);}
         });
 
@@ -8487,7 +8545,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 layout->AddStretchSpacer();
                 layout->Add(dialog.CreateSeparatedButtonSizer(wxCANCEL),0,wxALL|wxEXPAND,FromDIP(8));
                 dialog.SetSizerAndFit(layout);dialog.SetMinSize(dialog.GetSize());dialog.CentreOnParent();
-                if(dialog.ShowModal()!=wxID_OK)selected=nullptr;
+                if(resin_ui::show_dialog(dialog)!=wxID_OK)selected=nullptr;
             }
             if(!selected||!is_entropy_laser_sla_workspace())return;
             if((selected==laser_vectors||selected==variable_vectors)&&!exposure_ready())return;
@@ -8678,7 +8736,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             no->SetDefault();
             content->Add(buttons, 0, wxEXPAND | wxALL, FromDIP(8));
             confirm.SetSizerAndFit(content);
-            if (confirm.ShowModal() != wxID_YES ||
+            if (resin_ui::show_dialog(confirm) != wxID_YES ||
                 !exposure_ready() || plate != m_plater->get_partplate_list().get_curr_plate_index() ||
                 &m_plater->sla_print() != print || print->step_state_with_timestamp(slapsRasterize).timestamp != stamp)
                 return;

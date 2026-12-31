@@ -46209,3 +46209,60 @@ msgstr "最大连接长度"
 
 msgid "Output precision"
 msgstr "输出精度"
+
+msgid "Live tool parameter schematic; not a generated model."
+msgstr "实时工具参数示意图，并非实际生成模型。"
+
+msgid "Invalid or incomplete input"
+msgstr "输入无效或尚未填写完整"
+
+msgid "Schematic, not actual contacts"
+msgstr "示意图，非实际支撑点"
+
+msgid "Erase brush radius"
+msgstr "擦除画笔半径"
+
+msgid "Plane tilt"
+msgstr "切割平面倾角"
+
+msgid "Plane azimuth"
+msgstr "切割平面方位角"
+
+msgid "Cut distance"
+msgstr "切割距离"
+
+msgid "Lattice pitch"
+msgstr "晶格间距"
+
+msgid "Lattice strut width"
+msgstr "晶格筋宽"
+
+msgid "Width exceeds one third of pitch"
+msgstr "筋宽超过间距的三分之一"
+
+msgid "Open lattice"
+msgstr "开放晶格"
+
+msgid "Lattice disabled"
+msgstr "晶格未启用"
+
+msgid "Entry diameter"
+msgstr "入口直径"
+
+msgid "Hole depth"
+msgstr "孔深"
+
+msgid "Automatic depth"
+msgstr "自动计算孔深"
+
+msgid "Calculated on surface"
+msgstr "点击实际模型表面后计算"
+
+msgid "Layer height and area"
+msgstr "层厚与截面积"
+
+msgid "Section and path preview"
+msgstr "截面与路径预览"
+
+msgid "Detailed report"
+msgstr "详细报告"

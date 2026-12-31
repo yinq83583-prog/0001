@@ -777,3 +777,6 @@ Extract literal reference recipe from a complete original sample spanning both o
 
 ### Build 292 Windows compilation correction
 - Initial exact Windows run 52933413568 failed during MainFrame compilation because the shared table helper used wxStaticText without its own include and two report lambdas captured structured bindings, which are not legal C++17. Include wx/stattext.h directly and use ordinary named page/layout pointers from returned pairs. No logic, parser, render, export or regression gates were removed. Validate all existing and new tests in the corrected build.
+
+### Build 292 actual Windows GUI follow-up
+- Corrected compilation passed; exact run 52934681514 failed in the existing variable-process GUI acceptance. The nested table test previously treated still-active modal-loop state as failure, even after EndModal accepted; use its actual return code and verify the real parsed edited exposure and unchanged fixture CSV as before. Log table and review conditions, allow actual page event processing and lay out the selected report page before fitting the scroll extent. No regression or metadata comparison relaxed; rerun all native and GUI tests, inspect diagnostics if needed.

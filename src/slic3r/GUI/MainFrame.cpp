@@ -7983,7 +7983,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                 _L("Known short / regular fill time (seconds)")+wxString::Format(": %.6f / %.6f\n",result.known_short_scan_seconds,result.known_regular_scan_seconds);
                         }
                         profile_chart->SetBitmap(resin_ui::metric_bars(&profiles,{{_L("Explicit layers"),double(result.explicit_rows)},{_L("Missing profile"),double(result.missing)},{_L("Explicit zero power"),double(result.zero_power)},{_L("Overridden layers"),double(result.overridden)},{_L("Partial reference"),double(result.partial)}},""));
-                        summary->SetValue(out);report=std::move(result);report_save->Enable(true);report_page->FitInside();profile_pages->SetSelection(3);profiles.Layout();
+                        summary->SetValue(out);report=std::move(result);report_save->Enable(true);profile_pages->SetSelection(3);profiles.Layout();report_page->Layout();report_page->FitInside();report_page->Scroll(0,0);
                         process_status->SetLabel(_L("Offline layer metadata reviewed. Not a printer job."));
                     }catch(const std::exception& e){summary->SetValue(from_u8(e.what()));process_status->SetLabel("");}
                 };
@@ -8114,7 +8114,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             _L("Known mechanism time included in auxiliary total (seconds)")+wxString::Format(": %.6f\n",data.known_mechanism_seconds)+
                             _L("Explicit resin temperature references")+wxString::Format(": %llu\n",static_cast<unsigned long long>(data.temperature_references));
                         timing_chart->SetBitmap(resin_ui::metric_bars(&planner,{{_L("Known scan-only estimate"),data.process.known_scan_only_seconds},{_L("Known travel and delay estimate"),data.process.known_travel_seconds},{_L("Known auxiliary phase sum"),data.known_auxiliary_seconds}},"s"));
-                        summary->SetValue(out);report=std::move(data);export_json->Enable(true);report_page->FitInside();planning_pages->SetSelection(3);planner.Layout();state->SetLabel(_L("Offline geometry planning report ready. Not a printer job."));
+                        summary->SetValue(out);report=std::move(data);export_json->Enable(true);planning_pages->SetSelection(3);planner.Layout();report_page->Layout();report_page->FitInside();report_page->Scroll(0,0);state->SetLabel(_L("Offline geometry planning report ready. Not a printer job."));
                     }catch(const std::exception& e){summary->SetValue(from_u8(e.what()));state->SetLabel("");}
                 };
                 input->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();export_json->Enable(false);state->SetLabel(_L("Review configured phase times"));});

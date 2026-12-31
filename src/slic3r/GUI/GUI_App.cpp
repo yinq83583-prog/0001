@@ -10395,17 +10395,24 @@ void GUI_App::post_init()
                                                 if(grid&&apply&&grid->GetNumberRows()==1&&grid->GetNumberCols()==7&&grid->GetCellValue(0,2)=="2"){
                                                     grid->SetCellValue(0,2,"3");
                                                     wxCommandEvent e(wxEVT_BUTTON,apply->GetId());e.SetEventObject(apply);apply->GetEventHandler()->ProcessEvent(e);
-                                                    *applied=!table_dialog->IsModal();
-                                                }
-                                                if(table_dialog->IsModal())table_dialog->EndModal(wxID_CANCEL);
+                                                    // EndModal sets the accepted return code before the nested
+                                                    // event loop unwinds; IsModal may still report an active loop.
+                                                    *applied=table_dialog->GetReturnCode()==wxID_OK;
+                                                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: structured table apply return="<<table_dialog->GetReturnCode()<<", edited cell="<<into_u8(grid->GetCellValue(0,2));
+                                                } else BOOST_LOG_TRIVIAL(error)<<"Workspace smoke: structured table fixture did not find the expected genuine 1x7 reference row";
+                                                if(!*applied&&table_dialog->IsModal())table_dialog->EndModal(wxID_CANCEL);
                                             });
                                             wxCommandEvent open(wxEVT_BUTTON,table->GetId());open.SetEventObject(table);table->GetEventHandler()->ProcessEvent(open);
                                             const auto edited=sla::parse_variable_process_profiles(into_u8(input->GetValue()));
-                                            if(!*applied||edited.size()!=1||edited.front().exposure_seconds!=3.){dialog->EndModal(wxID_CANCEL);return;}
+                                            if(!*applied||edited.size()!=1||edited.front().exposure_seconds!=3.){
+                                                BOOST_LOG_TRIVIAL(error)<<"Workspace smoke: table edit verification failed, accepted="<<*applied<<", parsed rows="<<edited.size()<<", actual text="<<into_u8(input->GetValue());
+                                                dialog->EndModal(wxID_CANCEL);return;
+                                            }
                                             input->SetValue(input_text); // restore the original exact fixture before existing CSV verification
 
                                             auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
-                                            click(review);
+                                            click(review);dialog->Layout();wxYield();
+                                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: process review enabled="<<save->IsEnabled()<<", chart bitmap="<<chart->GetBitmap().IsOk()<<", page="<<pages->GetSelection()<<", chart visible="<<chart->IsShownOnScreen()<<", summary="<<into_u8(summary->GetValue());
                                             if(save->IsEnabled()&&chart->GetBitmap().IsOk()&&pages->GetSelection()==3&&chart->IsShownOnScreen()&&summary->GetValue().Contains(_L("Explicit / missing / zero-power layers")+
                                                wxString::Format(": %llu / %llu / 0",static_cast<unsigned long long>(explicit_count),static_cast<unsigned long long>(missing_count)))){
                                                 entropy_capture_gui_fixture(dialog,"laser-process-chart");click(save);*process_checked=status->GetLabel().Contains(_L("Offline profile CSV saved. Not a printer job."));

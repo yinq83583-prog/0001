@@ -41,6 +41,7 @@
 #include <stdexcept>
 #include <wx/choicdlg.h>
 #include <wx/choice.h>
+#include <wx/clntdata.h>
 #include <wx/spinctrl.h>
 #include <wx/statbmp.h>
 #include <wx/checklst.h>
@@ -7945,21 +7946,32 @@ void GUI_App::post_init()
                             if(quality)quality->UpdateWindowUI();
                             if(!quality||!quality->IsEnabled())throw std::runtime_error("Manual branch quality action unavailable");
                             timer->Stop();auto checked=std::make_shared<bool>(false);
-                            CallAfter([checked,fi,si,ha,hb]{
+                            auto axis_token=[](const auto& key){wxString value;for(const auto n:key)value+=wxString::Format("%lld,",static_cast<long long>(n));return value;};
+                            const auto first_key=axis_token(*sla::crossbrace_axis_key(choices[size_t(fi)].start,choices[size_t(fi)].end));
+                            const auto second_key=axis_token(*sla::crossbrace_axis_key(choices[size_t(si)].start,choices[size_t(si)].end));
+                            CallAfter([checked,first_key,second_key,ha,hb]{
                                 auto* quality_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));
-                                if(!quality_dialog)return;
+                                if(!quality_dialog){BOOST_LOG_TRIVIAL(error)<<"Workspace smoke: branch quality dialog absent";return;}
                                 auto* button=wxWindow::FindWindowByName("entropy-sla-manual-brace-editor",quality_dialog);
-                                if(!button||!button->IsEnabled()){quality_dialog->EndModal(wxID_CANCEL);return;}
-                                wxGetApp().CallAfter([checked,fi,si,ha,hb]{
+                                if(!button||!button->IsEnabled()){BOOST_LOG_TRIVIAL(error)<<"Workspace smoke: branch editor action missing or disabled";quality_dialog->EndModal(wxID_CANCEL);return;}
+                                wxGetApp().CallAfter([checked,first_key,second_key,ha,hb]{
                                     auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
-                                    if(!edit)return;
+                                    if(!edit){BOOST_LOG_TRIVIAL(error)<<"Workspace smoke: branch edit dialog absent";return;}
                                     auto* first=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-first",edit));
                                     auto* second=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-second",edit));
                                     auto* h1=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-first-height",edit));
                                     auto* h2=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-second-height",edit));
                                     auto* d=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-manual-diameter",edit));
-                                    if(first&&second&&h1&&h2&&d&&size_t(fi)<first->GetCount()&&size_t(si)<second->GetCount()&&second->GetString(si).Contains(_L("Automatic crossbrace"))){
-                                        first->SetSelection(fi);second->SetSelection(si);h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));d->SetValue("50");*checked=true;
+                                    auto select_exact=[](wxChoice* choice,const wxString& key){
+                                        int found=wxNOT_FOUND;if(!choice)return found;
+                                        for(unsigned i=0;i<choice->GetCount();++i)if(auto* data=dynamic_cast<wxStringClientData*>(choice->GetClientObject(i));data&&data->GetData()==key){
+                                            if(found!=wxNOT_FOUND)return wxNOT_FOUND;found=int(i);
+                                        }return found;
+                                    };
+                                    const int ai=select_exact(first,first_key),bi=select_exact(second,second_key);
+                                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: exact branch axis choices first="<<ai<<", second="<<bi<<", candidate count="<<(second?second->GetCount():0);
+                                    if(first&&second&&h1&&h2&&d&&ai!=wxNOT_FOUND&&bi!=wxNOT_FOUND&&second->GetString(bi).Contains(_L("Automatic crossbrace"))){
+                                        first->SetSelection(ai);second->SetSelection(bi);h1->SetValue(wxString::Format("%d",ha));h2->SetValue(wxString::Format("%d",hb));d->SetValue("50");*checked=true;
                                     }
                                     edit->EndModal(*checked?wxID_OK:wxID_CANCEL);
                                 });

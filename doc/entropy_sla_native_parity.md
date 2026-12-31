@@ -788,3 +788,6 @@ Extract literal reference recipe from a complete original sample spanning both o
 
 ### Build 293 chart typography refinement
 - Actual Build 292 Windows screenshots confirmed full section, numerical layer/area plot, and offline profile coverage chart. Move the Z-axis unit clear of its final tick and use ASCII ellipsis for code-page-safe chart label truncation. No plot values or native geometry altered.
+
+### Build 293 native branch regression follow-up
+- Initial Windows run 52941529916 passed compile/native tests, prior GUI checks and actual manual-brace schematic, but failed exercising the existing pillar-to-automatic-brace editor. The fixture depended on report enumeration indexes matching displayed indexes. Give each real native choice an owned exact axis-key client value and locate both uniquely by the independently planned exact axes, verifying the second is an actual automatic brace; preserve clear-path selection, metadata, generated mesh, count and undo assertions. Add diagnostics for dialog/action/choice absence. This is a fixture identity correction, not a relaxation of geometry checks; rerun all tests.

@@ -30,6 +30,7 @@
 #include <wx/treectrl.h>
 #include <wx/choicdlg.h>
 #include <wx/choice.h>
+#include <wx/clntdata.h>
 #include <wx/checklst.h>
 #include <wx/checkbox.h>
 #include <wx/textdlg.h>
@@ -4204,7 +4205,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* grid=new wxFlexGridSizer(2,FromDIP(6),FromDIP(6));grid->AddGrowableCol(1,1);
                 auto* first=new wxChoice(&edit,wxID_ANY);first->SetName("entropy-sla-manual-first");
                 auto* second=new wxChoice(&edit,wxID_ANY);second->SetName("entropy-sla-manual-second");
-                for(const auto& row:available_pillars){first->Append(row.label);second->Append(row.label);}
+                for(const auto& row:available_pillars){
+                    wxString axis_token;for(const auto n:row.key)axis_token+=wxString::Format("%lld,",static_cast<long long>(n));
+                    first->Append(row.label,new wxStringClientData(axis_token));second->Append(row.label,new wxStringClientData(axis_token));
+                }
                 if(available_pillars.size()>=2){first->SetSelection(0);second->SetSelection(1);}
                 grid->Add(new wxStaticText(&edit,wxID_ANY,_L("First generated support member")),0,wxALIGN_CENTER_VERTICAL);
                 grid->Add(first,1,wxEXPAND);

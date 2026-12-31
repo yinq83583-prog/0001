@@ -261,6 +261,17 @@ try {
                 $log -notmatch 'Workspace smoke: actual drain profile diagram changed with native diameter depth and tilt' -or
                 $log -notmatch 'Workspace smoke: actual hollow lattice diagram changed when native lattice enabled' -or
                 $log -notmatch 'Workspace smoke: actual variable laser chart preview and report pages each visible' -or
+                $log -notmatch 'Workspace smoke: actual native tool parameter schematic boolean' -or
+                $log -notmatch 'Workspace smoke: actual native tool parameter schematic slicing mode' -or
+                $log -notmatch 'Workspace smoke: actual native tool parameter schematic support regions' -or
+                $log -notmatch 'Workspace smoke: actual native tool parameter schematic contact editor' -or
+                $log -notmatch 'Workspace smoke: actual native tool parameter schematic object branching' -or
+                $log -notmatch 'Workspace smoke: actual native tool parameter schematic miniature support' -or
+                $log -notmatch 'Workspace smoke: actual native tool parameter schematic cross model miniature' -or
+                $log -notmatch 'Workspace smoke: actual native tool parameter schematic base size' -or
+                $log -notmatch 'Workspace smoke: actual native tool parameter schematic contact head width' -or
+                $log -notmatch 'Workspace smoke: actual native tool parameter schematic drain plugs' -or
+                $log -notmatch 'Workspace smoke: actual native tool parameter schematic island contact plan' -or
                 $log -notmatch 'Workspace smoke: real native resin visual parameter center rendered all 18 preset groups' -or
                 $log -notmatch 'Workspace smoke: actual isolated laser machine profile 71 known keys import edit restore persisted' -or
                 $log -notmatch 'Workspace smoke: actual physical layer override repeat metadata and CSV verified, layers=[1-9]' -or

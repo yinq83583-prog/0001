@@ -6074,15 +6074,15 @@ void resin_ui::show_parameter_atlas(wxWindow* parent)
         {_L("SLA exposure archive format"),Preset::TYPE_PRINTER,"General","archive",{"sla_archive_format","sla_output_precision"},-1},
         {_L("Offline cycle estimate"),Preset::TYPE_PRINTER,"General","cycle",{"fast_tilt_time","slow_tilt_time","high_viscosity_tilt_time","area_fill"},-1},
     };
-    wxDialog dlg(parent,wxID_ANY,_L("Resin visual parameter center"),wxDefaultPosition,parent->FromDIP(wxSize(830,560)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+    wxDialog dlg(parent,wxID_ANY,_L("Resin visual parameter center"),wxDefaultPosition,parent->FromDIP(wxSize(900,560)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
     dlg.SetName("entropy-resin-parameter-atlas");
     auto* layout=new wxBoxSizer(wxVERTICAL);
     auto* hint=new wxStaticText(&dlg,wxID_ANY,_L("Select a parameter group to inspect its live native preset and diagram. Double-click a value to edit it in the original settings page."));
     hint->Wrap(dlg.FromDIP(720));layout->Add(hint,0,wxEXPAND|wxALL,dlg.FromDIP(8));
     auto* body=new wxBoxSizer(wxHORIZONTAL);
-    auto* categories=new wxListBox(&dlg,wxID_ANY,wxDefaultPosition,dlg.FromDIP(wxSize(210,360)));
+    auto* categories=new wxListBox(&dlg,wxID_ANY,wxDefaultPosition,dlg.FromDIP(wxSize(264,360)),0,nullptr,wxLB_SINGLE|wxLB_HSCROLL);
     categories->SetName("entropy-resin-atlas-groups");
-    for(const auto& group:groups)categories->Append((group.type==Preset::TYPE_SLA_PRINT?_L("Process"):group.type==Preset::TYPE_SLA_MATERIAL?_L("Material"):_L("Printer"))+wxString(" · ")+group.title);
+    for(const auto& group:groups)categories->Append((group.type==Preset::TYPE_SLA_PRINT?_L("Process"):group.type==Preset::TYPE_SLA_MATERIAL?_L("Material"):_L("Printer"))+wxString(" / ")+group.title);
     body->Add(categories,0,wxEXPAND|wxALL,dlg.FromDIP(5));
     auto* right=new wxBoxSizer(wxVERTICAL);
     auto* chart_host=new wxPanel(&dlg,wxID_ANY);auto* chart_layout=new wxBoxSizer(wxHORIZONTAL);chart_host->SetSizer(chart_layout);

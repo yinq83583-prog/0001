@@ -9,6 +9,7 @@
 #include <wx/dialog.h>
 #include <wx/dcmemory.h>
 #include <wx/statbmp.h>
+#include <wx/textctrl.h>
 #include <wx/sizer.h>
 #include <wx/display.h>
 #include <wx/wrapsizer.h>
@@ -189,6 +190,7 @@ inline int show_dialog(wxDialog& dialog)
     return dialog.ShowModal();
 }
 
+inline double read_numeric(wxTextCtrl* ctrl){double v=0.;return ctrl&&ctrl->GetValue().ToDouble(&v)?v:std::numeric_limits<double>::quiet_NaN();}
 // Small native live tool schematic. Geometry is deliberately illustrative,
 // but dimension labels are read from the exact visible controls on every edit.
 class ToolDiagram final : public wxStaticBitmap {
@@ -256,6 +258,84 @@ public:
             if(enabled)for(double y=21;y<101;y+=spacing){rect(13,y,98,std::max(1.,spacing*width/pitch),ink);}
             dim(18,9,18+spacing,9);value(_L("Lattice pitch"),pitch," mm",3);value(_L("Lattice strut width"),width," mm",41);
             label(enabled?(width>pitch/3.?_L("Width exceeds one third of pitch"):_L("Open lattice")):_L("Lattice disabled"),126,85);
+        }else if(kind_=="base-size"){
+            const double dia=std::max(.01,v(0)),height=std::max(.01,v(1)),top=std::max(.01,v(2)),pillar=std::max(.01,v(3)),boss=std::max(0.,v(5)),bossd=v(6)>0?v(6):dia;
+            const double unit=std::min(86./std::max({dia,bossd,top,pillar}),68./std::max(.01,height+boss));
+            const double basey=102-boss*unit,up=basey-height*unit,rd=dia*unit/2,rt=top*unit/2,rp=pillar*unit/2;
+            wxPoint pts[4]={{p(60-rd),p(basey)},{p(60+rd),p(basey)},{p(60+rt),p(up)},{p(60-rt),p(up)}};
+            dc.SetPen(wxPen(cyan));dc.SetBrush(wxBrush(cyanlight));dc.DrawPolygon(4,pts);
+            rect(60-rp,std::max(10.,up-24),2*rp,std::min(24.,up-10),cyan);
+            if(boss>0)rect(60-bossd*unit/2,basey,bossd*unit,boss*unit,amber);
+            dim(60-rd,109,60+rd,109);dim(7,up,7,basey);
+            value(v(4)>0.5?_L("Requested square side"):_L("Requested base diameter"),dia," mm",3);
+            value(_L("Requested base height"),height," mm",41);
+            value(_L("Requested boss height"),boss," mm",79);
+        }else if(kind_=="head-width"){
+            const double width=std::max(0.,v(0)),lower=std::max(0.,v(1)),upper=std::max(0.,v(2));const int shape=int(v(3));
+            const double rl=lower==0?13.:std::clamp(lower*8.,2.,28.),ru=upper==0?8.:std::clamp(upper*8.,2.,28.);
+            const double length=std::clamp(20.+width*13.,20.,72.),y=94-length;
+            wxPoint pts[4]={{p(57-rl),p(94)},{p(57+rl),p(94)},{p(57+ru),p(y)},{p(57-ru),p(y)}};
+            dc.SetPen(wxPen(cyan));dc.SetBrush(wxBrush(cyanlight));dc.DrawPolygon(4,pts);
+            if(shape==0)circle(57,y,ru,cyan,true);
+            else if(shape==1||shape==2){wxPoint tip[3]={{p(57-ru),p(y)},{p(57+ru),p(y)},{p(57),p(y-std::min(14.,y))}};dc.DrawPolygon(3,tip);}
+            else rect(57-ru,y-std::min(10.,y),ru*2,std::min(10.,y),cyan);
+            dim(57-rl,103,57+rl,103);dim(8,y,8,94);value(_L("Head connecting width"),width," mm",3);
+            if(lower==0){label(_L("Lower diameter: automatic"),126,42);}else value(_L("Lower connecting diameter"),lower," mm",41);
+            if(upper==0){label(_L("Upper diameter: automatic"),126,79);}else value(_L("Upper connecting diameter"),upper," mm",79);
+        }else if(kind_=="mini"){
+            const double gap=std::max(.01,v(0)),shaft=std::max(.01,v(1)),tip=std::max(.01,v(2)),lower=v(5)>0?v(5):tip;
+            const double sep=std::clamp(gap*14.,36.,82.),center=62.,yt=center-sep/2,yb=center+sep/2;
+            rect(10,yt-7,104,7,cyanlight);rect(10,yb,104,7,cyanlight);
+            const double r=std::clamp(shaft*8.,2.,20.),rt=std::clamp(tip*8.,2.,20.),rb=std::clamp(lower*8.,2.,20.);
+            const double head1=v(6)>0?std::clamp(v(6)*10.,4.,sep/3):sep/5,head2=v(7)>0?std::clamp(v(7)*10.,4.,sep/3):sep/5;
+            rect(62-r,yt+head1,2*r,std::max(1.,sep-head1-head2),cyan);
+            line(62-rt,yt,62-r,yt+head1,cyan,3);line(62+rt,yt,62+r,yt+head1,cyan,3);
+            line(62-r,yb-head2,62-rb,yb,cyan,3);line(62+r,yb-head2,62+rb,yb,cyan,3);dim(5,yt,5,yb);
+            value(_L("Maximum gap"),gap," mm",3);value(_L("Miniature shaft diameter"),shaft," mm",41);
+            label(_L("Upper / lower tip diameter"),126,79);label(wxString::Format("%.2f / %.2f mm",tip,lower),126,95);
+        }else if(kind_=="branch"){
+            const double diam=std::max(.01,v(0)),tip=std::max(.01,v(1)),base=std::max(.01,v(2)),sh=std::max(.01,v(3));
+            const double r=std::clamp(diam*4.,2.,13.);rect(61-r,48,r*2,46,cyan);
+            line(61,48,25,15,cyan,std::max(1,int(r)));line(61,48,94,15,cyan,std::max(1,int(r)));
+            circle(25,15,std::clamp(tip*4.,1.,7.),amber,true);circle(94,15,std::clamp(tip*4.,1.,7.),amber,true);
+            const double bd=std::clamp(base*7.,4.,91.);rect(61-bd/2,94,bd,std::clamp(sh*9.,1.,12.),cyanlight);
+            dim(61-bd/2,111,61+bd/2,111);value(_L("Pillar diameter"),diam," mm",3);value(_L("Tip diameter"),tip," mm",41);value(_L("Base diameter"),base," mm",79);
+        }else if(kind_=="contact-edit"){
+            const int op=int(v(0));const double diameter=std::max(0.,v(1)),dx=v(2),dy=v(3),dz=v(4),angle=v(5),scale=v(6);
+            const double r=std::clamp(diameter*5.,2.,12.);for(int i=0;i<3;++i)circle(25+i*35,65,r,cyan,true);
+            if(op==0){line(18,15,100,100,red,2);line(100,15,18,100,red,2);label(_L("Delete selected contacts"),126,12);}
+            else if(op==1){dim(25-r,45,25+r,45);value(_L("Support tip diameter"),diameter," mm",3);}
+            else if(op==2){const double tx=60+std::clamp(dx*5.,-30.,30.),ty=60-std::clamp(dy*5.,-30.,30.);line(60,60,tx,ty,amber,3);circle(tx,ty,r,amber,false);
+                value(_L("X offset"),dx," mm",3);value(_L("Y offset"),dy," mm",41);value(_L("Z offset"),dz," mm",79);}
+            else{const double a=angle*3.141592653589793/180.,rs=std::clamp(scale/100.,.2,2.);line(60,60,60+30*std::cos(a)*rs,60-30*std::sin(a)*rs,amber,3);value(_L("Rotation angle"),angle,"°",3);value(_L("Contact layout scale"),scale,"%",41);}
+        }else if(kind_=="plug"){
+            const double entry=std::max(.01,v(0)),inner=std::max(.01,v(1)),clear=std::max(0.,v(2)),length=std::max(.01,v(3));
+            const double r1=std::clamp(entry*5.,4.,34.),r2=std::clamp(inner*5.,4.,34.),h=std::clamp(length*5.,10.,80.);
+            dc.SetPen(wxPen(cyan));dc.SetBrush(*wxTRANSPARENT_BRUSH);dc.DrawRectangle(p(16),p(12),p(92),p(90));
+            const double pa=std::max(1.,r1-clear*5.),pb=std::max(1.,(v(4)>0.5?r2:r1)-clear*5.);
+            wxPoint plug[4]={{p(62-pa),p(16)},{p(62+pa),p(16)},{p(62+pb),p(16+h)},{p(62-pb),p(16+h)}};
+            dc.SetPen(wxPen(amber));dc.SetBrush(wxBrush(amber));dc.DrawPolygon(4,plug);dim(7,16,7,16+h);
+            value(_L("Hole entry diameter"),entry," mm",3);value(_L("Radial plug clearance"),clear," mm",41);value(_L("Maximum plug length"),length," mm",79);
+        }else if(kind_=="boolean"){
+            const int operation=int(v(0));rect(13,23,62,62,cyanlight);rect(43,42,62,62,amber);
+            if(operation==0){label(_L("Union"),126,28);}
+            else if(operation==1){rect(43,42,32,43,bg);rect(75,42,30,62,bg);rect(43,85,32,19,bg);label(_L("Difference"),126,28);}
+            else{rect(13,23,30,62,bg);rect(43,23,32,19,bg);rect(75,42,30,62,bg);rect(43,85,32,19,bg);label(_L("Intersection"),126,28);}
+            label(_L("Illustrative operands"),126,59);
+        }else if(kind_=="slice-mode"){
+            const int mode=int(v(0));circle(61,62,42,cyan,true);circle(61,62,19,mode==2?cyan:bg,true);
+            if(mode==0)label(_L("Regular"),126,28);else if(mode==1)label(_L("Even-odd"),126,28);else label(_L("Close holes"),126,28);
+            label(_L("Illustrative slice topology"),126,59);
+        }else if(kind_=="region"){
+            rect(10,20,95,82,cyanlight);rect(10,20,46,82,cyan);rect(59,20,46,82,red);
+            const int mode=int(v(0));label(mode==2?_L("Enforced regions only"):mode==1?_L("Automatic with exclusions"):_L("Inherit print profile"),126,7);
+            value(_L("Enforcer volumes"),v(1),"",40);value(_L("Blocker volumes"),v(2),"",79);
+        }else if(kind_=="island"){
+            line(10,91,112,91,cyan,2);rect(27,26,74,9,amber);
+            const int count=std::clamp(int(v(0)),1,8);
+            for(int i=0;i<count;++i){const double x=count==1?64:29+70.*i/(count-1);circle(x,35,2.5,cyan,true);line(x,36,x,91,cyan,2);}
+            value(_L("Maximum contacts per island"),count,"",3);value(_L("Minimum XY contact spacing"),v(1)," mm",41);
+            if(v(2)>0.5)value(_L("Minimum layer contact"),v(3),"%",79);
         }else if(kind_=="drain"){
             const double entry=std::max(0.,v(0)),inner=std::max(0.,v(1)),depth=std::max(0.,v(2)),tilt=v(3);
             const double r1=std::clamp(entry*5.,4.,35.),r2=std::clamp(inner*5.,4.,35.);

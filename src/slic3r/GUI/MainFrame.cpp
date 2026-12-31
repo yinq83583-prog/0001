@@ -1332,6 +1332,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* second=choose(_L("Second model part"),labels,"entropy-sla-boolean-second",1);
             auto* operation=choose(_L("Boolean operation"),operations,"entropy-sla-boolean-operation",0);
             grid->AddGrowableCol(1,1);layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* visual=new resin_ui::ToolDiagram(&dialog,"boolean",[&]{return std::vector<double>{double(operation->GetSelection())};});
+            layout->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            operation->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){visual->refresh();});
             layout->Add(dialog.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
             dialog.SetSizerAndFit(layout);
             if(resin_ui::show_dialog(dialog)!=wxID_OK || !boolean_ready() ||
@@ -1730,11 +1733,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* mode=new wxChoice(&dialog,wxID_ANY);mode->SetName("entropy-sla-slice-mode-choice");
             mode->Append(_L("Inherit print profile"));mode->Append(_L("Regular"));mode->Append(_L("Even-odd"));mode->Append(_L("Close holes"));mode->SetSelection(current);
             box->Add(mode,0,wxEXPAND|wxALL,FromDIP(10));
+            auto* visual=new resin_ui::ToolDiagram(&dialog,"slice-mode",[&]{return std::vector<double>{double(mode->GetSelection()==0?int(effective):mode->GetSelection()-1)};});
+            box->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            mode->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){visual->refresh();});
             wxString effective_name=effective==SlicingMode::Regular?_L("Regular"):effective==SlicingMode::EvenOdd?_L("Even-odd"):_L("Close holes");
             box->Add(new wxStaticText(&dialog,wxID_ANY,_L("Current effective slicing mode")+": "+effective_name),0,wxALL,FromDIP(10));
             auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Controls slice polygon winding for this object and all its instances. Hollowing interior and drain geometry retain their own subtraction rules. Reslicing may change layer geometry; review before printing."));
             note->Wrap(FromDIP(445));box->Add(note,0,wxEXPAND|wxALL,FromDIP(10));
-            box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(10));dialog.SetSizer(box);dialog.CentreOnParent();
+            box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(10));dialog.SetSizerAndFit(box);dialog.CentreOnParent();
             if(resin_ui::show_dialog(dialog)!=wxID_OK||!points_ready()||!m_plater->get_selection().is_from_single_object()||
                m_plater->get_selection().get_object_idx()!=index||size_t(index)>=objects.size()||objects[size_t(index)]->id()!=id)return;
             const int selected=mode->GetSelection();if(selected<0||selected>3||selected==current)return;
@@ -1825,10 +1831,22 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 fields.push_back(f);
             }
-            scroll->SetSizer(grid);scroll->FitInside();scroll->SetMinSize(FromDIP(wxSize(570,440)));
+            auto* visual=new resin_ui::ToolDiagram(&dialog,"branch",[&]{
+                auto get=[&](const char* key){
+                    for(const auto& f:fields)if(std::string(f.spec.key)==key&&f.text&&f.override_box->GetValue())return resin_ui::read_numeric(f.text);
+                    const auto* value=full.option(key);return value?value->getFloat():std::numeric_limits<double>::quiet_NaN();
+                };
+                return std::vector<double>{get("branchingsupport_pillar_diameter"),get("branchingsupport_head_front_diameter"),get("branchingsupport_base_diameter"),get("branchingsupport_base_height")};
+            });
+            layout->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(4));
+            for(auto& f:fields){
+                if(f.text)f.text->Bind(wxEVT_TEXT,[&](wxCommandEvent& e){visual->refresh();e.Skip();});
+                f.override_box->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent& e){visual->refresh();e.Skip();});
+            }
+            scroll->SetSizer(grid);scroll->FitInside();scroll->SetMinSize(FromDIP(wxSize(570,330)));
             layout->Add(scroll,1,wxALL|wxEXPAND,FromDIP(10));
             auto* inherit=new wxButton(&dialog,wxID_ANY,_L("Clear all object branching overrides"));inherit->SetName("entropy-sla-branch-inherit-all");
-            inherit->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){mode->SetSelection(0);for(auto& f:fields){f.override_box->SetValue(false);if(f.text)f.text->Enable(false);if(f.choice)f.choice->Enable(false);}});
+            inherit->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){mode->SetSelection(0);for(auto& f:fields){f.override_box->SetValue(false);if(f.text)f.text->Enable(false);if(f.choice)f.choice->Enable(false);}visual->refresh();});
             layout->Add(inherit,0,wxALL,FromDIP(8));layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
             dialog.SetSizer(layout);dialog.CentreOnParent();
             if(resin_ui::show_dialog(dialog)!=wxID_OK||!points_ready()||!m_plater->get_selection().is_from_single_object()||
@@ -1904,6 +1922,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             wxDialog dialog(this,wxID_ANY,_L("Automatic support regions"),wxDefaultPosition,FromDIP(wxSize(510,325)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-support-regions-dialog");auto* box=new wxBoxSizer(wxVERTICAL);
             auto* mode=new wxChoice(&dialog,wxID_ANY);mode->SetName("entropy-sla-support-region-mode");mode->Append(_L("Inherit print profile"));mode->Append(_L("Automatic with region exclusions"));mode->Append(_L("Support only in enforced regions"));mode->SetSelection(current);box->Add(mode,0,wxEXPAND|wxALL,FromDIP(10));
+            auto* visual=new resin_ui::ToolDiagram(&dialog,"region",[&]{return std::vector<double>{double(mode->GetSelection()),double(enforcers),double(blockers)};});
+            box->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            mode->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){visual->refresh();});
             box->Add(new wxStaticText(&dialog,wxID_ANY,_L("Enforcer / blocker volumes")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(enforcers),static_cast<unsigned long long>(blockers))),0,wxALL,FromDIP(8));
             auto* hint=new wxStaticText(&dialog,wxID_ANY,_L("Nonprinting region volumes filter automatic contact candidates; enforced regions take priority. No enforcer means no automatic points in enforced-only mode. Manual contacts are unchanged."));
             hint->Wrap(FromDIP(480));box->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
@@ -1913,7 +1934,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             box_hint->Wrap(FromDIP(480));box->Add(box_hint,0,wxEXPAND|wxALL,FromDIP(8));
             const int enforce_id=add_enf->GetId(),block_id=add_blk->GetId();
             add_enf->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){dialog.EndModal(enforce_id);});add_blk->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){dialog.EndModal(block_id);});
-            box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));dialog.SetSizer(box);dialog.CentreOnParent();
+            box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));dialog.SetSizerAndFit(box);dialog.CentreOnParent();
             const int action=resin_ui::show_dialog(dialog);
             if((action!=wxID_OK&&action!=enforce_id&&action!=block_id)||!points_ready()||!m_plater->get_selection().is_from_single_object()||
                m_plater->get_selection().get_object_idx()!=index||size_t(index)>=objects.size()||objects[size_t(index)]->id()!=id)return;
@@ -2041,13 +2062,19 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             grid->AddGrowableCol(1);layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
             auto* info=new wxStaticText(&dialog,wxID_ANY,_L("Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."));
             info->Wrap(FromDIP(500));layout->Add(info,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* visual=new resin_ui::ToolDiagram(&dialog,"contact-edit",[&]{
+                return std::vector<double>{double(operation->GetSelection()),resin_ui::read_numeric(diameter_field),resin_ui::read_numeric(fields[0]),resin_ui::read_numeric(fields[1]),resin_ui::read_numeric(fields[2]),resin_ui::read_numeric(angle_field),resin_ui::read_numeric(scale_field)};
+            });
+            layout->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            for(auto* field:fields)field->Bind(wxEVT_TEXT,[&](wxCommandEvent&){visual->refresh();});
+            for(auto* field:{diameter_field,angle_field,scale_field})field->Bind(wxEVT_TEXT,[&](wxCommandEvent&){visual->refresh();});
             auto update=[&] {
                 const int mode=operation->GetSelection();
                 diameter_field->Enable(mode==1);
                 for(auto* field:fields)field->Enable(mode==2);
                 rot_axis->Enable(mode==3);angle_field->Enable(mode==3);scale_field->Enable(mode==3);
                 info->SetLabel(mode==3?_L("Rotate or uniformly scale at least two selected contacts around their physical centroid. Tip diameters remain unchanged. All contacts must stay within 0.25 mm of a similarly oriented real surface and not overlap."):_L("Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."));
-                info->Wrap(FromDIP(500));info->Enable(mode==2||mode==3);dialog.Layout();
+                info->Wrap(FromDIP(500));info->Enable(mode==2||mode==3);visual->refresh();dialog.Layout();
             };
             operation->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){update();});
             auto select_class=[&](int mode){
@@ -2201,7 +2228,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const std::array<const char*,8> field_names={"entropy-sla-mini-gap","entropy-sla-mini-shaft","entropy-sla-mini-tip","entropy-sla-mini-upper-depth","entropy-sla-mini-lower-depth",
                 "entropy-sla-mini-lower-tip","entropy-sla-mini-upper-head","entropy-sla-mini-lower-head"};
             for(size_t i=0;i<fields.size();++i){input->Add(new wxStaticText(&dialog,wxID_ANY,labels[i]),0,wxALIGN_CENTER_VERTICAL);fields[i]=new wxTextCtrl(&dialog,wxID_ANY,defaults[i]);fields[i]->SetName(field_names[i]);input->Add(fields[i],1,wxEXPAND);}
-            layout->Add(input,0,wxEXPAND|wxALL,FromDIP(7));
+            auto* visual=new resin_ui::ToolDiagram(&dialog,"mini",[&]{
+                std::vector<double> values;for(auto* field:fields)values.push_back(resin_ui::read_numeric(field));return values;
+            });
+            auto* parameters=new wxWrapSizer(wxHORIZONTAL);parameters->Add(input,0,wxALL,FromDIP(7));parameters->Add(visual,0,wxALL,FromDIP(7));
+            layout->Add(parameters,0,wxEXPAND|wxALL,FromDIP(4));
+            for(auto* field:fields)field->Bind(wxEVT_TEXT,[&](wxCommandEvent& e){visual->refresh();e.Skip();});
             auto* status=new wxStaticText(&dialog,wxID_ANY,metadata_valid?_L("Saved miniature supports")+wxString::Format(": %llu",static_cast<unsigned long long>(existing.size())):_L("Invalid saved miniature supports. Clear or repair their settings."));
             status->SetName("entropy-sla-mini-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(7));
             if(!ready)layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Generate and verify native supports before adding miniature supports. Saved requests can still be cleared.")),0,wxEXPAND|wxALL,FromDIP(7));
@@ -2251,7 +2283,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             load_saved->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                 if(!can_choose())return;loaded_saved=saved_choice->GetSelection();const auto& r=existing[size_t(loaded_saved)];
                 const std::array<double,8> values={r.max_gap,r.shaft_diameter,r.tip_diameter,r.upper_penetration,r.lower_penetration,r.lower_tip_diameter,r.upper_head_length,r.lower_head_length};
-                for(size_t i=0;i<values.size();++i)fields[i]->ChangeValue(wxString::Format("%.17g",values[i]));
+                for(size_t i=0;i<values.size();++i)fields[i]->ChangeValue(wxString::Format("%.17g",values[i]));visual->refresh();
                 list->Clear();candidates.clear();apply->Disable();
                 const auto* now=current();replace_saved->Enable(now&&now->miniature_base_support_mesh());
                 status->SetLabel(_L("Selected miniature dimensions loaded; changing fields does not change the project."));
@@ -2376,7 +2408,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 grid->Add(new wxStaticText(&dialog,wxID_ANY,labels[i]),0,wxALIGN_CENTER_VERTICAL);
                 fields[i]=new wxTextCtrl(&dialog,wxID_ANY,defaults[i]);fields[i]->SetName(names[i]);grid->Add(fields[i],1,wxEXPAND);
             }
-            layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(6));
+            auto* visual=new resin_ui::ToolDiagram(&dialog,"mini",[&]{
+                std::vector<double> values;for(auto* field:fields)values.push_back(resin_ui::read_numeric(field));return values;
+            });
+            auto* parameters=new wxWrapSizer(wxHORIZONTAL);parameters->Add(grid,0,wxALL,FromDIP(6));parameters->Add(visual,0,wxALL,FromDIP(6));
+            layout->Add(parameters,0,wxEXPAND|wxALL,FromDIP(4));
+            for(auto* field:fields)field->Bind(wxEVT_TEXT,[&](wxCommandEvent& e){visual->refresh();e.Skip();});
             auto* action=new wxButton(&dialog,wxID_ANY,_L("Find cross-model candidates"));action->SetName("entropy-sla-cross-mini-find");layout->Add(action,0,wxEXPAND|wxALL,FromDIP(6));
             auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Review actual current-plate geometry."));status->SetName("entropy-sla-cross-mini-status");
             status->Wrap(FromDIP(610));layout->Add(status,0,wxEXPAND|wxALL,FromDIP(6));
@@ -2605,11 +2642,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto selected=[&]()->const sla::PedestalSizeInspection*{
                 const int i=select->GetSelection();return i>=0&&size_t(i)<report.bases.size()?&report.bases[size_t(i)]:nullptr;
             };
+            auto* visual=new resin_ui::ToolDiagram(&dialog,"base-size",[&]{
+                const auto* b=selected();if(!b)return std::vector<double>{};
+                return std::vector<double>{b->nominal_diameter*diameter->GetValue()/100.,b->nominal_height*height->GetValue()/100.,b->top_diameter,b->pillar_diameter,double(shape->GetSelection()),boss_height->GetValue(),boss_diameter->GetValue()};
+            });
+            layout->Insert(layout->GetItemCount()-1,visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
             auto current_request=[&](const sla::CrossbraceAxisKey& axis)->const sla::CrossbraceWidthOverride*{
                 for(const auto& r:entries)if(r.axis==axis&&((r.base_diameter_percent&&r.base_height_percent)||r.boss_height_cmm))return &r;return nullptr;
             };
             auto update=[&](){
-                const auto* b=selected();diameter->Enable(b!=nullptr);height->Enable(b!=nullptr);shape->Enable(b!=nullptr);boss_height->Enable(b!=nullptr);boss_diameter->Enable(b&&boss_height->GetValue()>0.);
+                visual->refresh();const auto* b=selected();diameter->Enable(b!=nullptr);height->Enable(b!=nullptr);shape->Enable(b!=nullptr);boss_height->Enable(b!=nullptr);boss_diameter->Enable(b&&boss_height->GetValue()>0.);
                 const bool any=std::any_of(entries.begin(),entries.end(),[](const auto& r){return r.base_diameter_percent||r.base_height_percent||r.boss_height_cmm;});
                 restore_all->Enable(any);restore->Enable(b&&current_request(b->axis));
                 if(!b){apply->Disable();preview->SetLabel(_L("No verified independent pedestal selected."));return;}
@@ -2760,11 +2802,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             row->Add(apply,0,wxALL,FromDIP(3));row->Add(restore,0,wxALL,FromDIP(3));row->Add(restore_all,0,wxALL,FromDIP(3));
             row->AddStretchSpacer();row->Add(new wxButton(&dialog,wxID_CANCEL,_L("Cancel")),0,wxALL,FromDIP(3));layout->Add(row,0,wxEXPAND|wxALL,FromDIP(5));
             const auto selected=[&]()->const Choice*{const int i=choice->GetSelection();return i>=0&&size_t(i)<contacts.size()?&contacts[size_t(i)]:nullptr;};
+            auto* visual=new resin_ui::ToolDiagram(&dialog,"head-width",[&]{
+                if(!selected())return std::vector<double>{};
+                return std::vector<double>{resin_ui::read_numeric(width),connector_lower->GetValue(),connector_upper->GetValue(),double(tip_shape->GetSelection())};
+            });
+            layout->Insert(layout->GetItemCount()-1,visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
             const auto stored_width=[&](const Vec3d& local)->const sla::HeadWidthRequest*{
                 for(const auto& r:requests)if((r.contact-local).norm()<.005)return &r;return nullptr;
             };
             auto update=[&](){
-                const auto* c=selected();const bool editable=c&&ready&&manual&&metadata_valid&&!conflict;
+                visual->refresh();const auto* c=selected();const bool editable=c&&ready&&manual&&metadata_valid&&!conflict;
                 width->Enable(editable);tip_shape->Enable(editable);connector_lower->Enable(editable);connector_upper->Enable(editable);restore_all->Enable(!original.empty());
                 restore->Enable(c&&metadata_valid&&stored_width(c->local));
                 double w=0.;const bool valid=width->GetValue().ToDouble(&w)&&std::isfinite(w)&&w>=0.&&w<=5.;
@@ -3394,7 +3441,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto id=source->id();
             const auto holes=source->sla_drain_holes;
             wxDialog dialog(this,wxID_ANY,_L("Generate drain plugs on a new plate"),wxDefaultPosition,
-                FromDIP(wxSize(540,480)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                FromDIP(wxSize(540,620)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-drain-plugs-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
             auto* help=new wxStaticText(&dialog,wxID_ANY,_L("Select saved holes. Trial plugs are generated at physical size on a new plate. Use matching tapers or conservative cylinders. Radial clearance also accounts for polygonal facets; verify fit and cure shrinkage before use."));
@@ -3419,6 +3466,17 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             taper->SetName("entropy-sla-drain-plug-match-taper");
             taper->Enable(std::any_of(holes.begin(),holes.end(),[](const auto& h){return h.tapered();}));
             layout->Add(taper,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* visual=new resin_ui::ToolDiagram(&dialog,"plug",[&]{
+                for(size_t i=0;i<holes.size();++i)if(list->IsChecked(unsigned(i))){
+                    const auto& h=holes[i];return std::vector<double>{2.*h.radius,2.*h.inner_radius(),resin_ui::read_numeric(clear),resin_ui::read_numeric(length),taper->GetValue()?1.:0.};
+                }
+                return std::vector<double>{};
+            });
+            layout->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            clear->Bind(wxEVT_TEXT,[&](wxCommandEvent&){visual->refresh();});
+            length->Bind(wxEVT_TEXT,[&](wxCommandEvent&){visual->refresh();});
+            taper->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){visual->refresh();});
+            list->Bind(wxEVT_CHECKLISTBOX,[&](wxCommandEvent&){visual->refresh();});
             auto* taper_hint=new wxStaticText(&dialog,wxID_ANY,_L("The tip uses the radius at the selected insertion length. Unchecked: smallest-bore cylindrical trial plugs. Ordinary holes remain cylindrical."));
             taper_hint->Wrap(FromDIP(480));layout->Add(taper_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(8));
             layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
@@ -7302,66 +7360,79 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             wxDialog dialog(this,wxID_ANY,_L("Variable layer SLA analysis"),wxDefaultPosition,FromDIP(wxSize(850,690)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-variable-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
-            auto* help=new wxStaticText(&dialog,wxID_ANY,_L("One physical Z schedule for models, hollow cavities, drain holes, supports and pads. Geometry analysis only; not calibrated exposure, laser power or a printer job."));
-            help->Wrap(FromDIP(680));layout->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
-            auto* capacity=new wxStaticText(&dialog,wxID_ANY,_L("Variable geometry limits: planning 1M triangle profiles, sections 120M triangle-layer work and 12,000 layers. Over-limit geometry is refused, not simplified. Fixed LCD slicing is unchanged."));
-            capacity->Wrap(FromDIP(680));layout->Add(capacity,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(6));
+            // The parameter region has its own scroll viewport. It must never consume
+            // the result page's useful height on a 768px desktop.
+            auto* parameters=new wxScrolledWindow(&dialog,wxID_ANY,wxDefaultPosition,dialog.FromDIP(wxSize(-1,192)),wxVSCROLL|wxHSCROLL);
+            parameters->SetName("entropy-sla-variable-parameter-viewport");
+            parameters->SetScrollRate(FromDIP(10),FromDIP(10));
+            auto* parameter_layout=new wxBoxSizer(wxVERTICAL);parameters->SetSizer(parameter_layout);
+            auto* help=new wxStaticText(parameters,wxID_ANY,_L("One physical Z schedule for models, hollow cavities, drain holes, supports and pads. Geometry analysis only; not calibrated exposure, laser power or a printer job."));
+            help->Wrap(FromDIP(680));parameter_layout->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* capacity=new wxStaticText(parameters,wxID_ANY,_L("Variable geometry limits: planning 1M triangle profiles, sections 120M triangle-layer work and 12,000 layers. Over-limit geometry is refused, not simplified. Fixed LCD slicing is unchanged."));
+            capacity->Wrap(FromDIP(680));parameter_layout->Add(capacity,0,wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(6));
             auto* heights=new wxWrapSizer(wxHORIZONTAL);
             auto text=[&](wxBoxSizer* row,const wxString& label,const wxString& value,const char* name){
                 auto* pair=new wxBoxSizer(wxHORIZONTAL);
-                pair->Add(new wxStaticText(&dialog,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
-                auto* control=new wxTextCtrl(&dialog,wxID_ANY,value,wxDefaultPosition,FromDIP(wxSize(65,-1)));
+                pair->Add(new wxStaticText(parameters,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
+                auto* control=new wxTextCtrl(parameters,wxID_ANY,value,wxDefaultPosition,FromDIP(wxSize(65,-1)));
                 control->SetName(name);pair->Add(control,0,wxALL,FromDIP(3));row->Add(pair,0,wxALIGN_CENTER_VERTICAL);return control;
             };
             auto* minimum=text(heights,_L("Minimum layer height (mm)"),"0.025","entropy-sla-variable-min");
             auto* maximum=text(heights,_L("Maximum layer height (mm)"),"0.15","entropy-sla-variable-max");
             auto* base=text(heights,_L("Adhesion height (mm)"),"0.05","entropy-sla-variable-base");
             auto* first=text(heights,_L("First layer height (mm)"),"0.05","entropy-sla-variable-first");
-            layout->Add(heights,0,wxEXPAND|wxALL,FromDIP(3));
-            auto* detail_heights=new wxStaticText(&dialog,wxID_ANY,_L("Allowed heights: 0.025 / 0.03 / 0.05 / 0.10 / 0.15 mm."));
-            layout->Add(detail_heights,0,wxLEFT|wxRIGHT,FromDIP(8));
+            parameter_layout->Add(heights,0,wxEXPAND|wxALL,FromDIP(3));
+            auto* detail_heights=new wxStaticText(parameters,wxID_ANY,_L("Allowed heights: 0.025 / 0.03 / 0.05 / 0.10 / 0.15 mm."));
+            parameter_layout->Add(detail_heights,0,wxLEFT|wxRIGHT,FromDIP(8));
             auto* settings=new wxWrapSizer(wxHORIZONTAL);
-            auto spin=[&](wxBoxSizer* row,const wxString& label,int min,int max,int value,const char* name){
+            auto spin=[&](wxBoxSizer* row,const wxString& label,int min,int max,int value,const char* name,wxWindow* host=nullptr){
+                if(!host)host=parameters;
                 auto* pair=new wxBoxSizer(wxHORIZONTAL);
-                pair->Add(new wxStaticText(&dialog,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
-                auto* ctl=new wxSpinCtrl(&dialog,wxID_ANY,wxString::Format("%d",value),wxDefaultPosition,FromDIP(wxSize(75,-1)),wxSP_ARROW_KEYS,min,max,value);
+                pair->Add(new wxStaticText(host,wxID_ANY,label),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
+                auto* ctl=new wxSpinCtrl(host,wxID_ANY,wxString::Format("%d",value),wxDefaultPosition,FromDIP(wxSize(75,-1)),wxSP_ARROW_KEYS,min,max,value);
                 ctl->SetName(name);pair->Add(ctl,0,wxALL,FromDIP(3));row->Add(pair,0,wxALIGN_CENTER_VERTICAL);return ctl;
             };
             auto* quality=spin(settings,_L("Geometry quality (%)"),0,100,65,"entropy-sla-variable-quality");
             auto* adhesion=spin(settings,_L("Adhesion layers"),0,100,3,"entropy-sla-variable-adhesion");
             auto* smoothing=spin(settings,_L("Smoothing radius"),0,16,2,"entropy-sla-variable-smoothing");
-            auto* keep=new wxCheckBox(&dialog,wxID_ANY,_L("Preserve finest local height"));keep->SetValue(true);
+            auto* keep=new wxCheckBox(parameters,wxID_ANY,_L("Preserve finest local height"));keep->SetValue(true);
             keep->SetName("entropy-sla-variable-keep");settings->Add(keep,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
-            layout->Add(settings,0,wxEXPAND|wxALL,FromDIP(3));
-            layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Manual zones: bottom, top, height (mm), one per line; leave empty for automatic.")),0,wxLEFT|wxRIGHT,FromDIP(8));
-            auto* zones=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(540,42)),wxTE_MULTILINE);
-            zones->SetName("entropy-sla-variable-zones");layout->Add(zones,0,wxEXPAND|wxALL,FromDIP(5));
-            auto* actions=new wxWrapSizer(wxHORIZONTAL);
-            auto* calculate=new wxButton(&dialog,wxID_ANY,_L("Calculate actual variable sections"));calculate->SetName("entropy-sla-variable-calculate");
-            actions->Add(calculate,0,wxALL,FromDIP(4));
-            auto* cancel_calculation=new wxButton(&dialog,wxID_ANY,_L("Cancel variable calculation"));cancel_calculation->SetName("entropy-sla-variable-cancel");cancel_calculation->Enable(false);
-            auto* layer=spin(actions,_L("Layer"),1,1,1,"entropy-sla-variable-layer");layer->Enable(false);
-            auto* spacing=text(actions,_L("Hatch spacing (mm)"),"0.5","entropy-sla-variable-spacing");
-            auto* angle=text(actions,_L("Hatch angle (degrees)"),"0","entropy-sla-variable-angle");
-            auto* alternate=new wxCheckBox(&dialog,wxID_ANY,_L("Alternate hatch orientation by 90° each layer"));alternate->SetValue(false);
+            parameter_layout->Add(settings,0,wxEXPAND|wxALL,FromDIP(3));
+            parameter_layout->Add(new wxStaticText(parameters,wxID_ANY,_L("Manual zones: bottom, top, height (mm), one per line; leave empty for automatic.")),0,wxLEFT|wxRIGHT,FromDIP(8));
+            auto* zones=new wxTextCtrl(parameters,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(540,42)),wxTE_MULTILINE);
+            zones->SetName("entropy-sla-variable-zones");parameter_layout->Add(zones,0,wxEXPAND|wxALL,FromDIP(5));
+            auto* path_options=new wxWrapSizer(wxHORIZONTAL);
+            auto* spacing=text(path_options,_L("Hatch spacing (mm)"),"0.5","entropy-sla-variable-spacing");
+            auto* angle=text(path_options,_L("Hatch angle (degrees)"),"0","entropy-sla-variable-angle");
+            auto* alternate=new wxCheckBox(parameters,wxID_ANY,_L("Alternate hatch orientation by 90° each layer"));alternate->SetValue(false);
             alternate->SetName("entropy-sla-variable-alternate");
-            layout->Add(actions,0,wxEXPAND|wxALL,FromDIP(3));
-            auto* progress_row=new wxBoxSizer(wxHORIZONTAL);
-            auto* geometry_progress=new wxGauge(&dialog,wxID_ANY,100,wxDefaultPosition,FromDIP(wxSize(240,14)));geometry_progress->SetName("entropy-sla-variable-progress-gauge");geometry_progress->SetValue(0);
-            progress_row->Add(geometry_progress,1,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));progress_row->Add(cancel_calculation,0,wxALL,FromDIP(3));layout->Add(progress_row,0,wxEXPAND|wxALL,FromDIP(3));
+            parameter_layout->Add(path_options,0,wxEXPAND|wxALL,FromDIP(3));
             auto* fill_options=new wxWrapSizer(wxHORIZONTAL);
             wxArrayString fill_modes;fill_modes.Add(_L("Clipped hatch"));fill_modes.Add(_L("Concentric inward-offset geometry"));fill_modes.Add(_L("Cross-grid fill"));
-            auto* fill_mode=new wxChoice(&dialog,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(165,-1)),fill_modes);fill_mode->SetSelection(0);
+            auto* fill_mode=new wxChoice(parameters,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(165,-1)),fill_modes);fill_mode->SetSelection(0);
             fill_mode->SetName("entropy-sla-variable-mode");fill_options->Add(fill_mode,0,wxALL,FromDIP(3));fill_options->Add(alternate,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
             auto* contour_passes=spin(fill_options,_L("Contour passes (0–10)"),0,10,1,"entropy-sla-variable-contour-passes");
             auto* contour_gap=text(fill_options,_L("Contour gap (mm)"),"0.4","entropy-sla-variable-contour-gap");
-            contour_gap->Enable(false);layout->Add(fill_options,0,wxEXPAND|wxALL,FromDIP(3));
+            contour_gap->Enable(false);parameter_layout->Add(fill_options,0,wxEXPAND|wxALL,FromDIP(3));
             auto* fine_options=new wxWrapSizer(wxHORIZONTAL);
             auto* density=spin(fine_options,_L("Fill density (%)"),5,100,100,"entropy-sla-variable-density");
             auto* short_threshold=text(fine_options,_L("Short fill threshold (mm, zero disables)"),"0","entropy-sla-variable-short");
             auto* first_passes=spin(fine_options,_L("First layer geometric passes (1–10)"),1,10,1,"entropy-sla-variable-first-passes");
-            layout->Add(fine_options,0,wxEXPAND|wxALL,FromDIP(3));
-            auto* legend=new wxStaticText(&dialog,wxID_ANY,_L("Chart: cyan layer height, gold merged area, magenta selected Z. Preview: gold model, magenta support, green pad, cyan fill."));legend->Wrap(FromDIP(680));layout->Add(legend,0,wxALL,FromDIP(4));
+            parameter_layout->Add(fine_options,0,wxEXPAND|wxALL,FromDIP(3));
+            // Use a bounded viewport, even when the wrap sizers need more rows.
+            parameters->SetMinSize(FromDIP(wxSize(480,192)));
+            parameter_layout->Layout();parameters->FitInside();
+            layout->Add(parameters,0,wxEXPAND|wxALL,FromDIP(3));
+            auto* actions=new wxWrapSizer(wxHORIZONTAL);
+            auto* calculate=new wxButton(&dialog,wxID_ANY,_L("Calculate actual variable sections"));calculate->SetName("entropy-sla-variable-calculate");
+            actions->Add(calculate,0,wxALL,FromDIP(3));
+            auto* cancel_calculation=new wxButton(&dialog,wxID_ANY,_L("Cancel variable calculation"));cancel_calculation->SetName("entropy-sla-variable-cancel");cancel_calculation->Enable(false);
+            auto* layer=spin(actions,_L("Layer"),1,1,1,"entropy-sla-variable-layer",&dialog);layer->Enable(false);
+            actions->Add(cancel_calculation,0,wxALL,FromDIP(3));
+            layout->Add(actions,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(3));
+            auto* geometry_progress=new wxGauge(&dialog,wxID_ANY,100,wxDefaultPosition,FromDIP(wxSize(240,10)));geometry_progress->SetName("entropy-sla-variable-progress-gauge");geometry_progress->SetValue(0);
+            layout->Add(geometry_progress,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(6));
+            auto* legend=new wxStaticText(&dialog,wxID_ANY,_L("Chart: cyan layer height, gold merged area, magenta selected Z. Preview: gold model, magenta support, green pad, cyan fill."));legend->Wrap(FromDIP(790));layout->Add(legend,0,wxALL,FromDIP(4));
             // Keep the real high-resolution chart and preview, but don't force
             // both on-screen above the export controls on a small monitor.
             auto* analysis_book=new wxNotebook(&dialog,wxID_ANY);analysis_book->SetName("entropy-sla-variable-visual-pages");
@@ -8681,6 +8752,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* spacing=new wxTextCtrl(&confirm,wxID_ANY,"1.5");
             spacing->SetName("entropy-sla-island-contact-spacing");settings->Add(spacing,1,wxEXPAND);
             settings->AddGrowableCol(1);content->Add(settings,0,wxEXPAND|wxALL,FromDIP(10));
+            auto* visual=new resin_ui::ToolDiagram(&confirm,"island",[&]{return std::vector<double>{double(contact_count->GetValue()),resin_ui::read_numeric(spacing),weak_mode->GetValue()?1.:0.,resin_ui::read_numeric(weak_ratio)};});
+            content->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            contact_count->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent& e){visual->refresh();e.Skip();});
+            spacing->Bind(wxEVT_TEXT,[&](wxCommandEvent& e){visual->refresh();e.Skip();});
+            weak_ratio->Bind(wxEVT_TEXT,[&](wxCommandEvent& e){visual->refresh();e.Skip();});
+            weak_mode->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent& e){visual->refresh();e.Skip();});
             auto* recalc=new wxButton(&confirm,wxID_ANY,_L("Recalculate verified contacts"));
             recalc->SetName("entropy-sla-island-recalculate");content->Add(recalc,0,wxALL|wxALIGN_RIGHT,FromDIP(8));
             auto* buttons = new wxBoxSizer(wxHORIZONTAL);

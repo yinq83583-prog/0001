@@ -46266,3 +46266,87 @@ msgstr "截面与路径预览"
 
 msgid "Detailed report"
 msgstr "详细报告"
+
+msgid "Requested square side"
+msgstr "请求方形边长"
+
+msgid "Requested base diameter"
+msgstr "请求底座直径"
+
+msgid "Requested base height"
+msgstr "请求底座高度"
+
+msgid "Requested boss height"
+msgstr "请求凸台高度"
+
+msgid "Lower diameter: automatic"
+msgstr "下端直径：自动"
+
+msgid "Upper diameter: automatic"
+msgstr "上端直径：自动"
+
+msgid "Lower connecting diameter"
+msgstr "下端连接直径"
+
+msgid "Upper connecting diameter"
+msgstr "上端连接直径"
+
+msgid "Maximum gap"
+msgstr "最大跨度"
+
+msgid "Miniature shaft diameter"
+msgstr "微型支撑杆直径"
+
+msgid "Upper / lower tip diameter"
+msgstr "上/下尖端直径"
+
+msgid "Delete selected contacts"
+msgstr "删除所选接触点"
+
+msgid "X offset"
+msgstr "X 偏移"
+
+msgid "Y offset"
+msgstr "Y 偏移"
+
+msgid "Rotation angle"
+msgstr "旋转角度"
+
+msgid "Contact layout scale"
+msgstr "接触点布局缩放"
+
+msgid "Hole entry diameter"
+msgstr "孔入口直径"
+
+msgid "Radial plug clearance"
+msgstr "塞子径向间隙"
+
+msgid "Maximum plug length"
+msgstr "最大塞子长度"
+
+msgid "Illustrative operands"
+msgstr "示意运算对象"
+
+msgid "Illustrative slice topology"
+msgstr "切片拓扑示意"
+
+msgid "Enforced regions only"
+msgstr "仅强制区域"
+
+msgid "Automatic with exclusions"
+msgstr "自动并排除阻挡区"
+
+msgid "Enforcer volumes"
+msgstr "强制区域数量"
+
+msgid "Blocker volumes"
+msgstr "阻挡区域数量"
+
+msgid "Maximum contacts per island"
+msgstr "每个孤岛最大接触点数"
+
+msgid "Minimum XY contact spacing"
+msgstr "最小 XY 接触点间距"
+
+msgid "Minimum layer contact"
+msgstr "最小层接触比例"

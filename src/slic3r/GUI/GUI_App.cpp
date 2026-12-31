@@ -388,6 +388,15 @@ class MainFrame;
 
 // Record only the visible synthetic GUI-smoke fixture on Windows. This is
 // optional diagnostic evidence: no generated mockup / no user's model data.
+static bool entropy_check_tool_diagram(wxWindow* parent,const char* kind,const char* label)
+{
+    auto* view=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-resin-tool-diagram-"+wxString::FromUTF8(kind),parent));
+    if(!view||!view->GetBitmap().IsOk()||!view->IsShownOnScreen())return false;
+    const auto image=view->GetBitmap().ConvertToImage();
+    if(!image.IsOk()||image.GetWidth()<100||image.GetHeight()<60)return false;
+    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native tool parameter schematic "<<label;
+    return true;
+}
 static void entropy_capture_gui_fixture(wxWindow* window,const char* label)
 {
 #ifdef __WXMSW__
@@ -2565,6 +2574,7 @@ void GUI_App::post_init()
                             CallAfter([configured] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-solid-boolean-dialog"));
                                 if(!dialog)return;
+                                if(!entropy_check_tool_diagram(dialog,"boolean","boolean")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* a=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-boolean-first",dialog));
                                 auto* b=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-boolean-second",dialog));
                                 auto* op=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-boolean-operation",dialog));
@@ -3705,6 +3715,7 @@ void GUI_App::post_init()
                             timer->Stop();auto handled=std::make_shared<bool>(false);
                             CallAfter([handled,manual,slope=*mini_slope_phase,asymmetric=*mini_asymmetric_phase]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-mini-dialog"));if(!dialog)return;
+                                if(!entropy_check_tool_diagram(dialog,"mini","miniature support")){dialog->EndModal(wxID_CANCEL);return;}
                                 if(slope){
                                     auto* upper=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-mini-upper-depth",dialog));
                                     auto* lower=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-mini-lower-depth",dialog));
@@ -4023,6 +4034,7 @@ void GUI_App::post_init()
                                 timer->Stop();auto handled=std::make_shared<bool>(false);
                                 CallAfter([handled,restore,index,dp,hp,requested_shape,bh,bd]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-base-sizes-dialog"));if(!dialog)return;
+                                if(!entropy_check_tool_diagram(dialog,"base-size","base size")){dialog->EndModal(wxID_CANCEL);return;}
                                     auto* choice=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-base-choice",dialog));
                                     auto* apply=wxWindow::FindWindowByName(restore?"entropy-sla-base-restore":"entropy-sla-base-apply",dialog);
                                     auto* diameter=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-base-diameter-percent",dialog));
@@ -4153,6 +4165,7 @@ void GUI_App::post_init()
                                 timer->Stop();auto handled=std::make_shared<bool>(false);
                                 CallAfter([handled,restore,w=*individual_head_requested]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-head-widths-dialog"));if(!dialog)return;
+                                if(!entropy_check_tool_diagram(dialog,"head-width","contact head width")){dialog->EndModal(wxID_CANCEL);return;}
                                     auto* select=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-head-choice",dialog));
                                     auto* field=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-head-width",dialog));
                                     auto* preview=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-head-width-preview",dialog));
@@ -4689,6 +4702,7 @@ void GUI_App::post_init()
                                 timer->Stop();auto handled=std::make_shared<bool>(false);
                                 CallAfter([handled]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-slice-mode-dialog"));if(!dialog)return;
+                                if(!entropy_check_tool_diagram(dialog,"slice-mode","slicing mode")){dialog->EndModal(wxID_CANCEL);return;}
                                     auto* mode=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-slice-mode-choice",dialog));
                                     if(mode&&mode->GetCount()==4&&mode->GetSelection()==0){mode->SetSelection(2);*handled=true;dialog->EndModal(wxID_OK);}
                                     else dialog->EndModal(wxID_CANCEL);
@@ -4716,6 +4730,7 @@ void GUI_App::post_init()
                                 timer->Stop();auto handled=std::make_shared<bool>(false);
                                 CallAfter([handled]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-regions-dialog"));if(!dialog)return;
+                                if(!entropy_check_tool_diagram(dialog,"region","support regions")){dialog->EndModal(wxID_CANCEL);return;}
                                     auto* add=wxWindow::FindWindowByName("entropy-sla-add-enforcer-box",dialog);
                                     if(add&&add->IsEnabled()){wxCommandEvent click(wxEVT_BUTTON,add->GetId());click.SetEventObject(add);add->GetEventHandler()->ProcessEvent(click);*handled=dialog->GetReturnCode()==add->GetId();}
                                     if(!*handled&&dialog->IsModal())dialog->EndModal(wxID_CANCEL);
@@ -4773,6 +4788,7 @@ void GUI_App::post_init()
                                 timer->Stop();auto handled=std::make_shared<bool>(false);
                                 CallAfter([handled,values]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-branch-profile-dialog"));if(!dialog)return;
+                                if(!entropy_check_tool_diagram(dialog,"branch","object branching")){dialog->EndModal(wxID_CANCEL);return;}
                                     auto* mode=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-branch-profile-mode",dialog));
                                     if(!mode||mode->GetCount()!=3||mode->GetSelection()!=0){dialog->EndModal(wxID_CANCEL);return;}
                                     mode->SetSelection(2);
@@ -4881,6 +4897,7 @@ void GUI_App::post_init()
                             const auto count_before=models.size();auto checked=std::make_shared<bool>(false);
                             timer->Stop();CallAfter([checked,view,expected=audit.review.candidates.size(),solid_text]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-cross-mini-dialog"));if(!dialog)return;
+                                if(!entropy_check_tool_diagram(dialog,"mini","cross model miniature")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* find=wxWindow::FindWindowByName("entropy-sla-cross-mini-find",dialog);
                                 auto* list=dynamic_cast<wxListBox*>(wxWindow::FindWindowByName("entropy-sla-cross-mini-list",dialog));
                                 auto* details=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-cross-mini-details",dialog));
@@ -5700,6 +5717,7 @@ void GUI_App::post_init()
                             CallAfter([configured] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-drain-plugs-dialog"));
                                 if (!dialog) return;
+                                if(!entropy_check_tool_diagram(dialog,"plug","drain plugs")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* list=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-drain-plug-selection",dialog));
                                 auto* clear=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-plug-clearance",dialog));
                                 auto* length=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-drain-plug-length",dialog));
@@ -9103,6 +9121,7 @@ void GUI_App::post_init()
                             CallAfter([checked,delta]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-editor"));
                                 if(!dialog)return;
+                                if(!entropy_check_tool_diagram(dialog,"contact-edit","contact editor")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* list=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-contact-list",dialog));
                                 auto* operation=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-contact-operation",dialog));
                                 bool all=list && list->GetCount()==2 && operation && operation->GetCount()==4;
@@ -9311,6 +9330,7 @@ void GUI_App::post_init()
                             CallAfter([checked,layer=*layer,expected=plan.added_points]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-island-repair-confirm"));
                                 if(!dialog)return;
+                                if(!entropy_check_tool_diagram(dialog,"island","island contact plan")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* mode=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-repair-weak",dialog));
                                 auto* index=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-repair-weak-layer",dialog));
                                 auto* ratio=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-repair-weak-ratio",dialog));
@@ -10255,9 +10275,9 @@ void GUI_App::post_init()
                                             cyan|=r<100&&g>175&&b>175;gold|=r>200&&g>150&&b<100;
                                         }
                                     }
-                                    book->SetSelection(1);const bool preview_visible=book->GetSelection()==1&&preview->IsShownOnScreen();entropy_capture_gui_fixture(dialog,"laser-section-preview");
+                                    book->SetSelection(1);dialog->Layout();wxYield();const bool preview_visible=book->GetSelection()==1&&preview->IsShownOnScreen()&&book->GetPage(1)->GetClientSize().y>=dialog->FromDIP(160);entropy_capture_gui_fixture(dialog,"laser-section-preview");
                                     book->SetSelection(2);const bool detail_visible=book->GetSelection()==2&&detail->IsShownOnScreen();
-                                    book->SetSelection(0);const bool chart_visible=book->GetSelection()==0&&chart->IsShownOnScreen();entropy_capture_gui_fixture(dialog,"laser-layer-chart");
+                                    book->SetSelection(0);dialog->Layout();wxYield();const bool chart_visible=book->GetSelection()==0&&chart->IsShownOnScreen()&&book->GetPage(0)->GetClientSize().y>=chart->GetBitmap().GetHeight()+dialog->FromDIP(8);entropy_capture_gui_fixture(dialog,"laser-layer-chart");
                                     if(preview_visible&&detail_visible&&chart_visible&&chart->GetBitmap().IsOk()&&cyan&&gold&&csv->IsEnabled()&&vector_csv->IsEnabled()&&
                                        detail->GetValue().Contains(_L("Variable geometry layers")+wxString::Format(": %llu",static_cast<unsigned long long>(count)))&&
                                        detail->GetValue().Contains(_L("Hatch segments")+wxString::Format(": %llu",static_cast<unsigned long long>(hatches)))){

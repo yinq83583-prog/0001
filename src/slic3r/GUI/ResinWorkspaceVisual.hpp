@@ -12,6 +12,8 @@
 #include <string>
 #include <string_view>
 namespace Slic3r::GUI::resin_ui {
+// Modal live preset navigator; jumps to native editable fields.
+void show_parameter_atlas(wxWindow* parent);
 inline wxBitmapBundle glyph(const char* id, int dip=24)
 {
     struct Art {const char* id;const char* path;};
@@ -63,6 +65,7 @@ inline wxBitmapBundle glyph(const char* id, int dip=24)
         {"arc","M4 3h16v18H4Z M8 7h8 M8 11h8 M8 15h4 M14 17l4-4 M14 13v4h4"},
         {"config","M5 4h14 M5 12h14 M5 20h14 M8 2v4 M15 10v4 M10 18v4"},
         {"hub","M3 3h8v8H3Z M13 3h8v8h-8Z M3 13h8v8H3Z M13 13h8v8h-8Z"},
+        {"notes","M5 3h14v18H5Z M8 7h8 M8 11h8 M8 15h6"},
         {"geometry","M12 2l8 4v9l-8 4-8-4V6Z M4 6l8 4 8-4 M12 10v9 M12 21h10 M19 18l3 3-3 3"},
     };
     const char* path=art[0].path;

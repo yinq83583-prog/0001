@@ -46143,3 +46143,69 @@ msgstr "材料密度"
 
 msgid "Bottle cost"
 msgstr "瓶装成本"
+
+msgid "Resin visual parameter center"
+msgstr "光固化可视化参数中心"
+
+msgid "Select a parameter group to inspect its live native preset and diagram. Double-click a value to edit it in the original settings page."
+msgstr "选择参数组查看实时原生预设和示意图，双击数值即可进入原生设置页编辑。"
+
+msgid "Edit selected native parameter"
+msgstr "编辑所选参数"
+
+msgid "Native preset values"
+msgstr "原生预设数值"
+
+msgid "Current value"
+msgstr "当前值"
+
+msgid "Layer and slicing"
+msgstr "层厚与切片"
+
+msgid "Exposure limits"
+msgstr "曝光限制"
+
+msgid "X correction"
+msgstr "X 轴补偿"
+
+msgid "Y correction"
+msgstr "Y 轴补偿"
+
+msgid "Z correction"
+msgstr "Z 轴补偿"
+
+msgid "Normal exposure"
+msgstr "普通层曝光"
+
+msgid "Initial exposure"
+msgstr "首层曝光"
+
+msgid "Fast tilt time"
+msgstr "快速倾斜时间"
+
+msgid "Slow tilt time"
+msgstr "慢速倾斜时间"
+
+msgid "High viscosity tilt time"
+msgstr "高黏度倾斜时间"
+
+msgid "Delay before exposure"
+msgstr "曝光前等待"
+
+msgid "Delay after exposure"
+msgstr "曝光后等待"
+
+msgid "Delay to reflood"
+msgstr "回流等待"
+
+msgid "Critical angle"
+msgstr "临界角"
+
+msgid "Support points density"
+msgstr "支撑点密度"
+
+msgid "Maximum bridge length"
+msgstr "最大连接长度"
+
+msgid "Output precision"
+msgstr "输出精度"

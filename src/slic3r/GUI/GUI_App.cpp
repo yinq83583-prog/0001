@@ -1,3 +1,5 @@
+#include <wx/listctrl.h>
+#include <wx/listbox.h>
 #include "CloudProvider.hpp"
 #include "ExportPresetBundleDialog.hpp"
 #include "ICloudServiceAgent.hpp"
@@ -9958,10 +9960,32 @@ void GUI_App::post_init()
                                 if(!panel||panel->IsShown())throw std::runtime_error("Resin category panels overlap");
                             }
                         }
-                        if(visual_tools!=36)throw std::runtime_error("Native resin tool registry count changed");
+                        if(visual_tools!=37)throw std::runtime_error("Native resin tool registry count changed");
                         switch_resin_workspace(false);verify_visibility(false);
                         switch_resin_workspace(true);verify_visibility(true);
-                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual six resin ribbon categories and 36 native action glyphs verified";
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual six resin ribbon categories and 37 native action glyphs verified";
+                        auto* atlas=wxWindow::FindWindowByName("entropy-resin-parameter-atlas-open",mainframe);
+                        if(!atlas)throw std::runtime_error("Missing native resin parameter center");
+                        auto atlas_ok=std::make_shared<bool>(false);
+                        CallAfter([atlas_ok]{
+                            auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-resin-parameter-atlas"));
+                            if(!dialog)return;
+                            auto* list=dynamic_cast<wxListBox*>(wxWindow::FindWindowByName("entropy-resin-atlas-groups",dialog));
+                            auto* values=dynamic_cast<wxListCtrl*>(wxWindow::FindWindowByName("entropy-resin-atlas-values",dialog));
+                            bool ok=list&&values&&list->GetCount()==18;
+                            if(ok)for(int group=0;group<18;++group){
+                                list->SetSelection(group);
+                                wxCommandEvent select(wxEVT_LISTBOX,list->GetId());select.SetEventObject(list);select.SetInt(group);list->GetEventHandler()->ProcessEvent(select);
+                                auto* bitmap=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-resin-atlas-diagram",dialog));
+                                if(!bitmap||!bitmap->GetBitmap().IsOk()||values->GetItemCount()==0){ok=false;break;}
+                                if(group==0){auto* tab=wxGetApp().get_tab(Preset::TYPE_SLA_PRINT);const auto* value=tab&&tab->get_config()?tab->get_config()->option("layer_height"):nullptr;if(!value||values->GetItemText(0,1)!=from_u8(value->serialize())){ok=false;break;}}
+                            }
+                            *atlas_ok=ok;dialog->EndModal(wxID_CANCEL);
+                        });
+                        wxCommandEvent open(wxEVT_BUTTON,atlas->GetId());open.SetEventObject(atlas);atlas->GetEventHandler()->ProcessEvent(open);
+                        if(!*atlas_ok)throw std::runtime_error("Native resin parameter center did not render 18 live groups");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real native resin visual parameter center rendered all 18 preset groups";
+
                     }
 
                     // Isolated test bank and synthetic CFG; never alter a real machine setting.

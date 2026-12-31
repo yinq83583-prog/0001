@@ -939,6 +939,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 m_plater->get_ui_job_worker().is_idle() &&
                 !m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false);
         };
+        auto* parameter_atlas=new wxButton(groups[SupportParameters],wxID_ANY,_L("Resin visual parameter center"));
+        parameter_atlas->SetName("entropy-resin-parameter-atlas-open");add_tool(parameter_atlas,SupportParameters,"design");
+        parameter_atlas->Bind(wxEVT_UPDATE_UI,[this](wxUpdateUIEvent& e){e.Enable(m_plater&&m_plater->printer_technology()==ptSLA);});
+        parameter_atlas->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){resin_ui::show_parameter_atlas(this);});
         auto* support_diagram=new wxButton(groups[SupportParameters],wxID_ANY,_L("Support parameter diagram"));
         support_diagram->SetName("entropy-sla-open-support-parameter-diagram");
         add_tool(support_diagram,SupportParameters,"diagram");

@@ -263,6 +263,13 @@ try {
                 $log -notmatch 'Workspace smoke: actual variable laser chart preview and report pages each visible' -or
                 $log -notmatch 'Workspace smoke: actual native tool parameter schematic boolean' -or
                 $log -notmatch 'Workspace smoke: actual structured laser process table edited native text and chart reviewed actual rows' -or
+                $log -notmatch 'Workspace smoke: actual native resin metric chart preflight' -or
+                $log -notmatch 'Workspace smoke: actual native resin metric chart mesh repair' -or
+                $log -notmatch 'Workspace smoke: actual native resin metric chart support quality' -or
+                $log -notmatch 'Workspace smoke: actual native resin metric chart contact class counts' -or
+                $log -notmatch 'Workspace smoke: actual native resin metric chart support solid counts' -or
+                $log -notmatch 'Workspace smoke: actual native resin metric chart manual brace requested geometry' -or
+                $log -notmatch 'Workspace smoke: actual native resin metric chart print report area' -or
                 $log -notmatch 'Workspace smoke: actual offline timing pages and known phase chart matched native report' -or
                 $log -notmatch 'Workspace smoke: actual laser machine reference coverage chart rendered from imported native fields' -or
                 $log -notmatch 'Workspace smoke: actual native tool parameter schematic slicing mode' -or

@@ -388,6 +388,14 @@ class MainFrame;
 
 // Record only the visible synthetic GUI-smoke fixture on Windows. This is
 // optional diagnostic evidence: no generated mockup / no user's model data.
+static bool entropy_check_report_chart(wxWindow* parent,const char* id,const char* label)
+{
+    auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName(wxString::FromUTF8(id),parent));
+    if(!chart||!chart->GetBitmap().IsOk()||!chart->IsShownOnScreen())return false;
+    const auto image=chart->GetBitmap().ConvertToImage();
+    if(!image.IsOk()||image.GetWidth()<200||image.GetHeight()<50)return false;
+    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native resin metric chart "<<label;return true;
+}
 static bool entropy_check_tool_diagram(wxWindow* parent,const char* kind,const char* label)
 {
     auto* view=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-resin-tool-diagram-"+wxString::FromUTF8(kind),parent));
@@ -1726,6 +1734,7 @@ void GUI_App::post_init()
                             CallAfter([checked,connections,internal,exact,exact_union,exact_batch,chain,merged_chain]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-print-report-dialog"));
                                 if(!dialog)return;
+                                if(!entropy_check_report_chart(dialog,"entropy-sla-report-area-chart","print report area")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* action=wxWindow::FindWindowByName("entropy-sla-plate-collision",dialog);
                                 auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-print-report-detail",dialog));
                                 if(action&&action->IsEnabled()&&detail) {
@@ -4377,6 +4386,7 @@ void GUI_App::post_init()
                                 timer->Stop();auto checked=std::make_shared<bool>(false);
                                 CallAfter([checked,selection]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-support-quality-dialog"));if(!dialog)return;
+                                if(!entropy_check_report_chart(dialog,"entropy-sla-quality-chart","support quality")){dialog->EndModal(wxID_CANCEL);return;}
                                     auto* members=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-support-member-choice",dialog));
                                     auto* apply=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-one-brace-apply",dialog));
                                     auto* percent=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-one-brace-percent",dialog));
@@ -5971,6 +5981,7 @@ void GUI_App::post_init()
                             timer->Stop();auto confirmed=std::make_shared<bool>(false);
                             CallAfter([confirmed]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-mesh-repair-dialog"));if(!dialog)return;
+                                if(!entropy_check_report_chart(dialog,"entropy-sla-mesh-repair-chart","mesh repair")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* mode=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-mesh-repair-mode",dialog));
                                 auto* preview=wxWindow::FindWindowByName("entropy-sla-mesh-repair-preview",dialog);
                                 auto* apply=wxWindow::FindWindowByName("entropy-sla-mesh-repair-apply",dialog);
@@ -6026,6 +6037,7 @@ void GUI_App::post_init()
                             timer->Stop();
                             CallAfter([confirmed,plate_number,boundary_edges]{
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-plate-preflight-dialog"));if(!dialog)return;
+                                if(!entropy_check_report_chart(dialog,"entropy-sla-preflight-chart","preflight")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* details=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-plate-preflight-details",dialog));
                                 if(details){
                                     const auto value=details->GetValue();
@@ -7492,6 +7504,7 @@ void GUI_App::post_init()
                                 wxGetApp().CallAfter([checked,first_index,second_index] {
                                     auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
                                     if(!edit)return;
+                                if(!entropy_check_report_chart(edit,"entropy-sla-manual-preview-bitmap","manual brace requested geometry")){edit->EndModal(wxID_CANCEL);return;}
                                     auto* operation=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
                                     auto* first=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-first",edit));
                                     auto* second=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-second",edit));
@@ -9050,6 +9063,7 @@ void GUI_App::post_init()
                                 auto handled=std::make_shared<bool>(false);
                                 CallAfter([handled,show_island,show_other]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-contact-classes-dialog"));if(!dialog)return;
+                                if(!entropy_check_report_chart(dialog,"entropy-sla-contact-class-chart","contact class counts")){dialog->EndModal(wxID_CANCEL);return;}
                                     auto* island=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-category-island-eye",dialog));
                                     auto* other=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-category-other-eye",dialog));
                                     if(island&&other&&island->GetLabel().Contains("(1)")&&other->GetLabel().Contains("(1)")){
@@ -9089,6 +9103,7 @@ void GUI_App::post_init()
                                 auto handled=std::make_shared<bool>(false);
                                 CallAfter([handled,mask,restore,grouped_counts=grouped.components]{
                                     auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-solid-classes-dialog"));if(!dialog)return;
+                                if(!entropy_check_report_chart(dialog,"entropy-sla-solid-class-chart","support solid counts")){dialog->EndModal(wxID_CANCEL);return;}
                                     bool all=true;
                                     for(size_t k=0;k<grouped_counts.size();++k){
                                         auto* box=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName(wxString::Format("entropy-sla-solid-class-%d",int(k)),dialog));

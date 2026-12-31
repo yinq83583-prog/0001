@@ -46524,3 +46524,33 @@ msgstr "未知字段"
 
 msgid "Edited fields"
 msgstr "已编辑字段"
+
+msgid "First position along axis"
+msgstr "第一轴位置"
+
+msgid "Second position along axis"
+msgstr "第二轴位置"
+
+msgid "Diameter relative to smaller pillar"
+msgstr "相对较细柱的直径"
+
+msgid "Original / proposed (per metric)"
+msgstr "原始 / 建议（各指标独立比较）"
+
+msgid "Merged layer area / disconnected area (mm²)"
+msgstr "合并层面积 / 断开区域面积（mm²）"
+
+msgid "No completed layer data"
+msgstr "没有已完成的层数据"
+
+msgid "Peak in each plotted layer bin"
+msgstr "每个绘图层区间内的峰值"
+
+msgid "Physical layer index"
+msgstr "物理层编号"
+
+msgid "Requested connection schematic; click Preview to verify actual geometry."
+msgstr "请求连接示意图；点击预览验证实际几何。"
+
+msgid "Resin and layer charts"
+msgstr "树脂用量与层图表"

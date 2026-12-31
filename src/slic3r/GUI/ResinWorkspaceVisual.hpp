@@ -7,6 +7,7 @@
 #include <wx/image.h>
 #include <wx/tooltip.h>
 #include <wx/dialog.h>
+#include <wx/scrolwin.h>
 #include <wx/dcmemory.h>
 #include <wx/statbmp.h>
 #include <wx/stattext.h>
@@ -14,6 +15,7 @@
 #include <wx/grid.h>
 #include <wx/msgdlg.h>
 #include <sstream>
+#include <tuple>
 #include <locale>
 #include <wx/sizer.h>
 #include <wx/display.h>
@@ -341,6 +343,20 @@ public:
             for(int i=0;i<count;++i){const double x=count==1?64:29+70.*i/(count-1);circle(x,35,2.5,cyan,true);line(x,36,x,91,cyan,2);}
             value(_L("Maximum contacts per island"),count,"",3);value(_L("Minimum XY contact spacing"),v(1)," mm",41);
             if(v(2)>0.5)value(_L("Minimum layer contact"),v(3),"%",79);
+        }else if(kind_=="brace"){
+            const double a=std::clamp(v(0),0.,100.),b=std::clamp(v(1),0.,100.),diam=std::clamp(v(2),0.,100.);
+            const int repeat=std::clamp(int(v(3)),1,5);const double step=v(4),joint=v(5),offset=v(6);
+            rect(18,12,7,96,cyanlight);rect(104,12,7,96,cyanlight);
+            for(int i=0;i<repeat;++i){
+                const double a2=a+step*i,b2=b+step*i;if(a2<0.||a2>100.||b2<0.||b2>100.)continue;
+                const double y1=108-.96*a2,y2=108-.96*b2;const int weight=std::clamp(int(diam/22.),1,5);
+                if(joint>0.){
+                    const double xj=25+(104-25)*std::clamp(joint/100.,0.,1.);
+                    const double yj=std::clamp(y1+(y2-y1)*joint/100.-offset*7.,7.,110.);
+                    line(25,y1,xj,yj,cyan,weight);line(xj,yj,104,y2,cyan,weight);circle(xj,yj,3.,amber,true);
+                }else line(25,y1,104,y2,cyan,weight);
+            }
+            value(_L("First position along axis"),a,"%",3);value(_L("Second position along axis"),b,"%",41);value(_L("Diameter relative to smaller pillar"),diam,"%",79);
         }else if(kind_=="drain"){
             const double entry=std::max(0.,v(0)),inner=std::max(0.,v(1)),depth=std::max(0.,v(2)),tilt=v(3);
             const double r1=std::clamp(entry*5.,4.,35.),r2=std::clamp(inner*5.,4.,35.);
@@ -433,7 +449,7 @@ inline wxBitmap metric_bars(wxWindow* parent,const std::vector<std::pair<wxStrin
     const double scale=size.x/680.;auto p=[&](double a){return int(std::lround(a*scale));};
     for(size_t i=0;i<data.size();++i){
         const int y=p(6+26*i);auto label=data[i].first;
-        while(label.size()>4&&dc.GetTextExtent(label).x>p(222))label=label.Left(label.size()-2)+"…";
+        while(label.size()>4&&dc.GetTextExtent(label).x>p(222))label=label.Left(label.size()-2)+"...";
         dc.DrawText(label,p(6),y);
         const auto value=data[i].second;
         if(!std::isfinite(value)||value<0.){dc.DrawText(_L("Unknown"),p(236),y);continue;}
@@ -443,5 +459,68 @@ inline wxBitmap metric_bars(wxWindow* parent,const std::vector<std::pair<wxStrin
         dc.DrawText(number,p(553),y);
     }
     dc.SelectObject(wxNullBitmap);return bitmap;
+}
+
+inline wxBitmap compare_metrics(wxWindow* parent,const std::vector<std::tuple<wxString,double,double>>& data)
+{
+    const auto size=parent->FromDIP(wxSize(680,22+int(34*std::max<size_t>(1,data.size()))));
+    wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
+    const auto bg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW),fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+    dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(parent->GetFont());
+    const double scale=size.x/680.;auto p=[&](double x){return int(std::lround(x*scale));};
+    const wxColour before(128,143,158),after(38,154,190);
+    dc.DrawText(_L("Original / proposed (per metric)"),p(8),p(2));
+    for(size_t i=0;i<data.size();++i){
+        const auto& [label,x,y]=data[i];const int row=p(22+34*i);
+        wxString clipped=label;while(clipped.size()>4&&dc.GetTextExtent(clipped).x>p(208))clipped=clipped.Left(clipped.size()-2)+"…";
+        dc.DrawText(clipped,p(6),row+p(7));
+        if(!std::isfinite(x)||!std::isfinite(y)||x<0.||y<0.){dc.DrawText(_L("Unknown"),p(222),row);continue;}
+        const double max=std::max({1.,x,y});
+        if(x>0.){dc.SetPen(wxPen(before));dc.SetBrush(wxBrush(before));dc.DrawRectangle(p(225),row,p(315*x/max),p(12));}
+        if(y>0.){dc.SetPen(wxPen(after));dc.SetBrush(wxBrush(after));dc.DrawRectangle(p(225),row+p(14),p(315*y/max),p(12));}
+        dc.DrawText(wxString::Format("%.0f / %.0f",x,y),p(548),row+p(7));
+    }
+    dc.SelectObject(wxNullBitmap);return bitmap;
+}
+inline wxBitmap area_plot(wxWindow* parent,const std::vector<std::pair<double,double>>& layers)
+{
+    const auto size=parent->FromDIP(wxSize(680,184));wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
+    const auto bg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW),fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+    dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(parent->GetFont());
+    const double scale=size.x/680.;auto p=[&](double a){return int(std::lround(a*scale));};
+    dc.DrawText(_L("Merged layer area / disconnected area (mm²)"),p(8),p(3));
+    if(layers.empty()){dc.DrawText(_L("No completed layer data"),p(10),p(45));dc.SelectObject(wxNullBitmap);return bitmap;}
+    double peak=1e-8;
+    for(const auto& [merged,island]:layers)if(std::isfinite(merged)&&std::isfinite(island))peak=std::max({peak,merged,island});
+    constexpr int bins_max=600;const size_t bins=std::min<size_t>(bins_max,layers.size());
+    dc.SetPen(wxPen(fg));dc.DrawLine(p(52),p(25),p(52),p(146));dc.DrawLine(p(52),p(146),p(663),p(146));
+    dc.DrawText(wxString::Format("%.2f",peak),p(4),p(26));dc.DrawText("0",p(29),p(130));
+    const wxColour blue(39,151,185),amber(218,149,43);
+    for(size_t i=0;i<bins;++i){
+        const size_t start=i*layers.size()/bins,end=(i+1)*layers.size()/bins;
+        double a=0.,b=0.;
+        for(size_t k=start;k<end;++k){if(std::isfinite(layers[k].first))a=std::max(a,layers[k].first);
+            if(std::isfinite(layers[k].second))b=std::max(b,layers[k].second);}
+        const int x=p(53+609.*i/std::max<size_t>(1,bins-1));
+        dc.SetPen(wxPen(blue));dc.DrawLine(x,p(146),x,p(146-117*a/peak));
+        if(b>0.){dc.SetPen(wxPen(amber,std::max(1,p(2))));dc.DrawLine(x,p(146),x,p(146-117*b/peak));}
+    }
+    dc.DrawText("1",p(52),p(149));dc.DrawText(wxString::Format("%llu",static_cast<unsigned long long>(layers.size())),p(615),p(149));
+    dc.DrawText(layers.size()>bins?_L("Peak in each plotted layer bin"):_L("Physical layer index"),p(200),p(165));
+    dc.SelectObject(wxNullBitmap);return bitmap;
+}
+
+inline wxStaticBitmap* metric_panel(wxWindow* parent,wxSizer* layout,const wxString& name,const wxBitmap& image,int height=150)
+{
+    auto* scroll=new wxScrolledWindow(parent,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
+    scroll->SetScrollRate(parent->FromDIP(8),parent->FromDIP(8));scroll->SetMinSize(parent->FromDIP(wxSize(420,height)));
+    auto* content=new wxBoxSizer(wxVERTICAL);scroll->SetSizer(content);
+    auto* chart=new wxStaticBitmap(scroll,wxID_ANY,image);chart->SetName(name);
+    content->Add(chart,0,wxALL,parent->FromDIP(2));scroll->FitInside();layout->Add(scroll,0,wxEXPAND|wxALL,parent->FromDIP(4));return chart;
+}
+inline void update_metric_panel(wxStaticBitmap* chart,const wxBitmap& image)
+{
+    chart->SetBitmap(image);
+    if(auto* scroll=dynamic_cast<wxScrolledWindow*>(chart->GetParent())){scroll->Layout();scroll->FitInside();}
 }
 }

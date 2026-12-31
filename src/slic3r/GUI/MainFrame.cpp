@@ -1441,6 +1441,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             wxDialog dialog(this,wxID_ANY,_L("SLA plate preflight"),wxDefaultPosition,FromDIP(wxSize(620,560)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-plate-preflight-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
+            resin_ui::metric_panel(&dialog,layout,"entropy-sla-preflight-chart",resin_ui::metric_bars(&dialog,{{_L("Checked source instances"),double(result.checked)},{_L("Unverified source instances"),double(result.unknown)},{_L("Outside or not fully contained"),double(result.outside)},{_L("Elevated source models"),double(result.lifted)},{_L("Models with mesh topology findings"),double(result.topology_risks)},{_L("Possible bounding-box overlaps"),double(result.possible_overlaps.size())}},""),156);
             auto* detail=new wxTextCtrl(&dialog,wxID_ANY,content,wxDefaultPosition,wxDefaultSize,wxTE_MULTILINE|wxTE_READONLY);
             detail->SetName("entropy-sla-plate-preflight-details");layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
             auto* row=new wxBoxSizer(wxHORIZONTAL);
@@ -1501,6 +1502,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             wxDialog dialog(this,wxID_ANY,_L("SLA mesh inspection and repair"),wxDefaultPosition,FromDIP(wxSize(600,550)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-mesh-repair-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
+            auto mesh_metrics=[&](const sla::MeshInspection& q){return resin_ui::metric_bars(&dialog,{{_L("Open boundary edges"),double(q.boundary)},{_L("Non-manifold edges"),double(q.nonmanifold)},{_L("Conflicting edge orientation"),double(q.winding)},{_L("Degenerate triangles"),double(q.degenerate)},{_L("Duplicate triangles"),double(q.duplicate)}},"");};
+            auto* mesh_chart=resin_ui::metric_panel(&dialog,layout,"entropy-sla-mesh-repair-chart",initial.evaluated?mesh_metrics(initial):wxNullBitmap,155);
             auto* hint=new wxStaticText(&dialog,wxID_ANY,_L("Exact duplicate and zero-area triangle cleanup preserves the remaining vertices. Planar repair closes only isolated, simple, verified openings; design holes may be closed. Review the result before applying."));
             hint->Wrap(FromDIP(540));layout->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
             wxArrayString actions;actions.Add(_L("Clean duplicate and degenerate triangles"));actions.Add(_L("Clean and fill verified planar openings"));
@@ -1517,11 +1520,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* protection=new wxStaticText(&dialog,wxID_ANY,_L("Models with multiple copies, manual support edits or saved drain holes are inspection-only. Make an independent unedited model first to protect existing data."));
             protection->Wrap(FromDIP(540));if(!mutable_source)layout->Add(protection,0,wxEXPAND|wxALL,FromDIP(8));else protection->Hide();
             std::optional<sla::MeshRepairResult> plan;
-            operation->Bind(wxEVT_CHOICE,[&plan,apply,details,initial,format](wxCommandEvent&){plan.reset();apply->Enable(false);details->SetValue(_L("Original mesh")+":\n"+format(initial));});
-            preview->Bind(wxEVT_BUTTON,[&plan,&original,physical,operation,apply,details,initial,format,mutable_source](wxCommandEvent&){
+            operation->Bind(wxEVT_CHOICE,[&plan,apply,details,initial,format,mesh_chart,&mesh_metrics](wxCommandEvent&){plan.reset();apply->Enable(false);details->SetValue(_L("Original mesh")+":\n"+format(initial));resin_ui::update_metric_panel(mesh_chart,initial.evaluated?mesh_metrics(initial):wxNullBitmap);});
+            preview->Bind(wxEVT_BUTTON,[&plan,&original,physical,operation,apply,details,initial,format,mutable_source,mesh_chart,&dialog,&mesh_metrics](wxCommandEvent&){
                 wxBusyCursor busy;
                 try{plan=sla::repair_native_mesh(original,physical,operation->GetSelection()==1);}catch(...){
-                    plan.reset();apply->Enable(false);details->SetValue(_L("No verified repair result; original is retained."));return;
+                    plan.reset();apply->Enable(false);details->SetValue(_L("No verified repair result; original is retained."));resin_ui::update_metric_panel(mesh_chart,initial.evaluated?mesh_metrics(initial):wxNullBitmap);return;
                 }
                 wxString text=_L("Original mesh")+":\n"+format(initial);
                 if(!plan->evaluated)text+="\n"+_L("No verified repair result; original is retained.");
@@ -1532,6 +1535,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(plan->fill_blocked)text+=_L("Planar fill was blocked by topology, intersection verification or work limit; only verified cleanup is proposed.")+"\n";
                 }
                 details->SetValue(text);apply->Enable(mutable_source&&plan->evaluated&&plan->changed);
+                if(plan->evaluated)resin_ui::update_metric_panel(mesh_chart,resin_ui::compare_metrics(&dialog,{{_L("Open boundary edges"),double(initial.boundary),double(plan->after.boundary)},{_L("Non-manifold edges"),double(initial.nonmanifold),double(plan->after.nonmanifold)},{_L("Conflicting edge orientation"),double(initial.winding),double(plan->after.winding)},{_L("Degenerate triangles"),double(initial.degenerate),double(plan->after.degenerate)},{_L("Duplicate triangles"),double(initial.duplicate),double(plan->after.duplicate)}}));
+                else resin_ui::update_metric_panel(mesh_chart,initial.evaluated?mesh_metrics(initial):wxNullBitmap);dialog.Layout();
             });
             dialog.SetSizer(layout);dialog.CentreOnParent();
             if(resin_ui::show_dialog(dialog)!=wxID_OK||!plan||!plan->evaluated||!plan->changed||!points_ready())return;
@@ -2912,6 +2917,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const unsigned mask=canvas->sla_contact_class_mask(id.id,instance_id);
             wxDialog dialog(this,wxID_ANY,_L("Support contact categories"));dialog.SetName("entropy-sla-contact-classes-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
+            resin_ui::metric_panel(&dialog,layout,"entropy-sla-contact-class-chart",resin_ui::metric_bars(&dialog,{{_L("Native island flag"),double(counts[0])},{_L("Other / unclassified"),double(counts[1])}},""),70);
             auto* island=new wxCheckBox(&dialog,wxID_ANY,_L("Orange: native island flag")+wxString::Format(" (%llu)",static_cast<unsigned long long>(counts[0])));
             island->SetName("entropy-sla-category-island-eye");island->SetValue(!mask||(mask&1));layout->Add(island,0,wxEXPAND|wxALL,FromDIP(8));
             auto* other=new wxCheckBox(&dialog,wxID_ANY,_L("Blue: other / unclassified")+wxString::Format(" (%llu)",static_cast<unsigned long long>(counts[1])));
@@ -2959,6 +2965,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             note->Wrap(FromDIP(480));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
             const std::array<wxString,9> names={_L("Contact heads"),_L("Vertical pillars"),_L("Straight bridges"),_L("Automatic crossbraces"),_L("Manual crossbraces"),_L("Tapered members"),_L("Junctions"),_L("Pillar bases"),_L("Model anchors")};
             const std::array<wxColour,9> colors={wxColour(255,166,46),wxColour(38,179,255),wxColour(77,217,128),wxColour(230,89,51),wxColour(219,84,242),wxColour(64,217,230),wxColour(230,204,38),wxColour(140,166,217),wxColour(242,112,166)};
+            std::vector<std::pair<wxString,double>> counts_chart;for(size_t i=0;i<names.size();++i)counts_chart.emplace_back(names[i],double(display.components[i]));
+            resin_ui::metric_panel(&dialog,layout,"entropy-sla-solid-class-chart",resin_ui::metric_bars(&dialog,counts_chart,""),125);
             std::array<wxCheckBox*,9> choices{};
             for(size_t bin=0;bin<choices.size();++bin){
                 auto* row=new wxBoxSizer(wxHORIZONTAL);auto* swatch=new wxPanel(&dialog,wxID_ANY,wxDefaultPosition,FromDIP(wxSize(15,15)));
@@ -3762,6 +3770,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* details = new wxTextCtrl(&dialog, wxID_ANY, message, wxDefaultPosition, wxDefaultSize,
                 wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
             details->SetName("entropy-sla-support-quality-report");
+            resin_ui::metric_panel(&dialog,layout,"entropy-sla-quality-chart",resin_ui::metric_bars(&dialog,{{_L("Invalid contacts"),double(report.invalid_contacts)},{_L("Detached contacts"),double(report.detached_contacts)},{_L("Deep contacts"),double(report.deep_contacts)},{_L("Overlapping pairs"),double(report.overlapping_pairs)},{_L("Suspected penetrating vertices"),double(report.suspected_penetrating_vertices)}},""),120);
             layout->Add(details, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
             auto* overlay=new wxCheckBox(&dialog,wxID_ANY,_L("Show support quality sample markers in 3D"));
             overlay->SetName("entropy-sla-support-quality-markers");
@@ -4249,11 +4258,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* preview_row=new wxBoxSizer(wxHORIZONTAL);
                 auto* preview_details=new wxTextCtrl(&edit,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(410,112)),wxTE_MULTILINE|wxTE_READONLY);
                 preview_details->SetName("entropy-sla-manual-preview-detail");preview_row->Add(preview_details,1,wxEXPAND|wxALL,FromDIP(4));
-                auto* preview_bitmap=new wxStaticBitmap(&edit,wxID_ANY,wxNullBitmap,wxDefaultPosition,FromDIP(wxSize(300,112)));
+                auto* preview_bitmap=new resin_ui::ToolDiagram(&edit,"brace",[&]{
+                    return std::vector<double>{resin_ui::read_numeric(first_height),resin_ui::read_numeric(second_height),resin_ui::read_numeric(diameter),resin_ui::read_numeric(repeat),resin_ui::read_numeric(repeat_step),resin_ui::read_numeric(joint_percent),resin_ui::read_numeric(joint_z)};
+                });
                 preview_bitmap->SetName("entropy-sla-manual-preview-bitmap");preview_row->Add(preview_bitmap,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
                 box->Add(preview_row,0,wxEXPAND|wxALL,FromDIP(4));
                 std::string verified_reanchor_payload;
-                auto clear_preview=[&]{verified_reanchor_payload.clear();preview_details->ChangeValue("");preview_bitmap->SetBitmap(wxNullBitmap);};
+                auto clear_preview=[&]{verified_reanchor_payload.clear();preview_details->ChangeValue(_L("Requested connection schematic; click Preview to verify actual geometry."));preview_bitmap->refresh();};
                 auto read_preview_spec=[&]()->std::optional<sla::ManualCrossbraceLink>{
                     const int a=first->GetSelection(),b=second->GetSelection();
                     long ha=0,hb=0,d=0,jp=0,n=0;double jx=0.,jy=0.,jz=0.;
@@ -6358,10 +6369,21 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 FromDIP(wxSize(580,480)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-print-report-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
-            auto* detail=new wxTextCtrl(&dialog,wxID_ANY,message,wxDefaultPosition,wxDefaultSize,
-                wxTE_MULTILINE|wxTE_READONLY);
-            detail->SetName("entropy-sla-print-report-detail");
-            layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
+            auto* report_book=new wxNotebook(&dialog,wxID_ANY);report_book->SetName("entropy-sla-print-report-pages");
+            auto* charts_page=new wxScrolledWindow(report_book,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
+            charts_page->SetScrollRate(FromDIP(8),FromDIP(8));auto* chart_layout=new wxBoxSizer(wxVERTICAL);charts_page->SetSizer(chart_layout);
+            auto* volumes=new wxStaticBitmap(charts_page,wxID_ANY,resin_ui::metric_bars(charts_page,{{_L("Model resin volume"),report.model_volume_mm3/1000.},{_L("Support and pad resin volume"),report.support_pad_volume_mm3/1000.}},"mL"));
+            volumes->SetName("entropy-sla-report-volume-chart");chart_layout->Add(volumes,0,wxALL,FromDIP(3));
+            auto* counts_chart=new wxStaticBitmap(charts_page,wxID_ANY,resin_ui::metric_bars(charts_page,{{_L("Fast layers"),double(report.fast_layers)},{_L("Slow layers"),double(report.slow_layers)},{_L("Layers with islands"),double(report.affected_layers)}},""));
+            counts_chart->SetName("entropy-sla-report-layer-count-chart");chart_layout->Add(counts_chart,0,wxALL,FromDIP(3));
+            std::vector<std::pair<double,double>> area;area.reserve(report.layers.size());for(const auto& l:report.layers)area.emplace_back(l.area_mm2,l.island_area_mm2);
+            auto* curve=new wxStaticBitmap(charts_page,wxID_ANY,resin_ui::area_plot(charts_page,area));curve->SetName("entropy-sla-report-area-chart");chart_layout->Add(curve,0,wxALL,FromDIP(3));
+            charts_page->FitInside();report_book->AddPage(charts_page,_L("Resin and layer charts"),true);
+            auto* text_page=new wxPanel(report_book,wxID_ANY);auto* text_layout=new wxBoxSizer(wxVERTICAL);text_page->SetSizer(text_layout);
+            auto* detail=new wxTextCtrl(text_page,wxID_ANY,message,wxDefaultPosition,wxDefaultSize,wxTE_MULTILINE|wxTE_READONLY);
+            detail->SetName("entropy-sla-print-report-detail");text_layout->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));report_book->AddPage(text_page,_L("Detailed report"));
+            report_book->SetMinSize(FromDIP(wxSize(450,190)));layout->Add(report_book,1,wxEXPAND|wxALL,FromDIP(6));
+            detail->Bind(wxEVT_TEXT,[&](wxCommandEvent& e){report_book->SetSelection(1);e.Skip();});
             auto* actions=new wxBoxSizer(wxHORIZONTAL);
             auto* save=new wxButton(&dialog,wxID_ANY,_L("Export print report ZIP"));
             actions->Add(save,0,wxALL,FromDIP(4));
@@ -7571,7 +7593,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                          const double z=stack->schedule.total_height_mm*i/4.;const auto caption=wxString::Format("%.2f",z);
                          dc.DrawText(caption,x(z)-dc.GetTextExtent(caption).x/2,ch-bottom+2);
                      }
-                     dc.DrawText("Z (mm)",cw-right+5,ch-bottom+2);
+                     dc.DrawText("Z (mm)",cw-right+22,ch-bottom+2);
                      for(size_t i=0;i<all.size();++i) {
                          const auto& v=all[i];
                          dc.SetPen(wxPen(cyan,1));dc.DrawLine(x(v.bottom_mm),y(v.height_mm),x(v.top_mm),y(v.height_mm));

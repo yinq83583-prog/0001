@@ -46044,3 +46044,27 @@ msgstr "ARC 草案已保存并回读，不是打印机作业。"
 
 msgid "Collapsed at raw precision"
 msgstr "原始精度下重合段数"
+
+
+msgid "Optional complete original-frame candidate: select an original job with the same physical Z schedule and matching path group sequence. Its literal control records and raw E/F references remain unchanged. Offline review only; no printer approval."
+msgstr "可选完整原厂框架候选：选择物理 Z 层序和路径组顺序均匹配的原厂作业。原厂控制记录与 E/F 原始参考原样保留。仅离线核验，未获实机批准。"
+
+
+msgid "Explicit nominal original raw Z offset (not calibrated)"
+msgstr "原厂 Z 原始参考偏移（未标定）"
+
+
+msgid "Select original ARC frame"
+msgstr "选择原厂 ARC 框架"
+
+
+msgid "No original job selected"
+msgstr "尚未选择原厂作业"
+
+
+msgid "Export complete ARC frame candidate"
+msgstr "导出完整 ARC 框架候选"
+
+
+msgid "Complete ARC frame candidate saved for offline review. Not approved for machine use."
+msgstr "完整 ARC 框架候选已保存供离线审核，未获实机使用批准。"

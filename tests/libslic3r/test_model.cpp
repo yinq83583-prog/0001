@@ -32,6 +32,7 @@
 #include "libslic3r/SLA/VariableWorkStatistics.hpp"
 #include "libslic3r/SLA/LaserOriginalHandoff.hpp"
 #include "libslic3r/SLA/VariableArcScanDraft.hpp"
+#include "libslic3r/SLA/VariableArcFrameDraft.hpp"
 #include "libslic3r/SLA/LaserOriginalHandoff.hpp"
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include <atomic>
@@ -10007,6 +10008,39 @@ TEST_CASE("Variable SLA geometry slices actual shells, cavity and drain, plus na
     }
     ScopedTemporaryFile draft_cancel(".zip");{Zipper zip(draft_cancel.string(),Zipper::NO_COMPRESSION);
        CHECK_THROWS_AS(sla::export_variable_arc_scan_draft(zip,supported,travel_vectors,draft_config,[](size_t,size_t){return false;}),SlicingError);}
+    std::ostringstream frame_fixture;frame_fixture.imbue(std::locale::classic());frame_fixture<<"G5 L"<<supported.sections.size()<<"\nG5 H50\nG21\n"<<std::fixed<<std::setprecision(3);
+    size_t template_visits=0;
+    for(size_t i=0;i<supported.sections.size();++i){
+        const auto groups=sla::variable_arc_frame_native_groups(supported,i,travel_vectors);REQUIRE_FALSE(groups.empty());
+        frame_fixture<<";LAYER:"<<i+1<<"\nG0 F200 Z"<<supported.schedule.layers[i].top_mm<<"\nG4 S3\n";
+        for(size_t g=0;g<groups.size();++g){
+            frame_fixture<<"G0 X1.000 Y2.000\n;TYPE:"<<groups[g].label<<"\nG1 X3.000 Y4.000 E9 F100\n";
+            if(groups[g].label=="WALL-OUTER"&&g+1<groups.size()&&groups[g+1].label=="FILL")frame_fixture<<"G6 Y\n";
+            template_visits+=groups[g].segments.size();
+        }
+    }
+    frame_fixture<<"G100\n";const auto frame_source_bytes=frame_fixture.str();ScopedTemporaryFile frame_fixture_path(".gcode");
+    {std::ofstream out(frame_fixture_path.string(),std::ios::binary);out<<frame_source_bytes;}
+    ArcDraftConfig frame_map;frame_map.scale=1000.;frame_map.offset_x=frame_map.offset_y=500000.;frame_map.width=frame_map.height=1000000.;
+    ScopedTemporaryFile frame_zip(".zip");sla::VariableArcFrameSummary frame_summary;
+    {Zipper zip(frame_zip.string(),Zipper::NO_COMPRESSION);frame_summary=sla::export_variable_arc_frame_candidate(zip,supported,travel_vectors,frame_map,0.,frame_fixture_path.string());zip.finalize();}
+    CHECK(frame_summary.layers==supported.sections.size());CHECK(frame_summary.visits==template_visits);HandoffReader fz;REQUIRE(open_zip_reader(&fz.zip,frame_zip.string()));
+    auto frame_entry=[&](const char* name){const int id=mz_zip_reader_locate_file(&fz.zip,name,nullptr,0);REQUIRE(id>=0);mz_zip_archive_file_stat st{};
+        REQUIRE(mz_zip_reader_file_stat(&fz.zip,mz_uint(id),&st));std::string out(size_t(st.m_uncomp_size),'\0');REQUIRE(mz_zip_reader_extract_to_mem(&fz.zip,mz_uint(id),out.data(),out.size(),0));return out;};
+    const auto frame_data=frame_entry("arc-template-candidate.gcode.txt");const auto manifest_frame=nlohmann::json::parse(frame_entry("arc-template-manifest.json"));
+    CHECK(manifest_frame.at("source_literal_frame_preserved").get<bool>());CHECK(manifest_frame.at("notPrinterJob").get<bool>());
+    CHECK_FALSE(manifest_frame.at("device_protocol_verified").get<bool>());CHECK(frame_data.size()==frame_summary.bytes);
+    ScopedTemporaryFile frame_readback(".txt");{std::ofstream out(frame_readback.string(),std::ios::binary);out<<frame_data;}
+    const auto src_frame=inspect_arc_sla_job(frame_fixture_path.string()),readback_frame=inspect_arc_sla_job(frame_readback.string());
+    CHECK(readback_frame.observed_terminal_at_end);CHECK(readback_frame.layer_xy_records==2*template_visits);
+    for(size_t i=0;i<supported.sections.size();++i){
+        const auto a=inspect_arc_frame_layer(frame_fixture_path.string(),src_frame,i),b=inspect_arc_frame_layer(frame_readback.string(),readback_frame,i);
+        CHECK(arc_frame_controls_equal(a,b));CHECK(arc_frame_geometry_equal(b,sla::variable_arc_frame_native_groups(supported,i,travel_vectors),frame_map));
+    }
+    {std::ifstream in(frame_fixture_path.string(),std::ios::binary);CHECK(std::string((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>())==frame_source_bytes);}
+    ScopedTemporaryFile mismatched_frame(".zip");{Zipper zip(mismatched_frame.string(),Zipper::NO_COMPRESSION);
+        CHECK_THROWS_AS(sla::export_variable_arc_frame_candidate(zip,supported,travel_vectors,frame_map,1.,frame_fixture_path.string()),SlicingError);}
+
 
     ScopedTemporaryFile canceled_handoff(".zip");{Zipper zip(canceled_handoff.string(),Zipper::NO_COMPRESSION);
        CHECK_THROWS_AS(sla::export_laser_original_handoff(zip,handoff_components,supported,travel_vectors,{reference},both_aux,mechanisms,machine,source,[](size_t,size_t){return false;}),SlicingError);}
@@ -10149,4 +10183,19 @@ TEST_CASE("ARC offline scan writer keeps exact raw geometry and reference token 
     CHECK(writer.visits()==3);CHECK_THROWS(writer.finish());
     ArcScanDraftWriter rejected(1,config);rejected.begin_layer(.05,.05);CHECK_THROWS(rejected.add(-1.,1.,2.,3.,ArcDraftRole::Fill));
     config.first.f=0;CHECK_THROWS(validate_arc_draft_config(config));
+}
+
+TEST_CASE("ARC template frame roundtrips CRLF and preserves control literals across new scan groups","[Model][SLA]")
+{
+    const std::string source=";LAYER:1\r\nG0 F200 Z0.100\r\nG4 S6\r\nG0 X1.000 Y2.000 E40 F1000\r\n;TYPE:WALL-INNER\r\nG1 X3.000 Y4.000\r\n"
+        "G0 X5.000 Y6.000\r\n;TYPE:WALL-OUTER\r\nG1 X7.000 Y8.000\r\nG6 Y\r\nG0 X2.000 Y3.000\r\n;TYPE:FILL\r\nG1 X4.000 Y5.000 E30 F1000\r\nG100\r\n";
+    const auto frame=parse_arc_frame_layer(source,1);REQUIRE(frame.groups.size()==3);CHECK(frame.reconstruct_original()==source);
+    CHECK(frame.groups[0].start_reference==" E40 F1000");CHECK(frame.groups[1].separator=="G6 Y\r\n");CHECK(frame.groups[2].first_scan_reference==" E30 F1000");
+    ArcDraftConfig config;
+    std::vector<ArcFrameDraftGroup> target={{"WALL-INNER",{{{10,10,11,11}},{{11,11,12,12}}}},{"WALL-OUTER",{{{20,20,21,21}}}},{"FILL",{{{30,30,31,31}}}}};
+    const auto candidate=recompose_arc_frame_layer(frame,target,config,.1,0.);
+    const auto parsed=parse_arc_frame_layer(candidate,1);CHECK(arc_frame_controls_equal(frame,parsed));CHECK(arc_frame_geometry_equal(parsed,target,config));CHECK(parsed.xy_records==8);
+    CHECK_THROWS(recompose_arc_frame_layer(frame,target,config,.2,0.));
+    auto wrong=target;wrong[1].label="FILL";CHECK_THROWS(recompose_arc_frame_layer(frame,wrong,config,.1,0.));
+    auto unsafe=target;unsafe[0].segments[0][2]=10.;unsafe[0].segments[0][3]=10.;CHECK_THROWS(recompose_arc_frame_layer(frame,unsafe,config,.1,0.));
 }

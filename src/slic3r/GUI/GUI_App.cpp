@@ -15,6 +15,7 @@
 #include "libslic3r/SLA/VariableWorkStatistics.hpp"
 #include "libslic3r/SLA/LaserOriginalHandoff.hpp"
 #include "libslic3r/SLA/VariableArcScanDraft.hpp"
+#include "libslic3r/SLA/VariableArcFrameDraft.hpp"
 #include <wx/grid.h>
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -10634,8 +10635,26 @@ void GUI_App::post_init()
                             throw std::runtime_error("Handoff smoke paths unavailable.");
                         const auto arc_draft_path=into_path(model_path).parent_path()/"workspace-arc-offline-draft.zip";
                         if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_DRAFT_ZIP",from_path(arc_draft_path)))throw std::runtime_error("ARC draft smoke destination failed.");
-                        auto handoff_checked=std::make_shared<bool>(false),arc_draft_checked=std::make_shared<bool>(false);
-                        CallAfter([this,handoff_checked,arc_draft_checked,wait_variable,size=source_evidence.file_size,lines=source_evidence.lines]{
+                        const auto frame_source_path=into_path(model_path).parent_path()/"workspace-arc-frame-source.gcode";
+                        const auto frame_candidate_path=into_path(model_path).parent_path()/"workspace-arc-frame-candidate.zip";
+                        std::ostringstream source_frame;source_frame.imbue(std::locale::classic());source_frame<<"G5 L"<<actual_3d.sections.size()<<"\nG5 H50\nG21\n"<<std::fixed<<std::setprecision(3);
+                        size_t frame_visits=0;
+                        for(size_t k=0;k<actual_3d.sections.size();++k){
+                            const auto groups=sla::variable_arc_frame_native_groups(actual_3d,k,mechanism_saved.vectors);
+                            if(groups.empty())throw std::runtime_error("Synthetic ARC template requires a nonempty actual native layer.");
+                            source_frame<<";LAYER:"<<k+1<<"\nG0 F200 Z"<<actual_3d.schedule.layers[k].top_mm<<"\nG4 S3\n";
+                            for(size_t g=0;g<groups.size();++g){
+                                source_frame<<"G0 X1.000 Y2.000\n;TYPE:"<<groups[g].label<<"\nG1 X3.000 Y4.000 E9 F100\n";
+                                if(groups[g].label=="WALL-OUTER"&&g+1<groups.size()&&groups[g+1].label=="FILL")source_frame<<"G6 Y\n";
+                                frame_visits+=groups[g].segments.size();
+                            }
+                        }
+                        source_frame<<"G100\n";const auto source_frame_bytes=source_frame.str();
+                        {std::ofstream out(std::filesystem::u8path(frame_source_path.string()),std::ios::binary);out<<source_frame_bytes;if(!out)throw std::runtime_error("Cannot write synthetic ARC frame source.");}
+                        if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_FRAME_SOURCE",from_path(frame_source_path))||!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_FRAME_ZIP",from_path(frame_candidate_path)))
+                            throw std::runtime_error("ARC frame smoke paths unavailable.");
+                        auto handoff_checked=std::make_shared<bool>(false),arc_draft_checked=std::make_shared<bool>(false),arc_frame_checked=std::make_shared<bool>(false);
+                        CallAfter([this,handoff_checked,arc_draft_checked,arc_frame_checked,wait_variable,size=source_evidence.file_size,lines=source_evidence.lines]{
                             auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));if(!parent)return;
                             auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);auto* open=wxWindow::FindWindowByName("entropy-sla-variable-handoff",parent);
                             auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
@@ -10662,7 +10681,7 @@ void GUI_App::post_init()
                             if(*handoff_checked){
                                 auto* open_draft=wxWindow::FindWindowByName("entropy-sla-variable-arc-draft",parent);
                                 if(open_draft&&open_draft->IsEnabled()){
-                                    CallAfter([arc_draft_checked]{
+                                    CallAfter([arc_draft_checked,arc_frame_checked]{
                                         auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-arc-draft-dialog"));if(!dlg)return;
                                         auto* mapping=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-draft-map",dlg));
                                         auto* tokens=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-draft-pairs",dlg));
@@ -10673,11 +10692,24 @@ void GUI_App::post_init()
                                             wxCommandEvent e(wxEVT_BUTTON,save->GetId());e.SetEventObject(save);save->GetEventHandler()->ProcessEvent(e);
                                             *arc_draft_checked=status->GetLabel().Contains(_L("ARC draft saved and re-read. Not a printer job."));
                                         }
-                                        dlg->EndModal(*arc_draft_checked?wxID_OK:wxID_CANCEL);
+                                        if(*arc_draft_checked){
+                                            auto* browse=wxWindow::FindWindowByName("entropy-sla-arc-frame-source",dlg);
+                                            auto* export_frame=wxWindow::FindWindowByName("entropy-sla-arc-frame-save",dlg);
+                                            auto* z=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-frame-z",dlg));
+                                            if(browse&&export_frame&&z){
+                                                mapping->ChangeValue("1000,500000,500000,1000000,1000000");z->ChangeValue("0");
+                                                wxCommandEvent browse_event(wxEVT_BUTTON,browse->GetId());browse_event.SetEventObject(browse);browse->GetEventHandler()->ProcessEvent(browse_event);
+                                                if(export_frame->IsEnabled()){
+                                                    wxCommandEvent export_event(wxEVT_BUTTON,export_frame->GetId());export_event.SetEventObject(export_frame);export_frame->GetEventHandler()->ProcessEvent(export_event);
+                                                    *arc_frame_checked=status->GetLabel().Contains(_L("Complete ARC frame candidate saved for offline review. Not approved for machine use."));
+                                                }
+                                            }
+                                        }
+                                        dlg->EndModal(*arc_draft_checked&&*arc_frame_checked?wxID_OK:wxID_CANCEL);
                                     });click(open_draft);
                                 }
                             }
-                            parent->EndModal(*handoff_checked&&*arc_draft_checked?wxID_OK:wxID_CANCEL);
+                            parent->EndModal(*handoff_checked&&*arc_draft_checked&&*arc_frame_checked?wxID_OK:wxID_CANCEL);
                         });
                         wxCommandEvent handoff_click(wxEVT_BUTTON,variable_button->GetId());handoff_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(handoff_click);
                         struct HandoffZipReader{mz_zip_archive zip{};~HandoffZipReader(){if(zip.m_pState)close_zip_reader(&zip);}} handoff_reader;
@@ -10727,6 +10759,28 @@ void GUI_App::post_init()
                         for(size_t k=0;k<expected_stats.layers.size();++k)
                             if(draft_parsed.layers.at(k).xy_records!=2*expected_stats.layers.at(k).scan_visits)throw std::runtime_error("ARC draft layer work mismatch.");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native ARC offline scan draft re-read exact layer visits and reference tokens, layers="<<actual_3d.sections.size();
+                        HandoffZipReader frame_reader;
+                        if(!*arc_frame_checked||!open_zip_reader(&frame_reader.zip,frame_candidate_path.string()))throw std::runtime_error("Actual ARC template candidate unavailable.");
+                        auto frame_entry=[&](const char* name){
+                            const int id=mz_zip_reader_locate_file(&frame_reader.zip,name,nullptr,0);mz_zip_archive_file_stat st{};
+                            if(id<0||!mz_zip_reader_file_stat(&frame_reader.zip,mz_uint(id),&st)||st.m_uncomp_size>150ULL*1024*1024)throw std::runtime_error("Missing ARC candidate entry.");
+                            std::string out(size_t(st.m_uncomp_size),'\0');if(!mz_zip_reader_extract_to_mem(&frame_reader.zip,mz_uint(id),out.data(),out.size(),0))throw std::runtime_error("Cannot read ARC candidate entry.");return out;
+                        };
+                        const auto framed_text=frame_entry("arc-template-candidate.gcode.txt");const auto framed_manifest=nlohmann::json::parse(frame_entry("arc-template-manifest.json"));
+                        const auto framed_path=frame_candidate_path.parent_path()/"workspace-arc-frame-readback.txt";
+                        {std::ofstream out(std::filesystem::u8path(framed_path.string()),std::ios::binary);out<<framed_text;if(!out)throw std::runtime_error("Cannot write ARC candidate readback.");}
+                        const auto original_frame=inspect_arc_sla_job(frame_source_path.string()),candidate_frame=inspect_arc_sla_job(framed_path.string());
+                        if(!framed_manifest.at("notPrinterJob").get<bool>()||!framed_manifest.at("source_literal_frame_preserved").get<bool>()||
+                           framed_manifest.at("device_protocol_verified").get<bool>()||!candidate_frame.observed_terminal_at_end||candidate_frame.layer_xy_records!=2*frame_visits||
+                           read(frame_source_path)!=source_frame_bytes||mz_zip_reader_locate_file(&frame_reader.zip,"print.gcode",nullptr,0)>=0)
+                            throw std::runtime_error("Actual ARC full template candidate boundary or native visit mismatch.");
+                        for(size_t k=0;k<actual_3d.sections.size();++k){
+                            const auto src=inspect_arc_frame_layer(frame_source_path.string(),original_frame,k),dst=inspect_arc_frame_layer(framed_path.string(),candidate_frame,k);
+                            ArcDraftConfig mapping;mapping.scale=1000.;mapping.offset_x=mapping.offset_y=500000.;mapping.width=mapping.height=1000000.;
+                            if(!arc_frame_controls_equal(src,dst)||!arc_frame_geometry_equal(dst,sla::variable_arc_frame_native_groups(actual_3d,k,mechanism_saved.vectors),mapping))
+                                throw std::runtime_error("Actual ARC template controls or native geometry changed.");
+                        }
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual complete ARC template candidate preserved literal framing and matched native scan groups, layers="<<actual_3d.sections.size();
 
 
 

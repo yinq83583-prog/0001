@@ -5,6 +5,7 @@
 #include "libslic3r/SLA/VariableWorkStatistics.hpp"
 #include "libslic3r/SLA/LaserOriginalHandoff.hpp"
 #include "libslic3r/SLA/VariableArcScanDraft.hpp"
+#include "libslic3r/SLA/VariableArcFrameDraft.hpp"
 #include <wx/grid.h>
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include <thread>
@@ -8052,7 +8053,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
             arc_draft->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                 if(!stack||!vectors||!current()||!is_entropy_laser_sla_workspace())return;
-                wxDialog draft(&dialog,wxID_ANY,_L("ARC offline scan draft ZIP"),wxDefaultPosition,FromDIP(wxSize(780,420)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                wxDialog draft(&dialog,wxID_ANY,_L("ARC offline scan draft ZIP"),wxDefaultPosition,FromDIP(wxSize(780,610)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 draft.SetName("entropy-sla-arc-draft-dialog");auto* panel=new wxBoxSizer(wxVERTICAL);
                 auto* intro=new wxStaticText(&draft,wxID_ANY,_L("Offline lexical draft only. Actual native scan segments will be written as observed ARC XY record forms and re-read for verification. No machine initialization, Z motion, laser switching, auxiliary mechanisms or terminal record is generated. Do not send this draft to a printer."));
                 intro->Wrap(FromDIP(730));panel->Add(intro,0,wxEXPAND|wxALL,FromDIP(7));
@@ -8065,9 +8066,16 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     "1,"+numeric_text(ox)+","+numeric_text(oy)+",130,130","entropy-sla-arc-draft-map");
                 auto* tokens=field(_L("Raw reference E/F tokens: first layer, contour, fill (six integers)"),"40,1000,20,500,30,1000","entropy-sla-arc-draft-pairs");
                 auto* short_pair=field(_L("Optional short-fill raw E/F (empty inherits fill)"),"","entropy-sla-arc-draft-short");
+                auto* frame_intro=new wxStaticText(&draft,wxID_ANY,_L("Optional complete original-frame candidate: select an original job with the same physical Z schedule and matching path group sequence. Its literal control records and raw E/F references remain unchanged. Offline review only; no printer approval."));
+                frame_intro->Wrap(FromDIP(730));panel->Add(frame_intro,0,wxEXPAND|wxALL,FromDIP(5));
+                auto* z_offset=field(_L("Explicit nominal original raw Z offset (not calibrated)"),"0","entropy-sla-arc-frame-z");
+                auto* source_row=new wxBoxSizer(wxHORIZONTAL);auto* browse_frame=new wxButton(&draft,wxID_ANY,_L("Select original ARC frame"));browse_frame->SetName("entropy-sla-arc-frame-source");
+                auto* source_label=new wxStaticText(&draft,wxID_ANY,_L("No original job selected"));source_row->Add(browse_frame,0,wxALL,FromDIP(4));source_row->Add(source_label,1,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));panel->Add(source_row,0,wxEXPAND);
+                std::string frame_source;
                 auto* status_draft=new wxStaticText(&draft,wxID_ANY,"");status_draft->SetName("entropy-sla-arc-draft-status");panel->Add(status_draft,0,wxEXPAND|wxALL,FromDIP(5));
                 auto* buttons=new wxBoxSizer(wxHORIZONTAL);auto* save_draft=new wxButton(&draft,wxID_ANY,_L("Export ARC offline scan draft ZIP"));save_draft->SetName("entropy-sla-arc-draft-save");
-                buttons->Add(save_draft,0,wxALL,FromDIP(5));buttons->AddStretchSpacer();buttons->Add(new wxButton(&draft,wxID_OK,_L("OK")),0,wxALL,FromDIP(5));panel->Add(buttons,0,wxEXPAND);draft.SetSizer(panel);draft.CentreOnParent();
+                buttons->Add(save_draft,0,wxALL,FromDIP(5));
+                auto* save_frame=new wxButton(&draft,wxID_ANY,_L("Export complete ARC frame candidate"));save_frame->SetName("entropy-sla-arc-frame-save");save_frame->Enable(false);buttons->Add(save_frame,0,wxALL,FromDIP(5));buttons->AddStretchSpacer();buttons->Add(new wxButton(&draft,wxID_OK,_L("OK")),0,wxALL,FromDIP(5));panel->Add(buttons,0,wxEXPAND);draft.SetSizer(panel);draft.CentreOnParent();
                 save_draft->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     if(!current()||!is_entropy_laser_sla_workspace())return;
                     try{
@@ -8105,6 +8113,43 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             if(!current())throw std::runtime_error("Native geometry changed during ARC offline draft.");
                             const auto error=Slic3r::rename_file(temp.string(),dest.string());if(error)throw std::runtime_error(error.message());
                             status_draft->SetLabel(_L("ARC draft saved and re-read. Not a printer job.")+wxString::Format(" | %llu XY",static_cast<unsigned long long>(result.xy_records))+" | "+_L("Collapsed at raw precision")+wxString::Format(": %llu",static_cast<unsigned long long>(result.collapsed_visits)));
+                        }catch(...){boost::system::error_code error;boost::filesystem::remove(temp,error);throw;}
+                    }catch(const std::exception& e){status_draft->SetLabel(from_u8(e.what()));}
+                });
+                browse_frame->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    wxString smoke,request,model;std::string path;
+                    if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_FRAME_SOURCE",&request)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)){
+                        wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_FRAME_SOURCE");const auto p=into_path(request);
+                        if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-arc-frame-source.gcode")path=into_u8(request);
+                    }
+                    if(path.empty()){wxFileDialog file(&draft,_L("Select original ARC frame"),"","","G-code (*.gcode)|*.gcode",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                        if(file.ShowModal()!=wxID_OK)return;path=into_u8(file.GetPath());}
+                    frame_source=path;source_label->SetLabel(from_path(into_path(from_u8(path)).filename()));save_frame->Enable(true);draft.Layout();
+                });
+                save_frame->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+                    if(frame_source.empty()||!current()||!is_entropy_laser_sla_workspace())return;
+                    try{
+                        std::string raw=into_u8(mapping->GetValue()),extra;std::replace(raw.begin(),raw.end(),',',' ');std::istringstream in(raw);in.imbue(std::locale::classic());ArcDraftConfig config;double oz=0.;
+                        if(!(in>>config.scale>>config.offset_x>>config.offset_y>>config.width>>config.height)||(in>>extra)||!z_offset->GetValue().ToDouble(&oz)||!std::isfinite(oz))
+                            throw std::runtime_error("Invalid explicit ARC template raw coordinate or Z offset.");
+                        validate_arc_draft_config(config);std::string destination;bool smoke_mode=false;wxString smoke,request,model;
+                        if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&smoke)&&smoke=="1"&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_FRAME_ZIP",&request)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)){
+                            wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_FRAME_ZIP");const auto p=into_path(request);
+                            if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-arc-frame-candidate.zip"){destination=into_u8(request);smoke_mode=true;}
+                        }
+                        if(destination.empty()){wxFileDialog file(&draft,_L("Export complete ARC frame candidate"),"","arc-frame-candidate-review.zip",_L("ZIP archive (*.zip)")+"|*.zip",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());}
+                        const auto dest=into_path(from_u8(destination)),temp=dest.parent_path()/boost::filesystem::unique_path("arc-frame-candidate-%%%%.zip");
+                        try{
+                            if(dest==into_path(from_u8(frame_source)))throw std::runtime_error("Output cannot overwrite the original ARC source.");
+                            const auto vo=vector_options();sla::VariableArcFrameSummary result;
+                            {Zipper zip(temp.string(),Zipper::FAST_COMPRESSION);
+                             if(smoke_mode)result=sla::export_variable_arc_frame_candidate(zip,*stack,vo,config,oz,frame_source);
+                             else{wxProgressDialog progress(_L("Export complete ARC frame candidate"),_L("Comparing explicit original records..."),100,&draft,wxPD_APP_MODAL|wxPD_AUTO_HIDE|wxPD_CAN_ABORT);int previous=-1;
+                                  result=sla::export_variable_arc_frame_candidate(zip,*stack,vo,config,oz,frame_source,[&](size_t k,size_t n){if(!current())return false;const int value=int(k*100/n);if(value==previous)return true;previous=value;return progress.Update(value);});}
+                             zip.finalize();}
+                            if(!current())throw std::runtime_error("Native geometry changed during ARC template candidate.");
+                            const auto error=Slic3r::rename_file(temp.string(),dest.string());if(error)throw std::runtime_error(error.message());
+                            status_draft->SetLabel(_L("Complete ARC frame candidate saved for offline review. Not approved for machine use.")+wxString::Format(" | %llu",static_cast<unsigned long long>(result.visits)));
                         }catch(...){boost::system::error_code error;boost::filesystem::remove(temp,error);throw;}
                     }catch(const std::exception& e){status_draft->SetLabel(from_u8(e.what()));}
                 });

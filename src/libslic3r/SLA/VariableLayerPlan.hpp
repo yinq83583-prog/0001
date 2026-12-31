@@ -184,4 +184,25 @@ inline VariableSLAPlan plan_variable_sla(double total_height_mm,const std::vecto
     }
     return result;
 }
+ // Separate nominal fixed reference grid used only for offline ARC recipe
+ // candidates. Preserve a real terminal cross-section sample within the
+ // actual geometric extent when its nominal final slab rounds upward.
+inline VariableSLAPlan plan_arc_reference_grid(double actual_height_mm,double regular_mm)
+{
+    const int64_t actual=variable_sla_z_um(actual_height_mm);
+    const int regular=variable_sla_height_um(regular_mm);
+    if(actual<=100||actual>180000||(regular!=30&&regular!=50))
+        throw SlicingError("ARC reference grid requires actual height above 0.10 mm and observed 0.03 or 0.05 mm regular step.");
+    const int64_t layers=1+(actual-100+regular-1)/regular;
+    const int64_t nominal=100+(layers-1)*regular;
+    if(layers>12000||nominal>180000)throw SlicingError("ARC reference nominal grid exceeds source profile bounds.");
+    VariableSLAPlan plan;plan.total_height_mm=nominal*.001;
+    for(int64_t i=0;i<layers;++i){
+        const int64_t bottom=i?100+(i-1)*regular:0,top=100+i*regular,actual_top=std::min(top,actual);
+        if(actual_top<=bottom)throw SlicingError("Empty ARC reference layer sample.");
+        plan.layers.push_back({bottom*.001,top*.001,(bottom+actual_top)*.0005,(top-bottom)*.001,i==0,false});
+    }
+    return plan;
+}
+
 }

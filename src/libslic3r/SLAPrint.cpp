@@ -2962,13 +2962,13 @@ sla::VariableSLAStack SLAPrint::variable_sla_sections(const sla::VariableSLAOpti
     return sla::variable_sla_sections_from_snapshot(geometry,options,{[this]{throw_if_canceled();},{}});
 }
 
-sla::VariableSLAStack sla::variable_sla_sections_from_snapshot(const sla::VariableSLAGeometrySnapshot& snapshot,
-    const sla::VariableSLAOptions& options,const sla::VariableSLAAnalysisControl& control)
+static sla::VariableSLAStack sla_sections_with_physical_plan(const sla::VariableSLAGeometrySnapshot& snapshot,
+    sla::VariableSLAPlan plan,const sla::VariableSLAAnalysisControl& control)
 {
     // This is geometry-only laser SLA analysis. It never changes the fixed
     // exposure stack, printer corrections, material profile or device job.
     sla::VariableSLAStack out;
-    out.schedule=sla::variable_sla_plan_from_snapshot(snapshot,options,control);
+    out.schedule=std::move(plan);
     const size_t count=out.schedule.layers.size();
     if(count==0||count>12000)throw SlicingError("Variable SLA geometry exceeds the layer budget.");
     out.sections.resize(count);
@@ -3101,6 +3101,20 @@ sla::VariableSLAStack sla::variable_sla_sections_from_snapshot(const sla::Variab
     }
     if(!(out.merged_volume_mm3>0.))throw SlicingError("Variable SLA merged geometry is empty.");
     cancel();progress(sla::VariableSLAProgressPhase::Finished,count,count);return out;
+}
+
+sla::VariableSLAStack sla::variable_sla_sections_from_snapshot(const sla::VariableSLAGeometrySnapshot& snapshot,
+    const sla::VariableSLAOptions& options,const sla::VariableSLAAnalysisControl& control)
+{
+    return sla_sections_with_physical_plan(snapshot,sla::variable_sla_plan_from_snapshot(snapshot,options,control),control);
+}
+sla::VariableSLAStack sla::arc_reference_sections_from_snapshot(const sla::VariableSLAGeometrySnapshot& snapshot,
+    double regular_mm,double& actual_height_mm,const sla::VariableSLAAnalysisControl& control)
+{
+    // Obtain the measured geometry extent using the existing bounded native
+    // snapshot review, then use an independent explicit nominal grid.
+    actual_height_mm=sla::variable_sla_plan_from_snapshot(snapshot,sla::VariableSLAOptions{},control).total_height_mm;
+    return sla_sections_with_physical_plan(snapshot,sla::plan_arc_reference_grid(actual_height_mm,regular_mm),control);
 }
 
 SLAPlateCollisionReport review_sla_component_collisions(const std::vector<SLAGeometryComponents>& instances,

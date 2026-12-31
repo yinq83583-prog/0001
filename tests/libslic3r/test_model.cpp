@@ -33,6 +33,7 @@
 #include "libslic3r/SLA/LaserOriginalHandoff.hpp"
 #include "libslic3r/SLA/VariableArcScanDraft.hpp"
 #include "libslic3r/SLA/VariableArcFrameDraft.hpp"
+#include "libslic3r/SLA/ArcReferenceRecipeDraft.hpp"
 #include "libslic3r/SLA/LaserOriginalHandoff.hpp"
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include <atomic>
@@ -10198,4 +10199,46 @@ TEST_CASE("ARC template frame roundtrips CRLF and preserves control literals acr
     CHECK_THROWS(recompose_arc_frame_layer(frame,target,config,.2,0.));
     auto wrong=target;wrong[1].label="FILL";CHECK_THROWS(recompose_arc_frame_layer(frame,wrong,config,.1,0.));
     auto unsafe=target;unsafe[0].segments[0][2]=10.;unsafe[0].segments[0][3]=10.;CHECK_THROWS(recompose_arc_frame_layer(frame,unsafe,config,.1,0.));
+}
+
+
+TEST_CASE("Observed ARC recipe generates independent fixed native grid and verified complete candidate","[Model][SLA]")
+{
+    std::ostringstream recipe_fixture;recipe_fixture.imbue(std::locale::classic());recipe_fixture<<"G5 L23\nG5 H50\nG21\nG90\nG30 P1 S2\nG28 P0\nG0 F400 P0.0\nG28 E0 Z0\nG5 H100\nG6 L0.5 S1 O2 C3\n"<<std::fixed<<std::setprecision(3);
+    for(size_t k=1;k<=23;++k){
+        recipe_fixture<<";LAYER:"<<k<<'\n';
+        if(k==1)recipe_fixture<<"G0 F100 Z6.100\nG4 S1\nG0 F200 E15\nG0 F200 E-2\nG0 F100 Z0.100\nG4 S2\nG29 F3\nG4 S4\n";
+        else{recipe_fixture<<"G0 F100 Z"<<(.1+(k-1)*.05)<<'\n';if((k-1)%11==0)recipe_fixture<<"G30 P1 S2\n";
+            recipe_fixture<<"G4 S2\nG29 F3\nG4 S1\nG0 F200 E"<<(k%2? -2:15)<<"\nG4 S4\n";}
+        recipe_fixture<<"G0 X1 Y2"<<(k==1?" E4 F10":"")<<"\n;TYPE:WALL-INNER\nG1 X3 Y4"<<(k==1?"":" E7 F20")<<"\n"
+            "G0 X4 Y5\n;TYPE:WALL-OUTER\nG1 X5 Y6\nG6 Y\nG0 X7 Y8\n;TYPE:FILL\nG1 X9 Y10"<<(k==1?"":" E8 F30")<<'\n';
+        if(k==1)recipe_fixture<<"G5 H50\n";if(k==23)recipe_fixture<<"G0 Z1.7\nG28 E0 Z0\nG92 Z0.0\nG28 P0\nG100\n";
+    }
+    const auto recipe_fixture_bytes=recipe_fixture.str();
+    ScopedTemporaryFile original(".gcode");{std::ofstream out(original.string(),std::ios::binary);out<<recipe_fixture_bytes;}
+    const auto recipe=extract_arc_reference_recipe(original.string());CHECK(recipe.verified_source_layers==23);CHECK(recipe.verified_source_groups==69);CHECK(recipe.step_mm==Catch::Approx(.05));
+    const auto nominal=sla::plan_arc_reference_grid(.31,.05);REQUIRE(nominal.layers.size()==6);
+    CHECK(nominal.total_height_mm==Catch::Approx(.35));CHECK(nominal.layers.back().sample_mm==Catch::Approx(.305));
+    CHECK_THROWS(sla::plan_arc_reference_grid(.31,.10));
+    sla::VariableSLAGeometrySnapshot snapshot;sla::VariableSLAObjectSnapshot object;
+    object.shell=make_cube(4,4,.31);object.bed=object.shell.bounding_box().min.z();object.instances.push_back({Point(0,0),0.});
+    snapshot.objects.push_back(std::move(object));sla::VariableLaserOptions vectors;vectors.spacing_mm=.2;vectors.contour_gap_mm=.1;vectors.density_percent=100.;vectors.contour_passes=2;
+    ArcDraftConfig config;ScopedTemporaryFile candidate(".zip");sla::ArcRecipeExportSummary summary;
+    {Zipper zip(candidate.string(),Zipper::NO_COMPRESSION);summary=sla::export_arc_reference_recipe_candidate(zip,snapshot,vectors,config,original.string());zip.finalize();}
+    CHECK(summary.source_layers==23);CHECK(summary.target_layers==6);CHECK(summary.actual_height_mm==Catch::Approx(.31));CHECK(summary.nominal_height_mm==Catch::Approx(.35));
+    struct RecipeReader{mz_zip_archive zip{};~RecipeReader(){if(zip.m_pState)close_zip_reader(&zip);}} reader;
+    REQUIRE(open_zip_reader(&reader.zip,candidate.string()));
+    auto entry=[&](const char* name){const int id=mz_zip_reader_locate_file(&reader.zip,name,nullptr,0);REQUIRE(id>=0);mz_zip_archive_file_stat st{};
+        REQUIRE(mz_zip_reader_file_stat(&reader.zip,mz_uint(id),&st));std::string bytes(size_t(st.m_uncomp_size),'\0');REQUIRE(mz_zip_reader_extract_to_mem(&reader.zip,mz_uint(id),bytes.data(),bytes.size(),0));return bytes;};
+    const auto candidate_bytes=entry("arc-reference-recipe.gcode.txt");const auto meta=nlohmann::json::parse(entry("arc-reference-recipe-manifest.json"));
+    CHECK(meta.at("notPrinterJob").get<bool>());CHECK_FALSE(meta.at("device_protocol_verified").get<bool>());CHECK(meta.at("complete_lexical_readback_verified").get<bool>());
+    ScopedTemporaryFile readback(".txt");{std::ofstream out(readback.string(),std::ios::binary);out<<candidate_bytes;}const auto parsed=inspect_arc_sla_job(readback.string());
+    CHECK(parsed.declared_layers==6);CHECK(parsed.layer_xy_records==2*summary.visits);CHECK(parsed.observed_terminal_at_end);
+    double actual=0.;const auto stack=sla::arc_reference_sections_from_snapshot(snapshot,.05,actual);REQUIRE(stack.sections.size()==6);
+    for(size_t i=0;i<stack.sections.size();++i){const auto groups=sla::arc_recipe_order_groups(sla::variable_arc_frame_native_groups(stack,i,vectors));
+        const auto f=inspect_arc_frame_layer(readback.string(),parsed,i);CHECK(arc_frame_controls_equal(f,recipe.frame(i+1,6,groups)));CHECK(arc_frame_geometry_equal(f,groups,config));}
+    {std::ifstream in(original.string(),std::ios::binary);CHECK(std::string((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>())==recipe_fixture_bytes);}
+    auto corrupt=recipe_fixture_bytes;const auto change=corrupt.find("G4 S2",corrupt.find(";LAYER:5\n"));REQUIRE(change!=std::string::npos);corrupt.replace(change,5,"G4 S7");
+    ScopedTemporaryFile invalid(".gcode");{std::ofstream out(invalid.string(),std::ios::binary);out<<corrupt;}
+    CHECK_THROWS(extract_arc_reference_recipe(invalid.string()));
 }

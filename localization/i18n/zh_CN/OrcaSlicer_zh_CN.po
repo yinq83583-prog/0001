@@ -46068,3 +46068,15 @@ msgstr "导出完整 ARC 框架候选"
 
 msgid "Complete ARC frame candidate saved for offline review. Not approved for machine use."
 msgstr "完整 ARC 框架候选已保存供离线审核，未获实机使用批准。"
+
+
+msgid "Observed reference cycle: independent 0.10 mm first layer and 0.03 or 0.05 mm regular fixed grid, with two geometric contours and current clipped fill spacing. Source raw E/F fields are retained. If source or native group pattern does not match, export is refused."
+msgstr "原厂参考周期：独立 0.10 mm 首层、0.03 或 0.05 mm 固定普通层；两道几何轮廓及当前裁剪填充间距。保留原厂 E/F 字段；原厂或原生路径组格式不匹配则拒绝导出。"
+
+
+msgid "Export ARC reference-cycle candidate"
+msgstr "导出 ARC 原厂参考周期候选"
+
+
+msgid "ARC reference-cycle candidate saved. Not approved for machine use."
+msgstr "ARC 原厂参考周期候选已保存，未获实机使用批准。"

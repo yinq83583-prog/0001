@@ -264,6 +264,7 @@ try {
                 $log -notmatch 'Workspace smoke: actual original-slicer handoff aligned STL neutral plan and source evidence verified, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual native ARC offline scan draft re-read exact layer visits and reference tokens, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual complete ARC template candidate preserved literal framing and matched native scan groups, layers=[1-9]' -or
+                $log -notmatch 'Workspace smoke: actual ARC reference recipe generated distinct native fixed layer count from verified source framing' -or
                 $log -notmatch 'Workspace smoke: real SLA laser vector stack ZIP matched all native layers, alternating=90' -or
                 $log -notmatch 'Workspace smoke: actual concentric neutral geometry preview and CSV ZIP matched native merged layers' -or
                 $log -notmatch 'Workspace smoke: zero and multiple neutral contour passes actual preview CSV and stack matched merged layers' -or

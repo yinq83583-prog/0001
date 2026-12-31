@@ -16,6 +16,7 @@
 #include "libslic3r/SLA/LaserOriginalHandoff.hpp"
 #include "libslic3r/SLA/VariableArcScanDraft.hpp"
 #include "libslic3r/SLA/VariableArcFrameDraft.hpp"
+#include "libslic3r/SLA/ArcReferenceRecipeDraft.hpp"
 #include <wx/grid.h>
 #include "libslic3r/SLA/VariableSLAGeometrySnapshot.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -10653,8 +10654,24 @@ void GUI_App::post_init()
                         {std::ofstream out(std::filesystem::u8path(frame_source_path.string()),std::ios::binary);out<<source_frame_bytes;if(!out)throw std::runtime_error("Cannot write synthetic ARC frame source.");}
                         if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_FRAME_SOURCE",from_path(frame_source_path))||!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_FRAME_ZIP",from_path(frame_candidate_path)))
                             throw std::runtime_error("ARC frame smoke paths unavailable.");
-                        auto handoff_checked=std::make_shared<bool>(false),arc_draft_checked=std::make_shared<bool>(false),arc_frame_checked=std::make_shared<bool>(false);
-                        CallAfter([this,handoff_checked,arc_draft_checked,arc_frame_checked,wait_variable,size=source_evidence.file_size,lines=source_evidence.lines]{
+                        const auto recipe_source=into_path(model_path).parent_path()/"workspace-arc-recipe-source.gcode";
+                        const auto recipe_zip=into_path(model_path).parent_path()/"workspace-arc-reference-recipe.zip";
+                        std::ostringstream recipe_fixture;recipe_fixture.imbue(std::locale::classic());recipe_fixture<<"G5 L23\nG5 H50\nG21\nG90\nG30 P1 S2\nG28 P0\nG0 F400 P0.0\nG28 E0 Z0\nG5 H100\nG6 L0.5 S1 O2 C3\n"<<std::fixed<<std::setprecision(3);
+    for(size_t k=1;k<=23;++k){
+        recipe_fixture<<";LAYER:"<<k<<'\n';
+        if(k==1)recipe_fixture<<"G0 F100 Z6.100\nG4 S1\nG0 F200 E15\nG0 F200 E-2\nG0 F100 Z0.100\nG4 S2\nG29 F3\nG4 S4\n";
+        else{recipe_fixture<<"G0 F100 Z"<<(.1+(k-1)*.05)<<'\n';if((k-1)%11==0)recipe_fixture<<"G30 P1 S2\n";
+            recipe_fixture<<"G4 S2\nG29 F3\nG4 S1\nG0 F200 E"<<(k%2? -2:15)<<"\nG4 S4\n";}
+        recipe_fixture<<"G0 X1 Y2"<<(k==1?" E4 F10":"")<<"\n;TYPE:WALL-INNER\nG1 X3 Y4"<<(k==1?"":" E7 F20")<<"\n"
+            "G0 X4 Y5\n;TYPE:WALL-OUTER\nG1 X5 Y6\nG6 Y\nG0 X7 Y8\n;TYPE:FILL\nG1 X9 Y10"<<(k==1?"":" E8 F30")<<'\n';
+        if(k==1)recipe_fixture<<"G5 H50\n";if(k==23)recipe_fixture<<"G0 Z1.7\nG28 E0 Z0\nG92 Z0.0\nG28 P0\nG100\n";
+    }
+    const auto recipe_fixture_bytes=recipe_fixture.str();
+                        {std::ofstream out(std::filesystem::u8path(recipe_source.string()),std::ios::binary);out<<recipe_fixture_bytes;if(!out)throw std::runtime_error("Cannot create synthetic original recipe.");}
+                        if(!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_RECIPE_SOURCE",from_path(recipe_source))||!wxSetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_RECIPE_ZIP",from_path(recipe_zip)))
+                            throw std::runtime_error("ARC recipe smoke paths unavailable.");
+                        auto handoff_checked=std::make_shared<bool>(false),arc_draft_checked=std::make_shared<bool>(false),arc_frame_checked=std::make_shared<bool>(false),arc_recipe_checked=std::make_shared<bool>(false);
+                        CallAfter([this,handoff_checked,arc_draft_checked,arc_frame_checked,arc_recipe_checked,wait_variable,size=source_evidence.file_size,lines=source_evidence.lines]{
                             auto* parent=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-variable-dialog"));if(!parent)return;
                             auto* calc=wxWindow::FindWindowByName("entropy-sla-variable-calculate",parent);auto* open=wxWindow::FindWindowByName("entropy-sla-variable-handoff",parent);
                             auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
@@ -10681,7 +10698,7 @@ void GUI_App::post_init()
                             if(*handoff_checked){
                                 auto* open_draft=wxWindow::FindWindowByName("entropy-sla-variable-arc-draft",parent);
                                 if(open_draft&&open_draft->IsEnabled()){
-                                    CallAfter([arc_draft_checked,arc_frame_checked]{
+                                    CallAfter([arc_draft_checked,arc_frame_checked,arc_recipe_checked]{
                                         auto* dlg=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-arc-draft-dialog"));if(!dlg)return;
                                         auto* mapping=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-draft-map",dlg));
                                         auto* tokens=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-arc-draft-pairs",dlg));
@@ -10705,11 +10722,22 @@ void GUI_App::post_init()
                                                 }
                                             }
                                         }
-                                        dlg->EndModal(*arc_draft_checked&&*arc_frame_checked?wxID_OK:wxID_CANCEL);
+                                        if(*arc_frame_checked){
+                                            auto* browse=wxWindow::FindWindowByName("entropy-sla-arc-frame-source",dlg);
+                                            auto* export_recipe=wxWindow::FindWindowByName("entropy-sla-arc-recipe-save",dlg);
+                                            if(browse&&export_recipe){
+                                                wxCommandEvent e(wxEVT_BUTTON,browse->GetId());e.SetEventObject(browse);browse->GetEventHandler()->ProcessEvent(e);
+                                                if(export_recipe->IsEnabled()){
+                                                    wxCommandEvent command(wxEVT_BUTTON,export_recipe->GetId());command.SetEventObject(export_recipe);export_recipe->GetEventHandler()->ProcessEvent(command);
+                                                    *arc_recipe_checked=status->GetLabel().Contains(_L("ARC reference-cycle candidate saved. Not approved for machine use."))&&status->GetLabel().Contains("23 / 6");
+                                                }
+                                            }
+                                        }
+                                        dlg->EndModal(*arc_draft_checked&&*arc_frame_checked&&*arc_recipe_checked?wxID_OK:wxID_CANCEL);
                                     });click(open_draft);
                                 }
                             }
-                            parent->EndModal(*handoff_checked&&*arc_draft_checked&&*arc_frame_checked?wxID_OK:wxID_CANCEL);
+                            parent->EndModal(*handoff_checked&&*arc_draft_checked&&*arc_frame_checked&&*arc_recipe_checked?wxID_OK:wxID_CANCEL);
                         });
                         wxCommandEvent handoff_click(wxEVT_BUTTON,variable_button->GetId());handoff_click.SetEventObject(variable_button);variable_button->GetEventHandler()->ProcessEvent(handoff_click);
                         struct HandoffZipReader{mz_zip_archive zip{};~HandoffZipReader(){if(zip.m_pState)close_zip_reader(&zip);}} handoff_reader;
@@ -10781,6 +10809,24 @@ void GUI_App::post_init()
                                 throw std::runtime_error("Actual ARC template controls or native geometry changed.");
                         }
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual complete ARC template candidate preserved literal framing and matched native scan groups, layers="<<actual_3d.sections.size();
+                        HandoffZipReader recipe_reader;
+                        if(!*arc_recipe_checked||!open_zip_reader(&recipe_reader.zip,recipe_zip.string()))throw std::runtime_error("Actual ARC reference recipe export missing.");
+                        auto recipe_entry=[&](const char* name){const int id=mz_zip_reader_locate_file(&recipe_reader.zip,name,nullptr,0);mz_zip_archive_file_stat st{};
+                            if(id<0||!mz_zip_reader_file_stat(&recipe_reader.zip,mz_uint(id),&st)||st.m_uncomp_size>150ULL*1024*1024)throw std::runtime_error("Missing ARC recipe candidate entry.");
+                            std::string out(size_t(st.m_uncomp_size),'\0');if(!mz_zip_reader_extract_to_mem(&recipe_reader.zip,mz_uint(id),out.data(),out.size(),0))throw std::runtime_error("Cannot read ARC recipe entry.");return out;};
+                        const auto recipe_text=recipe_entry("arc-reference-recipe.gcode.txt");
+                        const auto recipe_manifest=nlohmann::json::parse(recipe_entry("arc-reference-recipe-manifest.json"));
+                        const auto recipe_readback_path=recipe_zip.parent_path()/"workspace-arc-recipe-readback.txt";
+                        {std::ofstream out(std::filesystem::u8path(recipe_readback_path.string()),std::ios::binary);out<<recipe_text;if(!out)throw std::runtime_error("Cannot create ARC recipe readback.");}
+                        const auto recipe_parsed=inspect_arc_sla_job(recipe_readback_path.string());
+                        if(recipe_manifest.at("source_layers")!=23||recipe_manifest.at("target_layers")!=6||
+                           std::abs(recipe_manifest.at("actual_geometry_height_mm").get<double>()-.31)>1.e-6||
+                           std::abs(recipe_manifest.at("nominal_grid_height_mm").get<double>()-.35)>1.e-6||
+                           !recipe_manifest.at("literal_recipe_source_verified").get<bool>()||recipe_manifest.at("device_protocol_verified").get<bool>()||
+                           !recipe_parsed.observed_terminal_at_end||recipe_parsed.declared_layers!=6||recipe_parsed.layer_xy_records==0||
+                           read(recipe_source)!=recipe_fixture_bytes||mz_zip_reader_locate_file(&recipe_reader.zip,"print.gcode",nullptr,0)>=0)
+                            throw std::runtime_error("Actual ARC independent reference recipe failed fixed grid or lexical readback.");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual ARC reference recipe generated distinct native fixed layer count from verified source framing";
 
 
 

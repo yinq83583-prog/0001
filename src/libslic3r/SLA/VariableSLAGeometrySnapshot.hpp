@@ -32,4 +32,6 @@ VariableSLAPlan variable_sla_plan_from_snapshot(const VariableSLAGeometrySnapsho
     const VariableSLAAnalysisControl& control={});
 VariableSLAStack variable_sla_sections_from_snapshot(const VariableSLAGeometrySnapshot&,const VariableSLAOptions&,
     const VariableSLAAnalysisControl& control={});
+VariableSLAStack arc_reference_sections_from_snapshot(const VariableSLAGeometrySnapshot&,double regular_mm,
+    double& actual_height_mm,const VariableSLAAnalysisControl& control={});
 }

@@ -7549,22 +7549,42 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(idx>=stack->sections.size())return;
                     const auto& row=stack->sections[idx];const auto& slab=stack->schedule.layers[idx];
                     const auto& all=stack->schedule.layers;
-                    constexpr int cw=720,ch=105;
+                    constexpr int cw=720,ch=145, left=54,right=70,top=27,bottom=25;
                     wxBitmap plot(cw,ch,24);
                     {wxMemoryDC dc(plot);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
-                     const auto x=[&](double z){return 12+int(std::lround((cw-24)*z/stack->schedule.total_height_mm));};
-                     const auto y=[&](double t){return ch-12-int(std::lround((ch-24)*std::min(.15,t)/.15));};
-                     const auto ay=[&](double a){return ch-12-int(std::lround((ch-24)*a/std::max(1.e-9,stack->peak_area_mm2)));};
+                     const auto x=[&](double z){return left+int(std::lround((cw-left-right)*z/std::max(1.e-9,stack->schedule.total_height_mm)));};
+                     const double max_height=std::max(1.e-9,std::max_element(all.begin(),all.end(),[](const auto& a,const auto& b){return a.height_mm<b.height_mm;})->height_mm);
+                     const double max_area=std::max(1.e-9,stack->peak_area_mm2);
+                     const auto y=[&](double t){return ch-bottom-int(std::lround((ch-top-bottom)*t/max_height));};
+                     const auto ay=[&](double a){return ch-bottom-int(std::lround((ch-top-bottom)*a/max_area));};
+                     const wxColour cyan(56,216,237),gold(255,190,60),magenta(238,94,212),ink(212,222,236);
+                     for(int i=0;i<=2;++i){
+                         const double fraction=i*.5;const int yy=y(max_height*fraction);
+                         dc.SetPen(wxPen(wxColour(53,70,88),1));dc.DrawLine(left,yy,cw-right,yy);
+                         dc.SetTextForeground(cyan);dc.DrawText(wxString::Format("%.3f",max_height*fraction),2,yy-8);
+                         dc.SetTextForeground(gold);dc.DrawText(wxString::Format("%.1f",stack->peak_area_mm2*fraction),cw-right+5,yy-8);
+                     }
+                     dc.SetTextForeground(cyan);dc.DrawText("mm",2,3);
+                     dc.SetTextForeground(gold);dc.DrawText("mm2",cw-right+5,3);
+                     dc.SetTextForeground(ink);
+                     for(int i=0;i<=4;++i){
+                         const double z=stack->schedule.total_height_mm*i/4.;const auto caption=wxString::Format("%.2f",z);
+                         dc.DrawText(caption,x(z)-dc.GetTextExtent(caption).x/2,ch-bottom+2);
+                     }
+                     dc.DrawText("Z (mm)",cw-right+5,ch-bottom+2);
                      for(size_t i=0;i<all.size();++i) {
                          const auto& v=all[i];
-                         dc.SetPen(wxPen(wxColour(56,216,237),1));dc.DrawLine(x(v.bottom_mm),y(v.height_mm),x(v.top_mm),y(v.height_mm));
-                         dc.SetPen(wxPen(wxColour(255,190,60),1));dc.DrawLine(x(v.bottom_mm),ay(stack->sections[i].merged_area_mm2),x(v.top_mm),ay(stack->sections[i].merged_area_mm2));
-                         if(i+1<all.size()){dc.SetPen(wxPen(wxColour(56,216,237),1));dc.DrawLine(x(v.top_mm),y(v.height_mm),x(v.top_mm),y(all[i+1].height_mm));}
+                         dc.SetPen(wxPen(cyan,1));dc.DrawLine(x(v.bottom_mm),y(v.height_mm),x(v.top_mm),y(v.height_mm));
+                         dc.SetPen(wxPen(gold,1));dc.DrawLine(x(v.bottom_mm),ay(stack->sections[i].merged_area_mm2),x(v.top_mm),ay(stack->sections[i].merged_area_mm2));
+                         if(i+1<all.size()){dc.SetPen(wxPen(cyan,1));dc.DrawLine(x(v.top_mm),y(v.height_mm),x(v.top_mm),y(all[i+1].height_mm));}
                      }
-                     dc.SetPen(wxPen(wxColour(238,94,212),2));dc.DrawLine(x(slab.sample_mm),4,x(slab.sample_mm),ch-4);dc.SelectObject(wxNullBitmap);}
+                     dc.SetPen(wxPen(magenta,2));dc.DrawLine(x(slab.sample_mm),top,x(slab.sample_mm),ch-bottom);
+                     const wxString selected=wxString::Format("Z %.3f mm | %.3f mm | %.2f mm2",slab.sample_mm,slab.height_mm,row.merged_area_mm2);
+                     dc.SetTextForeground(magenta);dc.DrawText(selected,(cw-dc.GetTextExtent(selected).x)/2,3);
+                     dc.SelectObject(wxNullBitmap);}
                     chart->SetBitmap(plot);chart_page->FitInside();
                     auto vector=sla::variable_laser_layer(*stack,idx,vector_options());
-                    constexpr int pw=720,ph=230;wxBitmap geometry(pw,ph,24);
+                    constexpr int pw=720,ph=190;wxBitmap geometry(pw,ph,24);
                     {wxMemoryDC dc(geometry);dc.SetBackground(wxBrush(wxColour(20,28,39)));dc.Clear();
                      double lx=std::numeric_limits<double>::infinity(),ly=lx,hx=-lx,hy=-lx;
                      for(const auto& p:row.merged)for(const auto& v:p.contour.points){
@@ -7873,26 +7893,49 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxDialog profiles(&dialog,wxID_ANY,_L("Layer process profiles (offline)"),wxDefaultPosition,FromDIP(wxSize(860,700)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 profiles.SetName("entropy-sla-variable-process-dialog");
                 auto* panel=new wxBoxSizer(wxVERTICAL);
-                auto* instructions=new wxStaticText(&profiles,wxID_ANY,_L("Enter only your own validated reference values: A (adhesion) or N (normal), actual thickness mm, exposure seconds, fill power %, fill speed mm/s, contour power %, contour speed mm/s. One row per role and exact thickness. Blank stays missing; zero power stays zero. This is offline planning metadata, never a device job."));
-                instructions->Wrap(FromDIP(770));panel->Add(instructions,0,wxEXPAND|wxALL,FromDIP(8));
-                auto* input=new wxTextCtrl(&profiles,wxID_ANY,profile_text,wxDefaultPosition,FromDIP(wxSize(770,120)),wxTE_MULTILINE);
-                input->SetName("entropy-sla-variable-process-input");panel->Add(input,0,wxEXPAND|wxALL,FromDIP(6));
-                auto* range_help=new wxStaticText(&profiles,wxID_ANY,_L("Physical layer overrides: first, last (inclusive, one-based), passes (1–100), exposure s, fill power %, fill speed mm/s, contour power %, contour speed mm/s. '-' inherits the exact role/thickness entry or stays unknown. Ranges may not overlap or exceed actual layers."));
-                range_help->Wrap(FromDIP(800));panel->Add(range_help,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(6));
-                auto* overrides=new wxTextCtrl(&profiles,wxID_ANY,override_text,wxDefaultPosition,FromDIP(wxSize(790,80)),wxTE_MULTILINE);
-                overrides->SetName("entropy-sla-variable-process-overrides");panel->Add(overrides,0,wxEXPAND|wxALL,FromDIP(6));
-                auto* segment_help=new wxStaticText(&profiles,wxID_ANY,_L("Segment class references (positive threshold enables; zero disables and preserves references): A or N, short power %, short speed mm/s, regular power %, regular speed mm/s. Short is strictly below threshold; equal or greater is regular. '-' inherits the resolved layer reference or remains unknown."));
-                segment_help->Wrap(FromDIP(810));panel->Add(segment_help,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(6));
-                auto* segment_input=new wxTextCtrl(&profiles,wxID_ANY,segment_text,wxDefaultPosition,FromDIP(wxSize(790,66)),wxTE_MULTILINE);
-                segment_input->SetName("entropy-sla-variable-process-segments");panel->Add(segment_input,0,wxEXPAND|wxALL,FromDIP(5));
+                auto* profile_pages=new wxNotebook(&profiles,wxID_ANY);profile_pages->SetName("entropy-sla-variable-process-pages");
+                auto page=[&](const wxString& caption){
+                    auto* p=new wxScrolledWindow(profile_pages,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxHSCROLL);
+                    p->SetScrollRate(FromDIP(10),FromDIP(10));auto* layout=new wxBoxSizer(wxVERTICAL);p->SetSizer(layout);profile_pages->AddPage(p,caption);return std::make_pair(p,layout);
+                };
+                auto [reference_page,reference_layout]=page(_L("Role and thickness"));
+                auto [override_page,override_layout]=page(_L("Physical layer overrides"));
+                auto [segment_page,segment_layout]=page(_L("Segment class references"));
+                auto [report_page,report_layout]=page(_L("Review and chart"));
+                profile_pages->SetMinSize(FromDIP(wxSize(510,310)));
+
+                auto* instructions=new wxStaticText(reference_page,wxID_ANY,_L("Enter only your own validated reference values: A (adhesion) or N (normal), actual thickness mm, exposure seconds, fill power %, fill speed mm/s, contour power %, contour speed mm/s. One row per role and exact thickness. Blank stays missing; zero power stays zero. This is offline planning metadata, never a device job."));
+                instructions->Wrap(FromDIP(650));reference_layout->Add(instructions,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* input=new wxTextCtrl(reference_page,wxID_ANY,profile_text,wxDefaultPosition,FromDIP(wxSize(520,120)),wxTE_MULTILINE);
+                input->SetName("entropy-sla-variable-process-input");reference_layout->Add(input,0,wxEXPAND|wxALL,FromDIP(6));
+                auto* edit_process_table=new wxButton(reference_page,wxID_ANY,_L("Edit process reference table"));edit_process_table->SetName("entropy-sla-edit-process-table");
+                reference_layout->Add(edit_process_table,0,wxALIGN_RIGHT|wxLEFT|wxRIGHT,FromDIP(6));
+                edit_process_table->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){resin_ui::edit_reference_table(&profiles,input,_L("Edit process reference table"),{_L("Role A / N"),_L("Thickness mm"),_L("Exposure s"),_L("Fill power %"),_L("Fill speed mm/s"),_L("Contour power %"),_L("Contour speed mm/s")},300,[&](const wxString& text){(void)sla::parse_variable_process_profiles(into_u8(text));});});
+                auto* range_help=new wxStaticText(override_page,wxID_ANY,_L("Physical layer overrides: first, last (inclusive, one-based), passes (1–100), exposure s, fill power %, fill speed mm/s, contour power %, contour speed mm/s. '-' inherits the exact role/thickness entry or stays unknown. Ranges may not overlap or exceed actual layers."));
+                range_help->Wrap(FromDIP(650));override_layout->Add(range_help,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(6));
+                auto* overrides=new wxTextCtrl(override_page,wxID_ANY,override_text,wxDefaultPosition,FromDIP(wxSize(520,80)),wxTE_MULTILINE);
+                overrides->SetName("entropy-sla-variable-process-overrides");override_layout->Add(overrides,0,wxEXPAND|wxALL,FromDIP(6));
+                auto* edit_override_table=new wxButton(override_page,wxID_ANY,_L("Edit physical layer ranges"));edit_override_table->SetName("entropy-sla-edit-override-table");
+                override_layout->Add(edit_override_table,0,wxALIGN_RIGHT|wxLEFT|wxRIGHT,FromDIP(6));
+                edit_override_table->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){resin_ui::edit_reference_table(&profiles,overrides,_L("Edit physical layer ranges"),{_L("First layer"),_L("Last layer"),_L("Passes"),_L("Exposure s"),_L("Fill power %"),_L("Fill speed mm/s"),_L("Contour power %"),_L("Contour speed mm/s")},300,[&](const wxString& text){auto ranges=sla::parse_variable_overrides(into_u8(text));sla::validate_variable_overrides(ranges,stack->sections.size());});});
+                auto* segment_help=new wxStaticText(segment_page,wxID_ANY,_L("Segment class references (positive threshold enables; zero disables and preserves references): A or N, short power %, short speed mm/s, regular power %, regular speed mm/s. Short is strictly below threshold; equal or greater is regular. '-' inherits the resolved layer reference or remains unknown."));
+                segment_help->Wrap(FromDIP(650));segment_layout->Add(segment_help,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(6));
+                auto* segment_input=new wxTextCtrl(segment_page,wxID_ANY,segment_text,wxDefaultPosition,FromDIP(wxSize(520,66)),wxTE_MULTILINE);
+                segment_input->SetName("entropy-sla-variable-process-segments");segment_layout->Add(segment_input,0,wxEXPAND|wxALL,FromDIP(5));
+                auto* edit_segment_table=new wxButton(segment_page,wxID_ANY,_L("Edit segment reference table"));edit_segment_table->SetName("entropy-sla-edit-segment-table");
+                segment_layout->Add(edit_segment_table,0,wxALIGN_RIGHT|wxLEFT|wxRIGHT,FromDIP(6));
+                edit_segment_table->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){resin_ui::edit_reference_table(&profiles,segment_input,_L("Edit segment reference table"),{_L("Role A / N"),_L("Short power %"),_L("Short speed mm/s"),_L("Regular power %"),_L("Regular speed mm/s")},2,[&](const wxString& text){(void)sla::parse_variable_segment_profiles(into_u8(text));});});
+                reference_page->FitInside();override_page->FitInside();segment_page->FitInside();
+                panel->Add(profile_pages,1,wxEXPAND|wxALL,FromDIP(5));
                 auto* row=new wxBoxSizer(wxHORIZONTAL);
                 auto* review=new wxButton(&profiles,wxID_ANY,_L("Review actual layer profiles"));review->SetName("entropy-sla-variable-process-review");
                 row->Add(review,0,wxALL,FromDIP(3));
                 auto* load_profile=new wxButton(&profiles,wxID_ANY,_L("Load reference profile CSV"));row->Add(load_profile,0,wxALL,FromDIP(3));
                 auto* save_profile=new wxButton(&profiles,wxID_ANY,_L("Save reference profile CSV"));row->Add(save_profile,0,wxALL,FromDIP(3));
                 panel->Add(row,0,wxEXPAND|wxALL,FromDIP(3));
-                auto* summary=new wxTextCtrl(&profiles,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(770,250)),wxTE_MULTILINE|wxTE_READONLY);
-                summary->SetName("entropy-sla-variable-process-summary");panel->Add(summary,1,wxEXPAND|wxALL,FromDIP(6));
+                auto* profile_chart=new wxStaticBitmap(report_page,wxID_ANY,wxNullBitmap);profile_chart->SetName("entropy-sla-variable-process-chart");report_layout->Add(profile_chart,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(4));
+                auto* summary=new wxTextCtrl(report_page,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(520,130)),wxTE_MULTILINE|wxTE_READONLY);
+                summary->SetName("entropy-sla-variable-process-summary");report_layout->Add(summary,1,wxEXPAND|wxALL,FromDIP(6));
                 auto* footer=new wxBoxSizer(wxHORIZONTAL);
                 auto* report_save=new wxButton(&profiles,wxID_ANY,_L("Export offline layer process CSV"));report_save->SetName("entropy-sla-variable-process-save");report_save->Enable(false);
                 footer->Add(report_save,0,wxALL,FromDIP(3));footer->AddStretchSpacer();footer->Add(new wxButton(&profiles,wxID_OK,_L("OK")),0,wxALL,FromDIP(3));
@@ -7901,7 +7944,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 profiles.SetSizer(panel);profiles.CentreOnParent();
                 std::optional<sla::VariableProcessReport> report;
                 auto refresh_profiles=[&]{
-                    report.reset();report_save->Enable(false);
+                    report.reset();report_save->Enable(false);profile_chart->SetBitmap(wxNullBitmap);
                     try{
                         if(!current())throw std::runtime_error("SLA geometry changed; reopen after slicing.");
                         const auto table=sla::parse_variable_process_profiles(into_u8(input->GetValue()));
@@ -7939,7 +7982,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                 _L("Weighted short / regular fill length (mm)")+wxString::Format(": %.6f / %.6f\n",result.weighted_short_mm,result.weighted_regular_mm)+
                                 _L("Known short / regular fill time (seconds)")+wxString::Format(": %.6f / %.6f\n",result.known_short_scan_seconds,result.known_regular_scan_seconds);
                         }
-                        summary->SetValue(out);report=std::move(result);report_save->Enable(true);
+                        profile_chart->SetBitmap(resin_ui::metric_bars(&profiles,{{_L("Explicit layers"),double(result.explicit_rows)},{_L("Missing profile"),double(result.missing)},{_L("Explicit zero power"),double(result.zero_power)},{_L("Overridden layers"),double(result.overridden)},{_L("Partial reference"),double(result.partial)}},""));
+                        summary->SetValue(out);report=std::move(result);report_save->Enable(true);report_page->FitInside();profile_pages->SetSelection(3);profiles.Layout();
                         process_status->SetLabel(_L("Offline layer metadata reviewed. Not a printer job."));
                     }catch(const std::exception& e){summary->SetValue(from_u8(e.what()));process_status->SetLabel("");}
                 };
@@ -7996,23 +8040,45 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxDialog planner(&dialog,wxID_ANY,_L("Complete offline planning report"),wxDefaultPosition,FromDIP(wxSize(900,760)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 planner.SetName("entropy-sla-variable-offline-dialog");
                 auto* layout_offline=new wxBoxSizer(wxVERTICAL);
-                auto* help=new wxStaticText(&planner,wxID_ANY,_L("Explicit offline assumptions only. One row per A (adhesion) or N (normal): upward distance mm, upward speed mm/s, downward distance mm, downward speed mm/s, wait s, liquid-level s, recoating s, pump s, pump interval in physical layers. Use '-' for unknown, 0 duration/distance to explicitly disable. A configured interval counts from physical layer one. No device commands or calibrated settings."));
-                help->Wrap(FromDIP(812));layout_offline->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
-                auto* input=new wxTextCtrl(&planner,wxID_ANY,auxiliary_text,wxDefaultPosition,FromDIP(wxSize(810,120)),wxTE_MULTILINE);
-                input->SetName("entropy-sla-variable-offline-input");layout_offline->Add(input,0,wxEXPAND|wxALL,FromDIP(6));
-                auto* move_help=new wxStaticText(&planner,wxID_ANY,_L("Neutral non-printing travel assumptions: speed mm/s, jump wait seconds per gap, start and stop delay seconds per contiguous scan run. Use '-' for unknown; empty disables the timing assumptions. No home, cross-layer motion or actual laser control is inferred."));
-                move_help->Wrap(FromDIP(812));layout_offline->Add(move_help,0,wxEXPAND|wxALL,FromDIP(6));
-                auto* travel_input=new wxTextCtrl(&planner,wxID_ANY,travel_text);
-                travel_input->SetName("entropy-sla-variable-offline-travel");layout_offline->Add(travel_input,0,wxEXPAND|wxALL,FromDIP(5));
-                auto* mechanism_help=new wxStaticText(&planner,wxID_ANY,_L("Auxiliary mechanism schedule (offline): kind, first, last, interval, wait s, distance mm, speed mm/s, reference. Interval starts at the first physical layer. Kinds: Z_UP, Z_DOWN, LAYER_WAIT, LIQUID_LEVEL, SCRAPER, PUMP, DETACH_DOWN, DETACH_UP, CALIBRATION, RESIN_TEMP. '-' unknown or unused; 0 explicitly disables duration/distance. PUMP reference is power %, RESIN_TEMP reference is temperature °C only. Covered legacy phases are replaced, never counted twice."));
-                mechanism_help->Wrap(FromDIP(850));layout_offline->Add(mechanism_help,0,wxEXPAND|wxALL,FromDIP(6));
-                auto* mechanism_input=new wxTextCtrl(&planner,wxID_ANY,mechanism_text,wxDefaultPosition,FromDIP(wxSize(840,83)),wxTE_MULTILINE);
-                mechanism_input->SetName("entropy-sla-variable-offline-mechanisms");layout_offline->Add(mechanism_input,0,wxEXPAND|wxALL,FromDIP(5));
+                auto* planning_pages=new wxNotebook(&planner,wxID_ANY);planning_pages->SetName("entropy-sla-variable-offline-pages");
+                auto page=[&](const wxString& caption){
+                    auto* p=new wxScrolledWindow(planning_pages,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxHSCROLL);
+                    p->SetScrollRate(FromDIP(10),FromDIP(10));auto* layout=new wxBoxSizer(wxVERTICAL);p->SetSizer(layout);planning_pages->AddPage(p,caption);return std::make_pair(p,layout);
+                };
+                auto [aux_page,aux_layout]=page(_L("Auxiliary timing"));
+                auto [travel_page,travel_layout]=page(_L("Neutral travel"));
+                auto [mechanism_page,mechanism_layout]=page(_L("Mechanism schedule"));
+                auto [report_page,report_layout]=page(_L("Review and chart"));
+                planning_pages->SetMinSize(FromDIP(wxSize(510,310)));
+
+                auto* help=new wxStaticText(aux_page,wxID_ANY,_L("Explicit offline assumptions only. One row per A (adhesion) or N (normal): upward distance mm, upward speed mm/s, downward distance mm, downward speed mm/s, wait s, liquid-level s, recoating s, pump s, pump interval in physical layers. Use '-' for unknown, 0 duration/distance to explicitly disable. A configured interval counts from physical layer one. No device commands or calibrated settings."));
+                help->Wrap(FromDIP(650));aux_layout->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* input=new wxTextCtrl(aux_page,wxID_ANY,auxiliary_text,wxDefaultPosition,FromDIP(wxSize(520,120)),wxTE_MULTILINE);
+                input->SetName("entropy-sla-variable-offline-input");aux_layout->Add(input,0,wxEXPAND|wxALL,FromDIP(6));
+                auto* edit_auxiliary_table=new wxButton(aux_page,wxID_ANY,_L("Edit auxiliary timing table"));edit_auxiliary_table->SetName("entropy-sla-edit-auxiliary-table");
+                aux_layout->Add(edit_auxiliary_table,0,wxALIGN_RIGHT|wxLEFT|wxRIGHT,FromDIP(6));
+                edit_auxiliary_table->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){resin_ui::edit_reference_table(&planner,input,_L("Edit auxiliary timing table"),{_L("Role A / N"),_L("Up mm"),_L("Up speed mm/s"),_L("Down mm"),_L("Down speed mm/s"),_L("Wait s"),_L("Liquid level s"),_L("Recoating s"),_L("Pump s"),_L("Pump layer interval")},2,[&](const wxString& text){(void)sla::parse_variable_auxiliary_profiles(into_u8(text));});});
+                auto* move_help=new wxStaticText(travel_page,wxID_ANY,_L("Neutral non-printing travel assumptions: speed mm/s, jump wait seconds per gap, start and stop delay seconds per contiguous scan run. Use '-' for unknown; empty disables the timing assumptions. No home, cross-layer motion or actual laser control is inferred."));
+                move_help->Wrap(FromDIP(650));travel_layout->Add(move_help,0,wxEXPAND|wxALL,FromDIP(6));
+                auto* travel_input=new wxTextCtrl(travel_page,wxID_ANY,travel_text);
+                travel_input->SetName("entropy-sla-variable-offline-travel");travel_layout->Add(travel_input,0,wxEXPAND|wxALL,FromDIP(5));
+                auto* edit_travel_table=new wxButton(travel_page,wxID_ANY,_L("Edit travel timing table"));edit_travel_table->SetName("entropy-sla-edit-travel-table");
+                travel_layout->Add(edit_travel_table,0,wxALIGN_RIGHT|wxLEFT|wxRIGHT,FromDIP(6));
+                edit_travel_table->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){resin_ui::edit_reference_table(&planner,travel_input,_L("Edit travel timing table"),{_L("Travel speed mm/s"),_L("Jump wait s"),_L("Scan start delay s"),_L("Scan stop delay s")},1,[&](const wxString& text){(void)sla::parse_variable_travel_reference(into_u8(text));});});
+                auto* mechanism_help=new wxStaticText(mechanism_page,wxID_ANY,_L("Auxiliary mechanism schedule (offline): kind, first, last, interval, wait s, distance mm, speed mm/s, reference. Interval starts at the first physical layer. Kinds: Z_UP, Z_DOWN, LAYER_WAIT, LIQUID_LEVEL, SCRAPER, PUMP, DETACH_DOWN, DETACH_UP, CALIBRATION, RESIN_TEMP. '-' unknown or unused; 0 explicitly disables duration/distance. PUMP reference is power %, RESIN_TEMP reference is temperature °C only. Covered legacy phases are replaced, never counted twice."));
+                mechanism_help->Wrap(FromDIP(650));mechanism_layout->Add(mechanism_help,0,wxEXPAND|wxALL,FromDIP(6));
+                auto* mechanism_input=new wxTextCtrl(mechanism_page,wxID_ANY,mechanism_text,wxDefaultPosition,FromDIP(wxSize(520,83)),wxTE_MULTILINE);
+                mechanism_input->SetName("entropy-sla-variable-offline-mechanisms");mechanism_layout->Add(mechanism_input,0,wxEXPAND|wxALL,FromDIP(5));
+                auto* edit_mechanism_table=new wxButton(mechanism_page,wxID_ANY,_L("Edit mechanism schedule table"));edit_mechanism_table->SetName("entropy-sla-edit-mechanism-table");
+                mechanism_layout->Add(edit_mechanism_table,0,wxALIGN_RIGHT|wxLEFT|wxRIGHT,FromDIP(6));
+                edit_mechanism_table->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){resin_ui::edit_reference_table(&planner,mechanism_input,_L("Edit mechanism schedule table"),{_L("Mechanism"),_L("First layer"),_L("Last layer"),_L("Interval"),_L("Wait s"),_L("Distance mm"),_L("Speed mm/s"),_L("Raw reference")},300,[&](const wxString& text){(void)sla::parse_variable_mechanisms(into_u8(text));});});
 
 
+                aux_page->FitInside();travel_page->FitInside();mechanism_page->FitInside();layout_offline->Add(planning_pages,1,wxEXPAND|wxALL,FromDIP(5));
                 auto* review=new wxButton(&planner,wxID_ANY,_L("Review configured phase times"));review->SetName("entropy-sla-variable-offline-review");layout_offline->Add(review,0,wxALIGN_RIGHT|wxALL,FromDIP(4));
-                auto* summary=new wxTextCtrl(&planner,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(810,250)),wxTE_MULTILINE|wxTE_READONLY);
-                summary->SetName("entropy-sla-variable-offline-summary");layout_offline->Add(summary,1,wxEXPAND|wxALL,FromDIP(6));
+                auto* timing_chart=new wxStaticBitmap(report_page,wxID_ANY,wxNullBitmap);timing_chart->SetName("entropy-sla-variable-offline-chart");report_layout->Add(timing_chart,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(4));
+                auto* summary=new wxTextCtrl(report_page,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(520,130)),wxTE_MULTILINE|wxTE_READONLY);
+                summary->SetName("entropy-sla-variable-offline-summary");report_layout->Add(summary,1,wxEXPAND|wxALL,FromDIP(6));
                 auto* buttons=new wxBoxSizer(wxHORIZONTAL);
                 auto* export_json=new wxButton(&planner,wxID_ANY,_L("Export planning-only JSON"));export_json->SetName("entropy-sla-variable-offline-save");export_json->Enable(false);
                 buttons->Add(export_json,0,wxALL,FromDIP(4));buttons->AddStretchSpacer();buttons->Add(new wxButton(&planner,wxID_OK,_L("OK")),0,wxALL,FromDIP(4));
@@ -8020,7 +8086,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 state->SetName("entropy-sla-variable-offline-status");layout_offline->Add(state,0,wxEXPAND|wxALL,FromDIP(4));planner.SetSizer(layout_offline);planner.CentreOnParent();
                 std::optional<sla::VariableOfflineReport> report;
                 auto refresh_offline=[&]{
-                    report.reset();export_json->Enable(false);
+                    report.reset();export_json->Enable(false);timing_chart->SetBitmap(wxNullBitmap);
                     try{
                         if(!current())throw std::runtime_error("SLA geometry changed; reopen after slicing.");
                         const auto timing=sla::parse_variable_auxiliary_profiles(into_u8(input->GetValue()));
@@ -8047,7 +8113,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         if(!mechanisms.empty())out+=_L("Scheduled / incomplete mechanism phases")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(data.scheduled_mechanism_events),static_cast<unsigned long long>(data.missing_mechanism_events))+
                             _L("Known mechanism time included in auxiliary total (seconds)")+wxString::Format(": %.6f\n",data.known_mechanism_seconds)+
                             _L("Explicit resin temperature references")+wxString::Format(": %llu\n",static_cast<unsigned long long>(data.temperature_references));
-                        summary->SetValue(out);report=std::move(data);export_json->Enable(true);state->SetLabel(_L("Offline geometry planning report ready. Not a printer job."));
+                        timing_chart->SetBitmap(resin_ui::metric_bars(&planner,{{_L("Known scan-only estimate"),data.process.known_scan_only_seconds},{_L("Known travel and delay estimate"),data.process.known_travel_seconds},{_L("Known auxiliary phase sum"),data.known_auxiliary_seconds}},"s"));
+                        summary->SetValue(out);report=std::move(data);export_json->Enable(true);report_page->FitInside();planning_pages->SetSelection(3);planner.Layout();state->SetLabel(_L("Offline geometry planning report ready. Not a printer job."));
                     }catch(const std::exception& e){summary->SetValue(from_u8(e.what()));state->SetLabel("");}
                 };
                 input->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();export_json->Enable(false);state->SetLabel(_L("Review configured phase times"));});
@@ -8441,6 +8508,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 for(int c=0;c<5;++c)grid->SetColLabelValue(c,std::array<wxString,5>{_L("Parameter group"),_L("Parameter"),_L("Original key"),_L("Imported reference"),_L("Editable offline reference")}[c]);
                 grid->SetColSize(0,FromDIP(100));grid->SetColSize(1,FromDIP(190));grid->SetColSize(2,FromDIP(178));grid->SetColSize(3,FromDIP(205));grid->SetColSize(4,FromDIP(210));
                 grid->SetRowLabelSize(FromDIP(38));grid->DisableDragRowSize();layout->Add(grid,1,wxEXPAND|wxALL,FromDIP(7));
+                auto* reference_chart=new wxStaticBitmap(&dlg,wxID_ANY,wxNullBitmap);reference_chart->SetName("entropy-laser-machine-reference-chart");layout->Add(reference_chart,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(4));
                 auto* bottom=new wxBoxSizer(wxHORIZONTAL);
                 auto* restore=new wxButton(&dlg,wxID_ANY,_L("Restore imported reference"));restore->SetName("entropy-laser-machine-restore");
                 auto* save=new wxButton(&dlg,wxID_ANY,_L("Export offline profile JSON"));save->SetName("entropy-laser-machine-export");
@@ -8496,8 +8564,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         grid->SetReadOnly(r,4,def==nullptr);
                     }
                     grid->EndBatch();
+                    reference_chart->SetBitmap(resin_ui::metric_bars(&dlg,{{_L("Configured fields"),double(known)},{_L("Unknown fields"),double(visible_keys.size()-known)},{_L("Edited fields"),double(changed)}},""));dlg.Layout();
                     status->SetLabel(_L("Reference fields / configured / edited")+wxString::Format(": %llu / %llu / %llu",static_cast<unsigned long long>(visible_keys.size()),static_cast<unsigned long long>(known),static_cast<unsigned long long>(changed)));
                 };
+                grid->Bind(wxEVT_GRID_CELL_CHANGED,[&](wxGridEvent& e){
+                    size_t known=0,changed=0;
+                    for(size_t i=0;i<visible_keys.size();++i){
+                        const auto value=grid->GetCellValue(int(i),4);if(value!=unknown)++known;
+                        if(value!=grid->GetCellValue(int(i),3))++changed;
+                    }
+                    reference_chart->SetBitmap(resin_ui::metric_bars(&dlg,{{_L("Configured fields"),double(known)},{_L("Unknown fields"),double(visible_keys.size()-known)},{_L("Edited fields"),double(changed)}},""));
+                    dlg.Layout();e.Skip();
+                });
                 auto commit_edits=[&]()->bool{
                     try{
                         grid->SaveEditControlValue();grid->DisableCellEditControl();

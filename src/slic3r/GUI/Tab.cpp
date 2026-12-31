@@ -6117,7 +6117,7 @@ void resin_ui::show_parameter_atlas(wxWindow* parent)
             if(group.slot>=0)if(const auto* vector=dynamic_cast<const ConfigOptionVectorBase*>(option)){
                 const auto v=vector->vserialize();raw=size_t(group.slot)<v.size()?from_u8(v[size_t(group.slot)]):wxString("-");
             }
-            const long row=values->InsertItem(values->GetItemCount(),def->label.empty()?from_u8(key):_L(def->label));
+            const long row=values->InsertItem(values->GetItemCount(),def->label.empty()?(key=="faded_layers"?_L("Faded layers"):from_u8(key)):_L(def->label));
             values->SetItem(row,1,raw);visible_keys.push_back(key);
         }
         dlg.Layout();

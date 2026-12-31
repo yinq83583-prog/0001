@@ -262,6 +262,9 @@ try {
                 $log -notmatch 'Workspace smoke: actual hollow lattice diagram changed when native lattice enabled' -or
                 $log -notmatch 'Workspace smoke: actual variable laser chart preview and report pages each visible' -or
                 $log -notmatch 'Workspace smoke: actual native tool parameter schematic boolean' -or
+                $log -notmatch 'Workspace smoke: actual structured laser process table edited native text and chart reviewed actual rows' -or
+                $log -notmatch 'Workspace smoke: actual offline timing pages and known phase chart matched native report' -or
+                $log -notmatch 'Workspace smoke: actual laser machine reference coverage chart rendered from imported native fields' -or
                 $log -notmatch 'Workspace smoke: actual native tool parameter schematic slicing mode' -or
                 $log -notmatch 'Workspace smoke: actual native tool parameter schematic support regions' -or
                 $log -notmatch 'Workspace smoke: actual native tool parameter schematic contact editor' -or

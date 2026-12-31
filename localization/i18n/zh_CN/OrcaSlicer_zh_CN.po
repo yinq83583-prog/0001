@@ -46350,3 +46350,177 @@ msgstr "最小 XY 接触点间距"
 
 msgid "Minimum layer contact"
 msgstr "最小层接触比例"
+
+msgid "Reference text has too many columns or rows. Correct the original text before opening the table."
+msgstr "参考文本的列数或行数超限，请先修正原始文本再打开表格。"
+
+msgid "Enter exact reference values. A hyphen means unknown or inherited only where the original parser permits it; blank is not zero. Apply checks the existing native parser. No device settings are applied."
+msgstr "请输入确切参考值。仅在原生解析器允许时，短横线表示未知或继承；空白不代表零。应用时通过原生解析校验，不向设备应用设置。"
+
+msgid "Add row"
+msgstr "增加行"
+
+msgid "Remove selected row"
+msgstr "删除所选行"
+
+msgid "Apply table values"
+msgstr "应用表格数值"
+
+msgid "Each cell must contain exactly one reference token."
+msgstr "每个单元格只允许填写一个参考值。"
+
+msgid "Complete each populated row. Use '-' only where allowed."
+msgstr "请填完整有内容的行，仅在允许时填写“-”。"
+
+msgid "Edit process reference table"
+msgstr "编辑工艺参考表"
+
+msgid "Edit physical layer ranges"
+msgstr "编辑物理层范围"
+
+msgid "Edit segment reference table"
+msgstr "编辑扫描线类别参考表"
+
+msgid "Edit auxiliary timing table"
+msgstr "编辑辅助时间表"
+
+msgid "Edit travel timing table"
+msgstr "编辑空移时间表"
+
+msgid "Edit mechanism schedule table"
+msgstr "编辑机构周期表"
+
+msgid "Role A / N"
+msgstr "层类型 A / N"
+
+msgid "Thickness mm"
+msgstr "层厚 mm"
+
+msgid "Exposure s"
+msgstr "曝光 s"
+
+msgid "Fill power %"
+msgstr "填充功率 %"
+
+msgid "Fill speed mm/s"
+msgstr "填充速度 mm/s"
+
+msgid "Contour power %"
+msgstr "轮廓功率 %"
+
+msgid "Contour speed mm/s"
+msgstr "轮廓速度 mm/s"
+
+msgid "Last layer"
+msgstr "终止层"
+
+msgid "Short power %"
+msgstr "短线功率 %"
+
+msgid "Short speed mm/s"
+msgstr "短线速度 mm/s"
+
+msgid "Regular power %"
+msgstr "普通线功率 %"
+
+msgid "Regular speed mm/s"
+msgstr "普通线速度 mm/s"
+
+msgid "Up mm"
+msgstr "上升距离 mm"
+
+msgid "Up speed mm/s"
+msgstr "上升速度 mm/s"
+
+msgid "Down mm"
+msgstr "下降距离 mm"
+
+msgid "Down speed mm/s"
+msgstr "下降速度 mm/s"
+
+msgid "Wait s"
+msgstr "等待 s"
+
+msgid "Liquid level s"
+msgstr "液位时间 s"
+
+msgid "Recoating s"
+msgstr "铺层时间 s"
+
+msgid "Pump s"
+msgstr "泵送时间 s"
+
+msgid "Pump layer interval"
+msgstr "泵送层间隔"
+
+msgid "Travel speed mm/s"
+msgstr "空移速度 mm/s"
+
+msgid "Jump wait s"
+msgstr "跳转等待 s"
+
+msgid "Scan start delay s"
+msgstr "扫描开始延迟 s"
+
+msgid "Scan stop delay s"
+msgstr "扫描结束延迟 s"
+
+msgid "Mechanism"
+msgstr "机构"
+
+msgid "Interval"
+msgstr "间隔"
+
+msgid "Distance mm"
+msgstr "距离 mm"
+
+msgid "Speed mm/s"
+msgstr "速度 mm/s"
+
+msgid "Raw reference"
+msgstr "原始参考值"
+
+msgid "Role and thickness"
+msgstr "层类型与层厚"
+
+msgid "Physical layer overrides"
+msgstr "物理层覆盖设置"
+
+msgid "Segment class references"
+msgstr "短线与普通线参考"
+
+msgid "Review and chart"
+msgstr "核对与图表"
+
+msgid "Auxiliary timing"
+msgstr "辅助时间"
+
+msgid "Neutral travel"
+msgstr "空移参考"
+
+msgid "Mechanism schedule"
+msgstr "机构周期"
+
+msgid "Explicit layers"
+msgstr "已明确配置层"
+
+msgid "Overridden layers"
+msgstr "覆盖设置层"
+
+msgid "Known scan-only estimate"
+msgstr "已知扫描估时"
+
+msgid "Known travel and delay estimate"
+msgstr "已知空移及延迟估时"
+
+msgid "Known auxiliary phase sum"
+msgstr "已知辅助阶段合计"
+
+msgid "Configured fields"
+msgstr "已配置字段"
+
+msgid "Unknown fields"
+msgstr "未知字段"
+
+msgid "Edited fields"
+msgstr "已编辑字段"

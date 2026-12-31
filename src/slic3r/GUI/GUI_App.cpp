@@ -10117,13 +10117,14 @@ void GUI_App::post_init()
                         auto* import=wxWindow::FindWindowByName("entropy-laser-machine-import",dlg);
                         auto* save=wxWindow::FindWindowByName("entropy-laser-machine-save",dlg);
                         auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
-                        if(grid&&import&&save){
+                        auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-laser-machine-reference-chart",dlg));
+                        if(grid&&import&&save&&chart){
                             click(import);int selected=-1,unknown=-1;
                             for(int i=0;i<grid->GetNumberRows();++i){
                                 if(grid->GetCellValue(i,2)=="default.infilllaserpower")selected=i;
                                 if(grid->GetCellValue(i,2)=="default.future_option")unknown=i;
                             }
-                            if(grid->GetNumberRows()==72&&selected>=0&&unknown>=0&&grid->GetCellValue(selected,3)=="0"&&grid->GetCellValue(selected,4)=="0"&&
+                            if(chart->GetBitmap().IsOk()&&chart->IsShownOnScreen()&&grid->GetNumberRows()==72&&selected>=0&&unknown>=0&&grid->GetCellValue(selected,3)=="0"&&grid->GetCellValue(selected,4)=="0"&&
                                grid->GetCellValue(unknown,4)=="opaque"&&grid->IsReadOnly(unknown,4)){
                                 grid->SetCellValue(selected,4,"12.5");*profile_ok=true;click(save);return;
                             }
@@ -10161,6 +10162,7 @@ void GUI_App::post_init()
                        cfg_after!=source_cfg||plater_->sla_print().step_state_with_timestamp(slapsRasterize).timestamp!=workspace_stamp)
                         throw std::runtime_error("Actual laser machine reference restore changed source CFG or native LCD geometry.");
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual isolated laser machine profile 71 known keys import edit restore persisted";
+                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual laser machine reference coverage chart rendered from imported native fields";
 
                     auto* vector_button=wxWindow::FindWindowByName("entropy-sla-laser-vectors",mainframe);
                     if(vector_button)vector_button->UpdateWindowUI();
@@ -10275,7 +10277,7 @@ void GUI_App::post_init()
                                             cyan|=r<100&&g>175&&b>175;gold|=r>200&&g>150&&b<100;
                                         }
                                     }
-                                    book->SetSelection(1);dialog->Layout();wxYield();const bool preview_visible=book->GetSelection()==1&&preview->IsShownOnScreen()&&book->GetPage(1)->GetClientSize().y>=dialog->FromDIP(160);entropy_capture_gui_fixture(dialog,"laser-section-preview");
+                                    book->SetSelection(1);dialog->Layout();wxYield();const bool preview_visible=book->GetSelection()==1&&preview->IsShownOnScreen()&&preview->GetBitmap().IsOk()&&book->GetPage(1)->GetClientSize().y>=preview->GetBitmap().GetHeight()+dialog->FromDIP(8);entropy_capture_gui_fixture(dialog,"laser-section-preview");
                                     book->SetSelection(2);const bool detail_visible=book->GetSelection()==2&&detail->IsShownOnScreen();
                                     book->SetSelection(0);dialog->Layout();wxYield();const bool chart_visible=book->GetSelection()==0&&chart->IsShownOnScreen()&&book->GetPage(0)->GetClientSize().y>=chart->GetBitmap().GetHeight()+dialog->FromDIP(8);entropy_capture_gui_fixture(dialog,"laser-layer-chart");
                                     if(preview_visible&&detail_visible&&chart_visible&&chart->GetBitmap().IsOk()&&cyan&&gold&&csv->IsEnabled()&&vector_csv->IsEnabled()&&
@@ -10379,13 +10381,34 @@ void GUI_App::post_init()
                                         auto* summary=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-process-summary",dialog));
                                         auto* save=wxWindow::FindWindowByName("entropy-sla-variable-process-save",dialog);
                                         auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-process-status",dialog));
-                                        if(input&&review&&summary&&save&&status){
+                                        auto* table=wxWindow::FindWindowByName("entropy-sla-edit-process-table",dialog);
+                                        auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-variable-process-chart",dialog));
+                                        auto* pages=dynamic_cast<wxNotebook*>(wxWindow::FindWindowByName("entropy-sla-variable-process-pages",dialog));
+                                        if(input&&review&&summary&&save&&status&&table&&chart&&pages&&pages->GetPageCount()==4){
                                             input->SetValue(input_text);
+                                            auto applied=std::make_shared<bool>(false);
+                                            wxGetApp().CallAfter([applied]{
+                                                auto* table_dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-resin-reference-table"));
+                                                if(!table_dialog)return;
+                                                auto* grid=dynamic_cast<wxGrid*>(wxWindow::FindWindowByName("entropy-resin-reference-table-grid",table_dialog));
+                                                auto* apply=wxWindow::FindWindowByName("entropy-resin-reference-apply",table_dialog);
+                                                if(grid&&apply&&grid->GetNumberRows()==1&&grid->GetNumberCols()==7&&grid->GetCellValue(0,2)=="2"){
+                                                    grid->SetCellValue(0,2,"3");
+                                                    wxCommandEvent e(wxEVT_BUTTON,apply->GetId());e.SetEventObject(apply);apply->GetEventHandler()->ProcessEvent(e);
+                                                    *applied=!table_dialog->IsModal();
+                                                }
+                                                if(table_dialog->IsModal())table_dialog->EndModal(wxID_CANCEL);
+                                            });
+                                            wxCommandEvent open(wxEVT_BUTTON,table->GetId());open.SetEventObject(table);table->GetEventHandler()->ProcessEvent(open);
+                                            const auto edited=sla::parse_variable_process_profiles(into_u8(input->GetValue()));
+                                            if(!*applied||edited.size()!=1||edited.front().exposure_seconds!=3.){dialog->EndModal(wxID_CANCEL);return;}
+                                            input->SetValue(input_text); // restore the original exact fixture before existing CSV verification
+
                                             auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
                                             click(review);
-                                            if(save->IsEnabled()&&summary->GetValue().Contains(_L("Explicit / missing / zero-power layers")+
+                                            if(save->IsEnabled()&&chart->GetBitmap().IsOk()&&pages->GetSelection()==3&&chart->IsShownOnScreen()&&summary->GetValue().Contains(_L("Explicit / missing / zero-power layers")+
                                                wxString::Format(": %llu / %llu / 0",static_cast<unsigned long long>(explicit_count),static_cast<unsigned long long>(missing_count)))){
-                                                click(save);*process_checked=status->GetLabel().Contains(_L("Offline profile CSV saved. Not a printer job."));
+                                                entropy_capture_gui_fixture(dialog,"laser-process-chart");click(save);*process_checked=status->GetLabel().Contains(_L("Offline profile CSV saved. Not a printer job."));
                                             }
                                         }
                                         dialog->EndModal(*process_checked?wxID_OK:wxID_CANCEL);
@@ -10404,6 +10427,7 @@ void GUI_App::post_init()
                         if(!*process_checked||read(process_file)!=expected_process.csv())
                             throw std::runtime_error("Actual variable process profile coverage and CSV did not match offline native metadata");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA offline process profile missing and explicit rows verified, layers="<<actual.sections.size();
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual structured laser process table edited native text and chart reviewed actual rows";
                         if(workspace_plate->variable_sla_workspace().empty()||
                            sla::decode_variable_workspace(workspace_plate->variable_sla_workspace()).profiles!=input_line.str())
                             throw std::runtime_error("Actual laser analysis OK did not automatically persist explicit process profile.");
@@ -10526,11 +10550,13 @@ void GUI_App::post_init()
                                         auto* save=wxWindow::FindWindowByName("entropy-sla-variable-offline-save",dialog);
                                         auto* summary=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-summary",dialog));
                                         auto* status=dynamic_cast<wxStaticText*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-status",dialog));
-                                        if(input&&review&&save&&summary&&status){
+                                        auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-chart",dialog));
+                                        auto* pages=dynamic_cast<wxNotebook*>(wxWindow::FindWindowByName("entropy-sla-variable-offline-pages",dialog));
+                                        if(input&&review&&save&&summary&&status&&chart&&pages&&pages->GetPageCount()==4){
                                             auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
                                             input->SetValue(from_u8(auxiliary));click(review);
                                             const bool counts=summary->GetValue().Contains(_L("Complete / incomplete-input layers")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(complete),static_cast<unsigned long long>(incomplete)));
-                                            if(counts&&save->IsEnabled()){click(save);*offline_checked=status->GetLabel().Contains(_L("Offline planning JSON saved. Not a printer job."));}
+                                            if(counts&&save->IsEnabled()&&chart->GetBitmap().IsOk()&&pages->GetSelection()==3&&chart->IsShownOnScreen()){entropy_capture_gui_fixture(dialog,"laser-timing-chart");click(save);*offline_checked=status->GetLabel().Contains(_L("Offline planning JSON saved. Not a printer job."));}
                                         }
                                         dialog->EndModal(*offline_checked?wxID_OK:wxID_CANCEL);
                                     });
@@ -10549,6 +10575,7 @@ void GUI_App::post_init()
                         if(sla::decode_variable_workspace(workspace_plate->variable_sla_workspace()).auxiliary!=auxiliary)
                             throw std::runtime_error("Actual variable SLA offline plate auxiliary inputs were not persisted by the real OK action.");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual variable SLA offline timing JSON matched native planning, layers="<<actual_3d.sections.size();
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual offline timing pages and known phase chart matched native report";
                         const std::string layer_range=std::to_string(view_layer+1)+","+std::to_string(view_layer+1)+",4,2,0,12,25,8";
                         auto range_vectors=state.vectors;range_vectors.overrides=sla::parse_variable_overrides(layer_range);
                         const auto expected_range=sla::inspect_variable_process(actual_3d,range_vectors,refs);

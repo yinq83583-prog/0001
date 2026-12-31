@@ -10,6 +10,10 @@
 #include <wx/dcmemory.h>
 #include <wx/statbmp.h>
 #include <wx/textctrl.h>
+#include <wx/grid.h>
+#include <wx/msgdlg.h>
+#include <sstream>
+#include <locale>
 #include <wx/sizer.h>
 #include <wx/display.h>
 #include <wx/wrapsizer.h>
@@ -350,4 +354,93 @@ public:
         dc.SelectObject(wxNullBitmap);SetBitmap(bmp);Refresh(false);
     }
 };
+
+// The actual reference text remains the single persisted state. This editor
+// mirrors only its whitespace/comma-separated tokens and runs the existing
+// parser before any explicit Apply. No inferred missing values or hardware
+// changes. Cancel preserves the original text bit-for-bit.
+inline void edit_reference_table(wxWindow* parent,wxTextCtrl* target,const wxString& title,
+    const std::vector<wxString>& columns,size_t maxrows,const std::function<void(const wxString&)>& validate)
+{
+    if(!parent||!target||columns.empty()||maxrows==0)return;
+    const wxString original=target->GetValue();
+    const auto utf8=original.ToUTF8();if(!utf8&& !original.empty())return;
+    const std::string raw=utf8?std::string(utf8.data(),utf8.length()):std::string{};
+    std::vector<std::vector<wxString>> initial;
+    std::istringstream lines(raw);lines.imbue(std::locale::classic());std::string line;
+    while(std::getline(lines,line)){
+        std::replace(line.begin(),line.end(),',',' ');
+        std::istringstream input(line);input.imbue(std::locale::classic());std::string token;
+        std::vector<wxString> row;
+        while(input>>token)row.push_back(wxString::FromUTF8(token.c_str()));
+        if(row.empty())continue;
+        if(row.size()>columns.size()||initial.size()>=maxrows){
+            wxMessageBox(_L("Reference text has too many columns or rows. Correct the original text before opening the table."),title,wxOK|wxICON_WARNING,parent);return;
+        }
+        row.resize(columns.size());initial.push_back(std::move(row));
+    }
+    wxDialog dialog(parent,wxID_ANY,title,wxDefaultPosition,parent->FromDIP(wxSize(870,450)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+    dialog.SetName("entropy-resin-reference-table");
+    auto* layout=new wxBoxSizer(wxVERTICAL);
+    auto* help=new wxStaticText(&dialog,wxID_ANY,_L("Enter exact reference values. A hyphen means unknown or inherited only where the original parser permits it; blank is not zero. Apply checks the existing native parser. No device settings are applied."));
+    help->Wrap(dialog.FromDIP(750));layout->Add(help,0,wxEXPAND|wxALL,dialog.FromDIP(8));
+    auto* grid=new wxGrid(&dialog,wxID_ANY);grid->SetName("entropy-resin-reference-table-grid");
+    grid->CreateGrid(int(initial.size()),int(columns.size()));grid->SetRowLabelSize(dialog.FromDIP(38));
+    for(size_t c=0;c<columns.size();++c){grid->SetColLabelValue(int(c),columns[c]);grid->SetColSize(int(c),dialog.FromDIP(c==0?100:115));}
+    for(size_t row=0;row<initial.size();++row)for(size_t col=0;col<columns.size();++col)grid->SetCellValue(int(row),int(col),initial[row][col]);
+    layout->Add(grid,1,wxEXPAND|wxALL,dialog.FromDIP(6));auto* actions=new wxBoxSizer(wxHORIZONTAL);
+    auto* add=new wxButton(&dialog,wxID_ANY,_L("Add row"));add->SetName("entropy-resin-reference-add");actions->Add(add,0,wxALL,dialog.FromDIP(4));
+    auto* remove=new wxButton(&dialog,wxID_ANY,_L("Remove selected row"));remove->SetName("entropy-resin-reference-remove");actions->Add(remove,0,wxALL,dialog.FromDIP(4));
+    auto* status=new wxStaticText(&dialog,wxID_ANY,"");actions->Add(status,1,wxALIGN_CENTER_VERTICAL|wxALL,dialog.FromDIP(4));layout->Add(actions,0,wxEXPAND);
+    auto* footer=new wxBoxSizer(wxHORIZONTAL);footer->AddStretchSpacer();
+    auto* apply=new wxButton(&dialog,wxID_OK,_L("Apply table values"));apply->SetName("entropy-resin-reference-apply");footer->Add(apply,0,wxALL,dialog.FromDIP(4));footer->Add(new wxButton(&dialog,wxID_CANCEL,_L("Cancel")),0,wxALL,dialog.FromDIP(4));layout->Add(footer,0,wxEXPAND);
+    auto update_buttons=[&]{add->Enable(size_t(grid->GetNumberRows())<maxrows);remove->Enable(grid->GetNumberRows()>0);};
+    add->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(size_t(grid->GetNumberRows())<maxrows){grid->AppendRows(1);grid->SetGridCursor(grid->GetNumberRows()-1,0);update_buttons();}});
+    remove->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){grid->SaveEditControlValue();grid->DisableCellEditControl();const int row=grid->GetGridCursorRow();if(row>=0&&row<grid->GetNumberRows())grid->DeleteRows(row,1);update_buttons();});
+    wxString replacement;
+    apply->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
+        grid->SaveEditControlValue();grid->DisableCellEditControl();
+        std::vector<std::vector<wxString>> collected;wxString normalized;
+        for(int row=0;row<grid->GetNumberRows();++row){
+            std::vector<wxString> cells;bool any=false;
+            for(int col=0;col<grid->GetNumberCols();++col){
+                wxString value=grid->GetCellValue(row,col);value.Trim(true).Trim(false);
+                if(value.Find(',')!=wxNOT_FOUND||value.Find(' ')!=wxNOT_FOUND||value.Find('\t')!=wxNOT_FOUND||value.Find('\n')!=wxNOT_FOUND){
+                    status->SetLabel(_L("Each cell must contain exactly one reference token."));return;
+                }
+                any|=!value.empty();cells.push_back(value);
+            }
+            if(!any)continue;
+            if(std::any_of(cells.begin(),cells.end(),[](const auto& cell){return cell.empty();})){status->SetLabel(_L("Complete each populated row. Use '-' only where allowed."));return;}
+            if(!normalized.empty())normalized+="\n";
+            for(size_t c=0;c<cells.size();++c){if(c)normalized+=",";normalized+=cells[c];}
+            collected.push_back(std::move(cells));
+        }
+        try{replacement=collected==initial?original:normalized;validate(replacement);dialog.EndModal(wxID_OK);}
+        catch(const std::exception& e){status->SetLabel(wxString::FromUTF8(e.what()));dialog.Layout();}
+    });
+    update_buttons();dialog.SetSizer(layout);dialog.SetMinSize(dialog.FromDIP(wxSize(600,340)));dialog.CentreOnParent();
+    if(show_dialog(dialog)==wxID_OK&&replacement!=original)target->SetValue(replacement);
+}
+inline wxBitmap metric_bars(wxWindow* parent,const std::vector<std::pair<wxString,double>>& data,const wxString& unit)
+{
+    const auto size=parent->FromDIP(wxSize(680,int(14+26*std::max<size_t>(1,data.size()))));
+    wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);const auto bg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW),fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+    dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(parent->GetFont());
+    double maximum=1.;for(const auto& row:data)if(std::isfinite(row.second))maximum=std::max(maximum,row.second);
+    static const wxColour colors[]={wxColour(39,151,185),wxColour(217,149,43),wxColour(66,166,132),wxColour(164,112,209),wxColour(205,73,80)};
+    const double scale=size.x/680.;auto p=[&](double a){return int(std::lround(a*scale));};
+    for(size_t i=0;i<data.size();++i){
+        const int y=p(6+26*i);auto label=data[i].first;
+        while(label.size()>4&&dc.GetTextExtent(label).x>p(222))label=label.Left(label.size()-2)+"…";
+        dc.DrawText(label,p(6),y);
+        const auto value=data[i].second;
+        if(!std::isfinite(value)||value<0.){dc.DrawText(_L("Unknown"),p(236),y);continue;}
+        const auto color=colors[i%5];dc.SetPen(wxPen(color));dc.SetBrush(wxBrush(color));
+        if(value>0.)dc.DrawRectangle(p(235),y+2,std::max(1,p(310*value/maximum)),p(16));
+        const auto number=unit.empty()?wxString::Format("%.0f",value):wxString::Format("%.2f",value)+" "+unit;
+        dc.DrawText(number,p(553),y);
+    }
+    dc.SelectObject(wxNullBitmap);return bitmap;
+}
 }

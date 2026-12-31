@@ -16,6 +16,7 @@
 #include <locale>
 #include <cctype>
 #include "MainFrame.hpp"
+#include "ResinWorkspaceVisual.hpp"
 
 #include <wx/scrolwin.h>
 #include <wx/slider.h>
@@ -706,8 +707,45 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         auto* workspace = new wxScrolledWindow(this, wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxBORDER_NONE);
         workspace->SetName("entropy-resin-tools");
         workspace->SetScrollRate(FromDIP(12),0);
-        workspace->SetMinSize(wxSize(FromDIP(80),FromDIP(54)));
-        auto* workspace_sizer = new wxBoxSizer(wxHORIZONTAL);
+        workspace->SetMinSize(wxSize(FromDIP(80),FromDIP(100)));
+        auto* workspace_sizer = new wxBoxSizer(wxVERTICAL);
+        auto* category_bar=new wxPanel(workspace,wxID_ANY);
+        category_bar->SetName("entropy-resin-category-bar");
+        auto* category_sizer=new wxBoxSizer(wxHORIZONTAL);
+        category_bar->SetSizer(category_sizer);
+        workspace_sizer->Add(category_bar,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
+        enum Group { ModelTools, SupportTools, SupportParameters, HollowTools, InspectTools, OutputTools, GroupCount };
+        const std::array<wxString,GroupCount> categories={_L("Model preparation"),_L("Support editing"),_L("Support parameters"),_L("Hollow and drainage"),_L("Print inspection"),_L("Slice and output")};
+        const std::array<const char*,GroupCount> group_names={"model","supports","design","hollow","inspect","output"};
+        std::array<wxPanel*,GroupCount> groups{};
+        std::array<wxBoxSizer*,GroupCount> group_sizers{};
+        std::array<wxButton*,GroupCount> group_buttons{};
+        for(size_t i=0;i<GroupCount;++i){
+            group_buttons[i]=new wxButton(category_bar,wxID_ANY,categories[i]);
+            group_buttons[i]->SetName(wxString("entropy-resin-category-")+wxString::FromUTF8(group_names[i]));
+            resin_ui::decorate(group_buttons[i],group_names[i],20);
+            category_sizer->Add(group_buttons[i],0,wxALL,FromDIP(2));
+            groups[i]=new wxPanel(workspace,wxID_ANY);
+            groups[i]->SetName(wxString("entropy-resin-group-")+wxString::FromUTF8(group_names[i]));
+            group_sizers[i]=new wxBoxSizer(wxHORIZONTAL);
+            groups[i]->SetSizer(group_sizers[i]);
+            workspace_sizer->Add(groups[i],0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
+            groups[i]->Show(i==ModelTools);
+            group_buttons[i]->Enable(i!=ModelTools);
+        }
+        auto active_group=std::make_shared<size_t>(ModelTools);
+        for(size_t i=0;i<GroupCount;++i)group_buttons[i]->Bind(wxEVT_BUTTON,[workspace,groups,group_buttons,active_group,i](wxCommandEvent&){
+            *active_group=i;
+            for(size_t j=0;j<GroupCount;++j){
+                groups[j]->Show(j==i);group_buttons[j]->Enable(j!=i);
+            }
+            groups[i]->UpdateWindowUI(wxUPDATE_UI_RECURSE);
+            workspace->Layout();workspace->FitInside();workspace->Scroll(0,0);
+        });
+        auto add_tool=[this,&group_sizers](wxButton* button,Group group,const char* glyph){
+            resin_ui::decorate(button,glyph);
+            group_sizers[group]->Add(button,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
+        };
         auto can_switch=[this](){
             return m_plater&&wxGetApp().preset_bundle&&!m_plater->is_background_process_slicing()
                 &&!m_plater->is_export_gcode_scheduled()&&!m_plater->only_gcode_mode()&&!m_plater->using_exported_file()
@@ -716,6 +754,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         auto add_workspace = [this,selector,selector_sizer,workspace,can_switch](const wxString& label, const wxString& name, PrinterTechnology target,bool laser) {
             auto* button = new wxButton(selector, wxID_ANY, label);
             button->SetName(name);
+            resin_ui::decorate(button,target==ptFFF?"fdm":laser?"laser":"lcd",20);
             selector_sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
             auto active=[this,target,laser](){
                 return m_plater&&m_plater->printer_technology()==target&&(target!=ptSLA||m_entropy_laser_sla_workspace==laser);
@@ -826,9 +865,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         });
         selector->SetSizer(selector_sizer);sizer->Add(selector,0,wxEXPAND);
         // Invoke the existing native resin backend on the selected model.
-        auto add_resin_action = [this, workspace, workspace_sizer](const wxString& label, bool supports) {
-            auto* button = new wxButton(workspace, wxID_ANY, label);
-            workspace_sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        auto add_resin_action = [this, workspace,&groups,&add_tool](const wxString& label, bool supports) {
+            const auto group=supports?SupportTools:HollowTools;
+            auto* button = new wxButton(groups[group],wxID_ANY,label);
+            button->SetName(supports?"entropy-sla-auto-supports":"entropy-sla-hollow-action");
+            add_tool(button,group,supports?"autopoints":"hollow");
             auto ready = [this]() {
                 return m_plater && m_plater->printer_technology() == ptSLA &&
                     m_plater->is_view3D_shown() && can_add_models() &&
@@ -885,10 +926,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         add_resin_action(_L("Hollowing"), false);
         // First native manual editing operation: remove selected support points
         // from a completed support set, preserving the remaining point geometry.
-        auto* edit_points = new wxButton(workspace, wxID_ANY, _L("Edit support points"));
+        auto* edit_points = new wxButton(groups[SupportTools], wxID_ANY, _L("Edit support points"));
         edit_points->SetName("entropy-sla-edit-points");
         edit_points->SetToolTip(_L("Generate supports, select the model, and hold Ctrl+Alt to show points. Click an empty surface to add, drag a tip or click a tip and then its new location to move. Hold Shift and click to remove a tip, or drag a box to batch edit visible tip diameters or delete the tips. Esc cancels."));
-        workspace_sizer->Add(edit_points, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        add_tool(edit_points,SupportTools,"edit");
         auto points_ready = [this]() {
             return m_plater && m_plater->printer_technology() == ptSLA &&
                 m_plater->is_view3D_shown() && can_add_models() &&
@@ -898,9 +939,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 m_plater->get_ui_job_worker().is_idle() &&
                 !m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(false);
         };
-        auto* support_diagram=new wxButton(workspace,wxID_ANY,_L("Support parameter diagram"));
+        auto* support_diagram=new wxButton(groups[SupportParameters],wxID_ANY,_L("Support parameter diagram"));
         support_diagram->SetName("entropy-sla-open-support-parameter-diagram");
-        workspace_sizer->Add(support_diagram,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(support_diagram,SupportParameters,"diagram");
         support_diagram->Bind(wxEVT_UPDATE_UI,[this,support_diagram,workspace](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(support_diagram->IsShown()!=visible){support_diagram->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -910,8 +951,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(!m_plater||m_plater->printer_technology()!=ptSLA)return;
             if(auto* tab=dynamic_cast<TabSLAPrint*>(wxGetApp().get_tab(Preset::TYPE_SLA_PRINT)))tab->show_support_parameter_diagram(this);
         });
-        auto* orientation_advice=new wxButton(workspace,wxID_ANY,_L("SLA orientation comparison"));
-        orientation_advice->SetName("entropy-sla-orientation-advice");workspace_sizer->Add(orientation_advice,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        auto* orientation_advice=new wxButton(groups[ModelTools],wxID_ANY,_L("SLA orientation comparison"));
+        orientation_advice->SetName("entropy-sla-orientation-advice");add_tool(orientation_advice,ModelTools,"orientation");
         auto orientation_ready=[this,points_ready]{
             if(!points_ready()||!m_plater->get_selection().is_single_full_instance())return false;
             const int i=m_plater->get_selection().get_object_idx();
@@ -1129,10 +1170,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxMessageBox(_L("Selected instance orientation could not be validated. Other copies were not changed."),_L("SLA orientation comparison"),wxOK|wxICON_WARNING,this);
             }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("SLA orientation comparison"),wxOK|wxICON_ERROR,this);}
         });
-        auto* precise_cut=new wxButton(workspace,wxID_ANY,_L("Precise SLA cut"));
+        auto* precise_cut=new wxButton(groups[ModelTools],wxID_ANY,_L("Precise SLA cut"));
         precise_cut->SetName("entropy-sla-precise-cut");
         precise_cut->SetToolTip(_L("Split one closed model with an exact horizontal or inclined physical plane."));
-        workspace_sizer->Add(precise_cut,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(precise_cut,ModelTools,"cut");
         auto cut_ready=[this,points_ready]() {
             if(!points_ready() || !m_plater->get_selection().is_single_full_instance())return false;
             const int i=m_plater->get_selection().get_object_idx();
@@ -1224,10 +1265,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxMessageBox(_L("Native SLA cut failed")+": "+from_u8(e.what()),_L("Precise SLA cut"),wxOK|wxICON_WARNING,this);
             }
         });
-        auto* boolean_button=new wxButton(workspace,wxID_ANY,_L("SLA solid Boolean"));
+        auto* boolean_button=new wxButton(groups[ModelTools],wxID_ANY,_L("SLA solid Boolean"));
         boolean_button->SetName("entropy-sla-solid-boolean");
         boolean_button->SetToolTip(_L("Union, difference or intersection of two original model parts; keep inputs and create a new result plate."));
-        workspace_sizer->Add(boolean_button,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(boolean_button,ModelTools,"boolean");
         auto boolean_ready=[this,points_ready]() {
             return points_ready() && m_plater->can_add_plate();
         };
@@ -1314,9 +1355,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxMessageBox(from_u8(e.what()),_L("SLA solid Boolean"),wxOK|wxICON_WARNING,this);
             }
         });
-        auto* plate_preflight=new wxButton(workspace,wxID_ANY,_L("SLA plate preflight"));
+        auto* plate_preflight=new wxButton(groups[InspectTools],wxID_ANY,_L("SLA plate preflight"));
         plate_preflight->SetName("entropy-sla-plate-preflight");
-        workspace_sizer->Add(plate_preflight,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(plate_preflight,InspectTools,"preflight");
         plate_preflight->Bind(wxEVT_UPDATE_UI,[this,plate_preflight,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(plate_preflight->IsShown()!=visible){plate_preflight->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -1398,9 +1439,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             report_button=wxWindow::FindWindowByName("entropy-sla-print-report",this);
             if(report_button){report_button->UpdateWindowUI();if(report_button->IsEnabled()){wxCommandEvent e(wxEVT_BUTTON,report_button->GetId());e.SetEventObject(report_button);report_button->GetEventHandler()->ProcessEvent(e);}}
         });
-        auto* mesh_review=new wxButton(workspace,wxID_ANY,_L("SLA mesh inspection and repair"));
+        auto* mesh_review=new wxButton(groups[ModelTools],wxID_ANY,_L("SLA mesh inspection and repair"));
         mesh_review->SetName("entropy-sla-mesh-repair");
-        workspace_sizer->Add(mesh_review,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(mesh_review,ModelTools,"mesh");
         mesh_review->Bind(wxEVT_UPDATE_UI,[this,mesh_review,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(mesh_review->IsShown()!=visible){mesh_review->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -1492,9 +1533,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             object->sla_support_points.clear();object->sla_points_status=sla::PointsStatus::NoPoints;
             m_plater->changed_mesh(index);
         });
-        auto* hollow_inspect=new wxButton(workspace,wxID_ANY,_L("Inspect hollow section"));
+        auto* hollow_inspect=new wxButton(groups[HollowTools],wxID_ANY,_L("Inspect hollow section"));
         hollow_inspect->SetName("entropy-sla-hollow-inspect");
-        workspace_sizer->Add(hollow_inspect,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(hollow_inspect,HollowTools,"section");
         hollow_inspect->Bind(wxEVT_UPDATE_UI,[this,hollow_inspect,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(hollow_inspect->IsShown()!=visible){hollow_inspect->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -1552,9 +1593,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             dialog->SetSizer(layout);dialog->SetMinSize(FromDIP(wxSize(420,250)));dialog->Layout();
             apply();dialog->CentreOnParent();dialog->Show();
         });
-        auto* main_cavity=new wxButton(workspace,wxID_ANY,_L("Hollow cavity options"));
+        auto* main_cavity=new wxButton(groups[HollowTools],wxID_ANY,_L("Hollow cavity options"));
         main_cavity->SetName("entropy-sla-main-cavity");
-        workspace_sizer->Add(main_cavity,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(main_cavity,HollowTools,"cavity");
         main_cavity->Bind(wxEVT_UPDATE_UI,[this,main_cavity,workspace,points_ready](wxUpdateUIEvent& e) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
             if(main_cavity->IsShown()!=visible){main_cavity->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -1646,8 +1687,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         });
         // Actual native object-local slice winding mode, independent of FDM
         // UI and global profile. Inherit clears the object override.
-        auto* sla_slice_mode=new wxButton(workspace,wxID_ANY,_L("Object SLA slicing mode"));
-        sla_slice_mode->SetName("entropy-sla-slice-mode");workspace_sizer->Add(sla_slice_mode,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        auto* sla_slice_mode=new wxButton(groups[ModelTools],wxID_ANY,_L("Object SLA slicing mode"));
+        sla_slice_mode->SetName("entropy-sla-slice-mode");add_tool(sla_slice_mode,ModelTools,"layers");
         sla_slice_mode->Bind(wxEVT_UPDATE_UI,[this,sla_slice_mode,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(sla_slice_mode->IsShown()!=visible){sla_slice_mode->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -1684,9 +1725,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             else object.config.erase("slicing_mode");
             m_plater->reslice_SLA_supports(object);
         });
-        auto* branch_profile=new wxButton(workspace,wxID_ANY,_L("SLA branching support profile"));
+        auto* branch_profile=new wxButton(groups[SupportParameters],wxID_ANY,_L("SLA branching support profile"));
         branch_profile->SetName("entropy-sla-branch-profile");
-        workspace_sizer->Add(branch_profile,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(branch_profile,SupportParameters,"branch");
         branch_profile->Bind(wxEVT_UPDATE_UI,[this,branch_profile,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(branch_profile->IsShown()!=visible){branch_profile->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -1828,8 +1869,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }
             m_plater->reslice_SLA_supports(object);
         });
-        auto* support_regions=new wxButton(workspace,wxID_ANY,_L("Automatic support regions"));
-        support_regions->SetName("entropy-sla-support-regions");workspace_sizer->Add(support_regions,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        auto* support_regions=new wxButton(groups[SupportTools],wxID_ANY,_L("Automatic support regions"));
+        support_regions->SetName("entropy-sla-support-regions");add_tool(support_regions,SupportTools,"regions");
         support_regions->Bind(wxEVT_UPDATE_UI,[this,support_regions,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(support_regions->IsShown()!=visible){support_regions->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -2100,9 +2141,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             object->sla_points_status = sla::PointsStatus::UserModified;
             m_plater->reslice_SLA_supports(*object);
         });
-        auto* mini_button=new wxButton(workspace,wxID_ANY,_L("Miniature model-to-model supports"));
+        auto* mini_button=new wxButton(groups[SupportTools],wxID_ANY,_L("Miniature model-to-model supports"));
         mini_button->SetName("entropy-sla-mini-supports");
-        workspace_sizer->Add(mini_button,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(mini_button,SupportTools,"mini");
         mini_button->Bind(wxEVT_UPDATE_UI,[this,mini_button,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(mini_button->IsShown()!=visible){mini_button->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -2288,8 +2329,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             m_plater->take_snapshot(result==wxID_DELETE?"Clear SLA miniature supports":result==replace_mini_result?"Edit SLA miniature support dimensions":result==remove_mini_result?"Remove SLA miniature support":"Add SLA miniature supports");
             object->config.set_key_value("support_manual_mini_links",new ConfigOptionString(encoded));m_plater->reslice_SLA_supports(*object);
         });
-        auto* cross_mini=new wxButton(workspace,wxID_ANY,_L("Cross-model miniature candidate review"));
-        cross_mini->SetName("entropy-sla-cross-mini-review");workspace_sizer->Add(cross_mini,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        auto* cross_mini=new wxButton(groups[SupportTools],wxID_ANY,_L("Cross-model miniature candidate review"));
+        cross_mini->SetName("entropy-sla-cross-mini-review");add_tool(cross_mini,SupportTools,"cross");
         cross_mini->Bind(wxEVT_UPDATE_UI,[this,cross_mini,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(cross_mini->IsShown()!=visible){cross_mini->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -2479,9 +2520,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             dialog.SetSizerAndFit(layout);dialog.CentreOnParent();dialog.ShowModal();
             view->clear_sla_member_inspection();
         });
-        auto* base_sizes=new wxButton(workspace,wxID_ANY,_L("Individual support base sizes"));
+        auto* base_sizes=new wxButton(groups[SupportParameters],wxID_ANY,_L("Individual support base sizes"));
         base_sizes->SetName("entropy-sla-base-sizes");
-        workspace_sizer->Add(base_sizes,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(base_sizes,SupportParameters,"base");
         base_sizes->Bind(wxEVT_UPDATE_UI,[this,base_sizes,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(base_sizes->IsShown()!=visible){base_sizes->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -2608,9 +2649,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             object=objects[size_t(oi)];object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(*pending));
             m_plater->reslice_SLA_supports(*object);
         });
-        auto* head_widths=new wxButton(workspace,wxID_ANY,_L("Individual native contact head widths"));
+        auto* head_widths=new wxButton(groups[SupportParameters],wxID_ANY,_L("Individual native contact head widths"));
         head_widths->SetName("entropy-sla-head-widths");
-        workspace_sizer->Add(head_widths,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(head_widths,SupportParameters,"head");
         head_widths->Bind(wxEVT_UPDATE_UI,[this,head_widths,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(head_widths->IsShown()!=visible){head_widths->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -2774,9 +2815,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             m_plater->take_snapshot("Edit SLA individual native head widths");
             object->config.set_key_value("support_manual_head_widths",new ConfigOptionString(*pending));m_plater->reslice_SLA_supports(*object);
         });
-        auto* contact_classes=new wxButton(workspace,wxID_ANY,_L("Support contact categories"));
+        auto* contact_classes=new wxButton(groups[SupportParameters],wxID_ANY,_L("Support contact categories"));
         contact_classes->SetName("entropy-sla-contact-classes");
-        workspace_sizer->Add(contact_classes,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(contact_classes,SupportParameters,"contacts");
         contact_classes->Bind(wxEVT_UPDATE_UI,[this,contact_classes,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(contact_classes->IsShown()!=visible){contact_classes->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -2823,8 +2864,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(requested)canvas->set_sla_contact_class_markers(id.id,instance_id,stamp,std::move(positions),requested);
             else canvas->clear_sla_contact_class_markers();
         });
-        auto* solid_classes=new wxButton(workspace,wxID_ANY,_L("Support solid categories"));
-        solid_classes->SetName("entropy-sla-solid-classes");workspace_sizer->Add(solid_classes,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        auto* solid_classes=new wxButton(groups[SupportParameters],wxID_ANY,_L("Support solid categories"));
+        solid_classes->SetName("entropy-sla-solid-classes");add_tool(solid_classes,SupportParameters,"solid");
         solid_classes->Bind(wxEVT_UPDATE_UI,[this,solid_classes,workspace,points_ready](wxUpdateUIEvent& e){
             const bool visible=m_plater&&m_plater->printer_technology()==ptSLA;
             if(solid_classes->IsShown()!=visible){solid_classes->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -2879,10 +2920,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(!canvas->set_sla_solid_display(id.id,instance_id,stamp,std::move(display.meshes),mask))
                 wxMessageBox(_L("Show the original support and leave editing tools before using solid category display."),_L("Support solid categories"),wxOK|wxICON_WARNING,this);
         });
-        auto* brush = new wxButton(workspace, wxID_ANY, _L("Support brush"));
+        auto* brush = new wxButton(groups[SupportTools], wxID_ANY, _L("Support brush"));
         brush->SetName("entropy-sla-support-brush");
         brush->SetToolTip(_L("Configure the paint or erase brush, then hold Ctrl+Alt and drag on a selected resin model. Release to apply one undoable stroke; Esc cancels."));
-        workspace_sizer->Add(brush, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        add_tool(brush,SupportTools,"brush");
         brush->Bind(wxEVT_UPDATE_UI, [this, brush, workspace, points_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
             if (brush->IsShown() != visible) { brush->Show(visible); workspace->Layout();workspace->FitInside(); }
@@ -2944,10 +2985,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         // Native resin drain-hole editor. The model stores all holes in local
         // coordinates; the Ctrl+Shift gesture provides real surface picking.
-        auto* drains = new wxButton(workspace, wxID_ANY, _L("Drain holes"));
+        auto* drains = new wxButton(groups[HollowTools], wxID_ANY, _L("Drain holes"));
         drains->SetName("entropy-sla-drain-holes");
         drains->SetToolTip(_L("Set drain hole size, then Ctrl+Shift+click the model surface. Edit or delete existing holes here."));
-        workspace_sizer->Add(drains, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        add_tool(drains,HollowTools,"drain");
         drains->Bind(wxEVT_UPDATE_UI, [this, drains, workspace, points_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
             if (drains->IsShown() != visible) { drains->Show(visible); workspace->Layout();workspace->FitInside(); }
@@ -3283,9 +3324,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             m_plater->reslice_SLA_hollowing(*object);
         });
 
-        auto* plugs=new wxButton(workspace,wxID_ANY,_L("Drain plug plate"));
+        auto* plugs=new wxButton(groups[HollowTools],wxID_ANY,_L("Drain plug plate"));
         plugs->SetName("entropy-sla-drain-plugs");
-        workspace_sizer->Add(plugs,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(plugs,HollowTools,"plug");
         auto plugs_ready=[this,points_ready]() {
             if (!points_ready() || !m_plater || !m_plater->can_add_plate()) return false;
             const auto& selection=m_plater->get_selection();
@@ -3348,8 +3389,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     _L("Drain plug plate"),wxOK|wxICON_WARNING,this);
         });
 
-        auto* pad = new wxButton(workspace, wxID_ANY, _L("Toggle resin pad"));
-        workspace_sizer->Add(pad, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        auto* pad = new wxButton(groups[HollowTools], wxID_ANY, _L("Toggle resin pad"));
+        add_tool(pad,HollowTools,"pad");
         pad->Bind(wxEVT_UPDATE_UI, [this, pad, workspace, points_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
             if (pad->IsShown() != visible) { pad->Show(visible); workspace->Layout();workspace->FitInside(); }
@@ -3373,10 +3414,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             m_plater->reslice_SLA_supports(*object);
         });
 
-        auto* quality = new wxButton(workspace, wxID_ANY, _L("Support quality check"));
+        auto* quality = new wxButton(groups[InspectTools], wxID_ANY, _L("Support quality check"));
         quality->SetName("entropy-sla-support-quality");
         quality->SetToolTip(_L("Check support contacts and model/support triangle surface intersections."));
-        workspace_sizer->Add(quality, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        add_tool(quality,InspectTools,"quality");
         quality->Bind(wxEVT_UPDATE_UI, [this, quality, workspace, points_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
             if (quality->IsShown() != visible) { quality->Show(visible); workspace->Layout();workspace->FitInside(); }
@@ -4634,10 +4675,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         // Native read-only archive validation is separate from reconstructing
         // a mesh from thresholded exposure images. No model or plate changes.
-        auto* phz_check=new wxButton(workspace,wxID_ANY,_L("Check PHZ v2"));
+        auto* phz_check=new wxButton(groups[OutputTools],wxID_ANY,_L("Check PHZ v2"));
         phz_check->SetName("entropy-sla-phz-check");
         phz_check->SetToolTip(_L("Unencrypted PHZ v2 exposure preview and exact template export. Encrypted files and other versions are not supported."));
-        workspace_sizer->Add(phz_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(phz_check,OutputTools,"archive");
         phz_check->Bind(wxEVT_UPDATE_UI,[this,phz_check,workspace](wxUpdateUIEvent& evt) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA&&!is_entropy_laser_sla_workspace();
             if(phz_check->IsShown()!=visible){phz_check->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -4809,10 +4850,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 render_layer();dialog.ShowModal();
             }catch(const std::exception& e) {wxMessageBox(from_u8(e.what()),_L("PHZ archive validation failed"),wxOK|wxICON_ERROR,this);}
         });
-        auto* ctb_check=new wxButton(workspace,wxID_ANY,_L("Check CTB / CBDDLP / Photon / PWS / PW0"));
+        auto* ctb_check=new wxButton(groups[OutputTools],wxID_ANY,_L("Check CTB / CBDDLP / Photon / PWS / PW0"));
         ctb_check->SetName("entropy-sla-ctb-check");
         ctb_check->SetToolTip(_L("Inspect original CTB, CBDDLP, Photon, PWS and PW0 exposures. Device output requires a compatible verified template."));
-        workspace_sizer->Add(ctb_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(ctb_check,OutputTools,"ctb");
         ctb_check->Bind(wxEVT_UPDATE_UI,[this,ctb_check,workspace](wxUpdateUIEvent& evt) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA&&!is_entropy_laser_sla_workspace();
             if(ctb_check->IsShown()!=visible){ctb_check->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -5038,10 +5079,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 render_layer();dialog.ShowModal();
             }catch(const std::exception& e) {wxMessageBox(from_u8(e.what()),_L("CTB archive validation failed"),wxOK|wxICON_ERROR,this);}
         });
-        auto* goo_check=new wxButton(workspace,wxID_ANY,_L("Check GOO archive"));
+        auto* goo_check=new wxButton(groups[OutputTools],wxID_ANY,_L("Check GOO archive"));
         goo_check->SetName("entropy-sla-goo-check");
         goo_check->SetToolTip(_L("Read-only GOO V3.0 8-bit exposure integrity and original layer preview. Not a machine compatibility guarantee."));
-        workspace_sizer->Add(goo_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(goo_check,OutputTools,"goo");
         goo_check->Bind(wxEVT_UPDATE_UI,[this,goo_check,workspace](wxUpdateUIEvent& evt) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA&&!is_entropy_laser_sla_workspace();
             if(goo_check->IsShown()!=visible){goo_check->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -5220,9 +5261,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxMessageBox(from_u8(e.what()),_L("GOO archive validation failed"),wxOK|wxICON_ERROR,this);
             }
         });
-        auto* sl1_check=new wxButton(workspace,wxID_ANY,_L("Check SL1 archive"));
+        auto* sl1_check=new wxButton(groups[OutputTools],wxID_ANY,_L("Check SL1 archive"));
         sl1_check->SetName("entropy-sla-archive-check");
-        workspace_sizer->Add(sl1_check,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(sl1_check,OutputTools,"sl1");
         sl1_check->Bind(wxEVT_UPDATE_UI,[this,sl1_check,workspace](wxUpdateUIEvent& evt) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA&&!is_entropy_laser_sla_workspace();
             if(sl1_check->IsShown()!=visible){sl1_check->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -5407,9 +5448,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         // Thickness screening uses the actual selected model's native
         // transformed/drilled 3D mesh and does not require supports enabled.
-        auto* walls=new wxButton(workspace,wxID_ANY,_L("SLA wall / cavity"));
+        auto* walls=new wxButton(groups[InspectTools],wxID_ANY,_L("SLA wall / cavity"));
         walls->SetName("entropy-sla-wall-thickness");
-        workspace_sizer->Add(walls,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(walls,InspectTools,"walls");
         walls->Bind(wxEVT_UPDATE_UI,[this,walls,workspace,points_ready](wxUpdateUIEvent& evt) {
             const bool visible=m_plater && m_plater->printer_technology()==ptSLA;
             if (walls->IsShown()!=visible) { walls->Show(visible); workspace->Layout();workspace->FitInside(); }
@@ -6120,9 +6161,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         // Export the exact native LCD raster stack. A temporary sibling ZIP
         // ensures a write failure never replaces a previously exported file.
-        auto* exposure = new wxButton(workspace, wxID_ANY, _L("Export exposure PNGs"));
+        auto* exposure = new wxButton(groups[OutputTools], wxID_ANY, _L("Export exposure PNGs"));
         exposure->SetName("entropy-sla-exposure-export");
-        workspace_sizer->Add(exposure, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        add_tool(exposure,OutputTools,"exposure");
         auto exposure_ready = [this]() {
             return m_plater && m_plater->printer_technology() == ptSLA &&
                 !m_plater->background_process().running() && !m_plater->is_export_gcode_scheduled() &&
@@ -6171,9 +6212,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         auto last_repair_review=std::make_shared<std::optional<RepairReviewSnapshot>>();
         auto requested_origin_repair=std::make_shared<std::vector<size_t>>();
         auto run_origin_repair=std::make_shared<std::function<void()>>();
-        auto* print_report = new wxButton(workspace, wxID_ANY, _L("SLA print report"));
+        auto* print_report = new wxButton(groups[OutputTools], wxID_ANY, _L("SLA print report"));
         print_report->SetName("entropy-sla-print-report");
-        workspace_sizer->Add(print_report, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        add_tool(print_report,OutputTools,"report");
         print_report->Bind(wxEVT_UPDATE_UI,[this,print_report,workspace,exposure_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology()==ptSLA&&!is_entropy_laser_sla_workspace();
             if (print_report->IsShown()!=visible) { print_report->Show(visible); workspace->Layout();workspace->FitInside(); }
@@ -8237,6 +8278,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
         auto* machine_profiles=new wxButton(selector,wxID_ANY,_L("Laser machine profiles"));
         machine_profiles->SetName("entropy-laser-machine-profiles");
+        resin_ui::decorate(machine_profiles,"config",20);
         selector_sizer->Insert(3,machine_profiles,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
         machine_profiles->Bind(wxEVT_UPDATE_UI,[this,machine_profiles,selector](wxUpdateUIEvent& e){
             const bool visible=is_entropy_laser_sla_workspace();
@@ -8396,9 +8438,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("Laser machine profiles"),wxOK|wxICON_ERROR,this);}
         });
 
-        auto* laser_workspace=new wxButton(workspace,wxID_ANY,_L("Laser SLA analysis workspace"));
+        auto* laser_workspace=new wxButton(groups[OutputTools],wxID_ANY,_L("Laser SLA analysis workspace"));
         laser_workspace->SetName("entropy-sla-laser-workspace");
-        workspace_sizer->Add(laser_workspace,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
+        add_tool(laser_workspace,OutputTools,"hub");
         laser_workspace->Bind(wxEVT_UPDATE_UI,[this,laser_workspace,workspace](wxUpdateUIEvent& evt){
             const bool visible=is_entropy_laser_sla_workspace();
             if(laser_workspace->IsShown()!=visible){laser_workspace->Show(visible);workspace->Layout();workspace->FitInside();}
@@ -8425,6 +8467,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     auto* label=new wxStaticText(card->GetStaticBox(),wxID_ANY,description);
                     label->Wrap(FromDIP(640));card->Add(label,0,wxALL|wxEXPAND,FromDIP(6));
                     auto* open=new wxButton(card->GetStaticBox(),wxID_ANY,_L("Open analysis"));
+                    resin_ui::decorate(open,target==laser_vectors?"vector":target==variable_vectors?"variable":target==arc_check?"arc":"config",28);
                     open->SetName(name);open->Enable(enabled);card->Add(open,0,wxALL|wxALIGN_RIGHT,FromDIP(6));
                     open->Bind(wxEVT_BUTTON,[&dialog,&selected,target](wxCommandEvent&){selected=target;dialog.EndModal(wxID_OK);});
                     layout->Add(card,0,wxALL|wxEXPAND,FromDIP(6));
@@ -8453,9 +8496,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         // The original desktop software checks detached regions against the
         // preceding layer including supports. Use the actual native merged
         // layers, not a second mesh slicer or the selected object's raw shell.
-        auto* islands = new wxButton(workspace, wxID_ANY, _L("Island detection"));
+        auto* islands = new wxButton(groups[InspectTools], wxID_ANY, _L("Island detection"));
         islands->SetName("entropy-sla-island-check");
-        workspace_sizer->Add(islands, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        add_tool(islands,InspectTools,"islands");
         islands->Bind(wxEVT_UPDATE_UI, [this, islands, workspace, exposure_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
             if (islands->IsShown() != visible) { islands->Show(visible); workspace->Layout();workspace->FitInside(); }
@@ -8507,9 +8550,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 m_plater->show_sla_island_layers(report.affected_layer_indices, min_area, report.findings[size_t(idx)].layer);
         });
 
-        auto* repair_islands = new wxButton(workspace, wxID_ANY, _L("Add island supports"));
+        auto* repair_islands = new wxButton(groups[InspectTools], wxID_ANY, _L("Add island supports"));
         repair_islands->SetName("entropy-sla-island-repair");
-        workspace_sizer->Add(repair_islands, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        add_tool(repair_islands,InspectTools,"repair");
         repair_islands->Bind(wxEVT_UPDATE_UI, [this, repair_islands, workspace, exposure_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
             if (repair_islands->IsShown() != visible) { repair_islands->Show(visible); workspace->Layout();workspace->FitInside(); }
@@ -8659,9 +8702,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         };
         repair_islands->Bind(wxEVT_BUTTON,[run_origin_repair](wxCommandEvent&){if(*run_origin_repair)(*run_origin_repair)();});
 
-        auto* geometry = new wxButton(workspace, wxID_ANY, _L("Export SLA geometry"));
+        auto* geometry = new wxButton(groups[OutputTools], wxID_ANY, _L("Export SLA geometry"));
         geometry->SetName("entropy-sla-geometry-export");
-        workspace_sizer->Add(geometry, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(4));
+        add_tool(geometry,OutputTools,"geometry");
         geometry->Bind(wxEVT_UPDATE_UI, [this, geometry, workspace, exposure_ready](wxUpdateUIEvent& evt) {
             const bool visible = m_plater && m_plater->printer_technology() == ptSLA;
             if (geometry->IsShown() != visible) { geometry->Show(visible); workspace->Layout();workspace->FitInside(); }
@@ -8713,7 +8756,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 _L("Export SLA geometry"), wxOK | wxICON_INFORMATION, this);
         });
         workspace->SetSizer(workspace_sizer);
-        workspace->FitInside();
+        workspace->Layout();workspace->FitInside();
         sizer->Add(workspace, 0, wxEXPAND);
     }
 

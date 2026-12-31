@@ -255,6 +255,7 @@ try {
                 $log -notmatch 'Workspace smoke: actual variable SLA 3D geometry orbit and path progress verified, paths=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual variable SLA offline timing JSON matched native planning, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: separate SLA laser and LCD workspaces preserve native geometry and isolate file actions' -or
+                $log -notmatch 'Workspace smoke: actual six resin ribbon categories and 36 native action glyphs verified' -or
                 $log -notmatch 'Workspace smoke: actual isolated laser machine profile 71 known keys import edit restore persisted' -or
                 $log -notmatch 'Workspace smoke: actual physical layer override repeat metadata and CSV verified, layers=[1-9]' -or
                 $log -notmatch 'Workspace smoke: actual short and regular segment reference classification and CSV verified, paths=[1-9]' -or

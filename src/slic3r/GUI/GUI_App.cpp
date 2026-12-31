@@ -9917,6 +9917,36 @@ void GUI_App::post_init()
                     primary->GetEventHandler()->ProcessEvent(laser_primary_click);
                     if(!*laser_primary_ok)throw std::runtime_error("Laser workspace primary action did not route to neutral analysis.");
                     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: separate SLA laser and LCD workspaces preserve native geometry and isolate file actions";
+                    // Traverse the real ribbon: previously a single horizontal list
+                    // obscured the tool groups. Each category must expose its native
+                    // button children, each with a real rendered icon.
+                    {
+                        const std::array<const char*,6> names={"model","supports","design","hollow","inspect","output"};
+                        size_t visual_tools=0;
+                        for(const char* name:names){
+                            auto* category=dynamic_cast<wxButton*>(wxWindow::FindWindowByName(wxString("entropy-resin-category-")+wxString::FromUTF8(name),mainframe));
+                            auto* group=wxWindow::FindWindowByName(wxString("entropy-resin-group-")+wxString::FromUTF8(name),mainframe);
+                            if(!category||!category->GetBitmap().IsOk()||!group)throw std::runtime_error("Missing resin category or glyph");
+                            if(category->IsEnabled()){
+                                wxCommandEvent click(wxEVT_BUTTON,category->GetId());click.SetEventObject(category);category->GetEventHandler()->ProcessEvent(click);
+                            }
+                            if(!group->IsShown()||category->IsEnabled())throw std::runtime_error("Resin category selection mismatch");
+                            for(auto* child:group->GetChildren()){
+                                auto* command=dynamic_cast<wxButton*>(child);
+                                if(!command||!command->GetBitmap().IsOk())throw std::runtime_error("Missing native resin action glyph");
+                                ++visual_tools;
+                            }
+                            for(const char* other:names)if(std::string(other)!=name){
+                                auto* panel=wxWindow::FindWindowByName(wxString("entropy-resin-group-")+wxString::FromUTF8(other),mainframe);
+                                if(!panel||panel->IsShown())throw std::runtime_error("Resin category panels overlap");
+                            }
+                        }
+                        if(visual_tools!=36)throw std::runtime_error("Native resin tool registry count changed");
+                        switch_resin_workspace(false);verify_visibility(false);
+                        switch_resin_workspace(true);verify_visibility(true);
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual six resin ribbon categories and 36 native action glyphs verified";
+                    }
+
                     // Isolated test bank and synthetic CFG; never alter a real machine setting.
                     const auto original_bank=wxGetApp().app_config->get("entropy_laser_machine_bank");
                     ScopeGuard restore_machine_bank([&]{wxGetApp().app_config->set("entropy_laser_machine_bank",original_bank);});

@@ -46080,3 +46080,66 @@ msgstr "导出 ARC 原厂参考周期候选"
 
 msgid "ARC reference-cycle candidate saved. Not approved for machine use."
 msgstr "ARC 原厂参考周期候选已保存，未获实机使用批准。"
+
+msgid "Model preparation"
+msgstr "模型准备"
+
+msgid "Support editing"
+msgstr "支撑编辑"
+
+msgid "Support parameters"
+msgstr "支撑参数"
+
+msgid "Hollow and drainage"
+msgstr "掏空与排液"
+
+msgid "Print inspection"
+msgstr "打印检查"
+
+msgid "Slice and output"
+msgstr "切片输出"
+
+msgid "Parameter illustration"
+msgstr "参数图示"
+
+msgid "Live preset illustration; edit the native fields below. Schematic only, not actual geometry or calibrated timing."
+msgstr "实时预设示意图；请在下方编辑原生参数。此图仅作示意，并非实际几何或标定时间。"
+
+msgid "Display width"
+msgstr "屏幕宽度"
+
+msgid "Display height"
+msgstr "屏幕高度"
+
+msgid "Faded layers"
+msgstr "过渡层数"
+
+msgid "Minimum wall thickness"
+msgstr "最小壁厚"
+
+msgid "Hollowing quality"
+msgstr "掏空质量"
+
+msgid "Closing distance"
+msgstr "闭合距离"
+
+msgid "Pad wall thickness"
+msgstr "底筏壁厚"
+
+msgid "Pad wall height"
+msgstr "底筏壁高"
+
+msgid "Pad brim size"
+msgstr "底筏外扩"
+
+msgid "Initial exposure time"
+msgstr "首层曝光时间"
+
+msgid "Bottle volume"
+msgstr "树脂瓶容积"
+
+msgid "Material density"
+msgstr "材料密度"
+
+msgid "Bottle cost"
+msgstr "瓶装成本"

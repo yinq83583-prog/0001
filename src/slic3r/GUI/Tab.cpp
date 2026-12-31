@@ -1,6 +1,7 @@
 #include "libslic3r/SLA/OfficialCycleEstimate.hpp"
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
+#include "ResinWorkspaceVisual.hpp"
 #include "PresetHints.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -5861,6 +5862,124 @@ void TabPrinter::build_fff()
     build_unregular_pages(true);
 }
 
+
+// Live schematics sit immediately above the existing native editable fields.
+// They read the same preset; they never own or apply a second configuration.
+class ResinPresetVisual final : public wxStaticBitmap {
+    std::function<const DynamicPrintConfig*()> config_;
+    std::string kind_;
+    wxTimer timer_;
+    std::vector<std::string> keys_;
+    std::string fingerprint_;
+    wxSize last_size_;
+    double number(const char* key,double fallback=0.) const {
+        const auto* cfg=config_();const auto* value=cfg?cfg->option(key):nullptr;
+        double result=0.;return value&&from_u8(value->serialize()).ToDouble(&result)&&std::isfinite(result)?result:fallback;
+    }
+    wxString raw(const char* key) const {
+        const auto* cfg=config_();const auto* value=cfg?cfg->option(key):nullptr;
+        return value?from_u8(value->serialize()):wxString("-");
+    }
+    void update_image(bool force=false) {
+        if(!force&&!IsShownOnScreen())return;
+        std::string fp;
+        for(const auto& key:keys_)fp+=into_u8(raw(key.c_str()))+"\n";
+        const wxSize size=FromDIP(wxSize(280,122));
+        if(!force&&fp==fingerprint_&&size==last_size_)return;
+        fingerprint_=std::move(fp);last_size_=size;
+        wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
+        const wxColour bg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);
+        const wxColour fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+        const wxColour blue(38,145,186), light(101,190,219), amber(218,150,46);
+        dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(GetFont());
+        const double scale=double(size.x)/280.;
+        auto px=[&](double v){return int(std::lround(v*scale));};
+        auto rect=[&](double x,double y,double w,double h,const wxColour& c){dc.SetPen(wxPen(blue,std::max(1,px(1))));dc.SetBrush(wxBrush(c));dc.DrawRectangle(px(x),px(y),std::max(1,px(w)),std::max(1,px(h)));};
+        auto line=[&](double x,double y,double xx,double yy,const wxColour& c){dc.SetPen(wxPen(c,std::max(1,px(1.4))));dc.DrawLine(px(x),px(y),px(xx),px(yy));};
+        auto label=[&](const wxString& v,double x,double y){dc.DrawText(v,px(x),px(y));};
+        auto dimension=[&](double x,double y,double xx,double yy){line(x,y,xx,yy,amber);if(x==xx){line(x-3,y,x+3,y,amber);line(x-3,yy,x+3,yy,amber);}else{line(x,y-3,x,y+3,amber);line(xx,yy-3,xx,yy+3,amber);}};
+        auto amount=[&](const char* key,const wxString& title,double y,const wxString& unit=wxEmptyString){
+            label(title,110,y);label(raw(key)+unit,110,y+16);
+        };
+        if(kind_=="display"){
+            const double w=std::max(.001,number("display_width",130)),h=std::max(.001,number("display_height",130));
+            const double factor=std::min(78./w,72./h),rw=w*factor,rh=h*factor;
+            rect(11,18,rw,rh,light);
+            for(int i=1;i<4;++i){line(11+rw*i/4,18,11+rw*i/4,18+rh,bg);line(11,18+rh*i/4,11+rw,18+rh*i/4,bg);}
+            dimension(11,12,11+rw,12);dimension(5,18,5,18+rh);
+            amount("display_width",_L("Display width"),3," mm");amount("display_height",_L("Display height"),39," mm");
+            label(raw("display_pixels_x")+" × "+raw("display_pixels_y")+" px",110,88);
+        }else if(kind_=="layers"){
+            const double h=std::clamp(number("layer_height",.05),.005,.5);
+            const int gap=std::clamp(int(std::lround(5.+h*75.)),6,28);
+            for(int y=96;y>=16;y-=gap)rect(15,y,76,std::max(2,gap-2),light);
+            dimension(7,96-gap,7,96);
+            amount("layer_height",_L("Layer height"),5," mm");amount("faded_layers",_L("Faded layers"),42);
+            amount("slicing_mode",_L("Slicing mode"),79);
+        }else if(kind_=="hollow"){
+            const double thickness=std::clamp(number("hollowing_min_thickness",2.),0.,5.);
+            rect(9,19,84,84,light);
+            const double edge=std::clamp(thickness*7.,2.,40.);
+            rect(9+edge,19+edge,std::max(1.,84-2*edge),std::max(1.,84-2*edge),bg);
+            dimension(9,12,9+edge,12);
+            amount("hollowing_min_thickness",_L("Minimum wall thickness"),4," mm");
+            amount("hollowing_quality",_L("Hollowing quality"),41);
+            amount("hollowing_closing_distance",_L("Closing distance"),78," mm");
+        }else if(kind_=="pad"){
+            const double wall=std::clamp(number("pad_wall_thickness",2.)*5.,2.,26.),height=std::clamp(number("pad_wall_height",1.)*10.,2.,35.);
+            const double brim=std::clamp(number("pad_brim_size",1.)*5.,0.,25.);
+            rect(12,92,80,8,light);rect(12,92-height,wall,height,light);rect(92-wall,92-height,wall,height,light);
+            rect(12-brim/3,98,80+2*brim/3,4,blue);
+            dimension(12,86-height,12+wall,86-height);dimension(5,92-height,5,92);
+            amount("pad_wall_thickness",_L("Pad wall thickness"),4," mm");amount("pad_wall_height",_L("Pad wall height"),41," mm");amount("pad_brim_size",_L("Pad brim size"),78," mm");
+        }else if(kind_=="exposure"){
+            const double normal=std::max(0.,number("exposure_time")),initial=std::max(0.,number("initial_exposure_time"));
+            const double maxval=std::max({1.,normal,initial});
+            rect(12,20,80*initial/maxval,20,amber);rect(12,68,80*normal/maxval,20,light);
+            amount("initial_exposure_time",_L("Initial exposure time"),4," s");
+            amount("exposure_time",_L("Exposure time"),51," s");
+            label(raw("initial_layer_height")+" mm",110,98);
+        }else if(kind_=="material"){
+            wxColour colour(raw("material_colour"));if(!colour.IsOk())colour=light;
+            rect(30,9,40,14,blue);rect(18,24,64,78,colour);
+            amount("bottle_volume",_L("Bottle volume"),4);
+            amount("material_density",_L("Material density"),41);
+            amount("bottle_cost",_L("Bottle cost"),78);
+        }else{
+            auto icon=resin_ui::glyph(kind_.c_str(),64).GetBitmapFor(this);
+            if(icon.IsOk())dc.DrawBitmap(icon,px(16),px(23),true);
+            int y=4;
+            for(const auto& key:keys_){
+                const auto* cfg=config_();const auto* def=cfg&&cfg->def()?cfg->def()->get(key):nullptr;
+                if(!def)continue;
+                wxString title=from_u8(def->label);if(title.size()>22)title=title.Left(21)+"…";
+                amount(key.c_str(),title,y);y+=38;if(y>83)break;
+            }
+        }
+        dc.SelectObject(wxNullBitmap);SetBitmap(bitmap);Refresh(false);
+    }
+public:
+    ResinPresetVisual(wxWindow* parent,std::function<const DynamicPrintConfig*()> config,std::string kind,std::vector<std::string> keys)
+        :wxStaticBitmap(parent,wxID_ANY,wxBitmap(1,1)),config_(std::move(config)),kind_(std::move(kind)),timer_(this),keys_(std::move(keys)) {
+        SetName("entropy-resin-preset-visual-"+from_u8(kind_));
+        SetMinSize(FromDIP(wxSize(280,122)));
+        SetToolTip(_L("Live preset illustration; edit the native fields below. Schematic only, not actual geometry or calibrated timing."));
+        Bind(wxEVT_TIMER,[this](wxTimerEvent&){update_image();},timer_.GetId());
+        update_image(true);timer_.Start(250);
+    }
+    ~ResinPresetVisual() override {timer_.Stop();}
+};
+static void append_resin_visual(ConfigOptionsGroupShp group,std::function<const DynamicPrintConfig*()> config,const char* kind,std::vector<std::string> keys)
+{
+    auto row=Line{L("Parameter illustration"),""};row.full_width=1;
+    row.widget=[config=std::move(config),kind=std::string(kind),keys=std::move(keys)](wxWindow* parent)->wxSizer*{
+        auto* layout=new wxBoxSizer(wxVERTICAL);
+        layout->Add(new ResinPresetVisual(parent,config,kind,keys),0,wxALIGN_CENTER_HORIZONTAL|wxALL,parent->FromDIP(3));
+        return layout;
+    };
+    group->append_line(row);
+}
+
 void TabPrinter::build_sla()
 {
     m_pages.clear();
@@ -5869,6 +5988,7 @@ void TabPrinter::build_sla()
     optgroup->append_single_option_line("printable_height");
 
     optgroup = page->new_optgroup(L("Display"));
+        append_resin_visual(optgroup,[this]{return m_config;},"display",{"display_width","display_height","display_pixels_x","display_pixels_y"});
     for (const char* key : {"display_width", "display_height", "display_pixels_x", "display_pixels_y",
                             "display_orientation", "display_mirror_x", "display_mirror_y"})
         if (m_config->option(key)) optgroup->append_single_option_line(key);
@@ -9804,6 +9924,7 @@ void TabSLAMaterial::build()
     auto page = add_options_page(L("Material"), "");
     {
         auto optgroup = page->new_optgroup(L("Material"));
+        append_resin_visual(optgroup,[this]{return m_config;},"material",{"material_colour","bottle_volume","material_density","bottle_cost"});
         if (m_config->option("material_colour")) optgroup->append_single_option_line("material_colour");
         if (m_config->option("material_type")) optgroup->append_single_option_line("material_type");
         if (m_config->option("material_print_speed")) optgroup->append_single_option_line("material_print_speed");
@@ -9819,6 +9940,7 @@ void TabSLAMaterial::build()
     }
     {
         auto optgroup = page->new_optgroup(L("Exposure"));
+        append_resin_visual(optgroup,[this]{return m_config;},"exposure",{"initial_layer_height","exposure_time","initial_exposure_time"});
         if (m_config->option("exposure_time")) optgroup->append_single_option_line("exposure_time");
         if (m_config->option("initial_exposure_time")) optgroup->append_single_option_line("initial_exposure_time");
         if (m_config->option("zcorrection_layers")) optgroup->append_single_option_line("zcorrection_layers");
@@ -10225,6 +10347,7 @@ void TabSLAPrint::build()
     auto page = add_options_page(L("Layers and perimeters"), "");
     {
         auto optgroup = page->new_optgroup(L("Layers"));
+        append_resin_visual(optgroup,[this]{return m_config;},"layers",{"layer_height","faded_layers","slicing_mode"});
         if (m_config->option("layer_height")) optgroup->append_single_option_line("layer_height");
         if (m_config->option("faded_layers")) optgroup->append_single_option_line("faded_layers");
         if (m_config->option("slicing_mode")) optgroup->append_single_option_line("slicing_mode");
@@ -10288,6 +10411,7 @@ void TabSLAPrint::build()
     page = add_options_page(L("Pad"), "");
     {
         auto optgroup = page->new_optgroup(L("Pad"));
+        append_resin_visual(optgroup,[this]{return m_config;},"pad",{"pad_wall_thickness","pad_wall_height","pad_brim_size"});
         if (m_config->option("pad_enable")) optgroup->append_single_option_line("pad_enable");
         if (m_config->option("pad_wall_thickness")) optgroup->append_single_option_line("pad_wall_thickness");
         if (m_config->option("pad_wall_height")) optgroup->append_single_option_line("pad_wall_height");
@@ -10297,6 +10421,7 @@ void TabSLAPrint::build()
     page = add_options_page(L("Hollowing"), "");
     {
         auto optgroup = page->new_optgroup(L("Hollowing"));
+        append_resin_visual(optgroup,[this]{return m_config;},"hollow",{"hollowing_min_thickness","hollowing_quality","hollowing_closing_distance"});
         if (m_config->option("hollowing_enable")) optgroup->append_single_option_line("hollowing_enable");
         if (m_config->option("hollowing_min_thickness")) optgroup->append_single_option_line("hollowing_min_thickness");
         if (m_config->option("hollowing_quality")) optgroup->append_single_option_line("hollowing_quality");

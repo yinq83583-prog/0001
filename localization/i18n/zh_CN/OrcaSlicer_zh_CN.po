@@ -46554,3 +46554,108 @@ msgstr "请求连接示意图；点击预览验证实际几何。"
 
 msgid "Resin and layer charts"
 msgstr "树脂用量与层图表"
+
+msgid "Model tools"
+msgstr "模型工具"
+
+msgid "Parameter center"
+msgstr "参数中心"
+
+msgid "Hollow and drain"
+msgstr "掏空排液"
+
+msgid "Inspection"
+msgstr "检查"
+
+msgid "Output"
+msgstr "输出"
+
+msgid "Hide tools"
+msgstr "折叠工具"
+
+msgid "Show tools"
+msgstr "展开工具"
+
+msgid "Expand or collapse the action ribbon without leaving the current workspace or changing the model."
+msgstr "展开或折叠功能区，不切换工作区，不改变模型。"
+
+msgid "Orient model"
+msgstr "模型定向"
+
+msgid "Preflight"
+msgstr "打印预检"
+
+msgid "Slice mode"
+msgstr "切片模式"
+
+msgid "Edit contacts"
+msgstr "编辑接触点"
+
+msgid "Support regions"
+msgstr "支撑区域"
+
+msgid "Cross-model links"
+msgstr "跨模型连接"
+
+msgid "Support diagram"
+msgstr "支撑图示"
+
+msgid "Branch profile"
+msgstr "分支参数"
+
+msgid "Base size"
+msgstr "底座尺寸"
+
+msgid "Tip shape"
+msgstr "尖端形状"
+
+msgid "Contact categories"
+msgstr "接触点类别"
+
+msgid "Solid categories"
+msgstr "支撑结构类别"
+
+msgid "Hollow section"
+msgstr "掏空截面"
+
+msgid "Cavity options"
+msgstr "空腔参数"
+
+msgid "Drain plugs"
+msgstr "排液塞"
+
+msgid "Support quality"
+msgstr "支撑质量"
+
+msgid "Wall and cavity"
+msgstr "壁厚与空腔"
+
+msgid "Island check"
+msgstr "孤岛检查"
+
+msgid "Repair islands"
+msgstr "修复孤岛"
+
+msgid "Exposure PNG"
+msgstr "曝光图导出"
+
+msgid "Print report"
+msgstr "打印报告"
+
+msgid "Geometry export"
+msgstr "几何导出"
+
+msgid "Original exposure preview"
+msgstr "原始曝光层预览"
+
+msgid "Archive properties and pixel statistics"
+msgstr "归档属性与像素统计"
+
+msgid "Black pixels"
+msgstr "黑色像素"
+
+msgid "Gray pixels"
+msgstr "灰阶像素"
+
+msgid "White pixels"
+msgstr "白色像素"

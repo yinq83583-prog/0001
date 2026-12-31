@@ -26,15 +26,21 @@
 #include <algorithm>
 #include <limits>
 #include "I18N.hpp"
+#include "GUI_App.hpp"
+#include <map>
 #include <vector>
 #include "nanosvg/nanosvg.h"
 #include "nanosvg/nanosvgrast.h"
 #include <string>
 #include <string_view>
 namespace Slic3r::GUI::resin_ui {
+inline bool dark_palette(){return GUI_App::dark_mode();}
+inline wxColour panel_background(){return dark_palette()?wxColour(43,43,43):wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);}
+inline wxColour panel_foreground(){return dark_palette()?wxColour(250,250,250):wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);}
+
 // Modal live preset navigator; jumps to native editable fields.
 void show_parameter_atlas(wxWindow* parent);
-inline wxBitmapBundle glyph(const char* id, int dip=24)
+inline wxBitmapBundle glyph(const char* id, int dip=24,int palette=-1)
 {
     struct Art {const char* id;const char* path;};
     static constexpr Art art[]={
@@ -102,8 +108,7 @@ inline wxBitmapBundle glyph(const char* id, int dip=24)
     };
     const char* path=art[0].path;
     for(const auto& a:art)if(std::string_view(a.id)==id){path=a.path;break;}
-    const wxColour bg=wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE);
-    const char* ink=(int(bg.Red())+int(bg.Green())+int(bg.Blue())<390)?"#64CAE9":"#186B92";
+    const char* ink=(palette<0?dark_palette():palette!=0)?"#64CAE9":"#186B92";
     std::string svg=std::string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\"><path d=\"")+path+"\" fill=\"none\" stroke=\""+ink+"\" stroke-width=\"1.55\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>";
     // Orca's wxWidgets is built without wxUSE_NANOSVG. Reuse its
     // already-linked NanoSVG renderer instead of enabling another dependency.
@@ -125,11 +130,78 @@ inline wxBitmapBundle glyph(const char* id, int dip=24)
     nsvgDeleteRasterizer(raster);nsvgDelete(parsed);
     return wxBitmapBundle::FromBitmaps(normal,retina);
 }
+struct GlyphReference {std::string id;int dip;};
+inline std::map<wxButton*,GlyphReference>& decorated_buttons()
+{
+    static std::map<wxButton*,GlyphReference> buttons;
+    return buttons;
+}
+inline void apply_glyph(wxButton* button,const GlyphReference& reference)
+{
+    button->SetBitmap(glyph(reference.id.c_str(),reference.dip));
+    button->SetBitmapMargins(button->FromDIP(4),button->FromDIP(3));
+}
 inline void decorate(wxButton* button,const char* id,int dip=24)
 {
-    button->SetBitmap(glyph(id,dip));
-    button->SetBitmapMargins(button->FromDIP(4),button->FromDIP(3));
+    auto& registry=decorated_buttons();
+    if(registry.find(button)==registry.end()){
+        button->Bind(wxEVT_DESTROY,[button](wxWindowDestroyEvent& event){
+            if(event.GetEventObject()==button)decorated_buttons().erase(button);
+            event.Skip();
+        });
+    }
+    auto& reference=registry.insert_or_assign(button,GlyphReference{id,dip}).first->second;
+    apply_glyph(button,reference);
     if(!button->GetToolTip())button->SetToolTip(button->GetLabelText());
+}
+inline void refresh_glyph_tree(wxWindow* window)
+{
+    if(!window)return;
+#ifdef __WXMSW__
+    wxGetApp().UpdateDarkUI(window);
+#endif
+    if(auto* button=dynamic_cast<wxButton*>(window)){
+        const auto it=decorated_buttons().find(button);
+        if(it!=decorated_buttons().end())apply_glyph(button,it->second);
+    }
+    for(auto* child:window->GetChildren())refresh_glyph_tree(child);
+}
+inline wxString compact_tool_label(const char* glyph_id,const wxString& original)
+{
+    const std::string key(glyph_id);
+    if(key=="orientation")return _L("Orient model");
+    if(key=="cut")return _L("Cut");
+    if(key=="boolean")return _L("Boolean");
+    if(key=="mesh")return _L("Mesh repair");
+    if(key=="preflight")return _L("Preflight");
+    if(key=="layers")return _L("Slice mode");
+    if(key=="autopoints")return _L("Automatic supports");
+    if(key=="edit")return _L("Edit contacts");
+    if(key=="regions")return _L("Support regions");
+    if(key=="cross")return _L("Cross-model links");
+    if(key=="design")return _L("Parameter center");
+    if(key=="diagram")return _L("Support diagram");
+    if(key=="branch")return _L("Branch profile");
+    if(key=="base")return _L("Base size");
+    if(key=="head")return _L("Tip shape");
+    if(key=="contacts")return _L("Contact categories");
+    if(key=="solid")return _L("Solid categories");
+    if(key=="section")return _L("Hollow section");
+    if(key=="cavity")return _L("Cavity options");
+    if(key=="plug")return _L("Drain plugs");
+    if(key=="quality")return _L("Support quality");
+    if(key=="walls")return _L("Wall and cavity");
+    if(key=="islands")return _L("Island check");
+    if(key=="repair")return _L("Repair islands");
+    if(key=="archive")return "PHZ";
+    if(key=="ctb")return "CTB / PWS";
+    if(key=="goo")return "GOO";
+    if(key=="sl1")return "SL1";
+    if(key=="exposure")return _L("Exposure PNG");
+    if(key=="report")return _L("Print report");
+    if(key=="hub")return _L("Laser analysis");
+    if(key=="geometry")return _L("Geometry export");
+    return original;
 }
 
 // Style only native named resin dialogs; platform file dialogs and FDM are untouched.
@@ -175,6 +247,7 @@ inline void decorate_dialog_tree(wxWindow* parent)
 inline int show_dialog(wxDialog& dialog)
 {
     if(dialog.GetName().StartsWith("entropy-")&&dialog.GetSizer()){
+        wxGetApp().UpdateDlgDarkUI(&dialog);
         decorate_dialog_tree(&dialog);
         // Honor an existing resizable dialog's dimensions. Grow only when the
         // control minimum fits the actual display; do not clamp a legacy
@@ -215,7 +288,7 @@ public:
         const auto values=values_();
         auto v=[&](size_t i,double fallback=0.){return i<values.size()&&std::isfinite(values[i])?values[i]:fallback;};
         const auto size=FromDIP(wxSize(320,124));wxBitmap bmp(size.x,size.y,24);wxMemoryDC dc(bmp);
-        const auto bg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW),fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+        const auto bg=panel_background(),fg=panel_foreground();
         const wxColour cyan(48,158,196),cyanlight(109,197,219),amber(218,150,43),red(205,68,70);
         dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(GetFont());
         const double factor=size.x/320.;
@@ -442,7 +515,7 @@ inline void edit_reference_table(wxWindow* parent,wxTextCtrl* target,const wxStr
 inline wxBitmap metric_bars(wxWindow* parent,const std::vector<std::pair<wxString,double>>& data,const wxString& unit)
 {
     const auto size=parent->FromDIP(wxSize(680,int(14+26*std::max<size_t>(1,data.size()))));
-    wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);const auto bg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW),fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+    wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);const auto bg=panel_background(),fg=panel_foreground();
     dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(parent->GetFont());
     double maximum=1.;for(const auto& row:data)if(std::isfinite(row.second))maximum=std::max(maximum,row.second);
     static const wxColour colors[]={wxColour(39,151,185),wxColour(217,149,43),wxColour(66,166,132),wxColour(164,112,209),wxColour(205,73,80)};
@@ -465,7 +538,7 @@ inline wxBitmap compare_metrics(wxWindow* parent,const std::vector<std::tuple<wx
 {
     const auto size=parent->FromDIP(wxSize(680,22+int(34*std::max<size_t>(1,data.size()))));
     wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
-    const auto bg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW),fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+    const auto bg=panel_background(),fg=panel_foreground();
     dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(parent->GetFont());
     const double scale=size.x/680.;auto p=[&](double x){return int(std::lround(x*scale));};
     const wxColour before(128,143,158),after(38,154,190);
@@ -485,7 +558,7 @@ inline wxBitmap compare_metrics(wxWindow* parent,const std::vector<std::tuple<wx
 inline wxBitmap area_plot(wxWindow* parent,const std::vector<std::pair<double,double>>& layers)
 {
     const auto size=parent->FromDIP(wxSize(680,184));wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
-    const auto bg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW),fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+    const auto bg=panel_background(),fg=panel_foreground();
     dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(parent->GetFont());
     const double scale=size.x/680.;auto p=[&](double a){return int(std::lround(a*scale));};
     dc.DrawText(_L("Merged layer area / disconnected area (mm²)"),p(8),p(3));

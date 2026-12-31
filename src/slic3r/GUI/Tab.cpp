@@ -5891,14 +5891,14 @@ class ResinPresetVisual final : public wxStaticBitmap {
     }
     void update_image(bool force=false) {
         if(!force&&!IsShownOnScreen())return;
-        std::string fp;
+        std::string fp=resin_ui::dark_palette()?"dark\n":"light\n";
         for(const auto& key:keys_)fp+=into_u8(raw(key.c_str()))+"\n";
         const wxSize size=FromDIP(wxSize(280,122));
         if(!force&&fp==fingerprint_&&size==last_size_)return;
         fingerprint_=std::move(fp);last_size_=size;
         wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
-        const wxColour bg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);
-        const wxColour fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+        const wxColour bg=resin_ui::panel_background();
+        const wxColour fg=resin_ui::panel_foreground();
         const wxColour blue(38,145,186), light(101,190,219), amber(218,150,46);
         dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(GetFont());
         const double scale=double(size.x)/280.;
@@ -10189,7 +10189,7 @@ private:
     std::function<const DynamicPrintConfig*()> config_;
     wxTimer timer_;
     Values from_{},shown_{},target_{};
-    bool known_=false,animating_=false,branching_=false;
+    bool known_=false,animating_=false,branching_=false,theme_dark_=false;
     std::chrono::steady_clock::time_point start_;
     wxSize drawn_size_;
     static const std::array<const char*,7>& keys(bool branching)
@@ -10208,6 +10208,7 @@ private:
     void refresh_values(bool force=false)
     {
         if(!force&&!IsShownOnScreen())return;
+        const bool dark=resin_ui::dark_palette();if(dark!=theme_dark_){theme_dark_=dark;force=true;}
         const auto* cfg=config_();
         const bool branching=sla_parameter_profile_is_branching(cfg);
         if(branching_!=branching){branching_=branching;force=true;}
@@ -10252,8 +10253,8 @@ private:
     {
         if(size.x<20||size.y<20)return;
         wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
-        const wxColour bg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);
-        const wxColour fg=wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+        const wxColour bg=resin_ui::panel_background();
+        const wxColour fg=resin_ui::panel_foreground();
         const wxColour outline(30,126,176),fill(71,170,205),measurement(216,144,35);
         dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(GetFont());
         const double dpi=double(size.x)/280.;

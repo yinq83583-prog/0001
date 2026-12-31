@@ -14,6 +14,7 @@
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Platform.hpp"
 #include "GUI_App.hpp"
+#include "ResinWorkspaceVisual.hpp"
 #include "GUI_Utils.hpp"
 #include "BackgroundSlicingProcess.hpp"
 #include "libslic3r/SLAPrint.hpp"
@@ -389,12 +390,27 @@ class MainFrame;
 
 // Record only the visible synthetic GUI-smoke fixture on Windows. This is
 // optional diagnostic evidence: no generated mockup / no user's model data.
+static void entropy_capture_gui_fixture(wxWindow* window,const char* label);
+static bool entropy_check_archive_book(wxDialog* dialog,const char* kind)
+{
+    auto* book=dynamic_cast<wxNotebook*>(wxWindow::FindWindowByName("entropy-sla-"+wxString::FromUTF8(kind)+"-archive-pages",dialog));
+    auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-"+wxString::FromUTF8(kind)+"-pixel-chart",dialog));
+    if(!book||!chart||book->GetPageCount()!=2||!chart->GetBitmap().IsOk())return false;
+    book->SetSelection(1);
+    const bool shown=book->GetSelection()==1&&chart->IsShownOnScreen();
+    if(shown){dialog->Layout();const std::string label=std::string("archive-")+kind+"-statistics";entropy_capture_gui_fixture(dialog,label.c_str());}
+    book->SetSelection(0);
+    if(!shown||book->GetSelection()!=0)return false;
+    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual LCD archive pixel statistics page and exposure preview "<<kind;
+    return true;
+}
 static bool entropy_check_report_chart(wxWindow* parent,const char* id,const char* label)
 {
     auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName(wxString::FromUTF8(id),parent));
     if(!chart||!chart->GetBitmap().IsOk()||!chart->IsShownOnScreen())return false;
     const auto image=chart->GetBitmap().ConvertToImage();
     if(!image.IsOk()||image.GetWidth()<200||image.GetHeight()<50)return false;
+    const std::string screenshot=std::string("chart-")+label;entropy_capture_gui_fixture(parent,screenshot.c_str());
     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native resin metric chart "<<label;return true;
 }
 static bool entropy_check_tool_diagram(wxWindow* parent,const char* kind,const char* label)
@@ -403,6 +419,7 @@ static bool entropy_check_tool_diagram(wxWindow* parent,const char* kind,const c
     if(!view||!view->GetBitmap().IsOk()||!view->IsShownOnScreen())return false;
     const auto image=view->GetBitmap().ConvertToImage();
     if(!image.IsOk()||image.GetWidth()<100||image.GetHeight()<60)return false;
+    const std::string screenshot=std::string("tool-")+label;entropy_capture_gui_fixture(parent,screenshot.c_str());
     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native tool parameter schematic "<<label;
     return true;
 }
@@ -413,10 +430,14 @@ static void entropy_capture_gui_fixture(wxWindow* window,const char* label)
     if(!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model_path)||model_path.empty()||!window||!window->IsShownOnScreen())return;
     try{
         window->Update();
-        const wxRect area=window->GetScreenRect();
-        if(area.width<100||area.height<100)return;
+        const wxRect original=window->GetScreenRect();
+        if(original.width<100||original.height<100)return;
         const int display=wxDisplay::GetFromWindow(window);
-        if(display==wxNOT_FOUND||!wxDisplay(unsigned(display)).GetGeometry().Contains(area))return;
+        if(display==wxNOT_FOUND)return;
+        wxRect area=original;area.Intersect(wxDisplay(unsigned(display)).GetGeometry());
+        // A maximized Windows frame may extend a few invisible border pixels
+        // beyond the desktop. Capture only its genuinely visible work area.
+        if(area.width<100||area.height<100||double(area.width)*area.height<.96*double(original.width)*original.height)return;
         wxScreenDC screen;wxBitmap bitmap(area.width,area.height,24);wxMemoryDC dc(bitmap);
         const bool copied=screen.IsOk()&&dc.Blit(0,0,area.width,area.height,&screen,area.x,area.y);
         dc.SelectObject(wxNullBitmap);
@@ -1950,6 +1971,7 @@ void GUI_App::post_init()
                             CallAfter([verified,compared,result,file] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-archive-check-dialog"));
                                 if(!dialog)return;
+                                if(!entropy_check_archive_book(dialog,"sl1")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-archive-check-detail",dialog));
                                 if(detail)*verified=detail->GetValue().Contains(_L("Verified exposure layers")+
                                     wxString::Format(": %llu / %llu",static_cast<unsigned long long>(compared),static_cast<unsigned long long>(compared))) &&
@@ -2693,6 +2715,7 @@ void GUI_App::post_init()
                             CallAfter([checked] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-goo-dialog"));
                                 if(!dialog)return;
+                                if(!entropy_check_archive_book(dialog,"goo")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-goo-detail",dialog));
                                 auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-goo-preview",dialog));
                                 auto* spin=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-goo-layer",dialog));
@@ -2836,6 +2859,7 @@ void GUI_App::post_init()
                             CallAfter([ctb_checked] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-ctb-dialog"));
                                 if(!dialog)return;
+                                if(!entropy_check_archive_book(dialog,"ctb")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-ctb-detail",dialog));
                                 auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-ctb-preview",dialog));
                                 auto* spin=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-ctb-layer",dialog));
@@ -3261,6 +3285,7 @@ void GUI_App::post_init()
                             CallAfter([phz_checked] {
                                 auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-phz-dialog"));
                                 if(!dialog)return;
+                                if(!entropy_check_archive_book(dialog,"phz")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-phz-detail",dialog));
                                 auto* preview=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-phz-preview",dialog));
                                 auto* spin=dynamic_cast<wxSpinCtrl*>(wxWindow::FindWindowByName("entropy-sla-phz-layer",dialog));
@@ -10134,6 +10159,26 @@ void GUI_App::post_init()
                         switch_resin_workspace(false);verify_visibility(false);entropy_capture_gui_fixture(mainframe,"lcd-workspace");
                         switch_resin_workspace(true);verify_visibility(true);entropy_capture_gui_fixture(mainframe,"sla-workspace");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual six resin ribbon categories and 37 native action glyphs verified";
+                        auto* collapse=wxWindow::FindWindowByName("entropy-resin-collapse-tools",mainframe);
+                        auto* ribbon=wxWindow::FindWindowByName("entropy-resin-tools",mainframe);
+                        if(!collapse||!ribbon)throw std::runtime_error("Missing native resin ribbon fold control");
+                        const int expanded_height=ribbon->GetMinSize().y;
+                        auto fold_click=[&]{wxCommandEvent e(wxEVT_BUTTON,collapse->GetId());e.SetEventObject(collapse);collapse->GetEventHandler()->ProcessEvent(e);};
+                        fold_click();
+                        if(ribbon->GetMinSize().y>=expanded_height)throw std::runtime_error("Native resin ribbon did not reclaim vertical canvas height");
+                        for(const char* name:names){
+                            auto* panel=wxWindow::FindWindowByName(wxString("entropy-resin-group-")+wxString::FromUTF8(name),mainframe);
+                            if(!panel||panel->IsShown())throw std::runtime_error("Collapsed resin ribbon still shows an action panel");
+                        }
+                        entropy_capture_gui_fixture(mainframe,"resin-tools-collapsed");fold_click();
+                        auto* output=wxWindow::FindWindowByName("entropy-resin-group-output",mainframe);
+                        if(!output||!output->IsShown()||ribbon->GetMinSize().y!=expanded_height)throw std::runtime_error("Native resin fold did not restore selected category");
+                        verify_visibility(true);
+                        const auto light=resin_ui::glyph("supports",24,0),dark=resin_ui::glyph("supports",24,1);
+                        const auto one=light.GetBitmap(wxSize(24,24)).ConvertToImage(),two=light.GetBitmap(wxSize(48,48)).ConvertToImage(),inverse=dark.GetBitmap(wxSize(24,24)).ConvertToImage();
+                        if(!one.IsOk()||!two.IsOk()||!inverse.IsOk()||one.GetWidth()!=24||two.GetWidth()!=48||inverse.GetSize()!=one.GetSize()||std::memcmp(one.GetData(),inverse.GetData(),24*24*3)==0)
+                            throw std::runtime_error("Native scalable resin glyphs did not render both contrast palettes at 1x/2x");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual resin ribbon collapsed restored and DPI glyph palettes rendered";
                         auto* atlas=wxWindow::FindWindowByName("entropy-resin-parameter-atlas-open",mainframe);
                         if(!atlas)throw std::runtime_error("Missing native resin parameter center");
                         auto atlas_ok=std::make_shared<bool>(false);

@@ -717,12 +717,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         workspace_sizer->Add(category_bar,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
         enum Group { ModelTools, SupportTools, SupportParameters, HollowTools, InspectTools, OutputTools, GroupCount };
         const std::array<wxString,GroupCount> categories={_L("Model preparation"),_L("Support editing"),_L("Support parameters"),_L("Hollow and drainage"),_L("Print inspection"),_L("Slice and output")};
+        const std::array<wxString,GroupCount> compact_categories={_L("Model tools"),_L("Supports"),_L("Parameter center"),_L("Hollow and drain"),_L("Inspection"),_L("Output")};
         const std::array<const char*,GroupCount> group_names={"model","supports","design","hollow","inspect","output"};
         std::array<wxPanel*,GroupCount> groups{};
         std::array<wxBoxSizer*,GroupCount> group_sizers{};
         std::array<wxButton*,GroupCount> group_buttons{};
         for(size_t i=0;i<GroupCount;++i){
-            group_buttons[i]=new wxButton(category_bar,wxID_ANY,categories[i]);
+            group_buttons[i]=new wxButton(category_bar,wxID_ANY,compact_categories[i]);
+            group_buttons[i]->SetToolTip(categories[i]);
             group_buttons[i]->SetName(wxString("entropy-resin-category-")+wxString::FromUTF8(group_names[i]));
             resin_ui::decorate(group_buttons[i],group_names[i],20);
             category_sizer->Add(group_buttons[i],0,wxALL,FromDIP(2));
@@ -735,16 +737,30 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             group_buttons[i]->Enable(i!=ModelTools);
         }
         auto active_group=std::make_shared<size_t>(ModelTools);
-        for(size_t i=0;i<GroupCount;++i)group_buttons[i]->Bind(wxEVT_BUTTON,[workspace,groups,group_buttons,active_group,i](wxCommandEvent&){
-            *active_group=i;
+        auto expanded=std::make_shared<bool>(true);
+        auto* collapse=new wxButton(category_bar,wxID_ANY,_L("Hide tools"));
+        collapse->SetName("entropy-resin-collapse-tools");collapse->SetToolTip(_L("Expand or collapse the action ribbon without leaving the current workspace or changing the model."));
+        resin_ui::decorate(collapse,"minus",20);category_sizer->Add(collapse,0,wxALL,FromDIP(2));
+        auto select_group=[this,workspace,groups,group_buttons,active_group,expanded,collapse](){
             for(size_t j=0;j<GroupCount;++j){
-                groups[j]->Show(j==i);group_buttons[j]->Enable(j!=i);
+                const bool active=j==*active_group;
+                groups[j]->Show(*expanded&&active);group_buttons[j]->Enable(!*expanded||!active);
+                auto font=group_buttons[j]->GetFont();font.SetWeight(active?wxFONTWEIGHT_BOLD:wxFONTWEIGHT_NORMAL);
+                group_buttons[j]->SetFont(font);
             }
-            groups[i]->UpdateWindowUI(wxUPDATE_UI_RECURSE);
-            workspace->Layout();workspace->FitInside();workspace->Scroll(0,0);
+            if(*expanded)groups[*active_group]->UpdateWindowUI(wxUPDATE_UI_RECURSE);
+            collapse->SetLabel(*expanded?_L("Hide tools"):_L("Show tools"));
+            resin_ui::decorate(collapse,*expanded?"minus":"plus",20);
+            workspace->SetMinSize(wxSize(workspace->FromDIP(80),workspace->FromDIP(*expanded?100:44)));
+            workspace->Layout();workspace->FitInside();workspace->Scroll(0,0);Layout();
+        };
+        for(size_t i=0;i<GroupCount;++i)group_buttons[i]->Bind(wxEVT_BUTTON,[active_group,expanded,select_group,i](wxCommandEvent&){
+            *active_group=i;*expanded=true;select_group();
         });
+        collapse->Bind(wxEVT_BUTTON,[expanded,select_group](wxCommandEvent&){*expanded=!*expanded;select_group();});
         auto add_tool=[this,&group_sizers](wxButton* button,Group group,const char* glyph){
             resin_ui::decorate(button,glyph);
+            button->SetLabel(resin_ui::compact_tool_label(glyph,button->GetLabel()));
             group_sizers[group]->Add(button,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(3));
         };
         auto can_switch=[this](){
@@ -4834,6 +4850,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 dialog.SetName("entropy-sla-phz-dialog");
                 auto* layout=new wxBoxSizer(wxVERTICAL);
+                auto* archive_book=new wxNotebook(&dialog,wxID_ANY);archive_book->SetName("entropy-sla-phz-archive-pages");
+                auto* preview_page=new wxScrolledWindow(archive_book,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
+                preview_page->SetScrollRate(FromDIP(8),FromDIP(8));auto* preview_layout=new wxBoxSizer(wxVERTICAL);preview_page->SetSizer(preview_layout);
+                auto* properties_page=new wxScrolledWindow(archive_book,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
+                properties_page->SetScrollRate(FromDIP(8),FromDIP(8));auto* properties_layout=new wxBoxSizer(wxVERTICAL);properties_page->SetSizer(properties_layout);
+                archive_book->AddPage(preview_page,_L("Original exposure preview"),true);archive_book->AddPage(properties_page,_L("Archive properties and pixel statistics"));
+                archive_book->SetMinSize(FromDIP(wxSize(440,230)));
                 wxString report=_L("Unencrypted PHZ v2")+"\n"+_L("Printer name")+": "+(inspected.machine.empty()?_L("Unknown"):from_u8(inspected.machine))+
                     "\n"+_L("Verified exposure layers")+wxString::Format(": %llu / %u\n",static_cast<unsigned long long>(inspected.layers.size()),inspected.layer_count)+
                     _L("Exposure image dimensions")+wxString::Format(": %u x %u\n",inspected.width,inspected.height)+
@@ -4842,8 +4865,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     _L("Black / gray / white pixels")+wxString::Format(": %llu / %llu / %llu\n",static_cast<unsigned long long>(inspected.black),
                         static_cast<unsigned long long>(inspected.gray),static_cast<unsigned long long>(inspected.white))+
                     _L("Section bounds and full PHZ exposure runs verified. This is read-only format inspection, not printer compatibility or safety validation.");
-                auto* detail=new wxTextCtrl(&dialog,wxID_ANY,report,wxDefaultPosition,FromDIP(wxSize(820,150)),wxTE_MULTILINE|wxTE_READONLY);
-                detail->SetName("entropy-sla-phz-detail");layout->Add(detail,0,wxALL|wxEXPAND,FromDIP(8));
+                auto* pixels=new wxStaticBitmap(properties_page,wxID_ANY,resin_ui::metric_bars(properties_page,{{_L("Black pixels"),double(inspected.black)},{_L("Gray pixels"),double(inspected.gray)},{_L("White pixels"),double(inspected.white)}},""));
+                pixels->SetName("entropy-sla-phz-pixel-chart");properties_layout->Add(pixels,0,wxALL,FromDIP(5));
+                auto* detail=new wxTextCtrl(properties_page,wxID_ANY,report,wxDefaultPosition,FromDIP(wxSize(520,190)),wxTE_MULTILINE|wxTE_READONLY);
+                detail->SetName("entropy-sla-phz-detail");properties_layout->Add(detail,0,wxALL|wxEXPAND,FromDIP(8));properties_page->FitInside();
                 auto* row=new wxBoxSizer(wxHORIZONTAL);
                 auto* spin=new wxSpinCtrl(&dialog,wxID_ANY,"1",wxDefaultPosition,wxDefaultSize,wxSP_ARROW_KEYS,1,int(inspected.layers.size()),1);
                 spin->SetName("entropy-sla-phz-layer");
@@ -4851,10 +4876,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* layer_info=new wxStaticText(&dialog,wxID_ANY,"");
                 row->Add(spin,0,wxALL,FromDIP(4));row->Add(show,0,wxALL,FromDIP(4));row->Add(layer_info,1,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
                 layout->Add(row,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
-                auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-phz-preview");
-                layout->Add(preview,1,wxALIGN_CENTER|wxALL,FromDIP(8));
+                auto* preview=new wxStaticBitmap(preview_page,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-phz-preview");
+                preview_layout->Add(preview,0,wxALIGN_CENTER|wxALL,FromDIP(8));layout->Add(archive_book,1,wxEXPAND|wxALL,FromDIP(4));
                 
-                auto* original_exports=new wxBoxSizer(wxHORIZONTAL);
+                auto* original_exports=new wxWrapSizer(wxHORIZONTAL);
                 auto* save_png=new wxButton(&dialog,wxID_ANY,_L("Save original exposure PNG"));
                 save_png->SetName("entropy-sla-phz-original-png");original_exports->Add(save_png,0,wxALL,FromDIP(4));
                 auto* save_zip=new wxButton(&dialog,wxID_ANY,_L("Export original exposure planes ZIP"));
@@ -4942,7 +4967,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
                 layout->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
-                dialog.SetSizer(layout);
+                dialog.SetSizer(layout);dialog.SetMinSize(FromDIP(wxSize(590,440)));
                 auto render_layer=[&] {
                     try {
                         const size_t index=size_t(spin->GetValue()-1);
@@ -4956,7 +4981,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             const auto v=image.pixels[sy*image.width+sx];
                             rgb[3*(y*w+x)]=rgb[3*(y*w+x)+1]=rgb[3*(y*w+x)+2]=v;
                         }
-                        preview->SetBitmap(wxBitmap(shown));
+                        preview->SetBitmap(wxBitmap(shown));preview_page->FitInside();archive_book->SetSelection(0);
                         const auto& line=inspected.layers[index];
                         layer_info->SetLabel(wxString::Format("Z %.4f mm | %.3f s | %llu / %llu / %llu",
                             line.z,line.exposure,static_cast<unsigned long long>(line.black),
@@ -5011,6 +5036,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 dialog.SetName("entropy-sla-ctb-dialog");
                 auto* layout=new wxBoxSizer(wxVERTICAL);
+                auto* archive_book=new wxNotebook(&dialog,wxID_ANY);archive_book->SetName("entropy-sla-ctb-archive-pages");
+                auto* preview_page=new wxScrolledWindow(archive_book,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
+                preview_page->SetScrollRate(FromDIP(8),FromDIP(8));auto* preview_layout=new wxBoxSizer(wxVERTICAL);preview_page->SetSizer(preview_layout);
+                auto* properties_page=new wxScrolledWindow(archive_book,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
+                properties_page->SetScrollRate(FromDIP(8),FromDIP(8));auto* properties_layout=new wxBoxSizer(wxVERTICAL);properties_page->SetSizer(properties_layout);
+                archive_book->AddPage(preview_page,_L("Original exposure preview"),true);archive_book->AddPage(properties_page,_L("Archive properties and pixel statistics"));
+                archive_book->SetMinSize(FromDIP(wxSize(440,230)));
                 wxString report=(inspected.version==1?_L("Legacy unencrypted Photon/CBDDLP v1"):inspected.cbddlp?(inspected.plane_count==1?_L("Unencrypted single-level CBDDLP v2"):_L("Unencrypted multi-plane CBDDLP v2")):_L("Unencrypted CTB v2"))+"\n"+_L("Printer name")+": "+(inspected.machine.empty()?_L("Unknown"):from_u8(inspected.machine))+
                     "\n"+_L("Verified exposure layers")+wxString::Format(": %llu / %u\n",static_cast<unsigned long long>(inspected.layers.size()/inspected.plane_count),inspected.layer_count)+
                     _L("Original exposure planes")+wxString::Format(": %u | %llu\n",inspected.plane_count,static_cast<unsigned long long>(inspected.layers.size()))+
@@ -5033,8 +5065,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     _L("Stored checksum verified layers")+wxString::Format(": %u / %u\n",pws_inspected.checksum_layers,inspected.layer_count)+(pws_inspected.checksum_layers?_L("All stored checksums match."):_L("This original file does not store layer checksums."))+"\n"+_L("Exact original 4-bit levels are expanded to 8-bit by multiplying by 17; no printer compatibility or absolute Z is inferred.");
                 const bool legacy=!is_anycubic&&inspected.version==1;const bool legacy_schedule=legacy&&!inspected.repeated_z_records&&!inspected.decreasing_z_records&&inspected.bottom_layers>0;
                 if(legacy){report+="\n"+_L("Original repeated Z records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(inspected.repeated_z_records))+_L("Original decreasing Z records")+wxString::Format(": %llu\n",static_cast<unsigned long long>(inspected.decreasing_z_records))+(legacy_schedule?_L("Original record order is retained. Legacy v1 does not store a printer identity or motion profile."):_L("Original record order is retained. Legacy v1 cannot be used as a printer-file export template."));}
-                auto* detail=new wxTextCtrl(&dialog,wxID_ANY,report,wxDefaultPosition,FromDIP(wxSize(820,150)),wxTE_MULTILINE|wxTE_READONLY);
-                detail->SetName("entropy-sla-ctb-detail");layout->Add(detail,0,wxALL|wxEXPAND,FromDIP(8));
+                auto* pixels=new wxStaticBitmap(properties_page,wxID_ANY,resin_ui::metric_bars(properties_page,{{_L("Black pixels"),double(inspected.black)},{_L("Gray pixels"),double(inspected.gray)},{_L("White pixels"),double(inspected.white)}},""));
+                pixels->SetName("entropy-sla-ctb-pixel-chart");properties_layout->Add(pixels,0,wxALL,FromDIP(5));
+                auto* detail=new wxTextCtrl(properties_page,wxID_ANY,report,wxDefaultPosition,FromDIP(wxSize(520,190)),wxTE_MULTILINE|wxTE_READONLY);
+                detail->SetName("entropy-sla-ctb-detail");properties_layout->Add(detail,0,wxALL|wxEXPAND,FromDIP(8));properties_page->FitInside();
                 auto* row=new wxBoxSizer(wxHORIZONTAL);
                 auto* spin=new wxSpinCtrl(&dialog,wxID_ANY,"1",wxDefaultPosition,wxDefaultSize,wxSP_ARROW_KEYS,1,int(inspected.layer_count),1);
                 spin->SetName("entropy-sla-ctb-layer");
@@ -5044,10 +5078,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* layer_info=new wxStaticText(&dialog,wxID_ANY,"");
                 row->Add(spin,0,wxALL,FromDIP(4));row->Add(new wxStaticText(&dialog,wxID_ANY,_L("Exposure plane")),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));row->Add(plane,0,wxALL,FromDIP(4));row->Add(show,0,wxALL,FromDIP(4));row->Add(layer_info,1,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
                 layout->Add(row,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
-                auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-ctb-preview");
-                layout->Add(preview,1,wxALIGN_CENTER|wxALL,FromDIP(8));
+                auto* preview=new wxStaticBitmap(preview_page,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-ctb-preview");
+                preview_layout->Add(preview,0,wxALIGN_CENTER|wxALL,FromDIP(8));layout->Add(archive_book,1,wxEXPAND|wxALL,FromDIP(4));
                 
-                auto* original_exports=new wxBoxSizer(wxHORIZONTAL);
+                auto* original_exports=new wxWrapSizer(wxHORIZONTAL);
                 auto* save_png=new wxButton(&dialog,wxID_ANY,_L("Save original exposure PNG"));
                 save_png->SetName("entropy-sla-ctb-original-png");original_exports->Add(save_png,0,wxALL,FromDIP(4));
                 auto* save_zip=new wxButton(&dialog,wxID_ANY,_L("Export original exposure planes ZIP"));
@@ -5170,7 +5204,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
                 layout->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
-                dialog.SetSizer(layout);
+                dialog.SetSizer(layout);dialog.SetMinSize(FromDIP(wxSize(590,440)));
                 auto render_layer=[&] {
                     try {
                         const size_t index=size_t(spin->GetValue()-1),plane_index=size_t(plane->GetValue()-1);
@@ -5184,7 +5218,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             const auto v=image.pixels[sy*image.width+sx];
                             rgb[3*(y*w+x)]=rgb[3*(y*w+x)+1]=rgb[3*(y*w+x)+2]=v;
                         }
-                        preview->SetBitmap(wxBitmap(shown));
+                        preview->SetBitmap(wxBitmap(shown));preview_page->FitInside();archive_book->SetSelection(0);
                         const auto& line=inspected.layers[index+plane_index*size_t(inspected.layer_count)];
                         if(is_anycubic)layer_info->SetLabel(_L("Stored record exposure")+wxString::Format(": %.3f s | %llu / %llu / %llu",line.exposure,static_cast<unsigned long long>(line.black),static_cast<unsigned long long>(line.gray),static_cast<unsigned long long>(line.white)));
                         else layer_info->SetLabel(wxString::Format("Z %.4f mm | %.3f s | %llu / %llu / %llu",
@@ -5241,6 +5275,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 dialog.SetName("entropy-sla-goo-dialog");
                 auto* layout=new wxBoxSizer(wxVERTICAL);
+                auto* archive_book=new wxNotebook(&dialog,wxID_ANY);archive_book->SetName("entropy-sla-goo-archive-pages");
+                auto* preview_page=new wxScrolledWindow(archive_book,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
+                preview_page->SetScrollRate(FromDIP(8),FromDIP(8));auto* preview_layout=new wxBoxSizer(wxVERTICAL);preview_page->SetSizer(preview_layout);
+                auto* properties_page=new wxScrolledWindow(archive_book,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
+                properties_page->SetScrollRate(FromDIP(8),FromDIP(8));auto* properties_layout=new wxBoxSizer(wxVERTICAL);properties_page->SetSizer(properties_layout);
+                archive_book->AddPage(preview_page,_L("Original exposure preview"),true);archive_book->AddPage(properties_page,_L("Archive properties and pixel statistics"));
+                archive_book->SetMinSize(FromDIP(wxSize(440,230)));
                 wxString report=_L("Supported GOO format")+": "+from_u8(inspected.version)+"\n"+
                     _L("Printer name")+": "+from_u8(inspected.machine)+"\n"+
                     _L("Verified exposure layers")+wxString::Format(": %llu / %u\n",static_cast<unsigned long long>(inspected.layers.size()),inspected.declared_layers)+
@@ -5250,8 +5291,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     _L("Black / gray / white pixels")+wxString::Format(": %llu / %llu / %llu\n",static_cast<unsigned long long>(inspected.black),
                         static_cast<unsigned long long>(inspected.gray),static_cast<unsigned long long>(inspected.white))+
                     _L("File framing, RLE bounds, layer checksum and footer verified. This is read-only format inspection, not printer or safety validation.");
-                auto* detail=new wxTextCtrl(&dialog,wxID_ANY,report,wxDefaultPosition,FromDIP(wxSize(820,150)),wxTE_MULTILINE|wxTE_READONLY);
-                detail->SetName("entropy-sla-goo-detail");layout->Add(detail,0,wxALL|wxEXPAND,FromDIP(8));
+                auto* pixels=new wxStaticBitmap(properties_page,wxID_ANY,resin_ui::metric_bars(properties_page,{{_L("Black pixels"),double(inspected.black)},{_L("Gray pixels"),double(inspected.gray)},{_L("White pixels"),double(inspected.white)}},""));
+                pixels->SetName("entropy-sla-goo-pixel-chart");properties_layout->Add(pixels,0,wxALL,FromDIP(5));
+                auto* detail=new wxTextCtrl(properties_page,wxID_ANY,report,wxDefaultPosition,FromDIP(wxSize(520,190)),wxTE_MULTILINE|wxTE_READONLY);
+                detail->SetName("entropy-sla-goo-detail");properties_layout->Add(detail,0,wxALL|wxEXPAND,FromDIP(8));properties_page->FitInside();
                 auto* row=new wxBoxSizer(wxHORIZONTAL);
                 auto* spin=new wxSpinCtrl(&dialog,wxID_ANY,"1",wxDefaultPosition,wxDefaultSize,wxSP_ARROW_KEYS,1,int(inspected.layers.size()),1);
                 spin->SetName("entropy-sla-goo-layer");
@@ -5259,9 +5302,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* layer_info=new wxStaticText(&dialog,wxID_ANY,"");layer_info->SetName("entropy-sla-goo-layer-info");
                 row->Add(spin,0,wxALL,FromDIP(4));row->Add(show,0,wxALL,FromDIP(4));row->Add(layer_info,1,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
                 layout->Add(row,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
-                auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-goo-preview");
-                layout->Add(preview,1,wxALIGN_CENTER|wxALL,FromDIP(8));
-                auto* original_exports=new wxBoxSizer(wxHORIZONTAL);
+                auto* preview=new wxStaticBitmap(preview_page,wxID_ANY,wxNullBitmap);preview->SetName("entropy-sla-goo-preview");
+                preview_layout->Add(preview,0,wxALIGN_CENTER|wxALL,FromDIP(8));layout->Add(archive_book,1,wxEXPAND|wxALL,FromDIP(4));
+                auto* original_exports=new wxWrapSizer(wxHORIZONTAL);
                 auto* save_png=new wxButton(&dialog,wxID_ANY,_L("Save original exposure PNG"));
                 save_png->SetName("entropy-sla-goo-original-png");original_exports->Add(save_png,0,wxALL,FromDIP(4));
                 auto* save_zip=new wxButton(&dialog,wxID_ANY,_L("Export original exposure planes ZIP"));
@@ -5351,7 +5394,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
                 layout->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
-                dialog.SetSizer(layout);
+                dialog.SetSizer(layout);dialog.SetMinSize(FromDIP(wxSize(590,440)));
                 auto render_layer=[&] {
                     try {
                         const size_t index=size_t(spin->GetValue()-1);
@@ -5365,7 +5408,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             const auto v=image.pixels[sy*image.width+sx];
                             rgb[3*(y*w+x)]=rgb[3*(y*w+x)+1]=rgb[3*(y*w+x)+2]=v;
                         }
-                        preview->SetBitmap(wxBitmap(shown));
+                        preview->SetBitmap(wxBitmap(shown));preview_page->FitInside();archive_book->SetSelection(0);
                         const auto& line=inspected.layers[index];
                         layer_info->SetLabel(wxString::Format("Z %.4f mm | %.3f s | %llu / %llu / %llu",
                             line.z,line.exposure,static_cast<unsigned long long>(line.black),
@@ -5436,39 +5479,44 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     static_cast<unsigned long long>(result.black_pixels),static_cast<unsigned long long>(result.gray_pixels),
                     static_cast<unsigned long long>(result.white_pixels));
                 details<<"\n\n"<<_L("Read-only inspection of strict numbered native SL1 files. No model is imported, no pixels are changed, and printer compatibility is not verified.");
-                auto* detail=new wxTextCtrl(&dialog,wxID_ANY,details,wxDefaultPosition,wxDefaultSize,wxTE_MULTILINE|wxTE_READONLY);
-                detail->SetName("entropy-sla-archive-check-detail");
-                auto* row=new wxBoxSizer(wxHORIZONTAL);
-                auto* image_box=new wxBoxSizer(wxVERTICAL);
-                auto* preview=new wxStaticBitmap(&dialog,wxID_ANY,wxNullBitmap);
+                auto* archive_book=new wxNotebook(&dialog,wxID_ANY);archive_book->SetName("entropy-sla-sl1-archive-pages");
+                auto* preview_page=new wxScrolledWindow(archive_book,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
+                preview_page->SetScrollRate(FromDIP(8),FromDIP(8));
+                auto* properties_page=new wxScrolledWindow(archive_book,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
+                properties_page->SetScrollRate(FromDIP(8),FromDIP(8));auto* properties_layout=new wxBoxSizer(wxVERTICAL);properties_page->SetSizer(properties_layout);
+                auto* pixels=new wxStaticBitmap(properties_page,wxID_ANY,resin_ui::metric_bars(properties_page,{{_L("Black pixels"),double(result.black_pixels)},{_L("Gray pixels"),double(result.gray_pixels)},{_L("White pixels"),double(result.white_pixels)}},""));
+                pixels->SetName("entropy-sla-sl1-pixel-chart");properties_layout->Add(pixels,0,wxALL,FromDIP(5));
+                auto* detail=new wxTextCtrl(properties_page,wxID_ANY,details,wxDefaultPosition,FromDIP(wxSize(520,190)),wxTE_MULTILINE|wxTE_READONLY);
+                detail->SetName("entropy-sla-archive-check-detail");properties_layout->Add(detail,0,wxEXPAND|wxALL,FromDIP(8));properties_page->FitInside();
+                auto* image_box=new wxBoxSizer(wxVERTICAL);preview_page->SetSizer(image_box);
+                auto* preview=new wxStaticBitmap(preview_page,wxID_ANY,wxNullBitmap);
                 preview->SetName("entropy-sla-archive-layer-image");
                 image_box->Add(preview,0,wxALIGN_CENTER|wxALL,FromDIP(8));
-                auto* layer_detail=new wxTextCtrl(&dialog,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(440,90)),
+                auto* layer_detail=new wxTextCtrl(preview_page,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(440,90)),
                     wxTE_MULTILINE|wxTE_READONLY);
                 layer_detail->SetName("entropy-sla-archive-layer-detail");
                 image_box->Add(layer_detail,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* navigation=new wxBoxSizer(wxHORIZONTAL);
-                auto* previous=new wxButton(&dialog,wxID_ANY,_L("Previous layer"));
-                auto* next=new wxButton(&dialog,wxID_ANY,_L("Next layer"));
+                auto* previous=new wxButton(preview_page,wxID_ANY,_L("Previous layer"));
+                auto* next=new wxButton(preview_page,wxID_ANY,_L("Next layer"));
                 next->SetName("entropy-sla-archive-next-layer");
-                auto* spin=new wxSpinCtrl(&dialog,wxID_ANY,"1",wxDefaultPosition,FromDIP(wxSize(100,-1)),
+                auto* spin=new wxSpinCtrl(preview_page,wxID_ANY,"1",wxDefaultPosition,FromDIP(wxSize(100,-1)),
                     wxSP_ARROW_KEYS|wxTE_PROCESS_ENTER,1,int(result.checked_layers),1);
                 spin->SetName("entropy-sla-archive-layer-number");
                 navigation->Add(previous,0,wxRIGHT,FromDIP(4));
                 navigation->Add(spin,0,wxRIGHT,FromDIP(4));
                 navigation->Add(next,0,wxRIGHT,FromDIP(4));
                 image_box->Add(navigation,0,wxALIGN_CENTER|wxALL,FromDIP(4));
-                auto* save=new wxButton(&dialog,wxID_ANY,_L("Save original exposure PNG"));
+                auto* save=new wxButton(preview_page,wxID_ANY,_L("Save original exposure PNG"));
                 save->SetName("entropy-sla-archive-layer-save");
                 image_box->Add(save,0,wxEXPAND|wxALL,FromDIP(4));
-                auto* save_archive=new wxButton(&dialog,wxID_ANY,_L("Save original SL1 archive without changes"));
+                auto* save_archive=new wxButton(preview_page,wxID_ANY,_L("Save original SL1 archive without changes"));
                 save_archive->SetName("entropy-sla-archive-original-save");
                 image_box->Add(save_archive,0,wxEXPAND|wxALL,FromDIP(4));
-                auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Display is scaled only. Saved PNG uses the original encoded bytes."));
+                auto* status=new wxStaticText(preview_page,wxID_ANY,_L("Display is scaled only. Saved PNG uses the original encoded bytes."));
                 status->Wrap(FromDIP(440));image_box->Add(status,0,wxEXPAND|wxALL,FromDIP(4));
-                row->Add(image_box,0,wxEXPAND|wxALL,FromDIP(4));
-                row->Add(detail,1,wxEXPAND|wxALL,FromDIP(8));
-                content->Add(row,1,wxEXPAND);
+                archive_book->AddPage(preview_page,_L("Original exposure preview"),true);archive_book->AddPage(properties_page,_L("Archive properties and pixel statistics"));archive_book->SetMinSize(FromDIP(wxSize(440,230)));
+                preview_page->FitInside();content->Add(archive_book,1,wxEXPAND|wxALL,FromDIP(4));
                 auto show_layer=[&] {
                     const int selected=spin->GetValue();
                     previous->Enable(selected>1);next->Enable(size_t(selected)<result.checked_layers);
@@ -5487,7 +5535,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             const size_t at=(size_t(y)*size_t(w)+size_t(x))*3;
                             rgb[at]=rgb[at+1]=rgb[at+2]=pixel;
                         }
-                        preview->SetBitmap(wxBitmap(scaled_image));
+                        preview->SetBitmap(wxBitmap(scaled_image));preview_page->FitInside();
                         const auto& stats=result.layers[size_t(selected-1)];
                         layer_detail->SetValue(_L("Original exposure layer")+wxString::Format(": %d / %llu\n",selected,
                             static_cast<unsigned long long>(result.checked_layers))+
@@ -5560,7 +5608,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                 });
                 content->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
-                dialog.SetSizer(content);show_layer();dialog.CentreOnParent();resin_ui::show_dialog(dialog);
+                dialog.SetSizer(content);dialog.SetMinSize(FromDIP(wxSize(590,440)));show_layer();dialog.CentreOnParent();resin_ui::show_dialog(dialog);
             } catch(const std::exception& e) {
                 wxMessageBox(from_u8(e.what()),_L("SL1 archive validation failed"),wxOK|wxICON_ERROR,this);
             }
@@ -11165,6 +11213,13 @@ void MainFrame::on_dpi_changed(const wxRect& suggested_rect)
     m_slice_option_btn->Rescale();
     m_print_option_btn->Rescale();
 
+    if(auto* resin=dynamic_cast<wxScrolledWindow*>(wxWindow::FindWindowByName("entropy-resin-tools",this))){
+        bool expanded=false;for(auto* child:resin->GetChildren())if(child->GetName().StartsWith("entropy-resin-group-")&&child->IsShown())expanded=true;
+        resin->SetMinSize(wxSize(resin->FromDIP(80),resin->FromDIP(expanded?100:44)));resin->SetScrollRate(resin->FromDIP(12),0);
+        resin_ui::refresh_glyph_tree(resin);resin->Layout();resin->FitInside();
+    }
+    resin_ui::refresh_glyph_tree(wxWindow::FindWindowByName("entropy-workspace-selector",this));
+
     // update Plater
     wxGetApp().plater()->msw_rescale();
 
@@ -11254,6 +11309,9 @@ void MainFrame::on_sys_color_changed()
         tab->sys_color_changed();
     wxGetApp().plate_tab->sys_color_changed();
 
+    resin_ui::refresh_glyph_tree(wxWindow::FindWindowByName("entropy-workspace-selector",this));
+    resin_ui::refresh_glyph_tree(wxWindow::FindWindowByName("entropy-resin-tools",this));
+    Layout();
     MenuFactory::sys_color_changed(m_menubar);
 
     WebView::RecreateAll();

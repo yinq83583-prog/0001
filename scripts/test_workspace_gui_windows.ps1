@@ -264,6 +264,11 @@ try {
                 $log -notmatch 'Workspace smoke: actual native tool parameter schematic boolean' -or
                 $log -notmatch 'Workspace smoke: actual structured laser process table edited native text and chart reviewed actual rows' -or
                 $log -notmatch 'Workspace smoke: actual native resin metric chart preflight' -or
+                $log -notmatch 'Workspace smoke: actual resin ribbon collapsed restored and DPI glyph palettes rendered' -or
+                $log -notmatch 'Workspace smoke: actual LCD archive pixel statistics page and exposure preview phz' -or
+                $log -notmatch 'Workspace smoke: actual LCD archive pixel statistics page and exposure preview ctb' -or
+                $log -notmatch 'Workspace smoke: actual LCD archive pixel statistics page and exposure preview goo' -or
+                $log -notmatch 'Workspace smoke: actual LCD archive pixel statistics page and exposure preview sl1' -or
                 $log -notmatch 'Workspace smoke: actual native resin metric chart mesh repair' -or
                 $log -notmatch 'Workspace smoke: actual native resin metric chart support quality' -or
                 $log -notmatch 'Workspace smoke: actual native resin metric chart contact class counts' -or

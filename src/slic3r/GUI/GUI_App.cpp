@@ -1447,7 +1447,7 @@ void GUI_App::post_init()
                                 }
                             }
                             if (samples.size() != (mode == 1 ? 2u : mode >= 5 ? 1u : 3u)) throw std::runtime_error("No top-facing surface for real viewport brush stroke");
-                            const auto screen = CameraUtils::project(plater_->get_camera(), samples);
+                            auto screen = CameraUtils::project(plater_->get_camera(), samples);
                             if (screen.size() != samples.size()) throw std::runtime_error("Could not project the brush fixture");
                             view->configure_sla_support_brush(mode, 1.0, 0.9);
                             auto send_mouse = [&](wxEventType type, const Point& position, bool down) {
@@ -1458,13 +1458,30 @@ void GUI_App::post_init()
                                 mouse.SetLeftDown(down);
                                 view->get_wxglcanvas()->GetEventHandler()->ProcessEvent(mouse);
                             };
-                            // A real pointer approaches the target before pressing; render that
-                            // motion so ImGui ownership is not stale from the prior gesture.
-                            send_mouse(wxEVT_MOTION, screen.front(), false);
-                            view->render(false);
+                            // The new two-row ribbon changes the drawable viewport. A real
+                            // user cannot begin a brush on a visible ImGui overlay. For a
+                            // closed polygon, cycle the start vertex without changing any
+                            // vertex, edge, winding, or selected surface; the same gesture
+                            // then starts on an unobscured canvas point. Never bypass the
+                            // production mouse ownership/capture checks.
+                            auto unobscured=[&](const Point& point){
+                                send_mouse(wxEVT_MOTION,point,false);
+                                view->render(false);
+                                return !wxGetApp().imgui()->want_mouse();
+                            };
+                            bool clear_start=unobscured(screen.front());
+                            if(!clear_start&&(mode==3||mode==4)){
+                                for(size_t idx=1;idx<screen.size();++idx)if(unobscured(screen[idx])){
+                                    std::rotate(screen.begin(),screen.begin()+idx,screen.end());
+                                    clear_start=true;break;
+                                }
+                            }
+                            if(!clear_start)throw std::runtime_error("Real brush fixture start is covered by the viewport overlay, mode "+std::to_string(mode));
                             BOOST_LOG_TRIVIAL(info) << "Workspace smoke: brush gesture mode=" << mode
                                 << ", start=" << screen.front().x() << "," << screen.front().y()
-                                << ", points before=" << object->sla_support_points.size();
+                                << ", points before=" << object->sla_support_points.size()
+                                << ", canvas=" << view->get_wxglcanvas()->GetClientSize().x << "x" << view->get_wxglcanvas()->GetClientSize().y
+                                << ", overlay=" << wxGetApp().imgui()->want_mouse();
                             send_mouse(wxEVT_LEFT_DOWN, screen[0], true);
                             if (!view->get_wxglcanvas()->HasCapture())
                                 throw std::runtime_error("Real SLA brush did not acquire mouse capture in mode " + std::to_string(mode));

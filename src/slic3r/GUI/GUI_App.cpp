@@ -409,7 +409,9 @@ static bool entropy_check_report_chart(wxWindow* parent,const char* id,const cha
     auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName(wxString::FromUTF8(id),parent));
     if(!chart||!chart->GetBitmap().IsOk()||!chart->IsShownOnScreen())return false;
     const auto image=chart->GetBitmap().ConvertToImage();
-    if(!image.IsOk()||image.GetWidth()<200||image.GetHeight()<50||image.GetWidth()>parent->GetClientSize().x)return false;
+    if(!image.IsOk()||image.GetWidth()<200||image.GetHeight()<50||image.GetWidth()>parent->GetClientSize().x){
+        BOOST_LOG_TRIVIAL(error)<<"Workspace smoke: chart bounds invalid "<<label<<", bitmap width="<<(image.IsOk()?image.GetWidth():0)<<", dialog width="<<parent->GetClientSize().x;return false;
+    }
     const std::string screenshot=std::string("chart-")+label;entropy_capture_gui_fixture(parent,screenshot.c_str());
     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native resin metric chart "<<label;return true;
 }

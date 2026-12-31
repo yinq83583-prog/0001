@@ -569,29 +569,38 @@ inline wxBitmap compare_metrics(wxWindow* parent,const std::vector<std::tuple<wx
 }
 inline wxBitmap area_plot(wxWindow* parent,const std::vector<std::pair<double,double>>& layers)
 {
-    const auto size=parent->FromDIP(wxSize(680,184));wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
+    // Plot directly at the report's usable client width; vertical scrolling
+    // remains available for the other report charts, not for hidden values.
+    const int width=std::clamp(parent->GetClientSize().x-parent->FromDIP(52),parent->FromDIP(340),parent->FromDIP(680));
+    const wxSize size(width,parent->FromDIP(184));wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
     const auto bg=panel_background(),fg=panel_foreground();
     dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(parent->GetFont());
-    const double scale=size.x/680.;auto p=[&](double a){return int(std::lround(a*scale));};
-    dc.DrawText(_L("Merged layer area / disconnected area (mm²)"),p(8),p(3));
+    auto p=[&](int v){return parent->FromDIP(v);};
+    auto title=_L("Merged layer area / disconnected area (mm²)");
+    if(dc.GetTextExtent(title).x>width-p(16)){while(!title.empty()&&dc.GetTextExtent(title+"...").x>width-p(16))title=title.Left(title.size()-1);title+="...";}
+    dc.DrawText(title,p(8),p(3));
     if(layers.empty()){dc.DrawText(_L("No completed layer data"),p(10),p(45));dc.SelectObject(wxNullBitmap);return bitmap;}
     double peak=1e-8;
     for(const auto& [merged,island]:layers)if(std::isfinite(merged)&&std::isfinite(island))peak=std::max({peak,merged,island});
     constexpr int bins_max=600;const size_t bins=std::min<size_t>(bins_max,layers.size());
-    dc.SetPen(wxPen(fg));dc.DrawLine(p(52),p(25),p(52),p(146));dc.DrawLine(p(52),p(146),p(663),p(146));
-    dc.DrawText(wxString::Format("%.2f",peak),p(4),p(26));dc.DrawText("0",p(29),p(130));
+    const auto peak_label=wxString::Format("%.2f",peak);
+    const int left=std::max(p(52),dc.GetTextExtent(peak_label).x+p(10)),right=width-p(17),bottom=p(146);
+    dc.SetPen(wxPen(fg));dc.DrawLine(left,p(25),left,bottom);dc.DrawLine(left,bottom,right,bottom);
+    dc.DrawText(peak_label,p(4),p(26));dc.DrawText("0",std::max(p(4),left-p(23)),p(130));
     const wxColour blue(39,151,185),amber(218,149,43);
     for(size_t i=0;i<bins;++i){
         const size_t start=i*layers.size()/bins,end=(i+1)*layers.size()/bins;
         double a=0.,b=0.;
         for(size_t k=start;k<end;++k){if(std::isfinite(layers[k].first))a=std::max(a,layers[k].first);
             if(std::isfinite(layers[k].second))b=std::max(b,layers[k].second);}
-        const int x=p(53+609.*i/std::max<size_t>(1,bins-1));
-        dc.SetPen(wxPen(blue));dc.DrawLine(x,p(146),x,p(146-117*a/peak));
-        if(b>0.){dc.SetPen(wxPen(amber,std::max(1,p(2))));dc.DrawLine(x,p(146),x,p(146-117*b/peak));}
+        const int x=left+1+int(std::lround(std::max(1,right-left-2)*double(i)/std::max<size_t>(1,bins-1)));
+        dc.SetPen(wxPen(blue));dc.DrawLine(x,bottom,x,bottom-int(std::lround(p(117)*a/peak)));
+        if(b>0.){dc.SetPen(wxPen(amber,std::max(1,p(2))));dc.DrawLine(x,bottom,x,bottom-int(std::lround(p(117)*b/peak)));}
     }
-    dc.DrawText("1",p(52),p(149));dc.DrawText(wxString::Format("%llu",static_cast<unsigned long long>(layers.size())),p(615),p(149));
-    dc.DrawText(layers.size()>bins?_L("Peak in each plotted layer bin"):_L("Physical layer index"),p(200),p(165));
+    dc.DrawText("1",left,p(149));const auto last=wxString::Format("%llu",static_cast<unsigned long long>(layers.size()));
+    dc.DrawText(last,right-dc.GetTextExtent(last).x,p(149));
+    const auto label=layers.size()>bins?_L("Peak in each plotted layer bin"):_L("Physical layer index");
+    dc.DrawText(label,std::max(p(6),(width-dc.GetTextExtent(label).x)/2),p(165));
     dc.SelectObject(wxNullBitmap);return bitmap;
 }
 

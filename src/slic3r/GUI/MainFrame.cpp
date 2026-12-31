@@ -6431,12 +6431,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* report_book=new wxNotebook(&dialog,wxID_ANY);report_book->SetName("entropy-sla-print-report-pages");
             auto* charts_page=new wxScrolledWindow(report_book,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxHSCROLL|wxVSCROLL);
             charts_page->SetScrollRate(FromDIP(8),FromDIP(8));auto* chart_layout=new wxBoxSizer(wxVERTICAL);charts_page->SetSizer(chart_layout);
-            auto* volumes=new wxStaticBitmap(charts_page,wxID_ANY,resin_ui::metric_bars(charts_page,{{_L("Model resin volume"),report.model_volume_mm3/1000.},{_L("Support and pad resin volume"),report.support_pad_volume_mm3/1000.}},"mL"));
+            auto* volumes=new wxStaticBitmap(charts_page,wxID_ANY,resin_ui::metric_bars(&dialog,{{_L("Model resin volume"),report.model_volume_mm3/1000.},{_L("Support and pad resin volume"),report.support_pad_volume_mm3/1000.}},"mL"));
             volumes->SetName("entropy-sla-report-volume-chart");chart_layout->Add(volumes,0,wxALL,FromDIP(3));
-            auto* counts_chart=new wxStaticBitmap(charts_page,wxID_ANY,resin_ui::metric_bars(charts_page,{{_L("Fast layers"),double(report.fast_layers)},{_L("Slow layers"),double(report.slow_layers)},{_L("Layers with islands"),double(report.affected_layers)}},""));
+            auto* counts_chart=new wxStaticBitmap(charts_page,wxID_ANY,resin_ui::metric_bars(&dialog,{{_L("Fast layers"),double(report.fast_layers)},{_L("Slow layers"),double(report.slow_layers)},{_L("Layers with islands"),double(report.affected_layers)}},""));
             counts_chart->SetName("entropy-sla-report-layer-count-chart");chart_layout->Add(counts_chart,0,wxALL,FromDIP(3));
             std::vector<std::pair<double,double>> area;area.reserve(report.layers.size());for(const auto& l:report.layers)area.emplace_back(l.area_mm2,l.island_area_mm2);
-            auto* curve=new wxStaticBitmap(charts_page,wxID_ANY,resin_ui::area_plot(charts_page,area));curve->SetName("entropy-sla-report-area-chart");chart_layout->Add(curve,0,wxALL,FromDIP(3));
+            auto* curve=new wxStaticBitmap(charts_page,wxID_ANY,resin_ui::area_plot(&dialog,area));curve->SetName("entropy-sla-report-area-chart");chart_layout->Add(curve,0,wxALL,FromDIP(3));
             charts_page->FitInside();report_book->AddPage(charts_page,_L("Resin and layer charts"),true);
             auto* text_page=new wxPanel(report_book,wxID_ANY);auto* text_layout=new wxBoxSizer(wxVERTICAL);text_page->SetSizer(text_layout);
             auto* detail=new wxTextCtrl(text_page,wxID_ANY,message,wxDefaultPosition,wxDefaultSize,wxTE_MULTILINE|wxTE_READONLY);

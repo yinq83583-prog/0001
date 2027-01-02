@@ -48258,3 +48258,55 @@ msgstr "围绕对象"
 
 msgid "Below object"
 msgstr "对象下方"
+
+msgid "Live schematic preview"
+msgstr "实时图示"
+
+msgid "Restore current page"
+msgstr "还原本页"
+
+msgid "Previous parameter group"
+msgstr "上一参数组"
+
+msgid "Next parameter group"
+msgstr "下一参数组"
+
+msgid "Adjust parameters"
+msgstr "调整参数"
+
+msgid "Unit"
+msgstr "单位"
+
+msgid "Double-click a value to edit. Gold dimensions in the diagram select the matching parameter."
+msgstr "双击数值进行修改；单击图中金色尺寸标注可定位相应参数。"
+
+msgid "No unapplied changes"
+msgstr "没有未应用的改动"
+
+msgid "Apply parameters"
+msgstr "应用参数"
+
+msgid "Invalid input; schematic displays current preset"
+msgstr "参数输入无效，图示显示当前原生预设"
+
+#, c-format
+msgid "%d unapplied parameter changes"
+msgstr "%d 项参数改动未应用"
+
+msgid "Preset is not ready to apply changes"
+msgstr "预设尚未就绪，暂时无法应用改动"
+
+msgid "Preset changed; reopen the parameter center"
+msgstr "预设已发生变化，请重新打开参数中心"
+
+msgid "This page has unapplied changes. Apply before switching?"
+msgstr "本页有未应用的改动，是否应用后切换？"
+
+msgid "Native parameters applied"
+msgstr "已应用到原生参数"
+
+msgid "Discard unapplied edits and open the original setting?"
+msgstr "是否放弃未应用的改动并打开原始设置？"
+
+msgid "Reference support sizes"
+msgstr "支撑参考尺寸"

@@ -5178,8 +5178,39 @@ void GUI_App::post_init()
                                 hash^=image.GetData()[3*(y*image.GetWidth()+x)+k];hash*=1099511628211ULL;
                             }
                             if(hash!=*diagram_hash)return;
+                            entropy_capture_gui_fixture(dialog,"zh-cn-support-blueprint");
                             dialog->Close();
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual SLA support parameter center previewed three references edited a field applied only native settings and restored opening values";
+                            timer->Stop();
+                            auto* atlas_open=wxWindow::FindWindowByName("entropy-resin-parameter-atlas-open",mainframe);
+                            if(!atlas_open)throw std::runtime_error("Native parameter atlas apply fixture unavailable");
+                            auto result=std::make_shared<bool>(false);
+                            CallAfter([result]{
+                                auto* atlas=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-resin-parameter-atlas"));
+                                if(!atlas)return;
+                                auto* groups=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-resin-atlas-groups",atlas));
+                                auto* grid=dynamic_cast<wxGrid*>(wxWindow::FindWindowByName("entropy-resin-atlas-values",atlas));
+                                auto* apply=wxWindow::FindWindowByName("entropy-resin-atlas-apply",atlas);
+                                auto* tab=wxGetApp().get_tab(Preset::TYPE_SLA_MATERIAL);
+                                if(groups&&grid&&apply&&tab&&tab->get_config()){
+                                    groups->SetSelection(7);wxCommandEvent selection(wxEVT_CHOICE,groups->GetId());selection.SetEventObject(groups);selection.SetInt(7);groups->GetEventHandler()->ProcessEvent(selection);
+                                    const auto* opt=tab->get_config()->option<ConfigOptionFloat>("bottle_cost");
+                                    if(opt&&grid->GetNumberRows()>=4){
+                                        const double old_cost=opt->value;const auto original=opt->serialize();const double changed=old_cost+1.25;
+                                        auto click=[&](){wxCommandEvent e(wxEVT_BUTTON,apply->GetId());e.SetEventObject(apply);apply->GetEventHandler()->ProcessEvent(e);};
+                                        grid->SetCellValue(3,1,from_u8(ConfigOptionFloat(changed).serialize()));click();
+                                        const auto* first=tab->get_config()->option<ConfigOptionFloat>("bottle_cost");
+                                        const bool applied=first&&std::abs(first->value-changed)<1.e-8;
+                                        grid->SetCellValue(3,1,from_u8(original));click();
+                                        const auto* restored=tab->get_config()->option<ConfigOptionFloat>("bottle_cost");
+                                        *result=applied&&restored&&restored->serialize()==original;
+                                    }
+                                }
+                                atlas->EndModal(wxID_CANCEL);
+                            });
+                            wxCommandEvent atlas_click(wxEVT_BUTTON,atlas_open->GetId());atlas_click.SetEventObject(atlas_open);atlas_open->GetEventHandler()->ProcessEvent(atlas_click);
+                            if(!*result)throw std::runtime_error("Actual visual parameter apply and restore did not update native material preset");
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual blueprint parameter apply and restore updated native material preset";
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: PASS four GUI transitions with two plates and SLA STL import and LCD export";
                             timer->Stop();return;
                         }
@@ -10211,17 +10242,21 @@ void GUI_App::post_init()
                         CallAfter([atlas_ok]{
                             auto* dialog=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-resin-parameter-atlas"));
                             if(!dialog)return;
-                            auto* list=dynamic_cast<wxListBox*>(wxWindow::FindWindowByName("entropy-resin-atlas-groups",dialog));
-                            auto* values=dynamic_cast<wxListCtrl*>(wxWindow::FindWindowByName("entropy-resin-atlas-values",dialog));
-                            bool ok=list&&values&&list->GetCount()==18&&resin_ui::contains_han(dialog->GetTitle());
+                            auto* list=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-resin-atlas-groups",dialog));
+                            auto* values=dynamic_cast<wxGrid*>(wxWindow::FindWindowByName("entropy-resin-atlas-values",dialog));
+                            auto* apply=wxWindow::FindWindowByName("entropy-resin-atlas-apply",dialog);
+                            auto* reset=wxWindow::FindWindowByName("entropy-resin-atlas-reset",dialog);
+                            bool ok=list&&values&&apply&&reset&&list->GetCount()==18&&resin_ui::contains_han(dialog->GetTitle());
+                            auto click=[](wxWindow* w){wxCommandEvent e(wxEVT_BUTTON,w->GetId());e.SetEventObject(w);w->GetEventHandler()->ProcessEvent(e);};
+                            auto edit_cell=[&](int row,const wxString& value){values->SetCellValue(row,1,value);wxGridEvent changed(values->GetId(),wxEVT_GRID_CELL_CHANGED,values,row,1);values->GetEventHandler()->ProcessEvent(changed);};
                             size_t localized_rows=0;
                             if(ok)for(int group=0;group<18;++group){
                                 list->SetSelection(group);
-                                wxCommandEvent select(wxEVT_LISTBOX,list->GetId());select.SetEventObject(list);select.SetInt(group);list->GetEventHandler()->ProcessEvent(select);
+                                wxCommandEvent select(wxEVT_CHOICE,list->GetId());select.SetEventObject(list);select.SetInt(group);list->GetEventHandler()->ProcessEvent(select);
                                 auto* bitmap=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-resin-atlas-diagram",dialog));
-                                if(!bitmap||!bitmap->GetBitmap().IsOk()||values->GetItemCount()==0||!resin_ui::contains_han(list->GetString(group))){ok=false;break;}
-                                for(long row=0;row<values->GetItemCount();++row){
-                                    const auto name=values->GetItemText(row,0);
+                                if(!bitmap||!bitmap->GetBitmap().IsOk()||values->GetNumberRows()==0||!resin_ui::contains_han(list->GetString(group))){ok=false;break;}
+                                for(int row=0;row<values->GetNumberRows();++row){
+                                    const auto name=values->GetCellValue(row,0);
                                     if(!resin_ui::contains_han(name)||name==_L("Native parameter")){
                                         BOOST_LOG_TRIVIAL(error)<<"Workspace smoke: untranslated native parameter label group="<<group<<" row="<<row<<" label="<<into_u8(name);
                                         ok=false;break;
@@ -10229,14 +10264,28 @@ void GUI_App::post_init()
                                     ++localized_rows;
                                 }
                                 if(!ok)break;
-                                // Display labels for the stored enum and bool tokens, not raw identifiers.
-                                if(group==0&&(values->GetItemCount()<3||!resin_ui::contains_han(values->GetItemText(2,1)))){ok=false;break;}
-                                if(group==1&&!resin_ui::contains_han(values->GetItemText(0,1))){ok=false;break;}
-                                if(group==7&&!resin_ui::contains_han(values->GetItemText(1,1))){ok=false;break;}
-                                if(group==13&&!resin_ui::contains_han(values->GetItemText(4,1))){ok=false;break;}
+                                if(group==0&&(values->GetNumberRows()<3||!resin_ui::contains_han(values->GetCellValue(2,1)))){ok=false;break;}
+                                if(group==1&&!resin_ui::contains_han(values->GetCellValue(0,1))){ok=false;break;}
+                                if(group==7&&!resin_ui::contains_han(values->GetCellValue(1,1))){ok=false;break;}
+                                if(group==13&&!resin_ui::contains_han(values->GetCellValue(4,1))){ok=false;break;}
                                 if(group==10)entropy_capture_gui_fixture(dialog,"zh-cn-timing-atlas");
                                 if(group==7)entropy_capture_gui_fixture(dialog,"zh-cn-material-atlas");
-                                if(group==0){entropy_capture_gui_fixture(dialog,"parameter-atlas");auto* tab=wxGetApp().get_tab(Preset::TYPE_SLA_PRINT);const auto* value=tab&&tab->get_config()?tab->get_config()->option("layer_height"):nullptr;if(!value||values->GetItemText(0,1)!=from_u8(value->serialize())){ok=false;break;}}
+                                if(group==0){
+                                    auto* tab=wxGetApp().get_tab(Preset::TYPE_SLA_PRINT);const auto* value=tab&&tab->get_config()?tab->get_config()->option("layer_height"):nullptr;
+                                    if(!value||values->GetCellValue(0,1)!=from_u8(value->serialize())){ok=false;break;}
+                                    const auto original=value->serialize();
+                                    const auto draft=original=="0.15"?wxString("0.12"):wxString("0.15");
+                                    edit_cell(0,draft);
+                                    if(!apply->IsEnabled()||tab->get_config()->option("layer_height")->serialize()!=original||!bitmap->GetToolTipText().Contains(_L("Layer height")+": "+draft)){ok=false;break;}
+                                    entropy_capture_gui_fixture(dialog,"zh-cn-blueprint-draft");
+                                    edit_cell(0,"-1");
+                                    if(apply->IsEnabled()||tab->get_config()->option("layer_height")->serialize()!=original){ok=false;break;}
+                                    click(reset);
+                                    bitmap=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-resin-atlas-diagram",dialog));
+                                    if(!bitmap||apply->IsEnabled()||values->GetCellValue(0,1)!=from_u8(original)||tab->get_config()->option("layer_height")->serialize()!=original){ok=false;break;}
+                                    entropy_capture_gui_fixture(dialog,"parameter-atlas");
+                                    BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual blueprint draft changes preview only, invalid input rejected and reset restored native values";
+                                }
                             }
                             if(ok)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual Chinese atlas labels and enum/boolean values verified, rows="<<localized_rows;
                             *atlas_ok=ok;dialog->EndModal(wxID_CANCEL);

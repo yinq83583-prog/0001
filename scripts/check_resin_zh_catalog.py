@@ -570,6 +570,27 @@ EXPECTED.update({
     "Below object": "对象下方"
 })
 
+# Native reference-style parameter workbench.
+EXPECTED.update({
+    "Live schematic preview": "实时图示",
+    "Restore current page": "还原本页",
+    "Previous parameter group": "上一参数组",
+    "Next parameter group": "下一参数组",
+    "Adjust parameters": "调整参数",
+    "Unit": "单位",
+    "Double-click a value to edit. Gold dimensions in the diagram select the matching parameter.": "双击数值进行修改；单击图中金色尺寸标注可定位相应参数。",
+    "No unapplied changes": "没有未应用的改动",
+    "Apply parameters": "应用参数",
+    "Invalid input; schematic displays current preset": "参数输入无效，图示显示当前原生预设",
+    "%d unapplied parameter changes": "%d 项参数改动未应用",
+    "Preset is not ready to apply changes": "预设尚未就绪，暂时无法应用改动",
+    "Preset changed; reopen the parameter center": "预设已发生变化，请重新打开参数中心",
+    "This page has unapplied changes. Apply before switching?": "本页有未应用的改动，是否应用后切换？",
+    "Native parameters applied": "已应用到原生参数",
+    "Discard unapplied edits and open the original setting?": "是否放弃未应用的改动并打开原始设置？",
+    "Reference support sizes": "支撑参考尺寸"
+})
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("catalog", type=Path)

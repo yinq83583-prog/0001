@@ -471,7 +471,9 @@ try {
             if ($log -notmatch 'Workspace smoke: actual Simplified Chinese runtime catalog activated' -or
                 $log -notmatch 'Workspace smoke: actual Chinese six categories and 37 action captions and tooltips verified' -or
                 $log -notmatch 'Workspace smoke: actual Chinese atlas labels and enum/boolean values verified, rows=[1-9][0-9]+' -or
-                $log -notmatch 'Workspace smoke: actual Chinese material and archive choices preserve serialized tokens') {
+                $log -notmatch 'Workspace smoke: actual Chinese material and archive choices preserve serialized tokens' -or
+                $log -notmatch 'Workspace smoke: actual blueprint draft changes preview only, invalid input rejected and reset restored native values' -or
+                $log -notmatch 'Workspace smoke: actual blueprint parameter apply and restore updated native material preset') {
                 throw 'Required actual Simplified Chinese UI checks did not complete'
             }
             Write-Host 'Workspace GUI smoke: PASS (four original button callbacks, with event-loop intervals; Simplified Chinese UI)'

@@ -25,6 +25,9 @@
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 #include <memory>
+#include <iomanip>
+#include <sstream>
+#include <locale>
 #include "slic3r/GUI/Field.hpp"
 #include <map>
 #include <set>
@@ -57,6 +60,9 @@
 #include <wx/bookctrl.h>
 #include <wx/arrstr.h>
 #include <wx/button.h>
+#include <wx/grid.h>
+#include <wx/choice.h>
+#include <wx/checkbox.h>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
 #include <wx/panel.h>
@@ -5886,6 +5892,9 @@ class ResinPresetVisual final : public wxStaticBitmap {
     wxTimer timer_;
     std::vector<std::string> keys_;
     int slot_=-1;
+    bool blueprint_=false;
+    std::function<void(const std::string&)> on_dimension_;
+    std::vector<std::pair<int,std::string>> dimension_hits_;
     std::string fingerprint_;
     wxSize last_size_;
     double number(const char* key,double fallback=0.) const {
@@ -5911,22 +5920,39 @@ class ResinPresetVisual final : public wxStaticBitmap {
         if(!force&&!IsShownOnScreen())return;
         std::string fp=resin_ui::dark_palette()?"dark\n":"light\n";
         for(const auto& key:keys_)fp+=into_u8(raw(key.c_str()))+"\n";
-        const wxSize size=FromDIP(wxSize(280,122));
+        const wxSize size=FromDIP(blueprint_?wxSize(450,196):wxSize(280,122));
         if(!force&&fp==fingerprint_&&size==last_size_)return;
         fingerprint_=std::move(fp);last_size_=size;
         wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
-        const wxColour bg=resin_ui::panel_background();
-        const wxColour fg=resin_ui::panel_foreground();
-        const wxColour blue(38,145,186), light(101,190,219), amber(218,150,46);
+        const wxColour bg=blueprint_?wxColour(15,28,43):resin_ui::panel_background();
+        const wxColour fg=blueprint_?wxColour(221,235,245):resin_ui::panel_foreground();
+        const wxColour blue=blueprint_?wxColour(39,133,211):wxColour(38,145,186), light=blueprint_?wxColour(66,169,226):wxColour(101,190,219), amber=blueprint_?wxColour(246,198,92):wxColour(218,150,46);
         dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(GetFont());
         const double scale=double(size.x)/280.;
         auto px=[&](double v){return int(std::lround(v*scale));};
+        dimension_hits_.clear();
+        if(blueprint_){
+            // Actual render surface: engineering grid, cyan geometry and gold dimensions.
+            dc.SetPen(wxPen(wxColour(29,46,64),1));
+            for(int x=0;x<280;x+=10)dc.DrawLine(px(x),0,px(x),size.y);
+            for(int y=0;y<122;y+=10)dc.DrawLine(0,px(y),size.x,px(y));
+            auto font=GetFont();font.SetPointSize(std::max(9,int(std::lround(font.GetPointSize()*scale*.84))));dc.SetFont(font);
+        }
         auto rect=[&](double x,double y,double w,double h,const wxColour& c){dc.SetPen(wxPen(blue,std::max(1,px(1))));dc.SetBrush(wxBrush(c));dc.DrawRectangle(px(x),px(y),std::max(1,px(w)),std::max(1,px(h)));};
         auto line=[&](double x,double y,double xx,double yy,const wxColour& c){dc.SetPen(wxPen(c,std::max(1,px(1.4))));dc.DrawLine(px(x),px(y),px(xx),px(yy));};
         auto label=[&](const wxString& v,double x,double y){dc.DrawText(v,px(x),px(y));};
         auto dimension=[&](double x,double y,double xx,double yy){line(x,y,xx,yy,amber);if(x==xx){line(x-3,y,x+3,y,amber);line(x-3,yy,x+3,yy,amber);}else{line(x,y-3,x,y+3,amber);line(xx,yy-3,xx,yy+3,amber);}};
         auto amount=[&](const char* key,const wxString& title,double y,const wxString& unit=wxEmptyString){
-            label(title,110,y);label(displayed(key)+unit,110,y+16);
+            label(title,110,y);
+            if(blueprint_){
+                wxString value=displayed(key)+unit;
+                if(dc.GetTextExtent(value).x>px(150)){while(value.length()>1&&dc.GetTextExtent(value+"…").x>px(150))value.RemoveLast();value+="…";}
+                const int width=std::min(px(162),dc.GetTextExtent(value).x+px(8));
+                dc.SetPen(wxPen(amber,1));dc.SetBrush(wxBrush(wxColour(61,49,31)));
+                dc.DrawRoundedRectangle(px(110),px(y+16),width,px(15),px(2));
+                dc.SetTextForeground(amber);label(value,114,y+16);dc.SetTextForeground(fg);
+                dimension_hits_.emplace_back(px(y+16),key);
+            }else label(displayed(key)+unit,110,y+16);
         };
         if(kind_=="display"){
             const double w=std::max(.001,number("display_width",130)),h=std::max(.001,number("display_height",130));
@@ -6032,7 +6058,7 @@ class ResinPresetVisual final : public wxStaticBitmap {
             for(const auto& key:keys_){
                 const auto* cfg=config_();const auto* def=cfg&&cfg->def()?cfg->def()->get(key):nullptr;
                 if(!def)continue;
-                wxString title=from_u8(def->label);if(title.size()>22)title=title.Left(21)+"…";
+                wxString title=_L(def->label);if(title.size()>22)title=title.Left(21)+"…";
                 amount(key.c_str(),title,y);y+=38;if(y>83)break;
             }
         }
@@ -6044,14 +6070,19 @@ class ResinPresetVisual final : public wxStaticBitmap {
         dc.SelectObject(wxNullBitmap);SetBitmap(bitmap);Refresh(false);
     }
 public:
-    ResinPresetVisual(wxWindow* parent,std::function<const DynamicPrintConfig*()> config,std::string kind,std::vector<std::string> keys,int slot=-1)
-        :wxStaticBitmap(parent,wxID_ANY,wxBitmap(1,1)),config_(std::move(config)),kind_(std::move(kind)),timer_(this),keys_(std::move(keys)),slot_(slot) {
+    ResinPresetVisual(wxWindow* parent,std::function<const DynamicPrintConfig*()> config,std::string kind,std::vector<std::string> keys,int slot=-1,bool blueprint=false,std::function<void(const std::string&)> on_dimension={})
+        :wxStaticBitmap(parent,wxID_ANY,wxBitmap(1,1)),config_(std::move(config)),kind_(std::move(kind)),timer_(this),keys_(std::move(keys)),slot_(slot),blueprint_(blueprint),on_dimension_(std::move(on_dimension)) {
         SetName("entropy-resin-preset-visual-"+from_u8(kind_));
-        SetMinSize(FromDIP(wxSize(280,122)));
+        SetMinSize(FromDIP(blueprint_?wxSize(450,196):wxSize(280,122)));
+        if(blueprint_)Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& event){
+            if(on_dimension_&&event.GetX()>=FromDIP(172))for(const auto& hit:dimension_hits_)if(std::abs(event.GetY()-hit.first)<FromDIP(22)){on_dimension_(hit.second);return;}
+            event.Skip();
+        });
         SetToolTip(_L("Live preset illustration; edit the native fields below. Schematic only, not actual geometry or calibrated timing."));
         Bind(wxEVT_TIMER,[this](wxTimerEvent&){update_image();},timer_.GetId());
         update_image(true);timer_.Start(250);
     }
+    void redraw_now(){update_image(true);}
     ~ResinPresetVisual() override {timer_.Stop();}
 };
 static void append_resin_visual(ConfigOptionsGroupShp group,std::function<const DynamicPrintConfig*()> config,const char* kind,std::vector<std::string> keys,int slot=-1)
@@ -6092,66 +6123,191 @@ void resin_ui::show_parameter_atlas(wxWindow* parent)
         {_L("SLA exposure archive format"),Preset::TYPE_PRINTER,"General","archive",{"sla_archive_format","sla_output_precision"},-1},
         {_L("Offline cycle estimate"),Preset::TYPE_PRINTER,"General","cycle",{"fast_tilt_time","slow_tilt_time","high_viscosity_tilt_time","area_fill"},-1},
     };
-    wxDialog dlg(parent,wxID_ANY,_L("Resin visual parameter center"),wxDefaultPosition,parent->FromDIP(wxSize(900,560)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+    // Native visual parameter workbench, based on the user's reference:
+    // a dark engineering board, a horizontal category selector, direct typed
+    // adjustments in a real row grid, exact live values and Apply/Cancel.
+    wxDialog dlg(parent,wxID_ANY,_L("Resin visual parameter center"),wxDefaultPosition,parent->FromDIP(wxSize(1000,630)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
     dlg.SetName("entropy-resin-parameter-atlas");
+    const wxColour dark(18,28,43),card(27,40,56),dim(134,157,177),ink(225,239,250),accent(66,163,221),gold(247,199,95);
+    dlg.SetBackgroundColour(dark);dlg.SetForegroundColour(ink);
     auto* layout=new wxBoxSizer(wxVERTICAL);
-    auto* hint=new wxStaticText(&dlg,wxID_ANY,_L("Select a parameter group to inspect its live native preset and diagram. Double-click a value to edit it in the original settings page."));
-    hint->Wrap(dlg.FromDIP(720));layout->Add(hint,0,wxEXPAND|wxALL,dlg.FromDIP(8));
-    auto* body=new wxBoxSizer(wxHORIZONTAL);
-    auto* categories=new wxListBox(&dlg,wxID_ANY,wxDefaultPosition,dlg.FromDIP(wxSize(264,360)),0,nullptr,wxLB_SINGLE|wxLB_HSCROLL);
+    auto header_label=[&](wxWindow* host,const wxString& label,const wxColour& colour,bool bold=false){
+        auto* text=new wxStaticText(host,wxID_ANY,label);
+        text->SetForegroundColour(colour);if(bold){auto font=text->GetFont();font.SetWeight(wxFONTWEIGHT_BOLD);text->SetFont(font);}return text;
+    };
+    auto* header=new wxPanel(&dlg);header->SetBackgroundColour(card);auto* top=new wxBoxSizer(wxHORIZONTAL);
+    auto* title=header_label(header,_L("Resin visual parameter center"),ink,true);
+    top->Add(title,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(8));top->AddStretchSpacer();
+    auto* live=new wxCheckBox(header,wxID_ANY,_L("Live schematic preview"));live->SetName("entropy-resin-atlas-live");live->SetValue(true);live->SetForegroundColour(ink);top->Add(live,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(8));
+    auto* reset=new wxButton(header,wxID_ANY,_L("Restore current page"));reset->SetName("entropy-resin-atlas-reset");resin_ui::decorate(reset,"refresh",16);top->Add(reset,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(6));header->SetSizer(top);layout->Add(header,0,wxEXPAND|wxALL,dlg.FromDIP(6));
+    auto* navigation=new wxPanel(&dlg);navigation->SetBackgroundColour(card);auto* nav=new wxBoxSizer(wxHORIZONTAL);
+    auto* process=new wxButton(navigation,wxID_ANY,_L("Process"));auto* material=new wxButton(navigation,wxID_ANY,_L("Material"));auto* printer=new wxButton(navigation,wxID_ANY,_L("Printer"));
+    resin_ui::decorate(process,"layers",16);resin_ui::decorate(material,"notes",16);resin_ui::decorate(printer,"lcd",16);
+    for(auto* button:{process,material,printer})nav->Add(button,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(4));
+    auto* previous=new wxButton(navigation,wxID_ANY,"<",wxDefaultPosition,dlg.FromDIP(wxSize(36,-1)));
+    auto* next=new wxButton(navigation,wxID_ANY,">",wxDefaultPosition,dlg.FromDIP(wxSize(36,-1)));previous->SetToolTip(_L("Previous parameter group"));next->SetToolTip(_L("Next parameter group"));
+    auto* categories=new wxChoice(navigation,wxID_ANY,wxDefaultPosition,dlg.FromDIP(wxSize(270,-1)));
     categories->SetName("entropy-resin-atlas-groups");
     for(const auto& group:groups)categories->Append((group.type==Preset::TYPE_SLA_PRINT?_L("Process"):group.type==Preset::TYPE_SLA_MATERIAL?_L("Material"):_L("Printer"))+wxString(" / ")+group.title);
-    body->Add(categories,0,wxEXPAND|wxALL,dlg.FromDIP(5));
-    auto* right=new wxBoxSizer(wxVERTICAL);
-    auto* chart_host=new wxPanel(&dlg,wxID_ANY);auto* chart_layout=new wxBoxSizer(wxHORIZONTAL);chart_host->SetSizer(chart_layout);
-    right->Add(chart_host,0,wxEXPAND|wxALL,dlg.FromDIP(5));
-    auto* values=new wxListCtrl(&dlg,wxID_ANY,wxDefaultPosition,dlg.FromDIP(wxSize(500,240)),wxLC_REPORT|wxLC_SINGLE_SEL);
-    values->SetName("entropy-resin-atlas-values");
-    values->InsertColumn(0,_L("Parameter"),wxLIST_FORMAT_LEFT,dlg.FromDIP(245));
-    values->InsertColumn(1,_L("Current value"),wxLIST_FORMAT_LEFT,dlg.FromDIP(220));
-    right->Add(values,1,wxEXPAND|wxALL,dlg.FromDIP(5));body->Add(right,1,wxEXPAND);layout->Add(body,1,wxEXPAND|wxALL,dlg.FromDIP(5));
-    auto* buttons=new wxBoxSizer(wxHORIZONTAL);buttons->AddStretchSpacer();
-    auto* edit=new wxButton(&dlg,wxID_ANY,_L("Edit selected native parameter"));edit->SetName("entropy-resin-atlas-edit");resin_ui::decorate(edit,"edit",20);edit->Enable(false);buttons->Add(edit,0,wxALL,dlg.FromDIP(4));
-    buttons->Add(new wxButton(&dlg,wxID_CANCEL,_L("Close")),0,wxALL,dlg.FromDIP(4));layout->Add(buttons,0,wxEXPAND|wxALL,dlg.FromDIP(4));
-    std::vector<std::string> visible_keys;std::string selected_key;int selected_group=-1;
-    auto refresh=[&]{
-        const int index=categories->GetSelection();if(index<0||size_t(index)>=groups.size())return;
-        const auto& group=groups[size_t(index)];
-        auto* tab=wxGetApp().get_tab(group.type);
-        auto* cfg=tab?tab->get_config():nullptr;
-        chart_layout->Clear(true);
-        auto getter=[type=group.type]()->const DynamicPrintConfig* {
-            auto* p=wxGetApp().plater();auto* live=p&&p->printer_technology()==ptSLA?wxGetApp().get_tab(type):nullptr;return live?live->get_config():nullptr;
-        };
-        auto* diagram=new ResinPresetVisual(chart_host,getter,group.kind,group.keys,group.slot);
-        diagram->SetName("entropy-resin-atlas-diagram");chart_layout->Add(diagram,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(5));
-        auto* title=new wxStaticText(chart_host,wxID_ANY,group.title+"\n"+_L("Native preset values"));
-        title->Wrap(dlg.FromDIP(170));chart_layout->Add(title,1,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(5));
-        chart_host->Layout();values->DeleteAllItems();visible_keys.clear();edit->Enable(false);
-        for(const auto& key:group.keys){
-            const auto* option=cfg?cfg->option(key):nullptr;const auto* def=cfg&&cfg->def()?cfg->def()->get(key):nullptr;
-            if(!option||!def)continue;
-            wxString raw=from_u8(option->serialize());
-            if(group.slot>=0)if(const auto* vector=dynamic_cast<const ConfigOptionVectorBase*>(option)){
-                const auto v=vector->vserialize();raw=size_t(group.slot)<v.size()?from_u8(v[size_t(group.slot)]):wxString("-");
-            }
-            const long row=values->InsertItem(values->GetItemCount(),def->label.empty()?(!def->full_label.empty()?_L(def->full_label):_L("Native parameter")):_L(def->label));
-            values->SetItem(row,1,resin_localized_preset_value(def,raw));visible_keys.push_back(key);
+    nav->AddStretchSpacer();nav->Add(previous,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(3));nav->Add(categories,1,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(3));nav->Add(next,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(3));navigation->SetSizer(nav);layout->Add(navigation,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,dlg.FromDIP(6));
+    auto* body=new wxBoxSizer(wxHORIZONTAL);
+    auto* drawing=new wxPanel(&dlg);drawing->SetBackgroundColour(card);auto* left=new wxBoxSizer(wxVERTICAL);
+    auto* drawing_title=header_label(drawing,_L("Parameter illustration"),ink,true);left->Add(drawing_title,0,wxALL,dlg.FromDIP(8));
+    auto* chart_host=new wxPanel(drawing);chart_host->SetBackgroundColour(dark);auto* chart_layout=new wxBoxSizer(wxVERTICAL);chart_host->SetSizer(chart_layout);left->Add(chart_host,1,wxEXPAND|wxLEFT|wxRIGHT,dlg.FromDIP(8));
+    auto* schematic_caption=header_label(drawing,_L("Live preset illustration; edit the native fields below. Schematic only, not actual geometry or calibrated timing."),dim);
+    schematic_caption->Wrap(dlg.FromDIP(430));left->Add(schematic_caption,0,wxEXPAND|wxALL,dlg.FromDIP(8));drawing->SetSizer(left);body->Add(drawing,1,wxEXPAND|wxALL,dlg.FromDIP(4));
+    auto* adjustment=new wxPanel(&dlg);adjustment->SetBackgroundColour(card);auto* right=new wxBoxSizer(wxVERTICAL);
+    right->Add(header_label(adjustment,_L("Adjust parameters"),ink,true),0,wxALL,dlg.FromDIP(8));
+    auto* values=new wxGrid(adjustment,wxID_ANY,wxDefaultPosition,dlg.FromDIP(wxSize(410,300)));
+    values->SetName("entropy-resin-atlas-values");values->CreateGrid(0,3);values->SetRowLabelSize(0);values->SetColLabelValue(0,_L("Parameter"));values->SetColLabelValue(1,_L("Current value"));values->SetColLabelValue(2,_L("Unit"));
+    values->SetDefaultCellBackgroundColour(dark);values->SetDefaultCellTextColour(ink);values->SetLabelBackgroundColour(card);values->SetLabelTextColour(ink);values->SetGridLineColour(wxColour(48,67,86));values->SetSelectionBackground(wxColour(33,87,133));values->SetSelectionForeground(ink);
+    values->SetColSize(0,dlg.FromDIP(190));values->SetColSize(1,dlg.FromDIP(143));values->SetColSize(2,dlg.FromDIP(50));values->SetDefaultRowSize(dlg.FromDIP(32));values->SetColLabelSize(dlg.FromDIP(29));values->EnableDragRowSize(false);values->SetSelectionMode(wxGrid::wxGridSelectRows);
+    right->Add(values,1,wxEXPAND|wxLEFT|wxRIGHT,dlg.FromDIP(8));
+    auto* input_hint=header_label(adjustment,_L("Double-click a value to edit. Gold dimensions in the diagram select the matching parameter."),dim);input_hint->Wrap(dlg.FromDIP(390));right->Add(input_hint,0,wxALL|wxEXPAND,dlg.FromDIP(8));
+    adjustment->SetSizer(right);body->Add(adjustment,1,wxEXPAND|wxALL,dlg.FromDIP(4));layout->Add(body,1,wxEXPAND|wxLEFT|wxRIGHT,dlg.FromDIP(4));
+    auto* metrics=new wxBoxSizer(wxHORIZONTAL);std::array<wxStaticText*,3> metric_name{},metric_value{};
+    for(size_t n=0;n<metric_name.size();++n){
+        auto* metric=new wxPanel(&dlg);metric->SetBackgroundColour(card);auto* row=new wxBoxSizer(wxVERTICAL);
+        metric_name[n]=header_label(metric,"",dim);metric_value[n]=header_label(metric,"",accent,true);
+        row->Add(metric_name[n],0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,dlg.FromDIP(8));row->Add(metric_value[n],0,wxEXPAND|wxALL,dlg.FromDIP(8));metric->SetSizer(row);metrics->Add(metric,1,wxEXPAND|wxALL,dlg.FromDIP(4));
+    }
+    layout->Add(metrics,0,wxEXPAND|wxLEFT|wxRIGHT,dlg.FromDIP(4));
+    auto* footer=new wxPanel(&dlg);footer->SetBackgroundColour(card);auto* buttons=new wxBoxSizer(wxHORIZONTAL);auto* status=header_label(footer,_L("No unapplied changes"),dim);status->SetName("entropy-resin-atlas-status");buttons->Add(status,1,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(6));
+    auto* edit=new wxButton(footer,wxID_ANY,_L("Edit selected native parameter"));edit->SetName("entropy-resin-atlas-edit");resin_ui::decorate(edit,"edit",16);edit->Enable(false);buttons->Add(edit,0,wxALL,dlg.FromDIP(4));
+    auto* close=new wxButton(footer,wxID_CANCEL,_L("Cancel"));resin_ui::decorate(close,"close",16);buttons->Add(close,0,wxALL,dlg.FromDIP(4));
+    auto* apply=new wxButton(footer,wxID_ANY,_L("Apply parameters"));apply->SetName("entropy-resin-atlas-apply");resin_ui::decorate(apply,"accept",16);apply->SetBackgroundColour(wxColour(35,112,181));apply->SetForegroundColour(*wxWHITE);apply->Enable(false);buttons->Add(apply,0,wxALL,dlg.FromDIP(4));footer->SetSizer(buttons);layout->Add(footer,0,wxEXPAND|wxALL,dlg.FromDIP(6));
+
+    int current=-1,selected_group=-1;std::string selected_key;
+    std::unique_ptr<DynamicPrintConfig> baseline,staged;
+    std::vector<std::string> visible_keys;
+    std::vector<std::pair<std::string,std::string>> changes;
+    ResinPresetVisual* diagram=nullptr;
+    bool valid=true;
+    auto current_tab=[&]()->Tab* {return current>=0?wxGetApp().get_tab(groups[size_t(current)].type):nullptr;};
+    auto raw_value=[](const DynamicPrintConfig* config,const std::string& key,int slot)->wxString{
+        const auto* value=config?config->option(key):nullptr;if(!value)return wxString("-");
+        if(slot>=0){const auto* vector=dynamic_cast<const ConfigOptionVectorBase*>(value);if(!vector)return wxString("-");
+            const auto items=vector->vserialize();return size_t(slot)<items.size()?from_u8(items[size_t(slot)]):wxString("-");}
+        return from_u8(value->serialize());
+    };
+    auto label_for=[](const ConfigOptionDef* def)->wxString{if(!def)return _L("Native parameter");return !def->label.empty()?_L(def->label):!def->full_label.empty()?_L(def->full_label):_L("Native parameter");};
+    auto refresh_metrics=[&]{
+        const auto* cfg=live->GetValue()&&staged?staged.get():baseline.get();
+        for(size_t i=0;i<metric_name.size();++i){
+            if(cfg&&i<visible_keys.size()){const auto& key=visible_keys[i];const auto* def=cfg->def()->get(key);
+                metric_name[i]->SetLabel(label_for(def));metric_value[i]->SetLabel(resin_localized_preset_value(def,raw_value(cfg,key,groups[size_t(current)].slot))+(def&&!def->sidetext.empty()?" "+_L(def->sidetext):wxString()));}
+            else{metric_name[i]->SetLabel("");metric_value[i]->SetLabel("");}
         }
+        drawing_title->SetLabel(current>=0?groups[size_t(current)].title:_L("Parameter illustration"));
         dlg.Layout();
     };
-    auto choose=[&]{
-        const long row=values->GetNextItem(-1,wxLIST_NEXT_ALL,wxLIST_STATE_SELECTED);
-        const int group=categories->GetSelection();
-        if(row<0||size_t(row)>=visible_keys.size()||group<0||size_t(group)>=groups.size())return;
-        selected_key=visible_keys[size_t(row)];selected_group=group;dlg.EndModal(wxID_OK);
+    auto rebuild_staged=[&]{
+        if(!baseline||current<0)return false;
+        const auto& group=groups[size_t(current)];changes.clear();valid=true;auto candidate=std::make_unique<DynamicPrintConfig>(*baseline);
+        for(long row=0;row<long(visible_keys.size());++row){
+            const auto& key=visible_keys[size_t(row)];const auto* def=baseline->def()->get(key);if(!def)continue;
+            values->SetCellBackgroundColour(int(row),1,dark);
+            const wxString shown=values->GetCellValue(int(row),1),original=resin_localized_preset_value(def,raw_value(baseline.get(),key,group.slot));
+            if(shown==original)continue;
+            try{
+                if(values->IsReadOnly(int(row),1))throw std::invalid_argument("read-only");
+                wxString text=shown;text.Trim(true).Trim(false);
+                std::string token=into_u8(text);
+                const auto type=def->type;
+                if(type==coBool||type==coBools){
+                    if(text==_L("Yes")||text=="1")token="1";else if(text==_L("No")||text=="0")token="0";else throw std::invalid_argument("boolean");
+                }else if(!def->enum_values.empty()){
+                    bool known=false;
+                    for(size_t e=0;e<def->enum_values.size();++e){
+                        if(text==from_u8(def->enum_values[e])||(e<def->enum_labels.size()&&text==_L(def->enum_labels[e]))){token=def->enum_values[e];known=true;break;}
+                    }
+                    if(!known&&key!="material_type")throw std::invalid_argument("enum");
+                }else if(type==coFloat||type==coFloats||type==coInt||type==coInts||type==coPercent||type==coPercents){
+                    if((type==coPercent||type==coPercents)&&text.EndsWith("%"))text.RemoveLast();
+                    double val=0.;if(!text.ToDouble(&val)||!std::isfinite(val)||val<def->min||val>def->max||((type==coInt||type==coInts)&&std::floor(val)!=val))throw std::invalid_argument("range");
+                    std::ostringstream number;number.imbue(std::locale::classic());number<<std::setprecision(15)<<val;token=number.str();if(type==coPercent||type==coPercents)token+="%";
+                }else if(key=="material_colour"){
+                    const wxColour color(text);if(!color.IsOk()||text.size()!=7||!text.StartsWith("#"))throw std::invalid_argument("color");token=ConfigOptionString(into_u8(text)).serialize();
+                }else if(type==coString){token=ConfigOptionString(into_u8(shown)).serialize();}
+                else throw std::invalid_argument("type");
+                if(group.slot>=0){
+                    const auto* vector=dynamic_cast<const ConfigOptionVectorBase*>(baseline->option(key));if(!vector)throw std::invalid_argument("slot");
+                    auto slots=vector->vserialize();if(size_t(group.slot)>=slots.size())throw std::invalid_argument("slot");
+                    slots[size_t(group.slot)]=token;token.clear();for(size_t i=0;i<slots.size();++i){if(i)token+=",";token+=slots[i];}
+                }
+                candidate->set_deserialize_strict(key,token);
+                const auto* result=candidate->option(key);if(!result)throw std::invalid_argument("value");
+                const auto serial=result->serialize();if(serial!=baseline->option(key)->serialize())changes.emplace_back(key,serial);
+            }catch(...){
+                values->SetCellBackgroundColour(int(row),1,wxColour(101,43,48));valid=false;
+            }
+        }
+        if(valid)staged=std::move(candidate);else staged.reset();
+        apply->Enable(valid&&!changes.empty());
+        status->SetLabel(!valid?_L("Invalid input; schematic displays current preset"):changes.empty()?_L("No unapplied changes"):wxString::Format(_L("%d unapplied parameter changes"),int(changes.size())));
+        status->SetForegroundColour(valid?dim:gold);
+        if(diagram)diagram->redraw_now();refresh_metrics();values->ForceRefresh();return valid;
     };
-    categories->Bind(wxEVT_LISTBOX,[&](wxCommandEvent&){refresh();});
-    values->Bind(wxEVT_LIST_ITEM_SELECTED,[&](wxListEvent&){edit->Enable(true);});
-    values->Bind(wxEVT_LIST_ITEM_DESELECTED,[&](wxListEvent&){edit->Enable(false);});
-    values->Bind(wxEVT_LIST_ITEM_ACTIVATED,[&](wxListEvent&){choose();});
-    edit->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){choose();});
-    dlg.SetSizer(layout);dlg.SetMinSize(dlg.FromDIP(wxSize(720,470)));categories->SetSelection(0);refresh();dlg.CentreOnParent();
+    auto apply_current=[&]{
+        if(values->IsCellEditControlEnabled()){values->SaveEditControlValue();values->DisableCellEditControl();}
+        if(!rebuild_staged())return false;if(changes.empty())return true;
+        auto* tab=current_tab();auto* p=wxGetApp().plater();
+        if(!tab||!tab->get_config()||!p||p->printer_technology()!=ptSLA||p->is_background_process_slicing()){
+            status->SetLabel(_L("Preset is not ready to apply changes"));return false;
+        }
+        // Only the exact captured preset may be modified. The actual native callback
+        // owns validation, dirty state and geometry invalidation.
+        for(const auto& key:visible_keys){const auto* before=baseline->option(key);const auto* now=tab->get_config()->option(key);
+            if(!before||!now||before->serialize()!=now->serialize()){status->SetLabel(_L("Preset changed; reopen the parameter center"));return false;}}
+        try{tab->apply_preset_config_values(changes);baseline=std::make_unique<DynamicPrintConfig>(*tab->get_config());staged=std::make_unique<DynamicPrintConfig>(*baseline);changes.clear();return true;}
+        catch(const std::exception& e){status->SetLabel(resin_ui::localize_diagnostic(e.what()));return false;}
+    };
+    auto load_group=[&](int index){
+        if(index<0||size_t(index)>=groups.size())return;
+        if(values->IsCellEditControlEnabled())values->DisableCellEditControl();
+        current=index;categories->SetSelection(index);const auto& group=groups[size_t(index)];
+        auto* tab=current_tab();const auto* cfg=tab?tab->get_config():nullptr;baseline=cfg?std::make_unique<DynamicPrintConfig>(*cfg):nullptr;staged=baseline?std::make_unique<DynamicPrintConfig>(*baseline):nullptr;
+        changes.clear();valid=true;visible_keys.clear();if(values->GetNumberRows()>0)values->DeleteRows(0,values->GetNumberRows());edit->Enable(false);
+        if(baseline)for(const auto& key:group.keys){
+            const auto* option=baseline->option(key);const auto* def=baseline->def()?baseline->def()->get(key):nullptr;if(!option||!def)continue;
+            const int row=values->GetNumberRows();values->AppendRows(1);visible_keys.push_back(key);
+            values->SetCellValue(row,0,label_for(def));values->SetReadOnly(row,0);values->SetCellTextColour(row,0,ink);
+            values->SetCellValue(row,1,resin_localized_preset_value(def,raw_value(baseline.get(),key,group.slot)));values->SetCellTextColour(row,1,accent);
+            values->SetCellValue(row,2,_L(def->sidetext));values->SetReadOnly(row,2);values->SetCellTextColour(row,2,dim);
+            if(def->type==coBool||def->type==coBools){wxArrayString items;items.Add(_L("No"));items.Add(_L("Yes"));values->SetCellEditor(row,1,new wxGridCellChoiceEditor(items));}
+            else if(!def->enum_values.empty()){wxArrayString items;for(size_t e=0;e<def->enum_values.size();++e)items.Add(e<def->enum_labels.size()?_L(def->enum_labels[e]):from_u8(def->enum_values[e]));values->SetCellEditor(row,1,new wxGridCellChoiceEditor(items,key=="material_type"));}
+            else if(key=="material_notes")values->SetReadOnly(row,1); // Native multiline editor via the existing button.
+        }
+        auto choose_dimension=[&](const std::string& key){
+            const auto found=std::find(visible_keys.begin(),visible_keys.end(),key);if(found==visible_keys.end())return;
+            int row=int(found-visible_keys.begin());values->SetGridCursor(row,1);values->MakeCellVisible(row,1);values->SelectRow(row);edit->Enable(true);
+            if(!values->IsReadOnly(row,1)){values->SetFocus();values->EnableCellEditControl(true);}
+        };
+        chart_layout->Clear(true);diagram=nullptr;
+        auto getter=[&]()->const DynamicPrintConfig* {return live->GetValue()&&staged?staged.get():baseline.get();};
+        diagram=new ResinPresetVisual(chart_host,getter,group.kind,group.keys,group.slot,true,choose_dimension);diagram->SetName("entropy-resin-atlas-diagram");chart_layout->AddStretchSpacer();chart_layout->Add(diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,dlg.FromDIP(4));chart_layout->AddStretchSpacer();chart_host->Layout();
+        process->Enable(group.type!=Preset::TYPE_SLA_PRINT);material->Enable(group.type!=Preset::TYPE_SLA_MATERIAL);printer->Enable(group.type!=Preset::TYPE_PRINTER);
+        previous->Enable(index>0);next->Enable(size_t(index+1)<groups.size());rebuild_staged();
+    };
+    auto switch_group=[&](int target){
+        if(target==current||target<0||size_t(target)>=groups.size())return;
+        if(values->IsCellEditControlEnabled()){values->SaveEditControlValue();values->DisableCellEditControl();}
+        rebuild_staged();
+        if(!changes.empty()||!valid){
+            const int answer=wxMessageBox(_L("This page has unapplied changes. Apply before switching?"),_L("Apply parameters"),wxYES_NO|wxCANCEL|wxICON_QUESTION,&dlg);
+            if(answer==wxCANCEL||(answer==wxYES&&!apply_current())){categories->SetSelection(current);return;}
+        }
+        load_group(target);
+    };
+    categories->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){switch_group(categories->GetSelection());});
+    process->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){switch_group(0);});material->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){switch_group(7);});printer->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){switch_group(12);});
+    previous->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){switch_group(current-1);});next->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){switch_group(current+1);});
+    values->Bind(wxEVT_GRID_CELL_CHANGED,[&](wxGridEvent& e){rebuild_staged();e.Skip();});values->Bind(wxEVT_GRID_SELECT_CELL,[&](wxGridEvent& e){edit->Enable(e.GetRow()>=0&&size_t(e.GetRow())<visible_keys.size());e.Skip();});
+    live->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){if(diagram)diagram->redraw_now();refresh_metrics();});
+    reset->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(current>=0)load_group(current);});
+    apply->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(apply_current()){load_group(current);status->SetLabel(_L("Native parameters applied"));}});
+    edit->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){const int row=values->GetGridCursorRow();if(row<0||size_t(row)>=visible_keys.size())return;rebuild_staged();if(!changes.empty()||!valid){if(wxMessageBox(_L("Discard unapplied edits and open the original setting?"),_L("Edit selected native parameter"),wxYES_NO|wxICON_QUESTION,&dlg)!=wxYES)return;}selected_key=visible_keys[size_t(row)];selected_group=current;dlg.EndModal(wxID_OK);});
+    dlg.SetSizer(layout);dlg.SetMinSize(dlg.FromDIP(wxSize(850,500)));load_group(0);dlg.CentreOnParent();
     if(dlg.ShowModal()!=wxID_OK||selected_group<0||selected_key.empty())return;
     auto* p=wxGetApp().plater();if(!p||p->printer_technology()!=ptSLA)return;
     const auto& group=groups[size_t(selected_group)];
@@ -10193,11 +10349,12 @@ class SlaSupportParameterDiagram final : public wxStaticBitmap
 {
 public:
     using Values=std::array<double,7>;
-    SlaSupportParameterDiagram(wxWindow* parent,std::function<const DynamicPrintConfig*()> config)
-        : wxStaticBitmap(parent,wxID_ANY,wxBitmap(1,1)),config_(std::move(config)),timer_(this)
+    SlaSupportParameterDiagram(wxWindow* parent,std::function<const DynamicPrintConfig*()> config,bool blueprint=false,std::function<void(size_t)> on_dimension={})
+        : wxStaticBitmap(parent,wxID_ANY,wxBitmap(1,1)),config_(std::move(config)),timer_(this),blueprint_(blueprint),on_dimension_(std::move(on_dimension))
     {
         SetName("entropy-sla-support-parameter-diagram");
-        SetMinSize(FromDIP(wxSize(280,210)));
+        SetMinSize(FromDIP(blueprint_?wxSize(420,315):wxSize(280,210)));
+        if(blueprint_)Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& e){if(on_dimension_&&e.GetX()>=FromDIP(160)){const int idx=(e.GetY()-FromDIP(5))/FromDIP(42);if(idx>=0&&idx<7){on_dimension_(size_t(idx));return;}}e.Skip();});
         Bind(wxEVT_TIMER,[this](wxTimerEvent&){refresh_values();},timer_.GetId());
         refresh_values(true);
         timer_.Start(45);
@@ -10206,6 +10363,8 @@ public:
 private:
     std::function<const DynamicPrintConfig*()> config_;
     wxTimer timer_;
+    bool blueprint_=false;
+    std::function<void(size_t)> on_dimension_;
     Values from_{},shown_{},target_{};
     bool known_=false,animating_=false,branching_=false,theme_dark_=false;
     std::chrono::steady_clock::time_point start_;
@@ -10237,7 +10396,7 @@ private:
             if(!v||!std::isfinite(v->value)||v->value<0.){valid=false;break;}
             next[i]=v->value;
         }
-        const wxSize size=FromDIP(wxSize(280,210));
+        const wxSize size=FromDIP(blueprint_?wxSize(420,315):wxSize(280,210));
         if(!valid){
             if(known_||force||drawn_size_!=size){
                 known_=false;animating_=false;
@@ -10271,12 +10430,13 @@ private:
     {
         if(size.x<20||size.y<20)return;
         wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
-        const wxColour bg=resin_ui::panel_background();
-        const wxColour fg=resin_ui::panel_foreground();
-        const wxColour outline(30,126,176),fill(71,170,205),measurement(216,144,35);
+        const wxColour bg=blueprint_?wxColour(15,28,43):resin_ui::panel_background();
+        const wxColour fg=blueprint_?wxColour(224,238,248):resin_ui::panel_foreground();
+        const wxColour outline(30,126,176),fill=blueprint_?wxColour(62,157,226):wxColour(71,170,205),measurement=blueprint_?wxColour(246,198,92):wxColour(216,144,35);
         dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(GetFont());
         const double dpi=double(size.x)/280.;
         auto pixel=[&](double v){return int(std::lround(v*dpi));};
+        if(blueprint_){dc.SetPen(wxPen(wxColour(29,46,64),1));for(int x=0;x<280;x+=10)dc.DrawLine(pixel(x),0,pixel(x),size.y);for(int y=0;y<210;y+=10)dc.DrawLine(0,pixel(y),size.x,pixel(y));auto f=GetFont();f.SetPointSize(std::max(9,int(std::lround(f.GetPointSize()*dpi*.85))));dc.SetFont(f);}
         auto point=[&](double x,double y){return wxPoint(pixel(x),pixel(y));};
         auto line=[&](double x1,double y1,double x2,double y2){dc.DrawLine(point(x1,y1),point(x2,y2));};
         auto circle=[&](double x,double y,double r){if(r>0)dc.DrawCircle(point(x,y),std::max(1,pixel(r)));};
@@ -10315,7 +10475,7 @@ private:
             const auto names=labels();
             for(size_t i=0;i<names.size();++i){
                 label(wxString::Format("%d. ",int(i+1))+names[i],110,6.+28.*i);
-                label(wxString::Format("%.2f mm",target_[i]),122,18.+28.*i);
+                if(blueprint_){const auto amount=wxString::Format("%.2f mm",target_[i]);dc.SetPen(wxPen(measurement,1));dc.SetBrush(wxBrush(wxColour(61,49,31)));dc.DrawRoundedRectangle(pixel(120),pixel(18.+28.*i),dc.GetTextExtent(amount).x+pixel(8),pixel(15),pixel(2));dc.SetTextForeground(measurement);label(amount,124,18.+28.*i);dc.SetTextForeground(fg);}else label(wxString::Format("%.2f mm",target_[i]),122,18.+28.*i);
             }
         }else label(_L("Support parameter values unavailable"),8,10);
         dc.SelectObject(wxNullBitmap);
@@ -10334,58 +10494,88 @@ public:
         : wxDialog(parent,wxID_ANY,_L("Support parameter diagram"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER),timer_(this)
     {
         SetName("entropy-sla-support-parameter-diagram-dialog");
-        auto* layout=new wxBoxSizer(wxVERTICAL);auto* main=new wxBoxSizer(wxHORIZONTAL);
-        auto* illustration=new wxBoxSizer(wxVERTICAL);
-        auto* diagram=new SlaSupportParameterDiagram(this,[this]()->const DynamicPrintConfig*{
+        const wxColour dark(18,28,43),card(27,40,56),dim(134,157,177),ink(225,239,250),accent(66,163,221);
+        SetBackgroundColour(dark);SetForegroundColour(ink);
+        auto text=[&](wxWindow* host,const wxString& value,const wxColour& colour,bool bold=false){
+            auto* label=new wxStaticText(host,wxID_ANY,value);label->SetForegroundColour(colour);if(bold){auto f=label->GetFont();f.SetWeight(wxFONTWEIGHT_BOLD);label->SetFont(f);}return label;
+        };
+        auto* layout=new wxBoxSizer(wxVERTICAL);
+        auto* header=new wxPanel(this);header->SetBackgroundColour(card);auto* header_sizer=new wxBoxSizer(wxHORIZONTAL);
+        auto* title=text(header,_L("Support parameter diagram"),ink,true);header_sizer->Add(title,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(8));header_sizer->AddStretchSpacer();
+        live_preview_=new wxCheckBox(header,wxID_ANY,_L("Live schematic preview"));live_preview_->SetValue(true);live_preview_->SetForegroundColour(ink);header_sizer->Add(live_preview_,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(6));
+        restore_=new wxButton(header,wxID_ANY,_L("Restore opening values"));restore_->SetName("entropy-sla-center-restore");resin_ui::decorate(restore_,"refresh",16);header_sizer->Add(restore_,0,wxALL,FromDIP(6));header->SetSizer(header_sizer);layout->Add(header,0,wxEXPAND|wxALL,FromDIP(6));
+        auto* navigation=new wxPanel(this);navigation->SetBackgroundColour(card);auto* profiles=new wxBoxSizer(wxHORIZONTAL);
+        const std::array<wxString,3> profile_names={_L("Light supports"),_L("Medium supports"),_L("Heavy supports")};
+        const std::array<const char*,3> profile_ids={"entropy-sla-support-preset-light","entropy-sla-support-preset-medium","entropy-sla-support-preset-heavy"};
+        profiles->Add(text(navigation,_L("Reference support sizes"),dim,true),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(6));profiles->AddStretchSpacer();
+        for(size_t i=0;i<profiles_.size();++i){
+            profiles_[i]=new wxButton(navigation,wxID_ANY,profile_names[i]);profiles_[i]->SetName(profile_ids[i]);resin_ui::decorate(profiles_[i],"supports",16);
+            profiles->Add(profiles_[i],1,wxALL,FromDIP(3));profiles_[i]->Bind(wxEVT_BUTTON,[this,i](wxCommandEvent&){choose_profile(i);});
+        }
+        navigation->SetSizer(profiles);layout->Add(navigation,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(6));
+        auto* main=new wxBoxSizer(wxHORIZONTAL);
+        auto* left_card=new wxPanel(this);left_card->SetBackgroundColour(card);auto* illustration=new wxBoxSizer(wxVERTICAL);
+        illustration->Add(text(left_card,_L("Parameter illustration"),ink,true),0,wxALL,FromDIP(8));
+        auto* diagram=new SlaSupportParameterDiagram(left_card,[this]()->const DynamicPrintConfig*{
             auto* live=live_tab();if(!live||!live->get_config())return nullptr;
-            return preview_active_?&scratch_:live->get_config();
-        });
-        illustration->Add(diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(8));
-        auto* note=new wxStaticText(this,wxID_ANY,_L("Illustrative profile; representative pillar height. Actual support geometry is generated by the native engine."));
-        note->Wrap(FromDIP(280));illustration->Add(note,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));main->Add(illustration,0,wxALL,FromDIP(5));
-        auto* controls=new wxBoxSizer(wxVERTICAL);
+            return preview_active_&&live_preview_->GetValue()?&scratch_:live->get_config();
+        },true,[this](size_t i){if(i<fields_.size()&&fields_[i]&&fields_[i]->IsEnabled()){fields_[i]->SetFocus();fields_[i]->SelectAll();}});
+        illustration->Add(diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(6));
+        auto* note=text(left_card,_L("Illustrative profile; representative pillar height. Actual support geometry is generated by the native engine."),dim);
+        note->Wrap(FromDIP(410));illustration->Add(note,0,wxEXPAND|wxALL,FromDIP(8));left_card->SetSizer(illustration);main->Add(left_card,1,wxEXPAND|wxALL,FromDIP(4));
+        auto* right_card=new wxPanel(this);right_card->SetBackgroundColour(card);auto* controls=new wxBoxSizer(wxVERTICAL);
+        controls->Add(text(right_card,_L("Adjust parameters"),ink,true),0,wxALL,FromDIP(8));
         const auto names=labels();
         const std::array<const char*,8> ids={"entropy-sla-center-tip","entropy-sla-center-penetration","entropy-sla-center-head-width","entropy-sla-center-pillar","entropy-sla-center-base","entropy-sla-center-base-height","entropy-sla-center-elevation","entropy-sla-center-spacing"};
-        auto* grid=new wxFlexGridSizer(8,3,FromDIP(5),FromDIP(6));grid->AddGrowableCol(1);
+        const std::array<const char*,8> icons={"head","head","head","supports","base","base","orientation","autopoints"};
+        auto* grid=new wxFlexGridSizer(8,6,FromDIP(5),FromDIP(4));grid->AddGrowableCol(3);
         for(size_t i=0;i<fields_.size();++i){
-            grid->Add(new wxStaticText(this,wxID_ANY,names[i]),0,wxALIGN_CENTER_VERTICAL);
-            fields_[i]=new wxTextCtrl(this,wxID_ANY,wxEmptyString,wxDefaultPosition,FromDIP(wxSize(80,-1)));
-            fields_[i]->SetName(ids[i]);grid->Add(fields_[i],1,wxEXPAND);
-            grid->Add(new wxStaticText(this,wxID_ANY,"mm"),0,wxALIGN_CENTER_VERTICAL);
+            auto bitmap=resin_ui::glyph(icons[i],18,1).GetBitmapFor(right_card);
+            grid->Add(new wxStaticBitmap(right_card,wxID_ANY,bitmap),0,wxALIGN_CENTER_VERTICAL);
+            grid->Add(text(right_card,names[i],ink),0,wxALIGN_CENTER_VERTICAL);
+            auto* minus=new wxButton(right_card,wxID_ANY,"-",wxDefaultPosition,FromDIP(wxSize(30,-1)));
+            auto* plus=new wxButton(right_card,wxID_ANY,"+",wxDefaultPosition,FromDIP(wxSize(30,-1)));
+            fields_[i]=new wxTextCtrl(right_card,wxID_ANY,wxEmptyString,wxDefaultPosition,FromDIP(wxSize(80,-1)));
+            fields_[i]->SetName(ids[i]);fields_[i]->SetBackgroundColour(dark);fields_[i]->SetForegroundColour(accent);
+            grid->Add(minus,0,wxALIGN_CENTER_VERTICAL);grid->Add(fields_[i],1,wxEXPAND);grid->Add(plus,0,wxALIGN_CENTER_VERTICAL);grid->Add(text(right_card,"mm",dim),0,wxALIGN_CENTER_VERTICAL);
+            steps_[i*2]=minus;steps_[i*2+1]=plus;
+            auto adjust=[this,i](double direction){double value=0.;auto* tab=live_tab();if(!tab||!tab->get_config()||!fields_[i]->GetValue().ToDouble(&value))return;
+                const auto* def=tab->get_config()->def()->get(keys(sla_parameter_profile_is_branching(tab->get_config()))[i]);if(!def)return;
+                const double next=std::clamp(value+direction*(i<4?.05:.1),double(def->min),double(def->max));
+                fields_[i]->SetValue(from_u8(ConfigOptionFloat(next).serialize()));};
+            minus->Bind(wxEVT_BUTTON,[adjust](wxCommandEvent&){adjust(-1.);});plus->Bind(wxEVT_BUTTON,[adjust](wxCommandEvent&){adjust(1.);});
             fields_[i]->Bind(wxEVT_TEXT,[this](wxCommandEvent&){handle_field_edit();});
         }
         controls->Add(grid,1,wxEXPAND|wxALL,FromDIP(8));
-        auto* reference=new wxStaticText(this,wxID_ANY,_L("Reference sizes from the original software. Native head width is converted to its exposed length; material, penetration and elevation are not calibrated by these choices."));
-        reference->Wrap(FromDIP(350));controls->Add(reference,0,wxEXPAND|wxALL,FromDIP(6));
-        auto* profiles=new wxBoxSizer(wxHORIZONTAL);
-        const std::array<wxString,3> profile_names={_L("Light supports"),_L("Medium supports"),_L("Heavy supports")};
-        const std::array<const char*,3> profile_ids={"entropy-sla-support-preset-light","entropy-sla-support-preset-medium","entropy-sla-support-preset-heavy"};
-        for(size_t i=0;i<profiles_.size();++i){
-            profiles_[i]=new wxButton(this,wxID_ANY,profile_names[i]);profiles_[i]->SetName(profile_ids[i]);
-            profiles->Add(profiles_[i],1,wxALL,FromDIP(3));profiles_[i]->Bind(wxEVT_BUTTON,[this,i](wxCommandEvent&){choose_profile(i);});
-        }
-        controls->Add(profiles,0,wxEXPAND|wxALL,FromDIP(3));main->Add(controls,1,wxEXPAND|wxALL,FromDIP(5));layout->Add(main,1,wxEXPAND);
-        status_=new wxStaticText(this,wxID_ANY,_L("Support parameter values unavailable"));
-        status_->SetName("entropy-sla-center-status");layout->Add(status_,0,wxEXPAND|wxALL,FromDIP(8));
-        auto* buttons=new wxBoxSizer(wxHORIZONTAL);
-        reload_=new wxButton(this,wxID_ANY,_L("Reload current values"));reload_->SetName("entropy-sla-center-reload");
-        restore_=new wxButton(this,wxID_ANY,_L("Restore opening values"));restore_->SetName("entropy-sla-center-restore");
-        apply_=new wxButton(this,wxID_ANY,_L("Apply support settings"));apply_->SetName("entropy-sla-center-apply");
-        auto* close=new wxButton(this,wxID_CLOSE,_L("Close"));
-        buttons->Add(reload_,0,wxALL,FromDIP(4));buttons->Add(restore_,0,wxALL,FromDIP(4));buttons->AddStretchSpacer();
-        buttons->Add(apply_,0,wxALL,FromDIP(4));buttons->Add(close,0,wxALL,FromDIP(4));layout->Add(buttons,0,wxEXPAND|wxALL,FromDIP(4));
+        auto* reference=text(right_card,_L("Reference sizes from the original software. Native head width is converted to its exposed length; material, penetration and elevation are not calibrated by these choices."),dim);
+        reference->Wrap(FromDIP(390));controls->Add(reference,0,wxEXPAND|wxALL,FromDIP(6));right_card->SetSizer(controls);main->Add(right_card,1,wxEXPAND|wxALL,FromDIP(4));layout->Add(main,1,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
+        auto* metrics=new wxBoxSizer(wxHORIZONTAL);
+        const std::array<size_t,3> keys={0,3,7};
+        for(size_t i=0;i<keys.size();++i){auto* metric=new wxPanel(this);metric->SetBackgroundColour(card);auto* row=new wxBoxSizer(wxVERTICAL);
+            row->Add(text(metric,names[keys[i]],dim),0,wxALL|wxEXPAND,FromDIP(6));metric_values_[i]=text(metric,"",accent,true);row->Add(metric_values_[i],0,wxLEFT|wxRIGHT|wxBOTTOM|wxEXPAND,FromDIP(6));metric->SetSizer(row);metrics->Add(metric,1,wxEXPAND|wxALL,FromDIP(4));}
+        layout->Add(metrics,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
+        auto* footer=new wxPanel(this);footer->SetBackgroundColour(card);auto* buttons=new wxBoxSizer(wxHORIZONTAL);
+        status_=text(footer,_L("Support parameter values unavailable"),dim);status_->SetName("entropy-sla-center-status");buttons->Add(status_,1,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(6));
+        reload_=new wxButton(footer,wxID_ANY,_L("Reload current values"));reload_->SetName("entropy-sla-center-reload");resin_ui::decorate(reload_,"refresh",16);
+        apply_=new wxButton(footer,wxID_ANY,_L("Apply support settings"));apply_->SetName("entropy-sla-center-apply");resin_ui::decorate(apply_,"accept",16);apply_->SetBackgroundColour(wxColour(35,112,181));apply_->SetForegroundColour(*wxWHITE);
+        auto* close=new wxButton(footer,wxID_CLOSE,_L("Close"));resin_ui::decorate(close,"close",16);
+        buttons->Add(reload_,0,wxALL,FromDIP(4));buttons->Add(apply_,0,wxALL,FromDIP(4));buttons->Add(close,0,wxALL,FromDIP(4));footer->SetSizer(buttons);layout->Add(footer,0,wxEXPAND|wxALL,FromDIP(6));
+        live_preview_->Bind(wxEVT_CHECKBOX,[this](wxCommandEvent&){controls(loaded_);});
         reload_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){reload_from_live(false);});
         restore_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){restore_opening();});
         apply_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){apply_preview();});
         close->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){Close();});
         Bind(wxEVT_CLOSE_WINDOW,[this](wxCloseEvent&){Destroy();});
         Bind(wxEVT_TIMER,[this](wxTimerEvent&){observe_live();},timer_.GetId());
-        SetSizerAndFit(layout);CentreOnParent();reload_from_live(true);timer_.Start(150);
+        SetSizer(layout);SetMinSize(FromDIP(wxSize(880,540)));SetSize(FromDIP(wxSize(1000,650)));Layout();CentreOnParent();reload_from_live(true);timer_.Start(150);
     }
     ~SlaSupportParameterCenter() override {timer_.Stop();}
 private:
     wxTimer timer_;
     std::array<wxTextCtrl*,8> fields_{};
+    std::array<wxButton*,16> steps_{};
+    std::array<wxStaticText*,3> metric_values_{};
+    wxCheckBox* live_preview_=nullptr;
     std::array<wxButton*,3> profiles_{};
     wxStaticText* status_=nullptr;
     wxButton *reload_=nullptr,*restore_=nullptr,*apply_=nullptr;
@@ -10433,6 +10623,10 @@ private:
     void controls(bool available)
     {
         for(auto* field:fields_)field->Enable(available);
+        for(auto* step:steps_)step->Enable(available&&!stale_);
+        const auto& metric_preview=live_preview_->GetValue()&&preview_active_?preview_:baseline_;
+        const std::array<size_t,3> metric_keys={0,3,7};
+        for(size_t i=0;i<metric_values_.size();++i){const auto value=available?wxString::Format("%.2f mm",metric_preview[metric_keys[i]]):wxString("-");if(metric_values_[i]->GetLabel()!=value)metric_values_[i]->SetLabel(value);}
         for(auto* button:profiles_)button->Enable(available&&!stale_);
         reload_->Enable(available);
         restore_->Enable(available&&!stale_&&opening_known_&&opening_name_==baseline_name_);
@@ -10514,7 +10708,7 @@ private:
         const auto& active=keys(sla_parameter_profile_is_branching(tab->get_config()));
         for(size_t i=0;i<next.size();++i)if(next[i]!=baseline_[i])changes.emplace_back(active[i],ConfigOptionFloat(next[i]).serialize());
         try{tab->apply_preset_config_values(changes);}
-        catch(const std::exception& e){status_->SetLabel(_L("Native support setting update rejected")+": "+from_u8(e.what()));return;}
+        catch(const std::exception& e){status_->SetLabel(_L("Native support setting update rejected")+": "+resin_ui::localize_diagnostic(e.what()));return;}
         reload_from_live(false);status_->SetLabel(_L("Applied actual native support settings."));
     }
 };

@@ -550,7 +550,7 @@ public:
             dim(62-r1,7,62+r1,7);dim(10,15,10,15+len);
             value(_L("Entry diameter"),entry," mm",3);value(_L("Inner diameter"),inner," mm",40);
             if(automatic){label(_L("Automatic depth"),126,77);label(_L("Calculated on surface"),126,93);}else value(_L("Hole depth"),depth," mm",77);
-            if(relative)label(wxString::Format("%.1f°",tilt),70,108);
+            if(relative)label(wxString::Format(L"%.1f°",tilt),70,108);
         }
         dc.SelectObject(wxNullBitmap);SetBitmap(bmp);Refresh(false);
     }

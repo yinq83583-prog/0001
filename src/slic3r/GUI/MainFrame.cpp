@@ -1704,7 +1704,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(printed && printed->is_step_done(slaposHollowing) && !printed->hollowed_interior_mesh().empty()) {
                 const auto& mesh=printed->hollowed_interior_mesh();
                 const auto status=_L("Current generated cavity mesh")+
-                    wxString::Format(": %.2f mm³",std::abs(double(its_volume(mesh))));
+                    wxString::Format(L": %.2f mm³",std::abs(double(its_volume(mesh))));
                 box->Add(new wxStaticText(&dialog,wxID_ANY,status),0,wxALL,FromDIP(10));
             }
             box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
@@ -2032,7 +2032,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const auto& p = points[i];
                 labels.Add(wxString::Format("%u: X %.3f  Y %.3f  Z %.3f  D %.3f mm",
                     static_cast<unsigned>(i + 1), double(p.pos.x()), double(p.pos.y()), double(p.pos.z()),
-                    double(p.head_front_radius * 2.f))+"  • "+(p.is_new_island?_L("Native island flag"):_L("Other / unclassified")));
+                    double(p.head_front_radius * 2.f))+wxString(L"  • ")+(p.is_new_island?_L("Native island flag"):_L("Other / unclassified")));
             }
             // Present all point edits in one native dialog rather than an
             // overlapping stack of modal dialogs. Selection and values remain
@@ -2087,8 +2087,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* scale_field=new wxTextCtrl(&dialog,wxID_ANY,"100");
             scale_field->SetName("entropy-sla-contact-scale");grid->Add(scale_field,1,wxEXPAND);
             grid->AddGrowableCol(1);
-            auto* info=new wxStaticText(&dialog,wxID_ANY,_L("Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."));
-            info->Wrap(FromDIP(500));
+            auto* info=new wxTextCtrl(&dialog,wxID_ANY,_L("Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."),wxDefaultPosition,FromDIP(wxSize(450,74)),wxTE_MULTILINE|wxTE_READONLY|wxTE_WORDWRAP);
+            info->SetName("entropy-sla-contact-help");
             auto* visual=new resin_ui::ToolDiagram(&dialog,"contact-edit",[&]{
                 return std::vector<double>{double(operation->GetSelection()),resin_ui::read_numeric(diameter_field),resin_ui::read_numeric(fields[0]),resin_ui::read_numeric(fields[1]),resin_ui::read_numeric(fields[2]),resin_ui::read_numeric(angle_field),resin_ui::read_numeric(scale_field)};
             });
@@ -2101,8 +2101,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 diameter_field->Enable(mode==1);
                 for(auto* field:fields)field->Enable(mode==2);
                 rot_axis->Enable(mode==3);angle_field->Enable(mode==3);scale_field->Enable(mode==3);
-                info->SetLabel(mode==3?_L("Rotate or uniformly scale at least two selected contacts around their physical centroid. Tip diameters remain unchanged. All contacts must stay within 0.25 mm of a similarly oriented real surface and not overlap."):_L("Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."));
-                info->Wrap(FromDIP(500));info->Enable(mode==2||mode==3);visual->refresh();dialog.Layout();
+                info->ChangeValue(mode==3?_L("Rotate or uniformly scale at least two selected contacts around their physical centroid. Tip diameters remain unchanged. All contacts must stay within 0.25 mm of a similarly oriented real surface and not overlap."):_L("Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."));
+                info->SetInsertionPoint(0);visual->refresh();dialog.Layout();
             };
             operation->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){update();});
             auto select_class=[&](int mode){
@@ -2485,7 +2485,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         _L("Current plate instances")+wxString::Format(": %llu | ",static_cast<unsigned long long>(result.instances))+
                         _L("Unavailable geometry")+wxString::Format(": %llu",static_cast<unsigned long long>(result.unavailable))+
                         (result.limited?wxString(" | ")+_L("Search limited"):wxString{})+(result.evaluated?wxString{}:wxString(" | ")+_L("Review not verified")));
-                    for(const auto& c:result.candidates)list->Append(label(c.upper_instance)+" → "+label(c.lower_instance)+wxString::Format(" | %.3f mm",c.plan.gap));
+                    for(const auto& c:result.candidates)list->Append(label(c.upper_instance)+wxString(L" → ")+label(c.lower_instance)+wxString::Format(" | %.3f mm",c.plan.gap));
                     dialog.Layout();
                 }catch(const std::exception& e){status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
             });
@@ -2511,7 +2511,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 try{
                     auto solid=replay_solid(index);
                     if(!solid.empty()){
-                        details->AppendText("\n"+_L("Reverified closed solid volume")+wxString::Format(": %.4f mm³",solid.volume()));
+                        details->AppendText("\n"+_L("Reverified closed solid volume")+wxString::Format(L": %.4f mm³",solid.volume()));
                         export_solid->Enable();add_link->Enable();
                     }else details->AppendText("\n"+_L("Exact candidate no longer verified."));
                 }catch(const std::exception& e){details->AppendText("\n"+resin_ui::localize_diagnostic(e.what()));}
@@ -2633,8 +2633,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             wxDialog dialog(this,wxID_ANY,_L("Individual support base sizes"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-base-sizes-dialog");
             auto* layout=new wxBoxSizer(wxVERTICAL);
-            auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Resize or change the cross-section of one actual ground-facing pedestal, 50–150%. A square uses the nominal diameter as its side length. Its physical position and top size stay unchanged. All square corners or enlarged geometry are checked against actual model/support geometry; blocked requests retain the round nominal base. Verify printing strength separately."));
-            note->Wrap(FromDIP(570));layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* note=new wxTextCtrl(&dialog,wxID_ANY,_L("Resize or change the cross-section of one actual ground-facing pedestal, 50–150%. A square uses the nominal diameter as its side length. Its physical position and top size stay unchanged. All square corners or enlarged geometry are checked against actual model/support geometry; blocked requests retain the round nominal base. Verify printing strength separately."),wxDefaultPosition,FromDIP(wxSize(460,74)),wxTE_MULTILINE|wxTE_READONLY|wxTE_WORDWRAP);
+            layout->Add(note,0,wxEXPAND|wxALL,FromDIP(8));
             auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Verified generated bases")+wxString::Format(": %llu | %llu/%llu",static_cast<unsigned long long>(report.bases.size()),static_cast<unsigned long long>(report.applied),static_cast<unsigned long long>(report.requested))+(report.limited?wxString(" | ")+_L("Review limited"):wxString{})+
                 (report.applied!=report.requested?wxString(" | ")+_L("Blocked requests keep nominal base geometry."):wxString{}));
             status->SetName("entropy-sla-base-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(8));
@@ -2688,14 +2688,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const int bh=int(std::llround(boss_height->GetValue()*100.)),bd=bh?int(std::llround(boss_diameter->GetValue()*100.)):0;
                 const bool valid=d>=std::max(b->top_diameter,b->pillar_diameter)&&h>=.1&&(bh==0||(bh>=10&&bh<=1000&&(bd==0||(bd>=10&&bd<=3000))));
                 apply->Enable(valid&&(diameter->GetValue()!=prev_d||height->GetValue()!=prev_h||shape->GetSelection()!=old_shape||bh!=(saved?saved->boss_height_cmm:0)||bd!=(saved?saved->boss_diameter_cmm:0)));
-                preview->SetLabel(valid?_L("Requested base size (preview only)")+(shape->GetSelection()==1?wxString(" | ")+_L("Square side")+wxString::Format(": %.3f × %.3f mm",d,h):wxString::Format(": Ø %.3f × %.3f mm",d,h)):_L("Requested base is narrower than the actual pillar or too short."));
-                if(valid&&bh)preview->SetLabel(preview->GetLabel()+wxString(" | ")+_L("Requested boss")+wxString::Format(": Ø %.3f × %.3f mm",bd?bd/100.:d,bh/100.));
+                preview->SetLabel(valid?_L("Requested base size (preview only)")+(shape->GetSelection()==1?wxString(" | ")+_L("Square side")+wxString::Format(L": %.3f × %.3f mm",d,h):wxString::Format(L": Ø %.3f × %.3f mm",d,h)):_L("Requested base is narrower than the actual pillar or too short."));
+                if(valid&&bh)preview->SetLabel(preview->GetLabel()+wxString(" | ")+_L("Requested boss")+wxString::Format(L": Ø %.3f × %.3f mm",bd?bd/100.:d,bh/100.));
             };
             auto load=[&](){
                 const auto* b=selected();if(!b){dimensions->SetLabel(wxEmptyString);update();return;}
-                dimensions->SetLabel(_L("Generated nominal")+wxString::Format(": Ø %.3f × %.3f mm",b->nominal_diameter,b->nominal_height)+
-                    " | "+_L("Actual generated")+(b->actual_square?wxString(" | ")+_L("Square side")+wxString::Format(": %.3f × %.3f mm",b->actual_diameter,b->actual_height):wxString::Format(": Ø %.3f × %.3f mm",b->actual_diameter,b->actual_height))+
-                    "\n"+_L("Pillar diameter")+wxString::Format(": %.3f mm",b->pillar_diameter)+" | "+_L("Actual generated boss")+wxString::Format(": Ø %.3f × %.3f mm",b->boss_diameter,b->boss_height));
+                dimensions->SetLabel(_L("Generated nominal")+wxString::Format(L": Ø %.3f × %.3f mm",b->nominal_diameter,b->nominal_height)+
+                    " | "+_L("Actual generated")+(b->actual_square?wxString(" | ")+_L("Square side")+wxString::Format(L": %.3f × %.3f mm",b->actual_diameter,b->actual_height):wxString::Format(L": Ø %.3f × %.3f mm",b->actual_diameter,b->actual_height))+
+                    "\n"+_L("Pillar diameter")+wxString::Format(": %.3f mm",b->pillar_diameter)+" | "+_L("Actual generated boss")+wxString::Format(L": Ø %.3f × %.3f mm",b->boss_diameter,b->boss_height));
                 const auto* r=current_request(b->axis);diameter->SetValue(r&&r->base_diameter_percent?r->base_diameter_percent:100);height->SetValue(r&&r->base_height_percent?r->base_height_percent:100);shape->SetSelection(r?r->base_shape:0);boss_height->SetValue(r?r->boss_height_cmm/100.:0.);boss_diameter->SetValue(r?r->boss_diameter_cmm/100.:0.);update();
             };
             select->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){load();});shape->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){update();});diameter->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){update();});height->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){update();});
@@ -2856,7 +2856,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto load=[&](){
                 const auto* c=selected();if(!c){actual->SetLabel(wxEmptyString);width->ChangeValue(wxEmptyString);update();return;}
                 const auto& h=c->head;
-                actual->SetLabel(_L("Actual generated")+wxString::Format(": Ø %.3f / %.3f mm | ",h.front_diameter,h.back_diameter)+
+                actual->SetLabel(_L("Actual generated")+wxString::Format(L": Ø %.3f / %.3f mm | ",h.front_diameter,h.back_diameter)+
                     _L("Head connecting width")+wxString::Format(": %.3f mm | ",h.width)+_L("Head penetration")+wxString::Format(": %.3f mm\n",h.penetration)+
                     _L("Actual exposed head length")+wxString::Format(": %.3f mm | ",h.exposed_length)+(h.tip_shape>=0&&h.tip_shape<int(tip_shape->GetCount())?tip_shape->GetString(h.tip_shape):_L("Native round tip"))+"\n"+
                     _L("Actual connecting diameters (nominal)") + wxString::Format(": %.3f / %.3f (%.3f / %.3f) mm",h.connector_lower,h.connector_upper,h.connector_lower_max,h.connector_upper_max));
@@ -3481,7 +3481,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             help->Wrap(FromDIP(480)); layout->Add(help,0,wxEXPAND|wxALL,FromDIP(8));
             wxArrayString labels;
             for (size_t i=0;i<holes.size();++i)
-                labels.Add(wxString::Format("%llu | Ø %.2f > %.2f mm | L %.2f mm",static_cast<unsigned long long>(i+1),2.*holes[i].radius,2.*holes[i].inner_radius(),holes[i].height));
+                labels.Add(wxString::Format(L"%llu | Ø %.2f > %.2f mm | L %.2f mm",static_cast<unsigned long long>(i+1),2.*holes[i].radius,2.*holes[i].inner_radius(),holes[i].height));
             auto* list=new wxCheckListBox(&dialog,wxID_ANY,wxDefaultPosition,wxDefaultSize,labels);
             list->SetName("entropy-sla-drain-plug-selection");
             for (size_t i=0;i<holes.size();++i) list->Check(unsigned(i),!holes[i].failed);
@@ -3877,9 +3877,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(overlap.limited)value+=_L("Selected meshes exceed the exact overlap work limit.")+"\n";
                     else if(!overlap.valid)value+=_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified.")+"\n";
                     else{
-                        value+=_L("First closed solid volume")+wxString::Format(": %.4f mm³\n",overlap.first_volume_mm3);
-                        value+=_L("Second closed solid volume")+wxString::Format(": %.4f mm³\n",overlap.second_volume_mm3);
-                        value+=_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³\n",overlap.overlap_volume_mm3);
+                        value+=_L("First closed solid volume")+wxString::Format(L": %.4f mm³\n",overlap.first_volume_mm3);
+                        value+=_L("Second closed solid volume")+wxString::Format(L": %.4f mm³\n",overlap.second_volume_mm3);
+                        value+=_L("Validated solid intersection volume")+wxString::Format(L": %.4f mm³\n",overlap.overlap_volume_mm3);
                     }
                     value+=_L("Native mesh resolution is preserved. Intended support joints may overlap; this does not verify structural strength.");
                     member_detail->SetValue(value);
@@ -3922,9 +3922,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(exact.limited)value+=_L("Selected meshes exceed the exact overlap work limit.")+"\n";
                     else if(!exact.valid)value+=_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified.")+"\n";
                     else{
-                        value+=_L("First closed solid volume")+wxString::Format(": %.4f mm³\n",exact.first_volume_mm3);
-                        value+=_L("Second closed solid volume")+wxString::Format(": %.4f mm³\n",exact.second_volume_mm3);
-                        value+=_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³\n",exact.overlap_volume_mm3);
+                        value+=_L("First closed solid volume")+wxString::Format(L": %.4f mm³\n",exact.first_volume_mm3);
+                        value+=_L("Second closed solid volume")+wxString::Format(L": %.4f mm³\n",exact.second_volume_mm3);
+                        value+=_L("Validated solid intersection volume")+wxString::Format(L": %.4f mm³\n",exact.overlap_volume_mm3);
                     }
                     value+=_L("Native mesh resolution is preserved. Intended support joints may overlap; this does not verify structural strength.");
                     member_detail->SetValue(value);
@@ -4099,7 +4099,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     row(_L("Stored manual branch anchors protected"),plan.protected_branches);
                     row(_L("Recommended redundant brace removals"),plan.recommended.size());
                     if(plan.limited||plan.unverified)value+=_L("Exact review incomplete. Unverified and unchecked pairs are not classified as clear.")+"\n";
-                    for(const auto& r:plan.recommended)value+=wxString::Format("#%llu | %.4f mm³\n",static_cast<unsigned long long>(r.source_index+1),r.overlap_volume_mm3);
+                    for(const auto& r:plan.recommended)value+=wxString::Format(L"#%llu | %.4f mm³\n",static_cast<unsigned long long>(r.source_index+1),r.overlap_volume_mm3);
                     value+=_L("Only automatic braces with verified positive model overlap and a separate model-clear automatic connection on the same pillars are suggested. This is not a structural strength guarantee.");
                     details->SetValue(message+value);details->ShowPosition(details->GetLastPosition());
                     apply_repair->Enable(!plan.recommended.empty());
@@ -4225,6 +4225,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     return cascades[size_t(op-first_move)].root;
                 };
                 operation->SetSelection(available_pillars.size()>=2?0:1);
+                operation->SetMinSize(FromDIP(wxSize(240,-1)));
                 parameter_box->Add(operation,0,wxEXPAND|wxALL,FromDIP(8));
                 auto* dependency_summary=new wxStaticText(parameter_viewport,wxID_ANY,_L("Verified support dependencies")+wxString::Format(": %llu | %llu / %llu",
                     static_cast<unsigned long long>(dependency_graph.verified_edges),static_cast<unsigned long long>(dependency_graph.verified_outputs),static_cast<unsigned long long>(manual_links.size()))+
@@ -4241,6 +4242,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     first->Append(row.label,new wxStringClientData(axis_token));second->Append(row.label,new wxStringClientData(axis_token));
                 }
                 if(available_pillars.size()>=2){first->SetSelection(0);second->SetSelection(1);}
+                first->SetMinSize(FromDIP(wxSize(180,-1)));second->SetMinSize(FromDIP(wxSize(180,-1)));
                 grid->Add(new wxStaticText(parameter_viewport,wxID_ANY,_L("First generated support member")),0,wxALIGN_CENTER_VERTICAL);
                 grid->Add(first,1,wxEXPAND);
                 auto* first_height=new wxTextCtrl(parameter_viewport,wxID_ANY,"23");first_height->SetName("entropy-sla-manual-first-height");
@@ -4268,15 +4270,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto* joint_x=new wxTextCtrl(parameter_viewport,wxID_ANY,"0");joint_x->SetName("entropy-sla-manual-joint-x");
                 auto* joint_y=new wxTextCtrl(parameter_viewport,wxID_ANY,"0");joint_y->SetName("entropy-sla-manual-joint-y");
                 auto* joint_z=new wxTextCtrl(parameter_viewport,wxID_ANY,"0");joint_z->SetName("entropy-sla-manual-joint-z");
-                for(auto* field:{joint_x,joint_y,joint_z})offsets->Add(field,1,wxEXPAND|wxRIGHT,FromDIP(4));
+                for(auto* field:{joint_x,joint_y,joint_z}){field->SetMinSize(FromDIP(wxSize(54,-1)));offsets->Add(field,1,wxEXPAND|wxRIGHT,FromDIP(4));}
                 grid->Add(offsets,1,wxEXPAND);
                 parameter_box->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
-                auto* joint_hint=new wxStaticText(parameter_viewport,wxID_ANY,_L("A split uses two actual pillars, one intermediate native junction and two downward rods. Joint offsets are in print coordinates. Set position and offsets to zero to merge back to a straight connection. Every section must pass clearance; review the generated count."));
-                joint_hint->Wrap(FromDIP(wide_manual?450:600));parameter_box->Add(joint_hint,0,wxEXPAND|wxALL,FromDIP(4));
-                auto* series_hint=new wxStaticText(parameter_viewport,wxID_ANY,_L("New links can repeat up or down along both pillars. All planned links must fit, clear the model and stay separated before saving. Actual generation still verifies each link."));
-                series_hint->Wrap(FromDIP(wide_manual?450:550));parameter_box->Add(series_hint,0,wxEXPAND|wxALL,FromDIP(8));
-                auto* hint=new wxStaticText(parameter_viewport,wxID_ANY,_L("Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."));
-                hint->Wrap(FromDIP(wide_manual?450:550));parameter_box->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
+                auto* joint_hint=new wxTextCtrl(parameter_viewport,wxID_ANY,_L("A split uses two actual pillars, one intermediate native junction and two downward rods. Joint offsets are in print coordinates. Set position and offsets to zero to merge back to a straight connection. Every section must pass clearance; review the generated count."),wxDefaultPosition,FromDIP(wxSize(240,76)),wxTE_MULTILINE|wxTE_READONLY|wxTE_WORDWRAP);
+                parameter_box->Add(joint_hint,0,wxEXPAND|wxALL,FromDIP(4));
+                auto* series_hint=new wxTextCtrl(parameter_viewport,wxID_ANY,_L("New links can repeat up or down along both pillars. All planned links must fit, clear the model and stay separated before saving. Actual generation still verifies each link."),wxDefaultPosition,FromDIP(wxSize(240,64)),wxTE_MULTILINE|wxTE_READONLY|wxTE_WORDWRAP);
+                parameter_box->Add(series_hint,0,wxEXPAND|wxALL,FromDIP(4));
+                auto* hint=new wxTextCtrl(parameter_viewport,wxID_ANY,_L("Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."),wxDefaultPosition,FromDIP(wxSize(240,84)),wxTE_MULTILINE|wxTE_READONLY|wxTE_WORDWRAP);
+                parameter_box->Add(hint,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* scale_subtree=new wxCheckBox(parameter_viewport,wxID_ANY,_L("Scale descendant diameters with selected subtree root"));
                 scale_subtree->SetName("entropy-sla-manual-scale-descendants");scale_subtree->SetValue(false);
                 parameter_box->Add(scale_subtree,0,wxALL|wxEXPAND,FromDIP(4));
@@ -4371,7 +4373,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             if(reparent->GetValue())detail+=_L("Verified manual parent replaced; descendants remapped without cycles.")+"\n";
                             if(reanchor->GetValue()||reparent->GetValue())detail+=_L("External re-anchoring may reposition descendant attachments along their same physical anchors to remain clear. Review the actual preview and maximum adjustment before applying.")+"\n";
                             detail+=_L("Complete verified subtree rod preview")+wxString::Format(": %llu\n",static_cast<unsigned long long>(subtree.preview_rods.size()));
-                            for(const auto& rod:subtree.preview_rods){detail+=wxString::Format("#%llu | %.3f → %.3f mm | Ø %.3f → %.3f mm\n",
+                            for(const auto& rod:subtree.preview_rods){detail+=wxString::Format(L"#%llu | %.3f → %.3f mm | Ø %.3f → %.3f mm\n",
                                 static_cast<unsigned long long>(rod.request_index+1),(rod.before.end-rod.before.start).norm(),(rod.after.end-rod.after.start).norm(),2.*rod.before.start_radius,2.*rod.after.start_radius);}
                             detail+=_L("XY / XZ projections: gray original rods, cyan selected request, magenta descendants.")+"\n";
 
@@ -4383,7 +4385,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
                         for(size_t i=0;i<report.sections.size();++i){
                             const auto& leg=report.sections[i];const Vec3d delta=leg.end-leg.start;
-                            detail+=wxString::Format("#%llu | %.3f mm | %.2f° | Ø %.3f mm | ",static_cast<unsigned long long>(i+1),
+                            detail+=wxString::Format(L"#%llu | %.3f mm | %.2f° | Ø %.3f mm | ",static_cast<unsigned long long>(i+1),
                                 delta.norm(),std::atan2(std::abs(delta.z()),delta.head<2>().norm())*180./std::acos(-1.),2.*leg.start_radius)+
                                 (report.model_clear_by_section[i]?_L("Envelope clear"):_L("Envelope obstructed"))+"\n";
                         }
@@ -5807,7 +5809,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         value+="\n"+_L("Sampled bore free-region connectivity (positive area, increasing records)")+"\n";
                         for(const auto& hole:report.holes){const auto& c=hole.connectivity;value+=wxString::Format("#%llu: ",static_cast<unsigned long long>(hole.hole_index));
                             if(!c.evaluated)value+=_L("Not verified (missing or insufficient sampled records)")+wxString::Format("; %llu\n",static_cast<unsigned long long>(c.gaps));
-                            else if(c.continuous)value+=_L("Continuous sampled passage")+wxString::Format(" | %llu–%llu | %.3f mm²\n",static_cast<unsigned long long>(c.first_record),static_cast<unsigned long long>(c.last_record),c.minimum_transition_mm2);
+                            else if(c.continuous)value+=_L("Continuous sampled passage")+wxString::Format(L" | %llu–%llu | %.3f mm²\n",static_cast<unsigned long long>(c.first_record),static_cast<unsigned long long>(c.last_record),c.minimum_transition_mm2);
                             else value+=_L("No monotone sampled passage")+wxString::Format(" | %llu\n",static_cast<unsigned long long>(c.first_unreachable_record));}
                         value+=_L("Only sampled internal core connectivity, not exterior vent, liquid flow or print guarantee.")+"\n";
                     }
@@ -5820,7 +5822,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         };
                         peak(_L("Model residual peak"),hole.model_peak,hole.model_peak.model_area_mm2);
                         peak(_L("Support/raft residual peak"),hole.support_peak,hole.support_peak.support_area_mm2);
-                        if(!hole.samples.empty())value+=_L("Sampled native records (first to last)")+wxString::Format(": %llu–%llu, Z %.3f–%.3f mm\n",static_cast<unsigned long long>(hole.samples.front().slice_record),static_cast<unsigned long long>(hole.samples.back().slice_record),hole.samples.front().z_mm,hole.samples.back().z_mm);
+                        if(!hole.samples.empty())value+=_L("Sampled native records (first to last)")+wxString::Format(L": %llu–%llu, Z %.3f–%.3f mm\n",static_cast<unsigned long long>(hole.samples.front().slice_record),static_cast<unsigned long long>(hole.samples.back().slice_record),hole.samples.front().z_mm,hole.samples.back().z_mm);
                         if(record){
                             const auto& section=report.section;
                             if(section.hole_index!=selected||section.sample.slice_record!=record||section.core.empty()){
@@ -6008,8 +6010,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         else{
                             count(_L("Selected enclosed component"),report.selected_cavity);count(_L("Selected enclosed cavity layers"),report.selected_cavity_layers);
                             message+=_L("Selected cavity first / last model layer")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(report.selected_cavity_first_layer),static_cast<unsigned long long>(report.selected_cavity_last_layer));
-                            message+=_L("Selected cavity peak layer and area")+wxString::Format(": %llu | %.3f mm²\n",static_cast<unsigned long long>(report.selected_cavity_peak_layer),report.selected_cavity_peak_area_mm2);
-                            if(report.selected_cavity_layer)message+=_L("Selected cavity section layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²\n",static_cast<unsigned long long>(report.selected_cavity_layer),report.selected_cavity_z_mm,report.selected_cavity_area_mm2);
+                            message+=_L("Selected cavity peak layer and area")+wxString::Format(L": %llu | %.3f mm²\n",static_cast<unsigned long long>(report.selected_cavity_peak_layer),report.selected_cavity_peak_area_mm2);
+                            if(report.selected_cavity_layer)message+=_L("Selected cavity section layer, Z and area")+wxString::Format(L": %llu | %.3f mm | %.3f mm²\n",static_cast<unsigned long long>(report.selected_cavity_layer),report.selected_cavity_z_mm,report.selected_cavity_area_mm2);
                             else message+=_L("Requested model layer is out of range; no outline shown.")+"\n";
                             count(_L("Selected cavity section outlines"),report.selected_cavity_outlines.size());if(report.selected_cavity_outline_limited)message+=_L("Selected cavity section omitted by the display budget; area remains exact.")+"\n";
                             const auto& path=report.selected_cavity_wall_path;
@@ -6031,7 +6033,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                         message+=_L("Actual 3D material crossing length")+wxString::Format(": %.3f mm\n",ray.wall_mm);
                                         message+=_L("Actual outer surface XYZ")+wxString::Format(": %.3f, %.3f, %.3f mm\n",ray.entry.x(),ray.entry.y(),ray.entry.z());
                                         message+=_L("Actual cavity surface XYZ")+wxString::Format(": %.3f, %.3f, %.3f mm\n",ray.exit.x(),ray.exit.y(),ray.exit.z());
-                                        message+=_L("Axis angle to original inward normal")+wxString::Format(": %.3f°\n",ray.angle_deg);
+                                        message+=_L("Axis angle to original inward normal")+wxString::Format(L": %.3f°\n",ray.angle_deg);
                                         message+=(ray.axis_eligible?_L("Centerline axis is within the existing drain tilt range."):_L("Centerline axis is outside the existing drain tilt range."))+"\n";
                                     }else if(ray.geometry_unavailable)message+=_L("Current native shell geometry is unavailable; no solid fallback is assumed.")+"\n";
                                     else if(ray.limited)message+=_L("3D wall verification reached its mesh or ray limit.")+"\n";
@@ -6048,10 +6050,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                             const auto& solid=report.selected_cavity_bore_solid;
                                             message+=_L("Actual shell solid bore review")+"\n";
                                             if(solid.valid){
-                                                message+=_L("Inscribed polygon material volume")+wxString::Format(": %.3f mm³\n",solid.inscribed_material_mm3);
-                                                message+=_L("Circumscribed polygon material volume")+wxString::Format(": %.3f mm³\n",solid.circumscribed_material_mm3);
-                                                message+=_L("Outer cap slab")+": "+(solid.outer_cap_clear?_L("Verified empty"):_L("Actual material overlap"))+wxString::Format(" (%.3f mm³)\n",solid.outer_cap_overlap_mm3);
-                                                message+=_L("Inner cap slab")+": "+(solid.inner_cap_clear?_L("Verified empty"):_L("Actual material overlap"))+wxString::Format(" (%.3f mm³)\n",solid.inner_cap_overlap_mm3);
+                                                message+=_L("Inscribed polygon material volume")+wxString::Format(L": %.3f mm³\n",solid.inscribed_material_mm3);
+                                                message+=_L("Circumscribed polygon material volume")+wxString::Format(L": %.3f mm³\n",solid.circumscribed_material_mm3);
+                                                message+=_L("Outer cap slab")+": "+(solid.outer_cap_clear?_L("Verified empty"):_L("Actual material overlap"))+wxString::Format(L" (%.3f mm³)\n",solid.outer_cap_overlap_mm3);
+                                                message+=_L("Inner cap slab")+": "+(solid.inner_cap_clear?_L("Verified empty"):_L("Actual material overlap"))+wxString::Format(L" (%.3f mm³)\n",solid.inner_cap_overlap_mm3);
                                             }else message+=_L("Actual shell solid intersection unverified")+"\n";
                                             if(solid.limited)message+=_L("Solid bore review exceeded its mesh limit.")+"\n";
                                             message+=_L("Polygonal volumes and end slabs are actual solid intersections, not a fluid-flow or complete wall-breakthrough guarantee.")+"\n";
@@ -6062,7 +6064,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                                 case SLABoreObstacleStatus::Disabled:state=_L("Disabled");break;
                                                 case SLABoreObstacleStatus::Unavailable:state=_L("Enabled, geometry not ready");break;
                                                 case SLABoreObstacleStatus::Separated:state=_L("Conservative envelope separated");break;
-                                                case SLABoreObstacleStatus::EnvelopeOverlap:state=_L("Conservative envelope overlap")+wxString::Format(" (%.3f mm³)",member.overlap_mm3);break;
+                                                case SLABoreObstacleStatus::EnvelopeOverlap:state=_L("Conservative envelope overlap")+wxString::Format(L" (%.3f mm³)",member.overlap_mm3);break;
                                                 default:state=_L("Unverified solid intersection");break;
                                                 }
                                                 message+=label+": "+state+"\n";
@@ -6110,20 +6112,20 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     if(report.vent_area_threshold_mm2>0.){
                         message+="\n"+_L("Restricted inter-layer vent opening analysis")+"\n";
-                        message+=_L("Minimum connected opening area")+wxString::Format(": %.3f mm²\n",report.vent_area_threshold_mm2);
+                        message+=_L("Minimum connected opening area")+wxString::Format(L": %.3f mm²\n",report.vent_area_threshold_mm2);
                         count(_L("Restricted but geometrically open sections"),report.restricted_vent_sections);
                         count(_L("Restricted passage groups"),report.restricted_vent_components);
-                        message+=_L("Restricted interior volume")+wxString::Format(": %.3f mm³\n",report.restricted_vent_volume_mm3);
+                        message+=_L("Restricted interior volume")+wxString::Format(L": %.3f mm³\n",report.restricted_vent_volume_mm3);
                         count(_L("Affected restricted vent layers"),report.restricted_vent_layers);
                         count(_L("Available restricted vent section outlines"),vent_outlines.size());
                         if(requested_layer&&report.restricted_vent_selected_layer)
-                            message+=_L("Selected restricted vent layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²\n",
+                            message+=_L("Selected restricted vent layer, Z and area")+wxString::Format(L": %llu | %.3f mm | %.3f mm²\n",
                                 static_cast<unsigned long long>(report.restricted_vent_selected_layer),report.restricted_vent_selected_z_mm,report.restricted_vent_selected_area_mm2);
                         if(requested_layer?report.restricted_vent_selected_limited:report.restricted_vent_peak_limited)
                             message+=_L("The entire restricted vent outline was omitted by the display budget; counts and area are unchanged.")+"\n";
 
                         if(report.restricted_vent_peak_layer)
-                            message+=_L("Peak restricted vent layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²\n",
+                            message+=_L("Peak restricted vent layer, Z and area")+wxString::Format(L": %llu | %.3f mm | %.3f mm²\n",
                                 static_cast<unsigned long long>(report.restricted_vent_peak_layer),report.restricted_vent_peak_z_mm,report.restricted_vent_peak_area_mm2);
                         if(!report.restricted_vent_area_by_layer.empty()){
                             constexpr int w=600,h=90,margin=8,baseline=h-12,columns=w-2*margin;
@@ -6161,7 +6163,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if (report.temporary_pocket_outlines_limited)
                         message+=_L("The entire peak outline was omitted by the display budget; the risk counts and area are unchanged.")+"\n";
                     if (report.temporary_pocket_peak_layer) {
-                        message+=_L("Peak unvented cross-sectional area")+wxString::Format(": %.3f mm²\n",report.temporary_pocket_peak_area_mm2);
+                        message+=_L("Peak unvented cross-sectional area")+wxString::Format(L": %.3f mm²\n",report.temporary_pocket_peak_area_mm2);
                         message+=_L("Peak model layer and Z")+wxString::Format(": %llu | %.3f mm\n",
                             static_cast<unsigned long long>(report.temporary_pocket_peak_layer),report.temporary_pocket_peak_z_mm);
                     }
@@ -6171,7 +6173,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         else {
                             message+=_L("Selected model layer and Z")+wxString::Format(": %llu | %.3f mm\n",
                                 static_cast<unsigned long long>(report.temporary_pocket_selected_layer),report.temporary_pocket_selected_z_mm);
-                            message+=_L("Selected unvented cross-sectional area")+wxString::Format(": %.3f mm²\n",report.temporary_pocket_selected_area_mm2);
+                            message+=_L("Selected unvented cross-sectional area")+wxString::Format(L": %.3f mm²\n",report.temporary_pocket_selected_area_mm2);
                             count(_L("Selected suction pocket outlines"),pocket_outlines.size());
                             if(report.temporary_pocket_selected_limited)
                                 message+=_L("The selected outline was omitted by the display budget; the risk counts and area are unchanged.")+"\n";
@@ -6307,15 +6309,15 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(!report.evaluated){detail->SetValue(report.limited?_L("Candidate comparison reached its work limit."):_L("Native candidate comparison is unverified."));return;}
                 wxString value=_L("Actual placed candidate review")+wxString::Format(": #%llu\n",static_cast<unsigned long long>(report.hole_index));
                 value+=_L("Enclosed components before / after")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(report.before_components),static_cast<unsigned long long>(report.after_components));
-                value+=_L("Enclosed void volume before / after")+wxString::Format(": %.3f / %.3f mm³\n",report.before_enclosed_volume_mm3,report.after_enclosed_volume_mm3);
+                value+=_L("Enclosed void volume before / after")+wxString::Format(L": %.3f / %.3f mm³\n",report.before_enclosed_volume_mm3,report.after_enclosed_volume_mm3);
                 value+=_L("Affected shared model copies")+wxString::Format(": %llu\n",static_cast<unsigned long long>(report.affected_instances));
                 value+=_L("Source model bottom Z change")+wxString::Format(": %.3f mm\n",report.source_bottom_z_delta_mm);
                 if(std::abs(report.source_bottom_z_delta_mm)>.002)value+=_L("Source shape is compared relative to its measured bottom Z; absolute height changed. The observed cavity comparison is not a hole-only causation proof.")+"\n";
                 value+=_L("Source triangle winding changes")+wxString::Format(": %llu\n",static_cast<unsigned long long>(report.source_winding_changes));
                 if(report.source_winding_changes)value+=_L("Source surface positions and signed-volume magnitude match despite winding normalization. The before/after slice counts are observed, not proof of hole-only causation.")+"\n";
-                value+=_L("Original sampled bore core volume")+wxString::Format(": %.3f mm³\n",report.original_core_mm3);
-                value+=_L("Model sampled bore residual")+wxString::Format(": %.3f mm³\n",report.model_residual_mm3);
-                value+=_L("Support and pad sampled bore residual")+wxString::Format(": %.3f mm³\n",report.support_residual_mm3);
+                value+=_L("Original sampled bore core volume")+wxString::Format(L": %.3f mm³\n",report.original_core_mm3);
+                value+=_L("Model sampled bore residual")+wxString::Format(L": %.3f mm³\n",report.model_residual_mm3);
+                value+=_L("Support and pad sampled bore residual")+wxString::Format(L": %.3f mm³\n",report.support_residual_mm3);
                 value+=_L("Sampled bore connectivity")+": "+(report.connectivity.evaluated?(report.connectivity.continuous?_L("Continuous sampled passage"):_L("No monotone sampled passage")):_L("Not verified (missing or insufficient sampled records)"))+"\n";
                 value+=_L("Comparison uses actual native slices and the saved source baseline. Cavity counts are whole-model; core sampling and connectivity do not prove physical drain flow.");
                 detail->SetValue(value);
@@ -6435,11 +6437,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             message+=_L("Model resin volume")+wxString::Format(": %.3f mL\n",report.model_volume_mm3/1000.);
             message+=_L("Support and pad resin volume")+wxString::Format(": %.3f mL\n",report.support_pad_volume_mm3/1000.);
             message+=_L("Total estimated resin volume")+wxString::Format(": %.3f mL\n",(report.model_volume_mm3+report.support_pad_volume_mm3)/1000.);
-            message+=_L("Peak merged layer area")+wxString::Format(": %.3f mm²\n",report.peak_area_mm2);
-            message+=_L("Island area threshold")+wxString::Format(": %.3f mm²\n",report.min_island_area_mm2);
+            message+=_L("Peak merged layer area")+wxString::Format(L": %.3f mm²\n",report.peak_area_mm2);
+            message+=_L("Island area threshold")+wxString::Format(L": %.3f mm²\n",report.min_island_area_mm2);
             count(_L("Layers with islands"),report.affected_layers);
             count(_L("Disconnected regions"),report.disconnected_regions);
-            message+=_L("Total disconnected area")+wxString::Format(": %.3f mm²\n",report.disconnected_area_mm2);
+            message+=_L("Total disconnected area")+wxString::Format(L": %.3f mm²\n",report.disconnected_area_mm2);
             message+="\n"+_L("Estimates use completed slice geometry. Resin waste and actual printer timings are not included. This report is not a printer file.");
             wxDialog dialog(this,wxID_ANY,_L("SLA print report"),wxDefaultPosition,
                 FromDIP(wxSize(580,480)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
@@ -6549,11 +6551,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(after.invalid||after.limited){detail->SetValue(message+"\n"+_L("After-repair reachability incomplete; no partial comparison."));return;}
                     wxString text="\n\n"+_L("Actual before/after support repair slice comparison")+"\n";
                     text+=_L("Applied contacts verified in completed slice")+wxString::Format(": %llu\n",static_cast<unsigned long long>(prior.contacts));
-                    auto row=[&](const wxString& label,size_t a,size_t b){text+=label+wxString::Format(": %llu → %llu\n",static_cast<unsigned long long>(a),static_cast<unsigned long long>(b));};
+                    auto row=[&](const wxString& label,size_t a,size_t b){text+=label+wxString::Format(L": %llu → %llu\n",static_cast<unsigned long long>(a),static_cast<unsigned long long>(b));};
                     row(_L("Disconnected regions before → after"),prior.before_islands,after_islands.disconnected_regions);
                     row(_L("Inherited unlinked regions before → after"),prior.before_merged.inherited_unlinked_regions,after.inherited_unlinked_regions);
                     row(_L("All unlinked regions before → after"),prior.before_merged.unlinked_regions,after.unlinked_regions);
-                    text+=_L("Unlinked merged slice volume before → after")+wxString::Format(": %.3f → %.3f mm³\n",prior.before_merged.unlinked_volume_mm3,after.unlinked_volume_mm3);
+                    text+=_L("Unlinked merged slice volume before → after")+wxString::Format(L": %.3f → %.3f mm³\n",prior.before_merged.unlinked_volume_mm3,after.unlinked_volume_mm3);
                     text+=_L("Comparison uses verified saved contact lists and completed native slices. Other changes after repair can affect results; not a causal or physical print guarantee.");detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
                 }catch(const std::exception& e){detail->SetValue(message+"\n"+resin_ui::localize_diagnostic(e.what()));}
             });
@@ -6578,9 +6580,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(result.limited)text+=_L("Selected meshes exceed the exact overlap work limit.")+"\n";
                     else if(!result.valid)text+=_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified.")+"\n";
                     else{
-                        text+=_L("First closed solid volume")+wxString::Format(": %.4f mm³\n",result.first_volume_mm3);
-                        text+=_L("Second closed solid volume")+wxString::Format(": %.4f mm³\n",result.second_volume_mm3);
-                        text+=_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³\n",result.overlap_volume_mm3);
+                        text+=_L("First closed solid volume")+wxString::Format(L": %.4f mm³\n",result.first_volume_mm3);
+                        text+=_L("Second closed solid volume")+wxString::Format(L": %.4f mm³\n",result.second_volume_mm3);
+                        text+=_L("Validated solid intersection volume")+wxString::Format(L": %.4f mm³\n",result.overlap_volume_mm3);
                     }
                     text+=_L("Uses actual native printed meshes in their shared plate coordinates, without changing the project. Intended support penetration may overlap, and an unverified result is not zero.");
                     detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
@@ -6614,7 +6616,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     };
                     for(const auto& f:result.findings){
                         text+=label(f.first)+"  ↔  "+label(f.second)+" | ";
-                        if(f.verified)text+=wxString::Format("%.4f mm³",f.overlap_volume_mm3);
+                        if(f.verified)text+=wxString::Format(L"%.4f mm³",f.overlap_volume_mm3);
                         else text+=(f.limited?_L("Selected meshes exceed the exact overlap work limit."):_L("Unverified component pairs"));
                         text+="\n";
                     }
@@ -6637,8 +6639,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     row(_L("Instance-layer comparisons"),result.instance_layer_pairs);
                     row(_L("Positive model/support pairs"),result.positive_pairs);
                     row(_L("Model/support overlap layers"),result.affected_layers);
-                    text+=_L("Model/support layer-integrated overlap")+wxString::Format(": %.3f mm³\n",result.overlap_volume_mm3);
-                    text+=_L("Peak model/support overlap area")+wxString::Format(": %.3f mm²\n",result.peak_area_mm2);
+                    text+=_L("Model/support layer-integrated overlap")+wxString::Format(L": %.3f mm³\n",result.overlap_volume_mm3);
+                    text+=_L("Peak model/support overlap area")+wxString::Format(L": %.3f mm²\n",result.peak_area_mm2);
                     if(result.peak_layer){
                         row(_L("Peak model/support overlap layer"),result.peak_layer);
                         inner_peak_layer=result.peak_layer-1;inner_peak->Enable(true);
@@ -6646,7 +6648,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(result.limited||result.invalid)text+=_L("Overlap analysis incomplete. Unchecked layers are not classified.")+"\n";
                     for(size_t i=0;i<std::min<size_t>(200,result.findings.size());++i){
                         const auto& f=result.findings[i];
-                        text+=wxString::Format("%llu | Z %.3f mm | %.3f mm² | %llu\n",static_cast<unsigned long long>(f.layer+1),f.z_mm,f.area_mm2,
+                        text+=wxString::Format(L"%llu | Z %.3f mm | %.3f mm² | %llu\n",static_cast<unsigned long long>(f.layer+1),f.z_mm,f.area_mm2,
                             static_cast<unsigned long long>(f.pairs));
                     }
                     if(result.findings.size()>200)text+=_L("Showing the first 200 affected layers.")+"\n";
@@ -6663,7 +6665,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxString text="\n\n"+_L("Native support/raft reachability from first plate layer")+"\n";
                     auto row=[&](const wxString& label,size_t n){text+=label+wxString::Format(": %llu\n",static_cast<unsigned long long>(n));};
                     row(_L("Support-only reviewed plate layers"),c.checked_layers);row(_L("Support-only instance-layer comparisons"),c.instance_layer_pairs);row(_L("Actual support/raft regions"),c.regions);row(_L("Regions not reached through support alone"),c.unlinked_regions);row(_L("Layers with unlinked support-only regions"),c.affected_layers);
-                    text+=_L("Total support/raft slice volume")+wxString::Format(": %.3f mm³\n",c.volume_mm3)+_L("Unlinked support-only slice volume")+wxString::Format(": %.3f mm³\n",c.unlinked_volume_mm3)+_L("Peak unlinked support-only area")+wxString::Format(": %.3f mm²\n",c.peak_area_mm2);
+                    text+=_L("Total support/raft slice volume")+wxString::Format(L": %.3f mm³\n",c.volume_mm3)+_L("Unlinked support-only slice volume")+wxString::Format(L": %.3f mm³\n",c.unlinked_volume_mm3)+_L("Peak unlinked support-only area")+wxString::Format(L": %.3f mm²\n",c.peak_area_mm2);
                     chain_unlinked_layers=c.unlinked_layers;chain_reachable_layers=c.reachable_layers;chain_reachable->Enable(!chain_reachable_layers.empty());
                     if(c.peak_layer){row(_L("Peak unlinked support-only layer"),c.peak_layer);chain_peak_layer=c.peak_layer-1;chain_peak->Enable(true);}
                     text+=_L("Tracks positive-area reachability through consecutive support/raft sections separately for each physical instance. Model anchors may intentionally connect via model geometry; this is not a defect or strength verdict.");detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
@@ -6679,7 +6681,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     auto row=[&](const wxString& label,size_t n){text+=label+wxString::Format(": %llu\n",static_cast<unsigned long long>(n));};
                     row(_L("Whole-print layers reviewed"),c.checked_layers);row(_L("Actual merged regions reviewed"),c.regions);row(_L("Unlinked merged regions"),c.unlinked_regions);
                     row(_L("Locally isolated regions"),c.locally_isolated_regions);row(_L("Inherited unlinked regions"),c.inherited_unlinked_regions);row(_L("Unlinked merged layers"),c.affected_layers);
-                    text+=_L("Total merged slice volume")+wxString::Format(": %.3f mm³\n",c.volume_mm3)+_L("Unlinked merged slice volume")+wxString::Format(": %.3f mm³\n",c.unlinked_volume_mm3)+_L("Peak unlinked merged area")+wxString::Format(": %.3f mm²\n",c.peak_area_mm2);
+                    text+=_L("Total merged slice volume")+wxString::Format(L": %.3f mm³\n",c.volume_mm3)+_L("Unlinked merged slice volume")+wxString::Format(L": %.3f mm³\n",c.unlinked_volume_mm3)+_L("Peak unlinked merged area")+wxString::Format(L": %.3f mm²\n",c.peak_area_mm2);
                     merged_unlinked_layers=c.affected_layer_indices;merged_inherited_layers=c.inherited_layer_indices;inherited_show->Enable(!merged_inherited_layers.empty());
                     if(c.peak_layer){row(_L("Peak unlinked merged layer"),c.peak_layer);merged_peak_layer=c.peak_layer-1;merged_peak->Enable(true);}
                     text+=_L("Uses actual merged model, support and raft regions. A region can touch the previous layer but inherit an earlier unlinked region. Later geometric reconnection does not prove earlier print success; not a strength verdict.");detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
@@ -6699,7 +6701,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxString text="\n\n"+_L("Verified earliest ancestor of selected inherited layer")+wxString::Format(": %llu\n",static_cast<unsigned long long>(layer));
                     text+=_L("Inherited regions traced")+wxString::Format(": %llu\n",static_cast<unsigned long long>(trace.origins.size()));
                     for(size_t i=0;i<trace.origins.size();++i){const auto& origin=trace.origins[i];source_layers.push_back(origin.source_layer-1);
-                        if(i<200)text+=wxString::Format("#%llu | %llu / #%llu | Z %.3f mm | %.3f / %.3f mm²\n",static_cast<unsigned long long>(i+1),static_cast<unsigned long long>(origin.source_layer),static_cast<unsigned long long>(origin.source_region),origin.source_z_mm,origin.source_area_mm2,origin.current_area_mm2);}
+                        if(i<200)text+=wxString::Format(L"#%llu | %llu / #%llu | Z %.3f mm | %.3f / %.3f mm²\n",static_cast<unsigned long long>(i+1),static_cast<unsigned long long>(origin.source_layer),static_cast<unsigned long long>(origin.source_region),origin.source_z_mm,origin.source_area_mm2,origin.current_area_mm2);}
                     std::sort(source_layers.begin(),source_layers.end());source_layers.erase(std::unique(source_layers.begin(),source_layers.end()),source_layers.end());
                     text+=_L("Earliest source exposure layer")+wxString::Format(": %llu\n",static_cast<unsigned long long>(source_layers.front()+1));
                     text+=_L("Columns: current region, source layer and region, source Z, source/current area. Earliest positive-area ancestor only; later reconnection and physical success are not guaranteed.");origin_jump->Enable(true);origin_repair->Enable(true);origin_all->Enable(source_layers.size()>1&&source_layers.size()<=200);detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
@@ -6728,14 +6730,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     row(_L("Fully disconnected regions"),result.disconnected_regions);
                     row(_L("Weakly connected regions"),result.weak_regions);
                     row(_L("Weak contact layers"),result.affected_layers);
-                    text+=_L("Weak region uncovered area")+wxString::Format(": %.3f mm²\n",result.weak_uncovered_area_mm2);
+                    text+=_L("Weak region uncovered area")+wxString::Format(L": %.3f mm²\n",result.weak_uncovered_area_mm2);
                     if(result.worst_layer){
                         text+=_L("Lowest positive contact ratio")+wxString::Format(": %.2f%%\n",100.*result.minimum_positive_ratio);
                         row(_L("Weakest contact layer"),result.worst_layer);
                         worst_layer=result.worst_layer-1;weak_layers=result.affected_layer_indices;weak_ratio=percent/100.;contact_worst->Enable(true);
                     }
                     for(const auto& f:result.findings){
-                        text+=wxString::Format("%llu | Z %.3f mm | X %.2f Y %.2f | %.3f / %.3f mm² | %.2f%%\n",
+                        text+=wxString::Format(L"%llu | Z %.3f mm | X %.2f Y %.2f | %.3f / %.3f mm² | %.2f%%\n",
                             static_cast<unsigned long long>(f.layer+1),f.z_mm,f.region.center_x_mm,f.region.center_y_mm,
                             f.region.covered_mm2,f.region.area_mm2,100.*f.region.covered_mm2/f.region.area_mm2);
                     }
@@ -6758,8 +6760,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     text+=_L("Checked overlap layers")+wxString::Format(": %llu / %llu\n",
                         static_cast<unsigned long long>(result.checked_layers),static_cast<unsigned long long>(result.total_layers));
                     text+=_L("Layers with positive overlap")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.affected_layers));
-                    text+=_L("Peak overlap area")+wxString::Format(": %.3f mm²\n",result.peak_area_mm2);
-                    text+=_L("Layer-integrated overlap volume")+wxString::Format(": %.3f mm³\n",result.overlap_volume_mm3);
+                    text+=_L("Peak overlap area")+wxString::Format(L": %.3f mm²\n",result.peak_area_mm2);
+                    text+=_L("Layer-integrated overlap volume")+wxString::Format(L": %.3f mm³\n",result.overlap_volume_mm3);
                     if(result.peak_layer) {
                         text+=_L("Peak overlap layer")+wxString::Format(": %llu\n",static_cast<unsigned long long>(result.peak_layer));
                         peak_layer=result.peak_layer-1;peak->Enable(true);
@@ -6767,7 +6769,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(result.limited||result.invalid)text+=_L("Overlap analysis incomplete. Unchecked layers are not classified.")+"\n";
                     for(size_t i=0;i<std::min(size_t(200),result.findings.size());++i) {
                         const auto& f=result.findings[i];
-                        text+=wxString::Format("%llu | Z %.3f mm | %.3f mm² | %llu\n",
+                        text+=wxString::Format(L"%llu | Z %.3f mm | %.3f mm² | %llu\n",
                             static_cast<unsigned long long>(f.layer+1),f.z_mm,f.area_mm2,static_cast<unsigned long long>(f.pairs));
                     }
                     if(result.findings.size()>200)text+=_L("Showing the first 200 affected layers.")+"\n";
@@ -7327,9 +7329,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     preview->SetBitmap(bmp);
                     detail->SetValue(_L("Analyzed layer")+wxString::Format(": %llu, Z %.4f mm\n",static_cast<unsigned long long>(calculated.layer_index+1),calculated.z_mm)+
-                        (calculated.concentric?_L("Concentric inward-offset geometry")+"\n":calculated.grid?_L("Cross-grid angles")+wxString::Format(": %.3f° / %.3f°\n",calculated.angle_degrees,std::fmod(calculated.angle_degrees+90.,180.)):_L("Effective hatch angle")+wxString::Format(": %.3f°\n",calculated.angle_degrees))+
+                        (calculated.concentric?_L("Concentric inward-offset geometry")+"\n":calculated.grid?_L("Cross-grid angles")+wxString::Format(L": %.3f° / %.3f°\n",calculated.angle_degrees,std::fmod(calculated.angle_degrees+90.,180.)):_L("Effective hatch angle")+wxString::Format(L": %.3f°\n",calculated.angle_degrees))+
                         _L("Base / effective spacing and fill density")+wxString::Format(": %.4f / %.4f mm, %.1f%%\n",calculated.base_spacing_mm,calculated.spacing_mm,calculated.density_percent)+
-                        _L("Merged section area")+wxString::Format(": %.4f mm²\n",calculated.area_mm2)+
+                        _L("Merged section area")+wxString::Format(L": %.4f mm²\n",calculated.area_mm2)+
                         _L("Requested / applied contour passes")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(calculated.requested_contour_passes),static_cast<unsigned long long>(calculated.applied_contour_passes))+
                         _L("Contour segments")+wxString::Format(": %llu, %.4f mm\n",static_cast<unsigned long long>(calculated.contours.size()),calculated.contour_length_mm)+
                         (calculated.concentric?_L("Concentric segments"):calculated.grid?_L("Cross-grid segments"):_L("Hatch segments"))+wxString::Format(": %llu, %.4f mm",static_cast<unsigned long long>(calculated.hatches.size()),calculated.hatch_length_mm)+
@@ -7704,9 +7706,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                      }dc.SelectObject(wxNullBitmap);}
                     preview->SetBitmap(geometry);preview_page->FitInside();
                     detail->SetValue(_L("Variable geometry layers")+wxString::Format(": %llu | Z %.3f mm\n",static_cast<unsigned long long>(all.size()),stack->schedule.total_height_mm)+
-                        _L("Selected physical layer")+wxString::Format(": %llu | %.3f – %.3f mm | %.3f mm\n",static_cast<unsigned long long>(idx+1),slab.bottom_mm,slab.top_mm,slab.height_mm)+
-                        _L("Model / support / pad / merged area")+wxString::Format(": %.3f / %.3f / %.3f / %.3f mm²\n",row.model_area_mm2,row.support_area_mm2,row.pad_area_mm2,row.merged_area_mm2)+
-                        _L("Merged geometry volume / peak area")+wxString::Format(": %.3f mm³ / %.3f mm²\n",stack->merged_volume_mm3,stack->peak_area_mm2)+
+                        _L("Selected physical layer")+wxString::Format(L": %llu | %.3f – %.3f mm | %.3f mm\n",static_cast<unsigned long long>(idx+1),slab.bottom_mm,slab.top_mm,slab.height_mm)+
+                        _L("Model / support / pad / merged area")+wxString::Format(L": %.3f / %.3f / %.3f / %.3f mm²\n",row.model_area_mm2,row.support_area_mm2,row.pad_area_mm2,row.merged_area_mm2)+
+                        _L("Merged geometry volume / peak area")+wxString::Format(L": %.3f mm³ / %.3f mm²\n",stack->merged_volume_mm3,stack->peak_area_mm2)+
                         _L("Hatch segments")+wxString::Format(": %llu, %.3f mm",static_cast<unsigned long long>(vector.hatches.size()),vector.hatch_length_mm));
                     vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);scene_preview->Enable(true);offline_plan->Enable(true);work_stats->Enable(true);handoff->Enable(true);arc_draft->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
                 }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);detail->SetValue(resin_ui::localize_diagnostic(e.what()));dialog.Layout();}
@@ -8073,7 +8075,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         }
                         if(!vector.overrides.empty()){
                             out+="\n"+_L("Explicit physical layer ranges")+"\n";
-                            for(const auto& r:vector.overrides)out+=wxString::Format("%llu–%llu | ",static_cast<unsigned long long>(r.first),static_cast<unsigned long long>(r.last))+(r.passes?wxString::Format("%llu",static_cast<unsigned long long>(*r.passes)):_L("Inherit"))+" "+_L("passes")+"\n";
+                            for(const auto& r:vector.overrides)out+=wxString::Format(L"%llu–%llu | ",static_cast<unsigned long long>(r.first),static_cast<unsigned long long>(r.last))+(r.passes?wxString::Format("%llu",static_cast<unsigned long long>(*r.passes)):_L("Inherit"))+" "+_L("passes")+"\n";
                         }
                         if(result.has_segment_profiles){
                             out+="\n"+_L("Short / regular fill segments")+wxString::Format(": %llu / %llu\n",static_cast<unsigned long long>(result.short_segments),static_cast<unsigned long long>(result.regular_segments))+
@@ -8837,7 +8839,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             wxString summary = _L("Layers checked") + wxString::Format(": %llu\n", static_cast<unsigned long long>(report.checked_layers)) +
                 _L("Layers with islands") + wxString::Format(": %llu\n", static_cast<unsigned long long>(report.affected_layers)) +
                 _L("Disconnected regions") + wxString::Format(": %llu\n", static_cast<unsigned long long>(report.disconnected_regions)) +
-                _L("Total disconnected area") + wxString::Format(": %.3f mm²\n", report.disconnected_area_mm2) +
+                _L("Total disconnected area") + wxString::Format(L": %.3f mm²\n", report.disconnected_area_mm2) +
                 _L("Checks model, supports and pad together. Weak but connected regions may still fail in printing.");
             if (report.findings.empty()) {
                 wxMessageBox(summary, _L("Island detection"), wxOK | wxICON_INFORMATION, this);

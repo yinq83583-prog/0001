@@ -446,6 +446,13 @@ static void entropy_capture_gui_fixture(wxWindow* window,const char* label)
     wxString model_path;
     if(!wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model_path)||model_path.empty()||!window||!window->IsShownOnScreen())return;
     try{
+        // Native top-level transparency can briefly expose the parent before
+        // child controls complete their first Windows paint. Force the real
+        // visible window and descendants to paint, then wait one compositor frame.
+        if(auto hwnd=reinterpret_cast<HWND>(window->GetHandle())){
+            ::RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
+            ::GdiFlush();wxMilliSleep(65);
+        }
         window->Update();
         const wxRect original=window->GetScreenRect();
         if(original.width<100||original.height<100)return;
@@ -4113,7 +4120,7 @@ void GUI_App::post_init()
                                         diameter->SetValue(dp);height->SetValue(hp);shape->SetSelection(requested_shape);boss_height->SetValue(bh);boss_diameter->SetValue(bd);
                                         wxCommandEvent choose_shape(wxEVT_CHOICE,shape->GetId());choose_shape.SetEventObject(shape);choose_shape.SetInt(requested_shape);shape->GetEventHandler()->ProcessEvent(choose_shape);
                                         wxCommandEvent change(wxEVT_TEXT,height->GetId());change.SetEventObject(height);height->GetEventHandler()->ProcessEvent(change);
-                                        if(!preview->GetLabel().Contains(_L("Requested base size (preview only)"))){dialog->EndModal(wxID_CANCEL);return;}
+                                        if(!preview->GetLabel().Contains(_L("Requested base size (preview only)"))||!preview->GetLabel().Contains(L"×")||(requested_shape==0&&!preview->GetLabel().Contains(L"Ø"))){dialog->EndModal(wxID_CANCEL);return;}
                                     }
                                     if(!apply->IsEnabled()){dialog->EndModal(wxID_CANCEL);return;}
                                     wxCommandEvent event(wxEVT_BUTTON,apply->GetId());event.SetEventObject(apply);apply->GetEventHandler()->ProcessEvent(event);
@@ -7592,6 +7599,8 @@ void GUI_App::post_init()
                                     auto* edit=dynamic_cast<wxDialog*>(wxWindow::FindWindowByName("entropy-sla-manual-brace-dialog"));
                                     if(!edit)return;
                                 auto* viewport=wxWindow::FindWindowByName("entropy-sla-manual-parameter-viewport",edit);
+                                    auto* joint_z=wxWindow::FindWindowByName("entropy-sla-manual-joint-z",edit);
+                                    if(!viewport||!joint_z||joint_z->GetScreenRect().GetRight()>viewport->GetScreenRect().GetRight()){edit->EndModal(wxID_CANCEL);return;}
                                     auto* ok_button=wxWindow::FindWindowById(wxID_OK,edit);
                                     auto* cancel_button=wxWindow::FindWindowById(wxID_CANCEL,edit);
                                     auto* preview_image=wxWindow::FindWindowByName("entropy-sla-manual-preview-bitmap",edit);
@@ -9278,7 +9287,8 @@ void GUI_App::post_init()
                                 if(!entropy_check_tool_diagram(dialog,"contact-edit","contact editor")){dialog->EndModal(wxID_CANCEL);return;}
                                 auto* list=dynamic_cast<wxCheckListBox*>(wxWindow::FindWindowByName("entropy-sla-contact-list",dialog));
                                 auto* operation=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-contact-operation",dialog));
-                                bool all=list && list->GetCount()==2 && operation && operation->GetCount()==4;
+                                auto* help=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-contact-help",dialog));
+                                bool all=list && list->GetCount()==2 && operation && operation->GetCount()==4 && help && help->IsMultiLine() && help->GetClientSize().y>=dialog->FromDIP(40) && list->GetString(0).Contains(L"•") && list->GetString(1).Contains(L"•");
                                 if(all) {
                                     auto* island=wxWindow::FindWindowByName("entropy-sla-select-island-contacts",dialog);
                                     auto* other=wxWindow::FindWindowByName("entropy-sla-select-other-contacts",dialog);

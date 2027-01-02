@@ -455,13 +455,18 @@ static void entropy_capture_gui_fixture(wxWindow* window,const char* label)
         }
         window->Update();
         const wxRect original=window->GetScreenRect();
-        if(original.width<100||original.height<100)return;
+        const int min_height=window->GetName()=="entropy-resin-tools"?window->FromDIP(30):100;
+        if(original.width<100||original.height<min_height)return;
         const int display=wxDisplay::GetFromWindow(window);
         if(display==wxNOT_FOUND)return;
         wxRect area=original;area.Intersect(wxDisplay(unsigned(display)).GetGeometry());
         // A maximized Windows frame may extend a few invisible border pixels
         // beyond the desktop. Capture only its genuinely visible work area.
-        if(area.width<100||area.height<100||double(area.width)*area.height<.96*double(original.width)*original.height)return;
+        // The ribbon can intentionally be horizontally scrolled or extend
+        // beyond a small desktop. Capture its actual visible pixels only.
+        const bool ribbon_capture=window->GetName()=="entropy-resin-tools";
+        const bool main_capture=std::string_view(label)=="lcd-workspace"||std::string_view(label)=="sla-workspace"||std::string_view(label)=="resin-tools-collapsed";
+        if(area.width<100||area.height<min_height||double(area.width)*area.height<((ribbon_capture||main_capture)?.55:.96)*double(original.width)*original.height)return;
         wxScreenDC screen;wxBitmap bitmap(area.width,area.height,24);wxMemoryDC dc(bitmap);
         const bool copied=screen.IsOk()&&dc.Blit(0,0,area.width,area.height,&screen,area.x,area.y);
         dc.SelectObject(wxNullBitmap);
@@ -10214,8 +10219,19 @@ void GUI_App::post_init()
                     // obscured the tool groups. Each category must expose its native
                     // button children, each with a real rendered icon.
                     {
-                        const std::array<const char*,6> names={"model","supports","design","hollow","inspect","output"};
-                        size_t visual_tools=0;
+                        const std::array<const char*,6> names={"model","hollow","supports","design","inspect","output"};
+                        auto* ribbon_root=wxWindow::FindWindowByName("entropy-resin-tools",mainframe);
+                        auto* nav=wxWindow::FindWindowByName("entropy-resin-category-bar",mainframe);
+                        auto* action_strip=wxWindow::FindWindowByName("entropy-resin-action-bar",mainframe);
+                        if(!ribbon_root||!nav||!action_strip||nav->GetParent()!=ribbon_root||action_strip->GetParent()!=ribbon_root)throw std::runtime_error("Resin workflow navigation and action strip must have separate native viewports");
+                        const std::map<std::string,std::vector<std::string>> expected_order={
+                            {"model",{"entropy-sla-mesh-repair","entropy-sla-orientation-advice","entropy-sla-precise-cut","entropy-sla-solid-boolean","entropy-sla-slice-mode"}},
+                            {"hollow",{"entropy-sla-hollow-action","entropy-sla-main-cavity","entropy-sla-hollow-inspect","entropy-sla-drain-holes","entropy-sla-drain-plugs","entropy-sla-toggle-pad"}},
+                            {"supports",{"entropy-sla-auto-supports","entropy-sla-support-regions","entropy-sla-support-brush","entropy-sla-edit-points","entropy-sla-mini-supports","entropy-sla-cross-mini-review"}},
+                            {"design",{"entropy-resin-parameter-atlas-open","entropy-sla-open-support-parameter-diagram","entropy-sla-branch-profile","entropy-sla-head-widths","entropy-sla-base-sizes","entropy-sla-contact-classes","entropy-sla-solid-classes"}},
+                            {"inspect",{"entropy-sla-plate-preflight","entropy-sla-support-quality","entropy-sla-wall-thickness","entropy-sla-island-check","entropy-sla-island-repair"}},
+                            {"output",{"entropy-sla-laser-workspace","entropy-sla-exposure-export","entropy-sla-print-report","entropy-sla-geometry-export","entropy-sla-ctb-check","entropy-sla-goo-check","entropy-sla-phz-check","entropy-sla-archive-check"}}};
+                        int previous_category=-1;size_t visual_tools=0;
                         for(const char* name:names){
                             auto* category=dynamic_cast<wxButton*>(wxWindow::FindWindowByName(wxString("entropy-resin-category-")+wxString::FromUTF8(name),mainframe));
                             auto* group=wxWindow::FindWindowByName(wxString("entropy-resin-group-")+wxString::FromUTF8(name),mainframe);
@@ -10223,7 +10239,18 @@ void GUI_App::post_init()
                             if(category->IsEnabled()){
                                 wxCommandEvent click(wxEVT_BUTTON,category->GetId());click.SetEventObject(category);category->GetEventHandler()->ProcessEvent(click);
                             }
-                            if(!group->IsShown()||category->IsEnabled())throw std::runtime_error("Resin category selection mismatch");
+                            if(!group->IsShown()||category->IsEnabled()||group->GetParent()!=action_strip||category->GetParent()!=nav||category->GetPosition().x<=previous_category)throw std::runtime_error("Resin category selection or workflow order mismatch");
+                            previous_category=category->GetPosition().x;
+                            std::vector<std::string> actual_order;int previous_right=-1;
+                            for(auto* item:group->GetSizer()->GetChildren()){
+                                auto* control=item->GetWindow();if(!control)throw std::runtime_error("Resin action strip contains a non-native control");
+                                actual_order.push_back(into_u8(control->GetName()));
+                                if(control->IsShown()){
+                                    const auto r=control->GetRect();if(r.x<=previous_right||r.height<control->FromDIP(50))throw std::runtime_error("Resin action tiles overlap or clip");previous_right=r.GetRight();
+                                }
+                            }
+                            if(actual_order!=expected_order.at(name))throw std::runtime_error("Resin action workflow order changed");
+                            const std::string ribbon_label=std::string("ribbon-")+name;entropy_capture_gui_fixture(ribbon_root,ribbon_label.c_str());
                             for(auto* child:group->GetChildren()){
                                 auto* command=dynamic_cast<wxButton*>(child);
                                 if(!command||!command->GetBitmap().IsOk())throw std::runtime_error("Missing native resin action glyph");
@@ -10242,8 +10269,9 @@ void GUI_App::post_init()
                             }
                         }
                         if(visual_tools!=37)throw std::runtime_error("Native resin tool registry count changed");
-                        switch_resin_workspace(false);verify_visibility(false);entropy_capture_gui_fixture(mainframe,"lcd-workspace");
-                        switch_resin_workspace(true);verify_visibility(true);entropy_capture_gui_fixture(mainframe,"sla-workspace");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual fixed category viewport and separate ordered 37 native icon tiles verified";
+                        switch_resin_workspace(false);verify_visibility(false);entropy_capture_gui_fixture(ribbon_root,"lcd-output-ribbon");entropy_capture_gui_fixture(mainframe,"lcd-workspace");
+                        switch_resin_workspace(true);verify_visibility(true);entropy_capture_gui_fixture(ribbon_root,"sla-output-ribbon");entropy_capture_gui_fixture(mainframe,"sla-workspace");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual six resin ribbon categories and 37 native action glyphs verified";
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual Chinese six categories and 37 action captions and tooltips verified";
                         auto* collapse=wxWindow::FindWindowByName("entropy-resin-collapse-tools",mainframe);
@@ -10257,9 +10285,9 @@ void GUI_App::post_init()
                             auto* panel=wxWindow::FindWindowByName(wxString("entropy-resin-group-")+wxString::FromUTF8(name),mainframe);
                             if(!panel||panel->IsShown())throw std::runtime_error("Collapsed resin ribbon still shows an action panel");
                         }
-                        entropy_capture_gui_fixture(mainframe,"resin-tools-collapsed");fold_click();
+                        entropy_capture_gui_fixture(ribbon_root,"resin-tools-collapsed-ribbon");entropy_capture_gui_fixture(mainframe,"resin-tools-collapsed");fold_click();
                         auto* output=wxWindow::FindWindowByName("entropy-resin-group-output",mainframe);
-                        if(!output||!output->IsShown()||ribbon->GetMinSize().y!=expanded_height)throw std::runtime_error("Native resin fold did not restore selected category");
+                        if(!output||!output->IsShown()||!action_strip->IsShown()||ribbon->GetMinSize().y!=expanded_height)throw std::runtime_error("Native resin fold did not restore selected category");
                         verify_visibility(true);
                         const auto light=resin_ui::glyph("supports",24,0),dark=resin_ui::glyph("supports",24,1);
                         const auto one=light.GetBitmap(wxSize(24,24)).ConvertToImage(),two=light.GetBitmap(wxSize(48,48)).ConvertToImage(),inverse=dark.GetBitmap(wxSize(24,24)).ConvertToImage();

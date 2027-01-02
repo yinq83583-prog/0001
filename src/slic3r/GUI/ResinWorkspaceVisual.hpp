@@ -212,6 +212,70 @@ inline void refresh_glyph_tree(wxWindow* window)
     }
     for(auto* child:window->GetChildren())refresh_glyph_tree(child);
 }
+// Precise toolbar geometry for compact controls, without changing the native
+// button handlers or hiding long localized captions. Bitmap positions are
+// native wxWidgets controls (keyboard and focus behavior are preserved).
+inline void size_ribbon_category(wxButton* button)
+{
+    button->SetBitmapPosition(wxLEFT);
+    const auto label=button->GetTextExtent(button->GetLabelText());
+    button->SetMinSize(wxSize(std::max(button->FromDIP(86),label.x+button->FromDIP(38)),button->FromDIP(30)));
+}
+inline void size_ribbon_action(wxButton* button)
+{
+    button->SetBitmapPosition(wxTOP);
+    button->SetBitmapMargins(button->FromDIP(2),button->FromDIP(1));
+    const auto label=button->GetTextExtent(button->GetLabelText());
+    button->SetMinSize(wxSize(std::max(button->FromDIP(104),label.x+button->FromDIP(18)),button->FromDIP(56)));
+}
+inline void rescale_workspace_ribbon(wxWindow* root)
+{
+    if(!root)return;
+    if(auto* bar=dynamic_cast<wxScrolledWindow*>(wxWindow::FindWindowByName("entropy-resin-category-bar",root))){
+        bar->SetScrollRate(bar->FromDIP(12),0);
+        for(auto* item:bar->GetChildren())if(auto* b=dynamic_cast<wxButton*>(item))size_ribbon_category(b);
+    }
+    if(auto* bar=dynamic_cast<wxScrolledWindow*>(wxWindow::FindWindowByName("entropy-resin-action-bar",root))){
+        bar->SetScrollRate(bar->FromDIP(12),0);
+        for(auto* panel:bar->GetChildren())for(auto* item:panel->GetChildren())if(auto* b=dynamic_cast<wxButton*>(item))size_ribbon_action(b);
+    }
+}
+inline void apply_workspace_ribbon_palette(wxWindow* root)
+{
+    if(!root)return;
+    const bool dark=dark_palette();
+    const wxColour navigation=dark?wxColour(30,43,58):wxColour(222,234,246);
+    const wxColour canvas=dark?wxColour(18,29,43):wxColour(242,247,252);
+    root->SetBackgroundColour(canvas);
+    if(auto* nav=wxWindow::FindWindowByName("entropy-resin-category-bar",root))nav->SetBackgroundColour(navigation);
+    if(auto* strip=wxWindow::FindWindowByName("entropy-resin-action-bar",root)){
+        strip->SetBackgroundColour(canvas);
+        for(auto* group:strip->GetChildren())group->SetBackgroundColour(canvas);
+    }
+}
+inline void layout_workspace_ribbon(wxScrolledWindow* root)
+{
+    if(!root||!root->GetSizer())return;
+    auto* categories=dynamic_cast<wxScrolledWindow*>(wxWindow::FindWindowByName("entropy-resin-category-bar",root));
+    auto* actions=dynamic_cast<wxScrolledWindow*>(wxWindow::FindWindowByName("entropy-resin-action-bar",root));
+    if(!categories||!actions||!categories->GetSizer()||!actions->GetSizer())return;
+    // The category bar and native tool strip scroll independently. Allocate
+    // actual scrollbar space only when the content is wider than the viewport.
+    const int available=std::max(root->FromDIP(80),root->GetClientSize().x-root->FromDIP(8));
+    for(auto* child:actions->GetChildren())if(child->IsShown())child->Layout();
+    const int reserve=root->FromDIP(18);
+    const int cat_h=root->FromDIP(34)+(categories->GetSizer()->GetMinSize().x>available?reserve:0);
+    const int act_h=root->FromDIP(62)+(actions->GetSizer()->GetMinSize().x>available?reserve:0);
+    categories->SetMinSize(wxSize(root->FromDIP(80),cat_h));
+    actions->SetMinSize(wxSize(root->FromDIP(80),act_h));
+    const wxSize desired(root->FromDIP(80),cat_h+(actions->IsShown()?act_h:0));
+    const bool changed=root->GetMinSize()!=desired;
+    if(changed)root->SetMinSize(desired);
+    root->Layout();
+    categories->Layout();categories->FitInside();
+    if(actions->IsShown()){actions->Layout();actions->FitInside();}
+    if(changed&&root->GetParent())root->GetParent()->Layout();
+}
 inline wxString compact_tool_label(const char* glyph_id,const wxString& original)
 {
     const std::string key(glyph_id);

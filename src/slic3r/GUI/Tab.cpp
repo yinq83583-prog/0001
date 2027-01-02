@@ -6222,6 +6222,7 @@ void resin_ui::show_parameter_atlas(wxWindow* parent)
                         if(text==from_u8(def->enum_values[e])||(e<def->enum_labels.size()&&text==_L(def->enum_labels[e]))){token=def->enum_values[e];known=true;break;}
                     }
                     if(!known&&key!="material_type")throw std::invalid_argument("enum");
+                    if(!known&&key=="material_type")token=ConfigOptionString(into_u8(text)).serialize();
                 }else if(type==coFloat||type==coFloats||type==coInt||type==coInts||type==coPercent||type==coPercents){
                     if((type==coPercent||type==coPercents)&&text.EndsWith("%"))text.RemoveLast();
                     double val=0.;if(!text.ToDouble(&val)||!std::isfinite(val)||val<def->min||val>def->max||((type==coInt||type==coInts)&&std::floor(val)!=val))throw std::invalid_argument("range");
@@ -10560,7 +10561,7 @@ public:
         apply_=new wxButton(footer,wxID_ANY,_L("Apply support settings"));apply_->SetName("entropy-sla-center-apply");resin_ui::decorate(apply_,"accept",16);apply_->SetBackgroundColour(wxColour(35,112,181));apply_->SetForegroundColour(*wxWHITE);
         auto* close=new wxButton(footer,wxID_CLOSE,_L("Close"));resin_ui::decorate(close,"close",16);
         buttons->Add(reload_,0,wxALL,FromDIP(4));buttons->Add(apply_,0,wxALL,FromDIP(4));buttons->Add(close,0,wxALL,FromDIP(4));footer->SetSizer(buttons);layout->Add(footer,0,wxEXPAND|wxALL,FromDIP(6));
-        live_preview_->Bind(wxEVT_CHECKBOX,[this](wxCommandEvent&){controls(loaded_);});
+        live_preview_->Bind(wxEVT_CHECKBOX,[this](wxCommandEvent&){this->controls(loaded_);});
         reload_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){reload_from_live(false);});
         restore_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){restore_opening();});
         apply_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){apply_preview();});

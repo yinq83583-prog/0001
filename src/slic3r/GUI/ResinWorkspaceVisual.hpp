@@ -13,6 +13,11 @@
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
 #include <wx/grid.h>
+#include <wx/listbox.h>
+#include <wx/checkbox.h>
+#include <wx/choice.h>
+#include <wx/panel.h>
+#include <wx/spinctrl.h>
 #include <wx/msgdlg.h>
 #include <sstream>
 #include <tuple>
@@ -29,6 +34,7 @@
 #include "GUI_App.hpp"
 #include <map>
 #include <vector>
+#include <array>
 #include "nanosvg/nanosvg.h"
 #include "nanosvg/nanosvgrast.h"
 #include <string>
@@ -285,11 +291,58 @@ inline void decorate_dialog_tree(wxWindow* parent)
         if(!child->GetChildren().IsEmpty())decorate_dialog_tree(child);
     }
 }
+// Compose the real pre-existing controls next to their drawing. Select a
+// stacked layout on narrow displays instead of hiding fields or the footer.
+inline bool parameter_horizontal(wxWindow* parent,int requested)
+{
+    int display=wxDisplay::GetFromWindow(parent);if(display==wxNOT_FOUND)display=0;
+    return unsigned(display)<wxDisplay::GetCount()&&wxDisplay(unsigned(display)).GetClientArea().width>=requested+parent->FromDIP(36);
+}
+inline wxSizer* parameter_pair(wxWindow* parent,wxWindow* diagram,wxSizer* controls)
+{
+    const bool wide=parameter_horizontal(parent,diagram->GetMinSize().x+controls->GetMinSize().x+parent->FromDIP(36));
+    auto* pair=new wxBoxSizer(wide?wxHORIZONTAL:wxVERTICAL);
+    pair->Add(diagram,0,(wide?wxALIGN_CENTER_VERTICAL:wxALIGN_CENTER_HORIZONTAL)|wxALL,parent->FromDIP(6));
+    pair->Add(controls,1,wxEXPAND|wxALL,parent->FromDIP(6));return pair;
+}
+inline wxSizer* parameter_pair(wxWindow* parent,wxWindow* diagram,wxWindow* controls)
+{
+    auto* right=new wxBoxSizer(wxVERTICAL);right->Add(controls,1,wxEXPAND);return parameter_pair(parent,diagram,right);
+}
+inline bool has_parameter_schematic(wxWindow* root)
+{
+    if(!root)return false;
+    if(root->GetName().StartsWith("entropy-resin-tool-diagram-")||root->GetName()=="entropy-sla-manual-preview-bitmap")return true;
+    for(auto* child:root->GetChildren())if(has_parameter_schematic(child))return true;
+    return false;
+}
+inline void apply_parameter_palette(wxWindow* root)
+{
+    if(!root)return;
+    const wxColour canvas(18,28,43),field(27,40,56),ink(225,239,250);
+    if(dynamic_cast<wxDialog*>(root)||dynamic_cast<wxPanel*>(root)||dynamic_cast<wxScrolledWindow*>(root)||dynamic_cast<wxStaticText*>(root)||dynamic_cast<wxCheckBox*>(root)){
+        root->SetBackgroundColour(canvas);root->SetForegroundColour(ink);
+    }else if(auto* button=dynamic_cast<wxButton*>(root)){
+        button->SetBackgroundColour(button->GetId()==wxID_OK||button->GetId()==wxID_APPLY?wxColour(35,112,181):field);button->SetForegroundColour(ink);
+    }else if(dynamic_cast<wxTextCtrl*>(root)||dynamic_cast<wxChoice*>(root)||dynamic_cast<wxListBox*>(root)||dynamic_cast<wxSpinCtrl*>(root)||dynamic_cast<wxSpinCtrlDouble*>(root)){
+        root->SetBackgroundColour(field);root->SetForegroundColour(ink);
+    }
+    if(auto* grid=dynamic_cast<wxGrid*>(root)){
+        grid->SetDefaultCellBackgroundColour(field);grid->SetDefaultCellTextColour(ink);
+        grid->SetLabelBackgroundColour(canvas);grid->SetLabelTextColour(ink);
+        grid->SetGridLineColour(wxColour(48,67,86));grid->SetSelectionBackground(wxColour(33,87,133));grid->SetSelectionForeground(ink);
+    }
+    for(auto* child:root->GetChildren())apply_parameter_palette(child);
+}
 inline int show_dialog(wxDialog& dialog)
 {
     if(dialog.GetName().StartsWith("entropy-")&&dialog.GetSizer()){
         wxGetApp().UpdateDlgDarkUI(&dialog);
         decorate_dialog_tree(&dialog);
+        const auto name=dialog.GetName();
+        if(has_parameter_schematic(&dialog)||name=="entropy-resin-reference-table"||name=="entropy-sla-laser-dialog"||
+           name=="entropy-sla-variable-dialog"||name=="entropy-sla-variable-process-dialog"||name=="entropy-sla-variable-offline-dialog"||
+           name=="entropy-laser-machine-dialog"||name=="entropy-sla-arc-draft-dialog")apply_parameter_palette(&dialog);
         // Honor an existing resizable dialog's dimensions. Grow only when the
         // control minimum fits the actual display; do not clamp a legacy
         // fixed form to a size that would conceal buttons.
@@ -317,29 +370,46 @@ inline double read_numeric(wxTextCtrl* ctrl){double v=0.;return ctrl&&ctrl->GetV
 class ToolDiagram final : public wxStaticBitmap {
     std::string kind_;
     std::function<std::vector<double>()> values_;
+    std::array<wxWindow*,3> dimension_targets_{};
+    std::array<int,3> dimension_y_{{-1,-1,-1}};
 public:
     ToolDiagram(wxWindow* parent,const char* kind,std::function<std::vector<double>()> values)
         :wxStaticBitmap(parent,wxID_ANY,wxBitmap(1,1)),kind_(kind),values_(std::move(values)){
         SetName("entropy-resin-tool-diagram-"+wxString::FromUTF8(kind));
-        SetMinSize(FromDIP(wxSize(320,124)));
+        SetMinSize(FromDIP(kind_=="brace"?wxSize(320,124):wxSize(390,151)));
         SetToolTip(_L("Live tool parameter schematic; not a generated model."));
+        Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& event){
+            if(event.GetX()>=FromDIP(kind_=="brace"?126:153))for(size_t i=0;i<dimension_targets_.size();++i){
+                if(dimension_y_[i]<0||std::abs(event.GetY()-dimension_y_[i])>FromDIP(13))continue;
+                auto* control=dimension_targets_[i];if(control&&control->IsEnabled()){control->SetFocus();if(auto* text=dynamic_cast<wxTextCtrl*>(control))text->SelectAll();return;}
+            }
+            event.Skip();
+        });
         refresh();
     }
+    void set_dimension_targets(std::array<wxWindow*,3> targets){dimension_targets_=targets;SetToolTip(_L("Live tool parameter schematic; click gold values to select editable parameters. Not actual generated geometry."));}
     void refresh(){
+        dimension_y_.fill(-1);
         const auto values=values_();
         auto v=[&](size_t i,double fallback=0.){return i<values.size()&&std::isfinite(values[i])?values[i]:fallback;};
-        const auto size=FromDIP(wxSize(320,124));wxBitmap bmp(size.x,size.y,24);wxMemoryDC dc(bmp);
-        const auto bg=panel_background(),fg=panel_foreground();
-        const wxColour cyan(48,158,196),cyanlight(109,197,219),amber(218,150,43),red(205,68,70);
+        const auto size=FromDIP(kind_=="brace"?wxSize(320,124):wxSize(390,151));wxBitmap bmp(size.x,size.y,24);wxMemoryDC dc(bmp);
+        const wxColour bg(15,28,43),fg(224,238,248);
+        const wxColour cyan(39,133,211),cyanlight(66,169,226),amber(246,198,92),red(229,85,92);
         dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(GetFont());
         const double factor=size.x/320.;
         auto p=[&](double a){return int(std::lround(a*factor));};
+        dc.SetPen(wxPen(wxColour(29,46,64),1));for(int x=0;x<320;x+=10)dc.DrawLine(p(x),0,p(x),size.y);for(int y=0;y<124;y+=10)dc.DrawLine(0,p(y),size.x,p(y));
+        auto font=GetFont();font.SetPointSize(std::max(9,int(std::lround(font.GetPointSize()*factor*.9))));dc.SetFont(font);
         auto line=[&](double x,double y,double xx,double yy,const wxColour& c,int weight=1){dc.SetPen(wxPen(c,std::max(1,p(weight))));dc.DrawLine(p(x),p(y),p(xx),p(yy));};
         auto rect=[&](double x,double y,double w,double h,const wxColour& c){dc.SetPen(wxPen(c));dc.SetBrush(wxBrush(c));dc.DrawRectangle(p(x),p(y),std::max(1,p(w)),std::max(1,p(h)));};
         auto circle=[&](double x,double y,double r,const wxColour& c,bool filled){dc.SetPen(wxPen(c,std::max(1,p(1))));dc.SetBrush(filled?wxBrush(c):*wxTRANSPARENT_BRUSH);dc.DrawCircle(p(x),p(y),std::max(1,p(r)));};
         auto label=[&](const wxString& s,double x,double y){dc.DrawText(s,p(x),p(y));};
         auto dim=[&](double x,double y,double xx,double yy){line(x,y,xx,yy,amber);if(x==xx){line(x-3,y,x+3,y,amber);line(x-3,yy,x+3,yy,amber);}else{line(x,y-3,x,y+3,amber);line(xx,yy-3,xx,yy+3,amber);}};
-        auto value=[&](const wxString& name,double n,const wxString& unit,double y){label(name,126,y);label(wxString::Format("%.2f",n)+unit,126,y+16);};
+        auto value=[&](const wxString& name,double n,const wxString& unit,double y){
+            label(name,126,y);const auto amount=wxString::Format("%.2f",n)+unit;dimension_y_[y<25?0:y<65?1:2]=p(y+22);dc.SetPen(wxPen(amber,1));dc.SetBrush(wxBrush(wxColour(61,49,31)));
+            dc.DrawRoundedRectangle(p(126),p(y+16),std::min(p(188),dc.GetTextExtent(amount).x+p(8)),p(15),p(2));
+            dc.SetTextForeground(amber);label(amount,130,y+16);dc.SetTextForeground(fg);
+        };
         if(values.empty()||std::any_of(values.begin(),values.end(),[](double x){return !std::isfinite(x);})){
             label(_L("Invalid or incomplete input"),10,42);
         }else if(kind_=="brush"){

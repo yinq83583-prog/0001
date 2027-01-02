@@ -417,10 +417,23 @@ static bool entropy_check_report_chart(wxWindow* parent,const char* id,const cha
     const std::string screenshot=std::string("chart-")+label;entropy_capture_gui_fixture(parent,screenshot.c_str());
     BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual native resin metric chart "<<label;return true;
 }
+static bool entropy_dark_tool_schematic(wxStaticBitmap* view)
+{
+    if(!view||!view->GetBitmap().IsOk()||!view->IsShownOnScreen())return false;
+    auto image=view->GetBitmap().ConvertToImage();
+    if(!image.IsOk()||image.GetWidth()<100||image.GetHeight()<60)return false;
+    return image.GetRed(4,4)<85&&image.GetGreen(4,4)<85&&image.GetBlue(4,4)<85;
+}
+static bool entropy_parameter_pair_visible(wxWindow* parent,wxStaticBitmap* diagram,wxWindow* field)
+{
+    if(!entropy_dark_tool_schematic(diagram)||!field||!field->IsShownOnScreen())return false;
+    const auto d=diagram->GetScreenRect(),f=field->GetScreenRect(),box=parent->GetScreenRect();
+    return box.Contains(d)&&box.Contains(f)&&(d.GetRight()<f.GetLeft()||d.GetBottom()<f.GetTop());
+}
 static bool entropy_check_tool_diagram(wxWindow* parent,const char* kind,const char* label)
 {
     auto* view=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-resin-tool-diagram-"+wxString::FromUTF8(kind),parent));
-    if(!view||!view->GetBitmap().IsOk()||!view->IsShownOnScreen())return false;
+    if(!entropy_dark_tool_schematic(view))return false;
     const auto image=view->GetBitmap().ConvertToImage();
     if(!image.IsOk()||image.GetWidth()<100||image.GetHeight()<60)return false;
     const std::string screenshot=std::string("tool-")+label;entropy_capture_gui_fixture(parent,screenshot.c_str());
@@ -1519,9 +1532,13 @@ void GUI_App::post_init()
                                     if(choice&&spacing&&diameter&&diagram&&okay&&okay->GetBitmap().IsOk()&&diagram->GetBitmap().IsOk()&&choice->GetCount()==9){
                                         auto change=[&](int mode){choice->SetSelection(mode);wxCommandEvent event(wxEVT_CHOICE,choice->GetId());event.SetEventObject(choice);event.SetInt(mode);choice->GetEventHandler()->ProcessEvent(event);};
                                         change(1);const auto old=diagram->GetBitmap().ConvertToImage();
+                                        wxMouseEvent dimension_click(wxEVT_LEFT_DOWN);dimension_click.SetEventObject(diagram);
+                                        dimension_click.SetX(diagram->FromDIP(175));dimension_click.SetY(diagram->FromDIP(35));
+                                        diagram->GetEventHandler()->ProcessEvent(dimension_click);
+                                        const bool clicked_dimension=spacing->HasFocus();
                                         spacing->SetValue("5");diameter->SetValue("1.6");const auto next=diagram->GetBitmap().ConvertToImage();
                                         entropy_capture_gui_fixture(dialog,"visual-support-brush");
-                                        const bool rendered=old.IsOk()&&next.IsOk()&&old.GetSize()==next.GetSize()&&
+                                        const bool rendered=clicked_dimension&&entropy_parameter_pair_visible(dialog,diagram,spacing)&&old.IsOk()&&next.IsOk()&&old.GetSize()==next.GetSize()&&
                                             std::memcmp(old.GetData(),next.GetData(),size_t(old.GetWidth())*old.GetHeight()*3)!=0;
                                         change(2);const bool erase=spacing->IsEnabled()&&!diameter->IsEnabled();
                                         change(0);const bool disabled=!spacing->IsEnabled()&&!diameter->IsEnabled();
@@ -1533,6 +1550,7 @@ void GUI_App::post_init()
                                 if(!*verified||view->sla_support_brush_mode()!=before_mode||view->sla_support_brush_distance()!=before_spacing||view->sla_support_brush_tip_diameter()!=before_tip)
                                     throw std::runtime_error("Actual visual support brush dialog did not preserve original settings on cancel");
                                 BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real nine-mode brush parameter diagram changed and cancel preserved settings";
+                                BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual dark brush parameter pair visible and gold value selects field";
                                 timer->Start(1800);
                             }
                             plater_->select_all();
@@ -2550,7 +2568,7 @@ void GUI_App::post_init()
                                     const auto before=diagram->GetBitmap().ConvertToImage();
                                     tilt->SetValue("90");azimuth->SetValue("0");height->SetValue(wxString::Format("%.6f",distance));
                                     const auto after=diagram->GetBitmap().ConvertToImage();
-                                    *configured=before.IsOk()&&after.IsOk()&&before.GetSize()==after.GetSize()&&std::memcmp(before.GetData(),after.GetData(),size_t(before.GetWidth())*before.GetHeight()*3)!=0;
+                                    *configured=entropy_parameter_pair_visible(dialog,diagram,height)&&before.IsOk()&&after.IsOk()&&before.GetSize()==after.GetSize()&&std::memcmp(before.GetData(),after.GetData(),size_t(before.GetWidth())*before.GetHeight()*3)!=0;
                                 }
                                 dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
                             });
@@ -5462,7 +5480,7 @@ void GUI_App::post_init()
                                     const auto before=diagram->GetBitmap().ConvertToImage();
                                     dia->SetValue("2.0");dep->SetValue("5.0");tilt->SetValue("30.0");az->SetValue("0.0");
                                     const auto after=diagram->GetBitmap().ConvertToImage();
-                                    *configured=before.IsOk()&&after.IsOk()&&before.GetSize()==after.GetSize()&&std::memcmp(before.GetData(),after.GetData(),size_t(before.GetWidth())*before.GetHeight()*3)!=0;
+                                    *configured=entropy_parameter_pair_visible(dialog,diagram,dia)&&before.IsOk()&&after.IsOk()&&before.GetSize()==after.GetSize()&&std::memcmp(before.GetData(),after.GetData(),size_t(before.GetWidth())*before.GetHeight()*3)!=0;
                                 }
                                 dialog->EndModal(*configured?wxID_OK:wxID_CANCEL);
                             });
@@ -5473,6 +5491,7 @@ void GUI_App::post_init()
                                 std::abs(view->sla_drain_diameter()-2.)>1e-6 || std::abs(view->sla_drain_depth()-5.)>1e-6)
                                 throw std::runtime_error("Actual SLA drain dialog did not apply configured angle and size");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual drain profile diagram changed with native diameter depth and tilt";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual dark drain parameter pair visible";
                             plater_->select_all();
                             view->select_view("top");
                             view->zoom_to_selection();
@@ -9669,7 +9688,7 @@ void GUI_App::post_init()
                                     if(pitch->IsEnabled()&&width->IsEnabled()){
                                         pitch->SetValue(8.);width->SetValue(1.5);
                                         const auto after=diagram->GetBitmap().ConvertToImage();
-                                        *checked=before.IsOk()&&after.IsOk()&&before.GetSize()==after.GetSize()&&std::memcmp(before.GetData(),after.GetData(),size_t(before.GetWidth())*before.GetHeight()*3)!=0;
+                                        *checked=entropy_parameter_pair_visible(dialog,diagram,pitch)&&before.IsOk()&&after.IsOk()&&before.GetSize()==after.GetSize()&&std::memcmp(before.GetData(),after.GetData(),size_t(before.GetWidth())*before.GetHeight()*3)!=0;
                                     }
                                 }
                                 dialog->EndModal(*checked?wxID_OK:wxID_CANCEL);
@@ -9680,6 +9699,7 @@ void GUI_App::post_init()
                             const auto* enable=object?object->config.get().option<ConfigOptionBool>("hollowing_lattice_enable"):nullptr;
                             if(!*checked || !enable || !enable->value)throw std::runtime_error("Actual GUI lattice selection did not apply");
                             BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual hollow lattice diagram changed when native lattice enabled";
+                            BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual dark lattice parameter pair visible";
                             *repair_stage=175;timer->Start(1800);return;
                         }
                         if(*repair_stage==175 || *repair_stage==177) {

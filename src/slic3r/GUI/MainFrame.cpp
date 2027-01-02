@@ -1234,11 +1234,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             angle_grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Plane azimuth from +X (0–360°)")),0,wxALIGN_CENTER_VERTICAL);
             auto* azimuth=new wxTextCtrl(&dialog,wxID_ANY,"0");azimuth->SetName("entropy-sla-precise-cut-azimuth");
             angle_grid->Add(azimuth,1,wxEXPAND);angle_grid->AddGrowableCol(1);
-            layout->Add(angle_grid,0,wxALL|wxEXPAND,FromDIP(8));
+            auto* parameters=new wxBoxSizer(wxVERTICAL);parameters->Add(angle_grid,0,wxALL|wxEXPAND,FromDIP(4));
             auto* range=new wxStaticText(&dialog,wxID_ANY,"");
-            layout->Add(range,0,wxLEFT|wxRIGHT|wxTOP,FromDIP(8));
+            parameters->Add(range,0,wxLEFT|wxRIGHT|wxTOP,FromDIP(4));
             auto* height=new wxTextCtrl(&dialog,wxID_ANY,wxString::Format("%.3f",box.size().z()*.5));
-            height->SetName("entropy-sla-precise-cut-height");layout->Add(height,0,wxALL|wxEXPAND,FromDIP(8));
+            height->SetName("entropy-sla-precise-cut-height");parameters->Add(height,0,wxALL|wxEXPAND,FromDIP(4));
             auto calculate=[&](Vec3d& normal,double& span) {
                 double t=0.,a=0.;
                 if(!tilt->GetValue().ToDouble(&t) || !azimuth->GetValue().ToDouble(&a) ||
@@ -1259,7 +1259,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     return std::vector<double>{};
                 return std::vector<double>{t,az,h,span};
             });
-            layout->Add(cut_diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(6));
+            layout->Add(resin_ui::parameter_pair(&dialog,cut_diagram,parameters),0,wxEXPAND|wxALL,FromDIP(4));
+            cut_diagram->set_dimension_targets({tilt,azimuth,height});
             auto update_range=[&]{
                 Vec3d normal;double span=0.;
                 range->SetLabel(calculate(normal,span)?_L("Distance from the lowest projection along the plane normal (mm)")+
@@ -1348,9 +1349,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* first=choose(_L("First model part"),labels,"entropy-sla-boolean-first",0);
             auto* second=choose(_L("Second model part"),labels,"entropy-sla-boolean-second",1);
             auto* operation=choose(_L("Boolean operation"),operations,"entropy-sla-boolean-operation",0);
-            grid->AddGrowableCol(1,1);layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+            grid->AddGrowableCol(1,1);
             auto* visual=new resin_ui::ToolDiagram(&dialog,"boolean",[&]{return std::vector<double>{double(operation->GetSelection())};});
-            layout->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            layout->Add(resin_ui::parameter_pair(&dialog,visual,grid),0,wxEXPAND|wxALL,FromDIP(4));
             operation->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){visual->refresh();});
             layout->Add(dialog.CreateSeparatedButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
             dialog.SetSizerAndFit(layout);
@@ -1688,11 +1689,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             grid->Add(pitch,1,wxEXPAND);
             grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Lattice strut width (mm)")),0,wxALIGN_CENTER_VERTICAL);
             grid->Add(width,1,wxEXPAND);
-            box->Add(grid,0,wxEXPAND|wxALL,FromDIP(10));
+            
             auto* lattice_diagram=new resin_ui::ToolDiagram(&dialog,"lattice",[&]{
                 return std::vector<double>{pitch->GetValue(),width->GetValue(),lattice_check->GetValue()?1.:0.};
             });
-            box->Add(lattice_diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            box->Add(resin_ui::parameter_pair(&dialog,lattice_diagram,grid),0,wxEXPAND|wxALL,FromDIP(4));
+            lattice_diagram->set_dimension_targets({pitch,width,nullptr});
             auto set_lattice_controls=[&](){pitch->Enable(lattice_check->GetValue());width->Enable(lattice_check->GetValue());lattice_diagram->refresh();};
             pitch->Bind(wxEVT_SPINCTRLDOUBLE,[&](wxSpinDoubleEvent&){lattice_diagram->refresh();});
             width->Bind(wxEVT_SPINCTRLDOUBLE,[&](wxSpinDoubleEvent&){lattice_diagram->refresh();});
@@ -1754,12 +1756,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* box=new wxBoxSizer(wxVERTICAL);
             auto* mode=new wxChoice(&dialog,wxID_ANY);mode->SetName("entropy-sla-slice-mode-choice");
             mode->Append(_L("Inherit print profile"));mode->Append(_L("Regular"));mode->Append(_L("Even-odd"));mode->Append(_L("Close holes"));mode->SetSelection(current);
-            box->Add(mode,0,wxEXPAND|wxALL,FromDIP(10));
+            auto* parameters=new wxBoxSizer(wxVERTICAL);parameters->Add(mode,0,wxEXPAND|wxALL,FromDIP(4));
             auto* visual=new resin_ui::ToolDiagram(&dialog,"slice-mode",[&]{return std::vector<double>{double(mode->GetSelection()==0?int(effective):mode->GetSelection()-1)};});
-            box->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            
             mode->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){visual->refresh();});
             wxString effective_name=effective==SlicingMode::Regular?_L("Regular"):effective==SlicingMode::EvenOdd?_L("Even-odd"):_L("Close holes");
-            box->Add(new wxStaticText(&dialog,wxID_ANY,_L("Current effective slicing mode")+": "+effective_name),0,wxALL,FromDIP(10));
+            parameters->Add(new wxStaticText(&dialog,wxID_ANY,_L("Current effective slicing mode")+": "+effective_name),0,wxALL,FromDIP(4));
+            box->Add(resin_ui::parameter_pair(&dialog,visual,parameters),0,wxEXPAND|wxALL,FromDIP(4));
             auto* note=new wxStaticText(&dialog,wxID_ANY,_L("Controls slice polygon winding for this object and all its instances. Hollowing interior and drain geometry retain their own subtraction rules. Reslicing may change layer geometry; review before printing."));
             note->Wrap(FromDIP(445));box->Add(note,0,wxEXPAND|wxALL,FromDIP(10));
             box->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(10));dialog.SetSizerAndFit(box);dialog.CentreOnParent();
@@ -1860,13 +1863,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 };
                 return std::vector<double>{get("branchingsupport_pillar_diameter"),get("branchingsupport_head_front_diameter"),get("branchingsupport_base_diameter"),get("branchingsupport_base_height")};
             });
-            layout->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(4));
+            
             for(auto& f:fields){
                 if(f.text)f.text->Bind(wxEVT_TEXT,[&](wxCommandEvent& e){visual->refresh();e.Skip();});
                 f.override_box->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent& e){visual->refresh();e.Skip();});
             }
-            scroll->SetSizer(grid);scroll->FitInside();scroll->SetMinSize(FromDIP(wxSize(570,330)));
-            layout->Add(scroll,1,wxALL|wxEXPAND,FromDIP(10));
+            scroll->SetSizer(grid);scroll->FitInside();scroll->SetScrollRate(FromDIP(8),FromDIP(12));scroll->SetMinSize(FromDIP(wxSize(480,330)));
+            layout->Add(resin_ui::parameter_pair(&dialog,visual,scroll),1,wxALL|wxEXPAND,FromDIP(4));
+            std::array<wxWindow*,3> dimensions{};for(auto& f:fields){if(std::string(f.spec.key)=="branchingsupport_pillar_diameter")dimensions[0]=f.text;else if(std::string(f.spec.key)=="branchingsupport_head_front_diameter")dimensions[1]=f.text;else if(std::string(f.spec.key)=="branchingsupport_base_diameter")dimensions[2]=f.text;}visual->set_dimension_targets(dimensions);
             auto* inherit=new wxButton(&dialog,wxID_ANY,_L("Clear all object branching overrides"));inherit->SetName("entropy-sla-branch-inherit-all");
             inherit->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){mode->SetSelection(0);for(auto& f:fields){f.override_box->SetValue(false);if(f.text)f.text->Enable(false);if(f.choice)f.choice->Enable(false);}visual->refresh();});
             layout->Add(inherit,0,wxALL,FromDIP(8));layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
@@ -1943,11 +1947,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             size_t enforcers=0,blockers=0;for(const auto* vol:target.volumes){enforcers+=vol->is_support_enforcer()?1:0;blockers+=vol->is_support_blocker()?1:0;}
             wxDialog dialog(this,wxID_ANY,_L("Automatic support regions"),wxDefaultPosition,FromDIP(wxSize(510,325)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-support-regions-dialog");auto* box=new wxBoxSizer(wxVERTICAL);
-            auto* mode=new wxChoice(&dialog,wxID_ANY);mode->SetName("entropy-sla-support-region-mode");mode->Append(_L("Inherit print profile"));mode->Append(_L("Automatic with region exclusions"));mode->Append(_L("Support only in enforced regions"));mode->SetSelection(current);box->Add(mode,0,wxEXPAND|wxALL,FromDIP(10));
+            auto* mode=new wxChoice(&dialog,wxID_ANY);mode->SetName("entropy-sla-support-region-mode");mode->Append(_L("Inherit print profile"));mode->Append(_L("Automatic with region exclusions"));mode->Append(_L("Support only in enforced regions"));mode->SetSelection(current);auto* parameters=new wxBoxSizer(wxVERTICAL);parameters->Add(mode,0,wxEXPAND|wxALL,FromDIP(4));
             auto* visual=new resin_ui::ToolDiagram(&dialog,"region",[&]{return std::vector<double>{double(mode->GetSelection()),double(enforcers),double(blockers)};});
-            box->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            
             mode->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){visual->refresh();});
-            box->Add(new wxStaticText(&dialog,wxID_ANY,_L("Enforcer / blocker volumes")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(enforcers),static_cast<unsigned long long>(blockers))),0,wxALL,FromDIP(8));
+            parameters->Add(new wxStaticText(&dialog,wxID_ANY,_L("Enforcer / blocker volumes")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(enforcers),static_cast<unsigned long long>(blockers))),0,wxALL,FromDIP(4));
+            box->Add(resin_ui::parameter_pair(&dialog,visual,parameters),0,wxEXPAND|wxALL,FromDIP(4));
             auto* hint=new wxStaticText(&dialog,wxID_ANY,_L("Nonprinting region volumes filter automatic contact candidates; enforced regions take priority. No enforcer means no automatic points in enforced-only mode. Manual contacts are unchanged."));
             hint->Wrap(FromDIP(480));box->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
             auto* row=new wxBoxSizer(wxHORIZONTAL);auto* add_enf=new wxButton(&dialog,wxID_ANY,_L("Add enforcer box"));auto* add_blk=new wxButton(&dialog,wxID_ANY,_L("Add blocker box"));
@@ -2032,7 +2037,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             // Present all point edits in one native dialog rather than an
             // overlapping stack of modal dialogs. Selection and values remain
             // provisional until the one OK action.
-            wxDialog dialog(this,wxID_ANY,_L("Edit support points"));
+            wxDialog dialog(this,wxID_ANY,_L("Edit support points"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
             dialog.SetName("entropy-sla-contact-editor");
             auto* layout=new wxBoxSizer(wxVERTICAL);
             layout->Add(new wxStaticText(&dialog,wxID_ANY,_L("Select support points to edit (model coordinates).")),0,wxEXPAND|wxALL,FromDIP(8));
@@ -2081,17 +2086,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Contact layout scale (%)")),0,wxALIGN_CENTER_VERTICAL);
             auto* scale_field=new wxTextCtrl(&dialog,wxID_ANY,"100");
             scale_field->SetName("entropy-sla-contact-scale");grid->Add(scale_field,1,wxEXPAND);
-            grid->AddGrowableCol(1);layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+            grid->AddGrowableCol(1);
             auto* info=new wxStaticText(&dialog,wxID_ANY,_L("Physical print-space offsets in mm. All selected contacts must remain within 0.25 mm of a similarly oriented real model surface, with no overlapping tips. The entire edit is rejected otherwise."));
-            info->Wrap(FromDIP(500));layout->Add(info,0,wxEXPAND|wxALL,FromDIP(8));
+            info->Wrap(FromDIP(500));
             auto* visual=new resin_ui::ToolDiagram(&dialog,"contact-edit",[&]{
                 return std::vector<double>{double(operation->GetSelection()),resin_ui::read_numeric(diameter_field),resin_ui::read_numeric(fields[0]),resin_ui::read_numeric(fields[1]),resin_ui::read_numeric(fields[2]),resin_ui::read_numeric(angle_field),resin_ui::read_numeric(scale_field)};
             });
-            layout->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            layout->Add(resin_ui::parameter_pair(&dialog,visual,grid),0,wxEXPAND|wxALL,FromDIP(4));layout->Add(info,0,wxEXPAND|wxALL,FromDIP(8));
             for(auto* field:fields)field->Bind(wxEVT_TEXT,[&](wxCommandEvent&){visual->refresh();});
             for(auto* field:{diameter_field,angle_field,scale_field})field->Bind(wxEVT_TEXT,[&](wxCommandEvent&){visual->refresh();});
             auto update=[&] {
                 const int mode=operation->GetSelection();
+                if(mode==2)visual->set_dimension_targets({fields[0],fields[1],fields[2]});else if(mode==3)visual->set_dimension_targets({angle_field,scale_field,nullptr});else visual->set_dimension_targets({mode==1?diameter_field:nullptr,nullptr,nullptr});
                 diameter_field->Enable(mode==1);
                 for(auto* field:fields)field->Enable(mode==2);
                 rot_axis->Enable(mode==3);angle_field->Enable(mode==3);scale_field->Enable(mode==3);
@@ -2253,8 +2259,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* visual=new resin_ui::ToolDiagram(&dialog,"mini",[&]{
                 std::vector<double> values;for(auto* field:fields)values.push_back(resin_ui::read_numeric(field));return values;
             });
-            auto* parameters=new wxWrapSizer(wxHORIZONTAL);parameters->Add(input,0,wxALL,FromDIP(7));parameters->Add(visual,0,wxALL,FromDIP(7));
-            layout->Add(parameters,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* parameters=resin_ui::parameter_pair(&dialog,visual,input);
+            layout->Add(parameters,0,wxEXPAND|wxALL,FromDIP(4));visual->set_dimension_targets({fields[0],fields[1],fields[2]});
             for(auto* field:fields)field->Bind(wxEVT_TEXT,[&](wxCommandEvent& e){visual->refresh();e.Skip();});
             auto* status=new wxStaticText(&dialog,wxID_ANY,metadata_valid?_L("Saved miniature supports")+wxString::Format(": %llu",static_cast<unsigned long long>(existing.size())):_L("Invalid saved miniature supports. Clear or repair their settings."));
             status->SetName("entropy-sla-mini-status");layout->Add(status,0,wxEXPAND|wxALL,FromDIP(7));
@@ -2433,8 +2439,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* visual=new resin_ui::ToolDiagram(&dialog,"mini",[&]{
                 std::vector<double> values;for(auto* field:fields)values.push_back(resin_ui::read_numeric(field));return values;
             });
-            auto* parameters=new wxWrapSizer(wxHORIZONTAL);parameters->Add(grid,0,wxALL,FromDIP(6));parameters->Add(visual,0,wxALL,FromDIP(6));
-            layout->Add(parameters,0,wxEXPAND|wxALL,FromDIP(4));
+            auto* parameters=resin_ui::parameter_pair(&dialog,visual,grid);
+            layout->Add(parameters,0,wxEXPAND|wxALL,FromDIP(4));visual->set_dimension_targets({fields[0],fields[1],fields[2]});
             for(auto* field:fields)field->Bind(wxEVT_TEXT,[&](wxCommandEvent& e){visual->refresh();e.Skip();});
             auto* action=new wxButton(&dialog,wxID_ANY,_L("Find cross-model candidates"));action->SetName("entropy-sla-cross-mini-find");layout->Add(action,0,wxEXPAND|wxALL,FromDIP(6));
             auto* status=new wxStaticText(&dialog,wxID_ANY,_L("Review actual current-plate geometry."));status->SetName("entropy-sla-cross-mini-status");
@@ -2653,7 +2659,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* boss_height=new wxSpinCtrlDouble(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,0.,10.,0.,.1);boss_height->SetDigits(2);boss_height->SetName("entropy-sla-boss-height");grid->Add(boss_height,1,wxEXPAND);
             grid->Add(new wxStaticText(&dialog,wxID_ANY,_L("Bottom boss diameter (mm, 0 automatic)")),0,wxALIGN_CENTER_VERTICAL);
             auto* boss_diameter=new wxSpinCtrlDouble(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,0.,30.,0.,.1);boss_diameter->SetDigits(2);boss_diameter->SetName("entropy-sla-boss-diameter");grid->Add(boss_diameter,1,wxEXPAND);
-            layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+            
             auto* preview=new wxStaticText(&dialog,wxID_ANY,wxEmptyString);preview->SetName("entropy-sla-base-preview");layout->Add(preview,0,wxEXPAND|wxALL,FromDIP(8));
             auto* row=new wxBoxSizer(wxHORIZONTAL);
             auto* apply=new wxButton(&dialog,wxID_ANY,_L("Apply selected base size"));apply->SetName("entropy-sla-base-apply");
@@ -2668,7 +2674,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const auto* b=selected();if(!b)return std::vector<double>{};
                 return std::vector<double>{b->nominal_diameter*diameter->GetValue()/100.,b->nominal_height*height->GetValue()/100.,b->top_diameter,b->pillar_diameter,double(shape->GetSelection()),boss_height->GetValue(),boss_diameter->GetValue()};
             });
-            layout->Insert(layout->GetItemCount()-1,visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            layout->Insert(layout->GetItemCount()-2,resin_ui::parameter_pair(&dialog,visual,grid),0,wxEXPAND|wxALL,FromDIP(4));visual->set_dimension_targets({diameter,height,boss_height});
             auto current_request=[&](const sla::CrossbraceAxisKey& axis)->const sla::CrossbraceWidthOverride*{
                 for(const auto& r:entries)if(r.axis==axis&&((r.base_diameter_percent&&r.base_height_percent)||r.boss_height_cmm))return &r;return nullptr;
             };
@@ -2803,19 +2809,19 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             layout->Add(choice,0,wxEXPAND|wxALL,FromDIP(8));
             auto* actual=new wxStaticText(&dialog,wxID_ANY,wxEmptyString);actual->SetName("entropy-sla-head-actual");
             layout->Add(actual,0,wxEXPAND|wxALL,FromDIP(8));
-            auto* fields=new wxBoxSizer(wxHORIZONTAL);
+            auto* fields=new wxFlexGridSizer(2,FromDIP(6),FromDIP(6));fields->AddGrowableCol(1);
             fields->Add(new wxStaticText(&dialog,wxID_ANY,_L("Head connecting width")+" (mm)"),0,wxALIGN_CENTER_VERTICAL|wxRIGHT,FromDIP(8));
             auto* width=new wxTextCtrl(&dialog,wxID_ANY,wxEmptyString,wxDefaultPosition,FromDIP(wxSize(100,-1)));width->SetName("entropy-sla-head-width");fields->Add(width,0);
             fields->Add(new wxStaticText(&dialog,wxID_ANY,_L("Native contact tip shape")),0,wxALIGN_CENTER_VERTICAL|wxLEFT|wxRIGHT,FromDIP(8));
             auto* tip_shape=new wxChoice(&dialog,wxID_ANY);tip_shape->SetName("entropy-sla-head-tip-shape");
             tip_shape->Append(_L("Native round tip"));tip_shape->Append(_L("Native needle tip"));tip_shape->Append(_L("Native cone tip"));tip_shape->Append(_L("Native cylinder tip"));tip_shape->Append(_L("Native square tip"));tip_shape->SetSelection(0);fields->Add(tip_shape,1,wxEXPAND);
-            layout->Add(fields,0,wxEXPAND|wxALL,FromDIP(8));
+            
             auto* profile=new wxFlexGridSizer(2,2,FromDIP(6),FromDIP(8));profile->AddGrowableCol(1);
             profile->Add(new wxStaticText(&dialog,wxID_ANY,_L("Lower connecting diameter (mm, 0 automatic)")),0,wxALIGN_CENTER_VERTICAL);
             auto* connector_lower=new wxSpinCtrlDouble(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,0.,10.,0.,.05);connector_lower->SetDigits(3);connector_lower->SetName("entropy-sla-head-connector-lower");profile->Add(connector_lower,1,wxEXPAND);
             profile->Add(new wxStaticText(&dialog,wxID_ANY,_L("Upper connecting diameter (mm, 0 automatic)")),0,wxALIGN_CENTER_VERTICAL);
             auto* connector_upper=new wxSpinCtrlDouble(&dialog,wxID_ANY,"0",wxDefaultPosition,FromDIP(wxSize(100,-1)),wxSP_ARROW_KEYS,0.,10.,0.,.05);connector_upper->SetDigits(3);connector_upper->SetName("entropy-sla-head-connector-upper");profile->Add(connector_upper,1,wxEXPAND);
-            layout->Add(profile,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* parameters=new wxBoxSizer(wxVERTICAL);parameters->Add(fields,0,wxEXPAND|wxALL,FromDIP(4));parameters->Add(profile,0,wxEXPAND|wxALL,FromDIP(4));
             auto* preview=new wxStaticText(&dialog,wxID_ANY,wxEmptyString);preview->SetName("entropy-sla-head-width-preview");layout->Add(preview,0,wxEXPAND|wxALL,FromDIP(8));
             auto* row=new wxBoxSizer(wxHORIZONTAL);
             auto* apply=new wxButton(&dialog,wxID_ANY,_L("Apply selected head width"));apply->SetName("entropy-sla-head-width-apply");
@@ -2828,7 +2834,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(!selected())return std::vector<double>{};
                 return std::vector<double>{resin_ui::read_numeric(width),connector_lower->GetValue(),connector_upper->GetValue(),double(tip_shape->GetSelection())};
             });
-            layout->Insert(layout->GetItemCount()-1,visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            layout->Insert(layout->GetItemCount()-2,resin_ui::parameter_pair(&dialog,visual,parameters),0,wxEXPAND|wxALL,FromDIP(4));visual->set_dimension_targets({width,connector_lower,connector_upper});
             const auto stored_width=[&](const Vec3d& local)->const sla::HeadWidthRequest*{
                 for(const auto& r:requests)if((r.contact-local).norm()<.005)return &r;return nullptr;
             };
@@ -3058,12 +3064,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             controls->Add(new wxStaticText(&brush_dialog,wxID_ANY,_L("Support tip diameter in mm (0.05 - 5.0)")),0,wxALIGN_CENTER_VERTICAL);
             auto* diameter_field=new wxTextCtrl(&brush_dialog,wxID_ANY,wxString::Format("%.3f",canvas->sla_support_brush_tip_diameter()));
             diameter_field->SetName("entropy-sla-brush-settings-diameter");controls->Add(diameter_field,1,wxEXPAND);
-            layout->Add(controls,0,wxEXPAND|wxALL,FromDIP(8));
+            
             auto read=[](wxTextCtrl* field){double n=0.;return field->GetValue().ToDouble(&n)?n:std::numeric_limits<double>::quiet_NaN();};
             auto* diagram=new resin_ui::ToolDiagram(&brush_dialog,"brush",[&]{
                 return std::vector<double>{double(mode_field->GetSelection()),read(distance_field),read(diameter_field)};
             });
-            layout->Add(diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(6));
+            layout->Add(resin_ui::parameter_pair(&brush_dialog,diagram,controls),0,wxEXPAND|wxALL,FromDIP(4));
+            diagram->set_dimension_targets({distance_field,diameter_field,nullptr});
             auto* info=new wxStaticText(&brush_dialog,wxID_ANY,_L("Hold Ctrl+Alt and drag or draw a closed lasso. For plane modes, click a visible facet. Mesh plane mode fills its original edge-connected planar triangles, including parts hidden from the camera. Curved patch mode follows manifold edges with up to 30 degrees between adjacent faces and 60 degrees from the clicked normal, including hidden parts. Review the added contacts.")+"\n"+
                 _L("Smooth wrap can reach every connected face through smooth manifold edges without a seed normal limit. It may add contacts on hidden sides, including upper-facing surfaces. Review the generated supports before printing."));
             info->Wrap(FromDIP(610));layout->Add(info,0,wxEXPAND|wxALL,FromDIP(8));
@@ -3227,11 +3234,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if (!still_ready() || canvas!=m_plater->get_view3D_canvas3D()) return;
             if (op==0) {
                 wxDialog config(this,wxID_ANY,_L("Configure new drain holes"),wxDefaultPosition,
-                    FromDIP(wxSize(570,650)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                    FromDIP(wxSize(resin_ui::parameter_horizontal(this,FromDIP(880))?960:570,650)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 config.SetName("entropy-sla-drain-config");
                 auto* outer=new wxBoxSizer(wxVERTICAL);
-                auto* body=new wxScrolledWindow(&config,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxTAB_TRAVERSAL|wxBORDER_NONE);
-                body->SetScrollRate(0,FromDIP(10));
+                auto* body=new wxScrolledWindow(&config,wxID_ANY,wxDefaultPosition,wxDefaultSize,wxVSCROLL|wxHSCROLL|wxTAB_TRAVERSAL|wxBORDER_NONE);
+                body->SetScrollRate(FromDIP(10),FromDIP(10));
                 auto* layout=new wxBoxSizer(wxVERTICAL);
                 auto* fields=new wxFlexGridSizer(2,FromDIP(6),FromDIP(8));
                 fields->AddGrowableCol(1,1);
@@ -3258,7 +3265,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 axis_mode->Bind(wxEVT_CHOICE,[update_directions](wxCommandEvent&){update_directions();});update_directions();
                 auto* sides=field(_L("Polygon sides (0 = legacy round, 6 - 96)"),"entropy-sla-drain-polygon-sides",canvas->sla_drain_polygon_sides());
                 auto* rotation=field(_L("Polygon rotation (-360 to 360 degrees)"),"entropy-sla-drain-polygon-rotation",canvas->sla_drain_polygon_rotation());
-                layout->Add(fields,0,wxEXPAND|wxALL,FromDIP(10));
+                auto* parameters=new wxBoxSizer(wxVERTICAL);parameters->Add(fields,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* world_hint=new wxStaticText(body,wxID_ANY,_L("World X/Y rotations follow the original software's XYZ Euler order. The actual selected surface must allow the requested axis within 60 degrees of its inward normal; invalid surface directions are rejected, not silently redirected."));
                 world_hint->Wrap(FromDIP(450));layout->Add(world_hint,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
                 auto* polygon_hint=new wxStaticText(body,wxID_ANY,_L("A custom polygon uses its circumcircle diameter and an axis-relative vertex rotation. The actual cutter geometry and saved hole use this shape. Legacy round holes remain unchanged."));
@@ -3275,7 +3282,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 through->Bind(wxEVT_CHECKBOX,[dep,through](wxCommandEvent&){
                     dep->Enable(!through->GetValue());
                 });
-                layout->Add(through,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(10));
+                parameters->Add(through,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* drain_diagram=new resin_ui::ToolDiagram(body,"drain",[&]{
                     double entry=0.,inner=0.,depth=0.,angle=0.;
                     const bool relative=axis_mode->GetSelection()==0,automatic=through->GetValue();
@@ -3284,7 +3291,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(inner==0.)inner=entry;
                     return std::vector<double>{entry,inner,depth,angle,automatic?1.:0.,relative?1.:0.};
                 });
-                layout->Add(drain_diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+                layout->Insert(0,resin_ui::parameter_pair(body,drain_diagram,parameters),0,wxEXPAND|wxALL,FromDIP(4));
+            drain_diagram->set_dimension_targets({dia,end_dia,dep});
                 for(auto* field:{dia,end_dia,dep,tilt})field->Bind(wxEVT_TEXT,[&](wxCommandEvent&){drain_diagram->refresh();});
                 through->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent& e){drain_diagram->refresh();e.Skip();});
                 axis_mode->Bind(wxEVT_CHOICE,[&](wxCommandEvent& e){drain_diagram->refresh();e.Skip();});
@@ -3486,18 +3494,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto* length=new wxTextCtrl(&dialog,wxID_ANY,"3.0");
             length->SetName("entropy-sla-drain-plug-length"); grid->Add(length,1,wxEXPAND);
             grid->AddGrowableCol(1,1);
-            layout->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
+            auto* parameters=new wxBoxSizer(wxVERTICAL);parameters->Add(grid,0,wxEXPAND|wxALL,FromDIP(4));
             auto* taper=new wxCheckBox(&dialog,wxID_ANY,_L("Match tapered hole profile (wide base, narrow tip)"));
             taper->SetName("entropy-sla-drain-plug-match-taper");
             taper->Enable(std::any_of(holes.begin(),holes.end(),[](const auto& h){return h.tapered();}));
-            layout->Add(taper,0,wxEXPAND|wxALL,FromDIP(8));
+            parameters->Add(taper,0,wxEXPAND|wxALL,FromDIP(4));
             auto* visual=new resin_ui::ToolDiagram(&dialog,"plug",[&]{
                 for(size_t i=0;i<holes.size();++i)if(list->IsChecked(unsigned(i))){
                     const auto& h=holes[i];return std::vector<double>{2.*h.radius,2.*h.inner_radius(),resin_ui::read_numeric(clear),resin_ui::read_numeric(length),taper->GetValue()?1.:0.};
                 }
                 return std::vector<double>{};
             });
-            layout->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            layout->Add(resin_ui::parameter_pair(&dialog,visual,parameters),0,wxEXPAND|wxALL,FromDIP(4));visual->set_dimension_targets({list,clear,length});
             clear->Bind(wxEVT_TEXT,[&](wxCommandEvent&){visual->refresh();});
             length->Bind(wxEVT_TEXT,[&](wxCommandEvent&){visual->refresh();});
             taper->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){visual->refresh();});
@@ -4171,8 +4179,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxMessageBox(_L("Apply one support edit at a time."),_L("Manual pillar connections"),wxOK|wxICON_WARNING,&dialog);
                     return;
                 }
+                const bool wide_manual=resin_ui::parameter_horizontal(&dialog,FromDIP(910));
                 wxDialog edit(&dialog,wxID_ANY,_L("Manual pillar connections"),wxDefaultPosition,
-                    FromDIP(wxSize(790,710)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+                    FromDIP(wxSize(wide_manual?960:790,710)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
                 edit.SetName("entropy-sla-manual-brace-dialog");
                 auto* box=new wxBoxSizer(wxVERTICAL);
                 // Keep Preview and Apply/Cancel visible on small Windows
@@ -4263,11 +4272,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 grid->Add(offsets,1,wxEXPAND);
                 parameter_box->Add(grid,0,wxEXPAND|wxALL,FromDIP(8));
                 auto* joint_hint=new wxStaticText(parameter_viewport,wxID_ANY,_L("A split uses two actual pillars, one intermediate native junction and two downward rods. Joint offsets are in print coordinates. Set position and offsets to zero to merge back to a straight connection. Every section must pass clearance; review the generated count."));
-                joint_hint->Wrap(FromDIP(600));parameter_box->Add(joint_hint,0,wxEXPAND|wxALL,FromDIP(4));
+                joint_hint->Wrap(FromDIP(wide_manual?450:600));parameter_box->Add(joint_hint,0,wxEXPAND|wxALL,FromDIP(4));
                 auto* series_hint=new wxStaticText(parameter_viewport,wxID_ANY,_L("New links can repeat up or down along both pillars. All planned links must fit, clear the model and stay separated before saving. Actual generation still verifies each link."));
-                series_hint->Wrap(FromDIP(550));parameter_box->Add(series_hint,0,wxEXPAND|wxALL,FromDIP(8));
+                series_hint->Wrap(FromDIP(wide_manual?450:550));parameter_box->Add(series_hint,0,wxEXPAND|wxALL,FromDIP(8));
                 auto* hint=new wxStaticText(parameter_viewport,wxID_ANY,_L("Height 10–90%, diameter 50–100%. The native tree matches actual pillar axes and checks slope, length, base clearance and model envelope. Unmatched or obstructed requests are not generated. Review generated counts after rebuilding; this is not a strength guarantee."));
-                hint->Wrap(FromDIP(550));parameter_box->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
+                hint->Wrap(FromDIP(wide_manual?450:550));parameter_box->Add(hint,0,wxEXPAND|wxALL,FromDIP(8));
                 auto* scale_subtree=new wxCheckBox(parameter_viewport,wxID_ANY,_L("Scale descendant diameters with selected subtree root"));
                 scale_subtree->SetName("entropy-sla-manual-scale-descendants");scale_subtree->SetValue(false);
                 parameter_box->Add(scale_subtree,0,wxALL|wxEXPAND,FromDIP(4));
@@ -4279,17 +4288,25 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 reparent->SetName("entropy-sla-manual-reanchor-parent");reparent->SetValue(false);
                 reparent->SetToolTip(_L("Select a verified manual rod outside this subtree. Parent attachment provenance and all descendants are rechecked."));
                 parameter_box->Add(reparent,0,wxALL|wxEXPAND,FromDIP(4));
-                box->Add(parameter_viewport,1,wxEXPAND|wxALL,FromDIP(3));
+                // Wide screens use a fixed left preview and a scrolling right-hand form.
+                // Narrow screens retain the previous fixed-bottom verification layout.
                 auto* preview_link=new wxButton(&edit,wxID_ANY,_L("Preview actual connection geometry"));
-                preview_link->SetName("entropy-sla-manual-preview");box->Add(preview_link,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
-                auto* preview_row=new wxBoxSizer(wxHORIZONTAL);
-                auto* preview_details=new wxTextCtrl(&edit,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(410,112)),wxTE_MULTILINE|wxTE_READONLY);
-                preview_details->SetName("entropy-sla-manual-preview-detail");preview_row->Add(preview_details,1,wxEXPAND|wxALL,FromDIP(4));
+                preview_link->SetName("entropy-sla-manual-preview");
+                auto* preview_row=new wxBoxSizer(wide_manual?wxVERTICAL:wxHORIZONTAL);
+                auto* preview_details=new wxTextCtrl(&edit,wxID_ANY,"",wxDefaultPosition,FromDIP(wxSize(wide_manual?330:410,wide_manual?190:112)),wxTE_MULTILINE|wxTE_READONLY);
+                preview_details->SetName("entropy-sla-manual-preview-detail");
                 auto* preview_bitmap=new resin_ui::ToolDiagram(&edit,"brace",[&]{
                     return std::vector<double>{resin_ui::read_numeric(first_height),resin_ui::read_numeric(second_height),resin_ui::read_numeric(diameter),resin_ui::read_numeric(repeat),resin_ui::read_numeric(repeat_step),resin_ui::read_numeric(joint_percent),resin_ui::read_numeric(joint_z)};
                 });
-                preview_bitmap->SetName("entropy-sla-manual-preview-bitmap");preview_row->Add(preview_bitmap,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));
-                box->Add(preview_row,0,wxEXPAND|wxALL,FromDIP(4));
+                preview_bitmap->SetName("entropy-sla-manual-preview-bitmap");preview_bitmap->set_dimension_targets({first_height,second_height,diameter});
+                if(wide_manual){
+                    preview_row->Add(preview_bitmap,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(4));
+                    preview_row->Add(preview_link,0,wxEXPAND|wxALL,FromDIP(4));preview_row->Add(preview_details,1,wxEXPAND|wxALL,FromDIP(4));
+                    auto* work=new wxBoxSizer(wxHORIZONTAL);work->Add(preview_row,0,wxEXPAND|wxALL,FromDIP(4));work->Add(parameter_viewport,1,wxEXPAND|wxALL,FromDIP(4));box->Add(work,1,wxEXPAND|wxALL,FromDIP(3));
+                }else{
+                    box->Add(parameter_viewport,1,wxEXPAND|wxALL,FromDIP(3));box->Add(preview_link,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(8));
+                    preview_row->Add(preview_bitmap,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(4));preview_row->Add(preview_details,1,wxEXPAND|wxALL,FromDIP(4));box->Add(preview_row,0,wxEXPAND|wxALL,FromDIP(4));
+                }
                 std::string verified_reanchor_payload;
                 auto clear_preview=[&]{verified_reanchor_payload.clear();preview_details->ChangeValue(_L("Requested connection schematic; click Preview to verify actual geometry."));preview_bitmap->refresh();};
                 auto read_preview_spec=[&]()->std::optional<sla::ManualCrossbraceLink>{
@@ -4563,7 +4580,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 });
 
                 box->Add(edit.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));
-                edit.SetSizer(box);edit.SetMinSize(FromDIP(wxSize(700,520)));edit.Layout();parameter_viewport->FitInside();edit.CentreOnParent();
+                edit.SetSizer(box);edit.SetMinSize(FromDIP(wxSize(wide_manual?860:700,520)));edit.Layout();parameter_viewport->FitInside();edit.CentreOnParent();
                 if(resin_ui::show_dialog(edit)!=wxID_OK)return;
                 auto next=manual_links;
                 const int op=operation->GetSelection();
@@ -8910,9 +8927,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             settings->Add(new wxStaticText(&confirm,wxID_ANY,_L("Minimum XY contact spacing (mm)")),0,wxALIGN_CENTER_VERTICAL);
             auto* spacing=new wxTextCtrl(&confirm,wxID_ANY,"1.5");
             spacing->SetName("entropy-sla-island-contact-spacing");settings->Add(spacing,1,wxEXPAND);
-            settings->AddGrowableCol(1);content->Add(settings,0,wxEXPAND|wxALL,FromDIP(10));
+            settings->AddGrowableCol(1);
             auto* visual=new resin_ui::ToolDiagram(&confirm,"island",[&]{return std::vector<double>{double(contact_count->GetValue()),resin_ui::read_numeric(spacing),weak_mode->GetValue()?1.:0.,resin_ui::read_numeric(weak_ratio)};});
-            content->Add(visual,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(5));
+            content->Add(resin_ui::parameter_pair(&confirm,visual,settings),0,wxEXPAND|wxALL,FromDIP(4));visual->set_dimension_targets({contact_count,spacing,weak_ratio});
             contact_count->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent& e){visual->refresh();e.Skip();});
             spacing->Bind(wxEVT_TEXT,[&](wxCommandEvent& e){visual->refresh();e.Skip();});
             weak_ratio->Bind(wxEVT_TEXT,[&](wxCommandEvent& e){visual->refresh();e.Skip();});

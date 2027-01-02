@@ -591,6 +591,8 @@ EXPECTED.update({
     "Reference support sizes": "支撑参考尺寸"
 })
 
+EXPECTED["Live tool parameter schematic; click gold values to select editable parameters. Not actual generated geometry."] = "实时工具参数示意图；单击金色数值可定位可编辑参数，并非实际生成几何。"
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("catalog", type=Path)

@@ -1819,7 +1819,7 @@ void GUI_App::post_init()
                                         const auto text=detail->GetValue();
                                         *checked=text.Contains(_L("Same-instance overlap layers checked")+wxString::Format(": %llu",static_cast<unsigned long long>(internal.checked_layers)))&&
                                             text.Contains(_L("Positive model/support pairs")+wxString::Format(": %llu",static_cast<unsigned long long>(internal.positive_pairs)))&&
-                                            text.Contains(_L("Model/support layer-integrated overlap")+wxString::Format(": %.3f mm³",internal.overlap_volume_mm3))&&
+                                            text.Contains(_L("Model/support layer-integrated overlap")+wxString::Format(L": %.3f mm³",internal.overlap_volume_mm3))&&
                                             own_peak->IsEnabled()==(internal.peak_layer>0);
                                     }else *checked=false;
                                     auto* exact_first=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-exact-first",dialog));
@@ -1832,7 +1832,7 @@ void GUI_App::post_init()
                                         if(exact.limited)*checked=text.Contains(_L("Selected meshes exceed the exact overlap work limit."));
                                         else if(!exact.valid)*checked=text.Contains(_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified."))&&
                                             !text.Contains(_L("Validated solid intersection volume"));
-                                        else *checked=text.Contains(_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³",exact.overlap_volume_mm3));
+                                        else *checked=text.Contains(_L("Validated solid intersection volume")+wxString::Format(L": %.4f mm³",exact.overlap_volume_mm3));
                                     }else *checked=false;
                                     auto* union_check=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-exact-union",dialog));
                                     if(*checked&&union_check&&union_check->IsEnabled()&&exact_first&&exact_second&&exact_action){
@@ -1844,7 +1844,7 @@ void GUI_App::post_init()
                                                 static_cast<unsigned long long>(exact_union.first_shells),static_cast<unsigned long long>(exact_union.second_shells)))&&
                                                 text.Contains(exact_union.shell_union_applied?_L("Verified shell union used for the intersection"):_L("Shell union did not produce a verified intersection"));
                                         }
-                                        if(exact_union.valid)*checked=*checked&&text.Contains(_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³",exact_union.overlap_volume_mm3));
+                                        if(exact_union.valid)*checked=*checked&&text.Contains(_L("Validated solid intersection volume")+wxString::Format(L": %.4f mm³",exact_union.overlap_volume_mm3));
                                         else *checked=*checked&&!text.Contains(_L("Validated solid intersection volume"));
                                     }else *checked=false;
                                     auto* exact_all=wxWindow::FindWindowByName("entropy-sla-exact-all",dialog);
@@ -1861,15 +1861,15 @@ void GUI_App::post_init()
                                     if(*checked&&chain_action&&chain_peak){wxCommandEvent press(wxEVT_BUTTON,chain_action->GetId());press.SetEventObject(chain_action);chain_action->GetEventHandler()->ProcessEvent(press);
                                         const auto text=detail->GetValue();*checked=text.Contains(_L("Support-only reviewed plate layers")+wxString::Format(": %llu",static_cast<unsigned long long>(chain.checked_layers)))&&
                                             text.Contains(_L("Regions not reached through support alone")+wxString::Format(": %llu",static_cast<unsigned long long>(chain.unlinked_regions)))&&
-                                            text.Contains(_L("Total support/raft slice volume")+wxString::Format(": %.3f mm³",chain.volume_mm3))&&
-                                            text.Contains(_L("Peak unlinked support-only area")+wxString::Format(": %.3f mm²",chain.peak_area_mm2))&&chain_peak->IsEnabled()==(chain.peak_layer>0);
+                                            text.Contains(_L("Total support/raft slice volume")+wxString::Format(L": %.3f mm³",chain.volume_mm3))&&
+                                            text.Contains(_L("Peak unlinked support-only area")+wxString::Format(L": %.3f mm²",chain.peak_area_mm2))&&chain_peak->IsEnabled()==(chain.peak_layer>0);
                                     }else *checked=false;
                                     auto* merged_action=wxWindow::FindWindowByName("entropy-sla-merged-chain",dialog);auto* merged_peak=wxWindow::FindWindowByName("entropy-sla-merged-chain-peak",dialog);
                                     if(*checked&&merged_action&&merged_peak){wxCommandEvent press(wxEVT_BUTTON,merged_action->GetId());press.SetEventObject(merged_action);merged_action->GetEventHandler()->ProcessEvent(press);const auto text=detail->GetValue();
                                         *checked=text.Contains(_L("Whole-print layers reviewed")+wxString::Format(": %llu",static_cast<unsigned long long>(merged_chain.checked_layers)))&&
                                             text.Contains(_L("Locally isolated regions")+wxString::Format(": %llu",static_cast<unsigned long long>(merged_chain.locally_isolated_regions)))&&
                                             text.Contains(_L("Inherited unlinked regions")+wxString::Format(": %llu",static_cast<unsigned long long>(merged_chain.inherited_unlinked_regions)))&&
-                                            text.Contains(_L("Unlinked merged slice volume")+wxString::Format(": %.3f mm³",merged_chain.unlinked_volume_mm3))&&merged_peak->IsEnabled()==(merged_chain.peak_layer>0);}
+                                            text.Contains(_L("Unlinked merged slice volume")+wxString::Format(L": %.3f mm³",merged_chain.unlinked_volume_mm3))&&merged_peak->IsEnabled()==(merged_chain.peak_layer>0);}
                                     else *checked=false;
                                     auto* coverage=wxWindow::FindWindowByName("entropy-sla-layer-contact-check",dialog);
                                     auto* ratio=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-contact-ratio",dialog));
@@ -4964,7 +4964,7 @@ void GUI_App::post_init()
                             auto real_solid=sla::make_cross_mini_solid(replay.review.candidates.front().plan);
                             if(real_solid.empty()||real_solid.its.vertices.size()!=182||real_solid.its.indices.size()!=360||real_solid.volume()<=0.)
                                 throw std::runtime_error("Actual cross-model candidate did not produce one native closed solid");
-                            const auto solid_text=wxString::Format(": %.4f mm³",real_solid.volume());
+                            const auto solid_text=wxString::Format(L": %.4f mm³",real_solid.volume());
                             const auto before_upper=object->volumes.front()->mesh().its,before_lower=lower->volumes.front()->mesh().its;
                             const auto count_before=models.size();auto checked=std::make_shared<bool>(false);
                             timer->Stop();CallAfter([checked,view,expected=audit.review.candidates.size(),solid_text]{
@@ -6234,13 +6234,13 @@ void GUI_App::post_init()
                                     if(component&&layer&&apply&&chart){
                                         auto request=[&]{wxCommandEvent e(wxEVT_BUTTON,apply->GetId());e.SetEventObject(apply);apply->GetEventHandler()->ProcessEvent(e);};
                                         component->SetValue(1);layer->SetValue(int(selected_layer));request();
-                                        const bool section_ok=detail->GetValue().Contains(_L("Selected enclosed component")+": 1")&&detail->GetValue().Contains(_L("Selected cavity section layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²",static_cast<unsigned long long>(selected_layer),selected_z,selected_area))&&detail->GetValue().Contains(_L("Selected cavity section outlines")+wxString::Format(": %llu",static_cast<unsigned long long>(selected_count)))&&chart->IsShown()&&chart->GetBitmap().IsOk()&&canvas&&canvas->has_sla_cavity_outlines(selected_object,selected_instance)&&detail->GetValue().Contains(_L("Verified planar material crossing length")+wxString::Format(": %.3f mm",wall_length))&&detail->GetValue().Contains(_L("Cavity boundary XY"))&&detail->GetValue().Contains(_L("Exterior boundary XY"))&&detail->GetValue().Contains(_L("Actual 3D material crossing length")+wxString::Format(": %.3f mm",ray_length))&&detail->GetValue().Contains(_L("Axis angle to original inward normal")+wxString::Format(": %.3f°",ray_angle))&&detail->GetValue().Contains(_L("Actual outer surface XYZ"))&&detail->GetValue().Contains(_L("Actual cavity surface XYZ"));
+                                        const bool section_ok=detail->GetValue().Contains(_L("Selected enclosed component")+": 1")&&detail->GetValue().Contains(_L("Selected cavity section layer, Z and area")+wxString::Format(L": %llu | %.3f mm | %.3f mm²",static_cast<unsigned long long>(selected_layer),selected_z,selected_area))&&detail->GetValue().Contains(_L("Selected cavity section outlines")+wxString::Format(": %llu",static_cast<unsigned long long>(selected_count)))&&chart->IsShown()&&chart->GetBitmap().IsOk()&&canvas&&canvas->has_sla_cavity_outlines(selected_object,selected_instance)&&detail->GetValue().Contains(_L("Verified planar material crossing length")+wxString::Format(": %.3f mm",wall_length))&&detail->GetValue().Contains(_L("Cavity boundary XY"))&&detail->GetValue().Contains(_L("Exterior boundary XY"))&&detail->GetValue().Contains(_L("Actual 3D material crossing length")+wxString::Format(": %.3f mm",ray_length))&&detail->GetValue().Contains(_L("Axis angle to original inward normal")+wxString::Format(L": %.3f°",ray_angle))&&detail->GetValue().Contains(_L("Actual outer surface XYZ"))&&detail->GetValue().Contains(_L("Actual cavity surface XYZ"));
                                         layer->SetValue(1);request();const bool zero_ok=detail->GetValue().Contains(_L("Selected cavity section outlines")+": 0")&&canvas&&!canvas->has_sla_cavity_outlines(selected_object,selected_instance);
                                         auto* bore=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-cavity-bore-check",dialog));
                                         auto* diameter=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-cavity-bore-diameter",dialog));
                                         bool bore_ok=false;
                                         if(bore&&diameter){component->SetValue(1);layer->SetValue(int(middle_layer));diameter->SetValue("2.0");bore->SetValue(true);request();
-                                            bore_ok=detail->GetValue().Contains(_L("Finite bore rays passing")+wxString::Format(": %llu",static_cast<unsigned long long>(bore_rays)))&&detail->GetValue().Contains(_L("Sampled common inner depth")+wxString::Format(": %.3f mm",bore_depth))&&detail->GetValue().Contains(_L("Sampled needed outer extension")+wxString::Format(": %.3f mm",bore_ext))&&detail->GetValue().Contains(_L("Support envelope status")+": "+_L("Disabled"))&&detail->GetValue().Contains(_L("Pad envelope status")+": "+_L("Disabled"))&&detail->GetValue().Contains(_L("Bore envelope obstacle result")+": "+_L("No enabled obstacle within envelope"))&&detail->GetValue().Contains(_L("Inscribed polygon material volume")+wxString::Format(": %.3f mm³",bore_inner_volume))&&detail->GetValue().Contains(_L("Circumscribed polygon material volume")+wxString::Format(": %.3f mm³",bore_outer_volume))&&detail->GetValue().Contains(_L("Outer cap slab")+": "+_L("Verified empty"))&&detail->GetValue().Contains(_L("Inner cap slab")+": "+_L("Verified empty"))&&detail->GetValue().Contains(_L("Other instances")+": 0")&&detail->GetValue().Contains(_L("Other-instance envelope result")+": "+_L("No other-instance obstruction in checked plate"));
+                                            bore_ok=detail->GetValue().Contains(_L("Finite bore rays passing")+wxString::Format(": %llu",static_cast<unsigned long long>(bore_rays)))&&detail->GetValue().Contains(_L("Sampled common inner depth")+wxString::Format(": %.3f mm",bore_depth))&&detail->GetValue().Contains(_L("Sampled needed outer extension")+wxString::Format(": %.3f mm",bore_ext))&&detail->GetValue().Contains(_L("Support envelope status")+": "+_L("Disabled"))&&detail->GetValue().Contains(_L("Pad envelope status")+": "+_L("Disabled"))&&detail->GetValue().Contains(_L("Bore envelope obstacle result")+": "+_L("No enabled obstacle within envelope"))&&detail->GetValue().Contains(_L("Inscribed polygon material volume")+wxString::Format(L": %.3f mm³",bore_inner_volume))&&detail->GetValue().Contains(_L("Circumscribed polygon material volume")+wxString::Format(L": %.3f mm³",bore_outer_volume))&&detail->GetValue().Contains(_L("Outer cap slab")+": "+_L("Verified empty"))&&detail->GetValue().Contains(_L("Inner cap slab")+": "+_L("Verified empty"))&&detail->GetValue().Contains(_L("Other instances")+": 0")&&detail->GetValue().Contains(_L("Other-instance envelope result")+": "+_L("No other-instance obstruction in checked plate"));
                                             auto* joint=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-cavity-shared-bore-check",dialog));
                                             if(!joint)bore_ok=false;else{joint->SetValue(true);request();bore_ok=bore_ok&&detail->GetValue().Contains(_L("Total source model instances")+": 1")&&detail->GetValue().Contains(_L("Joint instances cleared")+": 1")&&detail->GetValue().Contains(_L("Joint instance review result")+": "+_L("All source instances checked and cleared"));joint->SetValue(false);request();}
                                             auto* preview=dynamic_cast<wxCheckBox*>(wxWindow::FindWindowByName("entropy-sla-cavity-bore-preview",dialog));
@@ -6551,16 +6551,16 @@ void GUI_App::post_init()
                                             wxString::Format(": %llu",static_cast<unsigned long long>(sections))) &&
                                         message.Contains(_L("Layers with temporarily unvented pockets")+
                                             wxString::Format(": %llu",static_cast<unsigned long long>(layers))) &&
-                                        message.Contains(_L("Peak unvented cross-sectional area")+wxString::Format(": %.3f mm²",area)) &&
+                                        message.Contains(_L("Peak unvented cross-sectional area")+wxString::Format(L": %.3f mm²",area)) &&
                                         message.Contains(_L("Peak model layer and Z")+
                                             wxString::Format(": %llu | %.3f mm",static_cast<unsigned long long>(peak),z))&&
                                         message.Contains(_L("Restricted but geometrically open sections")+wxString::Format(": %llu",static_cast<unsigned long long>(restricted.restricted_vent_sections)))&&
                                         message.Contains(_L("Restricted passage groups")+wxString::Format(": %llu",static_cast<unsigned long long>(restricted.restricted_vent_components)))&&
-                                        message.Contains(_L("Restricted interior volume")+wxString::Format(": %.3f mm³",restricted.restricted_vent_volume_mm3));
+                                        message.Contains(_L("Restricted interior volume")+wxString::Format(L": %.3f mm³",restricted.restricted_vent_volume_mm3));
                                     auto* chart=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-sla-vent-chart",dialog));
                                     *checked=*checked&&chart&&chart->IsShown()&&chart->GetBitmap().IsOk()&&
                                         message.Contains(_L("Affected restricted vent layers")+wxString::Format(": %llu",static_cast<unsigned long long>(restricted.restricted_vent_layers)))&&
-                                        message.Contains(_L("Peak restricted vent layer, Z and area")+wxString::Format(": %llu | %.3f mm | %.3f mm²",
+                                        message.Contains(_L("Peak restricted vent layer, Z and area")+wxString::Format(L": %llu | %.3f mm | %.3f mm²",
                                             static_cast<unsigned long long>(restricted.restricted_vent_peak_layer),restricted.restricted_vent_peak_z_mm,restricted.restricted_vent_peak_area_mm2));
                                     if(*checked){
                                         const wxImage pixels=chart->GetBitmap().ConvertToImage();
@@ -6653,7 +6653,7 @@ void GUI_App::post_init()
                                             return spin->GetValue()==int(layer) &&
                                                 detail->GetValue().Contains(_L("Selected model layer and Z")+
                                                     wxString::Format(": %llu | %.3f mm",static_cast<unsigned long long>(layer),z)) &&
-                                                detail->GetValue().Contains(_L("Selected unvented cross-sectional area")+wxString::Format(": %.3f mm²",area));
+                                                detail->GetValue().Contains(_L("Selected unvented cross-sectional area")+wxString::Format(L": %.3f mm²",area));
                                         };
                                         const bool advanced=matches();
                                         if (advanced && prev->IsEnabled()) {
@@ -7240,7 +7240,7 @@ void GUI_App::post_init()
                                     if(*core_checked){selected->SetValue(1);button->GetEventHandler()->ProcessEvent(click);
                                         *core_checked=!hole.samples.empty()&&hole.model_peak.slice_record==0&&hole.support_peak.slice_record==0&&
                                             detail->GetValue().Contains(_L("Actual selected bore sections")+wxString::Format(": #1 / %llu",static_cast<unsigned long long>(hole.samples.size())))&&
-                                            detail->GetValue().Contains(_L("Sampled native records (first to last)")+wxString::Format(": %llu–%llu",static_cast<unsigned long long>(hole.samples.front().slice_record),static_cast<unsigned long long>(hole.samples.back().slice_record)))&&
+                                            detail->GetValue().Contains(_L("Sampled native records (first to last)")+wxString::Format(L": %llu–%llu",static_cast<unsigned long long>(hole.samples.front().slice_record),static_cast<unsigned long long>(hole.samples.back().slice_record)))&&
                                             detail->GetValue().Contains(_L("No positive sampled residual"))&&chart->IsShown()&&chart->GetBitmap().IsOk();
                                         if(*core_checked){auto pixels=chart->GetBitmap().ConvertToImage();size_t cyan=0;for(int y=0;y<pixels.GetHeight();++y)for(int x=0;x<pixels.GetWidth();++x)if(pixels.GetRed(x,y)==56&&pixels.GetGreen(x,y)==216&&pixels.GetBlue(x,y)==237)++cyan;*core_checked=cyan>0;}
                                     }
@@ -7254,7 +7254,7 @@ void GUI_App::post_init()
                                     }
                                     if(*core_checked){selected->SetValue(0);record->SetValue(0);connectivity->SetValue(true);button->GetEventHandler()->ProcessEvent(click);
                                         *core_checked=detail->GetValue().Contains(_L("Sampled bore free-region connectivity (positive area, increasing records)"))&&
-                                            detail->GetValue().Contains(native_connectivity.continuous?_L("Continuous sampled passage")+wxString::Format(" | %llu–%llu | %.3f mm²",static_cast<unsigned long long>(native_connectivity.first_record),static_cast<unsigned long long>(native_connectivity.last_record),native_connectivity.minimum_transition_mm2):_L("No monotone sampled passage")+wxString::Format(" | %llu",static_cast<unsigned long long>(native_connectivity.first_unreachable_record)))&&
+                                            detail->GetValue().Contains(native_connectivity.continuous?_L("Continuous sampled passage")+wxString::Format(L" | %llu–%llu | %.3f mm²",static_cast<unsigned long long>(native_connectivity.first_record),static_cast<unsigned long long>(native_connectivity.last_record),native_connectivity.minimum_transition_mm2):_L("No monotone sampled passage")+wxString::Format(" | %llu",static_cast<unsigned long long>(native_connectivity.first_unreachable_record)))&&
                                             detail->GetValue().Contains(_L("Only sampled internal core connectivity, not exterior vent, liquid flow or print guarantee."))&&chart->IsShown();}
                                 }
                                 dialog->EndModal(*core_checked?wxID_OK:wxID_CANCEL);
@@ -8179,7 +8179,7 @@ void GUI_App::post_init()
                                 const auto text=result->GetValue();
                                 bool matches=text.Contains(_L("Exact intersection of selected native straight members"))&&text.Contains(wxString::Format("%llu ",static_cast<unsigned long long>(mesh_steps))+_L("Actual mesh facet resolution"));
                                 if(expected_member.limited)matches=matches&&text.Contains(_L("Selected meshes exceed the exact overlap work limit."));
-                                else if(expected_member.valid)matches=matches&&text.Contains(_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³",expected_member.overlap_volume_mm3));
+                                else if(expected_member.valid)matches=matches&&text.Contains(_L("Validated solid intersection volume")+wxString::Format(L": %.4f mm³",expected_member.overlap_volume_mm3));
                                 else matches=matches&&text.Contains(_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified."))&&!text.Contains(_L("Validated solid intersection volume"));
                                 if(!matches){quality_dialog->EndModal(wxID_CANCEL);return;}
                                 BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real support member closed-mesh exact overlap inspected, valid="<<static_cast<int>(expected_member.valid);
@@ -8195,7 +8195,7 @@ void GUI_App::post_init()
                                 bool aux_matches=aux_text.Contains(_L("Exact intersection of selected native support components"))&&
                                     aux_text.Contains(wxString::Format("#1 / #%llu",static_cast<unsigned long long>(aux_id+1)));
                                 if(expected_aux.limited)aux_matches=aux_matches&&aux_text.Contains(_L("Selected meshes exceed the exact overlap work limit."));
-                                else if(expected_aux.valid)aux_matches=aux_matches&&aux_text.Contains(_L("Validated solid intersection volume")+wxString::Format(": %.4f mm³",expected_aux.overlap_volume_mm3));
+                                else if(expected_aux.valid)aux_matches=aux_matches&&aux_text.Contains(_L("Validated solid intersection volume")+wxString::Format(L": %.4f mm³",expected_aux.overlap_volume_mm3));
                                 else aux_matches=aux_matches&&aux_text.Contains(_L("Exact overlap not verified. One or both meshes are invalid, open, self-intersecting, or the Boolean result was not verified."))&&!aux_text.Contains(_L("Validated solid intersection volume"));
                                 if(!aux_matches){quality_dialog->EndModal(wxID_CANCEL);return;}
                                 BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real native auxiliary component exact overlap inspected, valid="<<static_cast<int>(expected_aux.valid);
@@ -9886,8 +9886,8 @@ void GUI_App::post_init()
                                 auto* action=wxWindow::FindWindowByName("entropy-sla-repair-review",dlg);auto* detail=dynamic_cast<wxTextCtrl*>(wxWindow::FindWindowByName("entropy-sla-print-report-detail",dlg));
                                 if(action&&action->IsEnabled()&&detail){wxCommandEvent click(wxEVT_BUTTON,action->GetId());click.SetEventObject(action);action->GetEventHandler()->ProcessEvent(click);
                                     const auto value=detail->GetValue();*review_ok=value.Contains(_L("Applied contacts verified in completed slice")+wxString::Format(": %llu",static_cast<unsigned long long>(applied)))&&
-                                        value.Contains(_L("Disconnected regions before → after")+wxString::Format(": %llu → %llu",static_cast<unsigned long long>(before),static_cast<unsigned long long>(after_islands.disconnected_regions)))&&
-                                        value.Contains(wxString::Format("→ %llu",static_cast<unsigned long long>(after_merged.inherited_unlinked_regions)))&&value.Contains(wxString::Format("→ %.3f mm³",after_merged.unlinked_volume_mm3));}
+                                        value.Contains(_L("Disconnected regions before → after")+wxString::Format(L": %llu → %llu",static_cast<unsigned long long>(before),static_cast<unsigned long long>(after_islands.disconnected_regions)))&&
+                                        value.Contains(wxString::Format(L"→ %llu",static_cast<unsigned long long>(after_merged.inherited_unlinked_regions)))&&value.Contains(wxString::Format(L"→ %.3f mm³",after_merged.unlinked_volume_mm3));}
                                 dlg->EndModal(*review_ok?wxID_OK:wxID_CANCEL);});
                             wxCommandEvent see(wxEVT_BUTTON,report->GetId());see.SetEventObject(report);report->GetEventHandler()->ProcessEvent(see);
                             if(!*review_ok)throw std::runtime_error("Actual repair before/after completed slice comparison did not match");
@@ -11564,7 +11564,7 @@ void GUI_App::post_init()
                                 }
                             }
                             if(grid_stale&&cyan&&magenta&&save->IsEnabled()&&
-                                detail->GetValue().Contains(_L("Cross-grid angles")+wxString::Format(": %.3f° / %.3f°",30.,120.))&&
+                                detail->GetValue().Contains(_L("Cross-grid angles")+wxString::Format(L": %.3f° / %.3f°",30.,120.))&&
                                 detail->GetValue().Contains(_L("Cross-grid segments")+wxString::Format(": %llu",static_cast<unsigned long long>(grid_segments)))){
                                 click(save);
                                 if(status->GetLabel().Contains(_L("Vector analysis CSV saved. Not a printer job."))){

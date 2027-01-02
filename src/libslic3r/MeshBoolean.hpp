@@ -123,6 +123,28 @@ void do_boolean(McutMesh &srcMesh, const McutMesh &cutMesh, const std::string &b
 void make_boolean(const TriangleMesh &src_mesh, const TriangleMesh &cut_mesh, std::vector<TriangleMesh> &dst_mesh, const std::string &boolean_opts);
 } // namespace mcut
 
+// Non-destructive, bounded exact-mesh workflow for separate SLA result plates.
+enum class SLABooleanOperation { Union, Difference, Intersection };
+struct SLABooleanResult {
+    indexed_triangle_set mesh;
+    double first_volume=0.,second_volume=0.,result_volume=0.;
+    bool valid=false,empty=false;
+};
+// Non-destructive normalization of separately closed, positively oriented
+// intersecting shells for optional geometry analysis only. A valid existing
+// solid (including cavities) is kept intact; open/negative shells are rejected.
+struct SLAUnionShellResult {
+    indexed_triangle_set mesh;
+    size_t shells=0;
+    double volume=0.;
+    bool valid=false,changed=false,limited=false;
+};
+SLAUnionShellResult sla_union_closed_shells_for_analysis(const TriangleMesh& input);
+SLABooleanResult sla_validated_boolean(const TriangleMesh& first,const TriangleMesh& second,
+    SLABooleanOperation operation);
+// Bounded read-only exact-construction CGAL volume retry. No result mesh is returned.
+SLABooleanResult sla_exact_construction_intersection_volume(const TriangleMesh& first,const TriangleMesh& second);
+
 } // namespace MeshBoolean
 } // namespace Slic3r
 #endif // libslic3r_MeshBoolean_hpp_

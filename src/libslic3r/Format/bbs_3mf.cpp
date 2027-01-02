@@ -2,6 +2,7 @@
 #include "../Exception.hpp"
 #include "../IMEXHelpers.hpp"
 #include "../Model.hpp"
+#include "libslic3r/SLA/IndexedMesh.hpp"
 #include "../Preset.hpp"
 #include "../Utils.hpp"
 #include "../LocalesUtils.hpp"
@@ -26,6 +27,7 @@
 #include "libslic3r_version.h"
 
 #include "bbs_3mf.hpp"
+#include "libslic3r/SLA/VariableWorkspaceState.hpp"
 
 #include <boost/assert/source_location.hpp>
 #include <ios>
@@ -64,6 +66,7 @@
 #include <miniz.h>
 #include <ostream>
 #include <sstream>
+#include <locale>
 #include <set>
 #include <memory>
 #include <optional>
@@ -402,6 +405,7 @@ static constexpr const char* INSTANCEID_ATTR = "instance_id";
 static constexpr const char* IDENTIFYID_ATTR = "identify_id";
 static constexpr const char* PLATERID_ATTR = "plater_id";
 static constexpr const char* PLATER_NAME_ATTR = "plater_name";
+static constexpr const char* VARIABLE_SLA_WORKSPACE_ATTR = "entropy_variable_sla_workspace_v1";
 static constexpr const char* PLATE_IDX_ATTR = "index";
 static constexpr const char* PRINTER_MODEL_ID_ATTR = "printer_model_id";
 static constexpr const char* EXTRUDER_TYPE_ATTR = "extruder_type";
@@ -722,6 +726,96 @@ bool bbs_is_valid_object_type(const std::string& type)
 }
 
 namespace Slic3r {
+
+namespace {
+constexpr const char* SLA_MANUAL_SUPPORTS_KEY = "entropy_sla_manual_supports_v1";
+constexpr const char* SLA_DRAIN_HOLES_KEY = "entropy_sla_drain_holes_v1";
+constexpr const char* SLA_DRAIN_HOLES_V2_KEY = "entropy_sla_drain_holes_v2";
+constexpr const char* SLA_DRAIN_HOLES_V3_KEY = "entropy_sla_drain_holes_v3";
+
+// Object metadata follows the actual BBS object ID, including split-model and
+// selected-plate exports. Use locale-independent, round-trip float precision.
+std::string encode_sla_supports(const sla::SupportPoints& points)
+{
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(std::numeric_limits<float>::max_digits10) << points.size();
+    for (const auto& p : points)
+        out << ' ' << p.pos.x() << ' ' << p.pos.y() << ' ' << p.pos.z()
+            << ' ' << p.head_front_radius << ' ' << int(p.is_new_island);
+    return out.str();
+}
+
+std::string encode_sla_drain_holes(const sla::DrainHoles& holes,int version)
+{
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(std::numeric_limits<float>::max_digits10) << holes.size();
+    for (const auto& h : holes) {
+        out << ' ' << h.pos.x() << ' ' << h.pos.y() << ' ' << h.pos.z()
+            << ' ' << h.normal.x() << ' ' << h.normal.y() << ' ' << h.normal.z()
+            << ' ' << h.radius << ' ' << h.height;
+        if(version>=2)out << ' ' << h.end_radius;
+        if(version>=3)out << ' ' << h.polygon_sides << ' ' << h.polygon_rotation_deg;
+    }
+    return out.str();
+}
+
+bool decode_sla_supports(const std::string& value, ModelObject& object)
+{
+    std::istringstream in(value);
+    in.imbue(std::locale::classic());
+    size_t count = 0;
+    if (!(in >> count) || count > value.size() / 10)
+        return false;
+    sla::SupportPoints points;
+    for (size_t i = 0; i < count; ++i) {
+        Vec3f pos;
+        float radius;
+        int island;
+        if (!(in >> pos.x() >> pos.y() >> pos.z() >> radius >> island) ||
+            !pos.allFinite() || !std::isfinite(radius) || radius < 0.f ||
+            (island != 0 && island != 1))
+            return false;
+        points.emplace_back(pos, radius, island == 1);
+    }
+    if (!(in >> std::ws).eof())
+        return false;
+    // An explicitly empty manual list must not become automatic on reopen.
+    object.replace_sla_support_points(std::move(points));
+    return true;
+}
+
+bool decode_sla_drain_holes(const std::string& value, ModelObject& object,int version)
+{
+    std::istringstream in(value);
+    in.imbue(std::locale::classic());
+    size_t count = 0;
+    if (!(in >> count) || count > value.size() / 16)
+        return false;
+    sla::DrainHoles holes;
+    for (size_t i = 0; i < count; ++i) {
+        Vec3f pos, normal;
+        float radius, height,end_radius=0.f,rotation=0.f;
+        unsigned sides=0;
+        if (!(in >> pos.x() >> pos.y() >> pos.z() >> normal.x() >> normal.y() >> normal.z() >> radius >> height) ||
+            (version>=2 && !(in >> end_radius)) ||
+            (version>=3 && !(in >> sides >> rotation)) ||
+            !pos.allFinite() || !normal.allFinite() || normal.squaredNorm() <= 0.f ||
+            !std::isfinite(normal.squaredNorm()) || !std::isfinite(radius) || radius <= 0.f ||
+            !std::isfinite(height) || height <= 0.f)
+            return false;
+        sla::DrainHole hole(pos,normal,radius,height);
+        hole.end_radius=end_radius;hole.polygon_sides=sides;hole.polygon_rotation_deg=rotation;
+        if(!hole.valid_taper())return false;
+        holes.push_back(hole);
+    }
+    if (!(in >> std::ws).eof())
+        return false;
+    object.sla_drain_holes = std::move(holes);
+    return true;
+}
+} // namespace
 
 bool is_published_3mf_flag(const std::string &value)
 {
@@ -1760,6 +1854,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             plate->pick_file = it->second->pick_file;
             plate->pattern_bbox_file = it->second->pattern_bbox_file;
             plate->config = it->second->config;
+            plate->variable_sla_workspace = it->second->variable_sla_workspace;
 
             if (!plate->thumbnail_file.empty())
                 _extract_from_archive(archive, plate->thumbnail_file, [&pixels = plate_data_list[it->first - 1]->plate_thumbnail.pixels](auto &archive, auto const &stat) -> bool {
@@ -2281,7 +2376,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     //BBS: add module name
                     else if (metadata.key == "module")
                         model_object->module_name = metadata.value;
-                    else
+                    else if (metadata.key == SLA_MANUAL_SUPPORTS_KEY) {
+                        if (!decode_sla_supports(metadata.value, *model_object))
+                            BOOST_LOG_TRIVIAL(warning) << "Ignoring malformed SLA support metadata";
+                    } else if (metadata.key == SLA_DRAIN_HOLES_KEY || metadata.key == SLA_DRAIN_HOLES_V2_KEY || metadata.key == SLA_DRAIN_HOLES_V3_KEY) {
+                        if (!decode_sla_drain_holes(metadata.value, *model_object,metadata.key==SLA_DRAIN_HOLES_V3_KEY?3:metadata.key==SLA_DRAIN_HOLES_V2_KEY?2:1))
+                            BOOST_LOG_TRIVIAL(warning) << "Ignoring malformed SLA drain hole metadata";
+                    } else
                         model_object->config.set_deserialize(metadata.key, metadata.value, config_substitutions);
                 }
 
@@ -2342,6 +2443,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // If instances contain a single volume, the volume offset should be 0,0,0
         // This equals to say that instance world position and volume world position should match
         // Correct all instances/volumes for which this does not hold
+        // Cross-object links must be shifted in both object-local frames,
+        // not only in the source object currently being normalized.
+        std::vector<Vec3d> cross_mini_origin_shifts(model.objects.size(),Vec3d::Zero());
         for (int obj_id = 0; obj_id < int(model.objects.size()); ++obj_id) {
             ModelObject *o = model.objects[obj_id];
             if (o->volumes.size() == 1) {
@@ -2357,8 +2461,67 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         const Slic3r::Geometry::Transformation &inst_trafo = i->get_transformation();
                         i->set_offset((inst_trafo * vol_trafo).get_offset());
                     }
+                    // The object origin moved with the volume. Keep annotations in
+                    // object-local coordinates so their world positions remain unchanged.
+                    cross_mini_origin_shifts[size_t(obj_id)]=vol_trafo.get_offset();
+                    const Vec3f origin_shift = vol_trafo.get_offset().cast<float>();
+                    for (auto& point : o->sla_support_points)
+                        point.pos -= origin_shift;
+                    for (auto& hole : o->sla_drain_holes)
+                        hole.pos -= origin_shift;
                     v->set_offset(Vec3d::Zero());
                 }
+            }
+        }
+
+        // The native archive can move the actual volume origin to a new
+        // object-local frame while retaining the same world geometry. The
+        // two saved contact positions must follow their own origin shifts.
+        std::map<std::string,std::vector<size_t>> cross_mini_owners;
+        for(size_t i=0;i<model.objects.size();++i){
+            const auto* identity=model.objects[i]->config.get().option<ConfigOptionString>("support_cross_mini_identity");
+            if(identity&&sla::valid_cross_mini_identity(identity->value))cross_mini_owners[identity->value].push_back(i);
+        }
+        for(size_t i=0;i<model.objects.size();++i){
+            auto* object=model.objects[i];
+            const auto& origin_shift=cross_mini_origin_shifts[i];
+            if(origin_shift.squaredNorm()>0.){
+                // v2 actual contact-shape records explicitly use physical
+                // object-local contact coordinates, so preserve them
+                // through the same native origin normalization.
+                const auto* heads=object->config.get().option<ConfigOptionString>("support_manual_head_widths");
+                if(heads&&(heads->value.rfind("v2 ",0)==0||heads->value.rfind("v3 ",0)==0||heads->value.rfind("v4 ",0)==0)){
+                    std::vector<sla::HeadWidthRequest> requests;
+                    if(!sla::parse_head_width_requests(heads->value,requests)){add_error("Invalid saved SLA head configuration");return false;}
+                    for(auto& request:requests)request.contact-=origin_shift;
+                    const auto encoded=sla::serialize_head_width_requests(requests);
+                    if(encoded.empty()){add_error("Invalid remapped SLA head configuration");return false;}
+                    object->config.set_key_value("support_manual_head_widths",new ConfigOptionString(encoded));
+                }
+            }
+            const auto* value=object->config.get().option<ConfigOptionString>("support_cross_mini_links");
+            if(!value||value->value.empty())continue;
+            std::vector<sla::CrossMiniSavedLink> links;
+            if(!sla::parse_cross_mini_links(value->value,links)){
+                add_error("Invalid saved SLA cross-model support links");return false;
+            }
+            bool changed=false;
+            for(auto& link:links){
+                if(cross_mini_origin_shifts[i].squaredNorm()>0.){
+                    link.request.upper-=cross_mini_origin_shifts[i];changed=true;
+                }
+                const auto owner=cross_mini_owners.find(link.lower_identity);
+                // Missing or duplicate target remains explicitly invalid
+                // at slice time; never guess which local frame it uses.
+                if(owner!=cross_mini_owners.end()&&owner->second.size()==1){
+                    const auto& shift=cross_mini_origin_shifts[owner->second.front()];
+                    if(shift.squaredNorm()>0.){link.lower_local-=shift;changed=true;}
+                }
+            }
+            if(changed){
+                const auto serialized=sla::serialize_cross_mini_links(links);
+                if(serialized.empty()){add_error("Invalid remapped SLA cross-model support links");return false;}
+                object->config.set_key_value("support_cross_mini_links",new ConfigOptionString(serialized));
             }
         }
 
@@ -2461,6 +2624,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             plate_data_list[it->first-1]->pick_file = (m_load_restore || it->second->pick_file.empty()) ? it->second->pick_file : m_backup_path + "/" + it->second->pick_file;
             plate_data_list[it->first-1]->pattern_bbox_file = (m_load_restore || it->second->pattern_bbox_file.empty()) ? it->second->pattern_bbox_file : m_backup_path + "/" + it->second->pattern_bbox_file;
             plate_data_list[it->first-1]->config = it->second->config;
+            plate_data_list[it->first-1]->variable_sla_workspace = it->second->variable_sla_workspace;
 
             current_plate_data = plate_data_list[it->first - 1];
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", plate %1%, thumbnail_file=%2%, no_light_thumbnail_file=%3%")%it->first %plate_data_list[it->first-1]->thumbnail_file %plate_data_list[it->first-1]->no_light_thumbnail_file;
@@ -4643,6 +4807,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             else if (key == PLATER_NAME_ATTR) {
                 m_curr_plater->plate_name = xml_unescape(value.c_str());
             }
+            else if (key == VARIABLE_SLA_WORKSPACE_ATTR) {
+                const auto decoded=xml_unescape(value.c_str());
+                if(sla::valid_variable_workspace(decoded))m_curr_plater->variable_sla_workspace=decoded;
+                else BOOST_LOG_TRIVIAL(warning)<<"Ignoring invalid plate-local variable SLA workspace metadata.";
+            }
             else if (key == LOCK_ATTR)
             {
                 std::istringstream(value) >> std::boolalpha >> m_curr_plater->locked;
@@ -6340,6 +6509,14 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
     };
 
+    // A resin exposure stack is not FDM G-code. In particular a valid
+    // SLA plate can reach the automatic backup writer with no FDM options.
+    static bool is_sla_project_config(const DynamicPrintConfig* config)
+    {
+        const auto* technology = config ? config->option("printer_technology") : nullptr;
+        return technology && technology->getInt() == int(ptSLA);
+    }
+
     bool _BBS_3MF_Exporter::save_model_to_file(StoreParams& store_params)
     {
         clear_errors();
@@ -6349,7 +6526,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         m_skip_static = store_params.strategy & SaveStrategy::SkipStatic;
         m_split_model = store_params.strategy & SaveStrategy::SplitModel;
-        m_save_gcode = store_params.strategy & SaveStrategy::WithGcode;
+        m_save_gcode = (store_params.strategy & SaveStrategy::WithGcode) &&
+            !is_sla_project_config(store_params.config);
         m_skip_model  = store_params.strategy & SaveStrategy::SkipModel;
         m_skip_auxiliary = store_params.strategy & SaveStrategy::SkipAuxiliary;
         m_share_mesh       = store_params.strategy & SaveStrategy::ShareMesh;
@@ -6881,7 +7059,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             return false;
         }
 
-        if (!_add_filament_sequence_file_to_archive(archive, plate_data_list)) {
+        if (!is_sla_project_config(config) && !_add_filament_sequence_file_to_archive(archive, plate_data_list)) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":" << __LINE__ << boost::format(", _add_filament_sequence_file_to_archive failed\n");
             return false;
         }
@@ -8355,6 +8533,19 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 if (!obj->module_name.empty())
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"module\" " << VALUE_ATTR << "=\"" << xml_escape(obj->module_name) << "\"/>\n";
 
+                // Persist manual ownership even if every support was deleted.
+                // Automatic points are derived data and may be recalculated.
+                if (obj->sla_points_status == sla::PointsStatus::UserModified)
+                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << SLA_MANUAL_SUPPORTS_KEY
+                           << "\" " << VALUE_ATTR << "=\"" << encode_sla_supports(obj->sla_support_points) << "\"/>\n";
+                if (!obj->sla_drain_holes.empty()) {
+                    const bool v3=std::any_of(obj->sla_drain_holes.begin(),obj->sla_drain_holes.end(),[](const auto& h){return h.polygon_sides!=0;});
+                    const bool v2=std::any_of(obj->sla_drain_holes.begin(),obj->sla_drain_holes.end(),[](const auto& h){return h.end_radius>0.f;});
+                    const int version=v3?3:v2?2:1;
+                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << (v3?SLA_DRAIN_HOLES_V3_KEY:v2?SLA_DRAIN_HOLES_V2_KEY:SLA_DRAIN_HOLES_KEY)
+                           << "\" " << VALUE_ATTR << "=\"" << encode_sla_drain_holes(obj->sla_drain_holes,version) << "\"/>\n";
+                }
+
                 // stores object's config data
                 for (const std::string& key : obj->config.keys()) {
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << key << "\" " << VALUE_ATTR << "=\"" << obj->config.opt_serialize(key) << "\"/>\n";
@@ -8477,6 +8668,11 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 //plate index
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PLATERID_ATTR << "\" " << VALUE_ATTR << "=\"" << plate_data->plate_index + 1 << "\"/>\n";
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PLATER_NAME_ATTR << "\" " << VALUE_ATTR << "=\"" <<  xml_escape(plate_data->plate_name.c_str()) << "\"/>\n";
+                if(!plate_data->variable_sla_workspace.empty()) {
+                    if(sla::valid_variable_workspace(plate_data->variable_sla_workspace))
+                        stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << VARIABLE_SLA_WORKSPACE_ATTR << "\" " << VALUE_ATTR << "=\"" << xml_escape(plate_data->variable_sla_workspace.c_str()) << "\"/>\n";
+                    else BOOST_LOG_TRIVIAL(warning)<<"Ignoring invalid plate-local variable SLA workspace metadata on export.";
+                }
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << LOCK_ATTR << "\" " << VALUE_ATTR << "=\"" << std::boolalpha<< plate_data->locked<< "\"/>\n";
                 ConfigOption* bed_type_opt = plate_data->config.option("curr_bed_type");
                 t_config_enum_names bed_type_names = ConfigOptionEnum<BedType>::get_enum_names();
@@ -8764,7 +8960,13 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
         stream << "    <" << SLICE_HEADER_ITEM_TAG << " " << KEY_ATTR << "=\"" << "OrcaSlicer-Version" << "\" " << VALUE_ATTR << "=\"" << SoftFever_VERSION << "\"/>\n";
         stream << "  </" << SLICE_HEADER_TAG << ">\n";
 
-        for (unsigned int i = 0; i < (unsigned int)plate_data_list.size(); ++i)
+        // These per-plate records describe FDM slicer output (timelapse,
+        // nozzle/filament maps and G-code labels). Keep the archive header
+        // for a resin project, but do not treat a completed SLA raster as
+        // a valid FDM slice. Object and SLA support metadata are saved by
+        // the independent model/project config writers above.
+        const bool sla_project = is_sla_project_config(&config);
+        for (unsigned int i = 0; !sla_project && i < (unsigned int)plate_data_list.size(); ++i)
         {
             PlateData* plate_data = plate_data_list[i];
             //int instance_size = plate_data->objects_and_instances.size();

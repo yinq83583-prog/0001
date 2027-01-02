@@ -1,8 +1,13 @@
 #include "libslic3r/Optimize/Optimizer.hpp"
 #include "libslic3r/SLA/SupportTree.hpp"
+#include "libslic3r/SLA/BranchingGroundSLA.hpp"
 #include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/SLA/SupportTreeBuilder.hpp"
 #include "libslic3r/SLA/SupportPoint.hpp"
+#include "libslic3r/Exception.hpp"
+#include "libslic3r/I18N.hpp"
+#include <memory>
+#include <limits>
 #include <array>
 #include <functional>
 #include <cstddef>
@@ -80,11 +85,47 @@ SupportTreeBuildsteps::SupportTreeBuildsteps(SupportTreeBuilder &   builder,
 bool SupportTreeBuildsteps::execute(SupportTreeBuilder &   builder,
                                     const SupportableMesh &sm)
 {
-    if(sm.pts.empty()) return false;
+    if(sm.pts.empty()&&sm.cfg.manual_mini_supports.empty()&&sm.cfg.mini_support_metadata_valid)return false;
 
     builder.ground_level = sm.emesh.ground_level() - sm.cfg.object_elevation_mm;
 
     SupportTreeBuildsteps alg(builder, sm);
+    if(sm.pts.empty()){
+        alg.append_manual_mini_supports();builder.merged_mesh();return true;
+    }
+    if(sm.cfg.native_branching_tree){
+        if(sm.cfg.branching_bed.empty())throw SlicingError("SLA分支支撑缺少已验证的物理LCD床位。");
+        builder.ctl().statuscb(5,"SLA分支支撑接触检查");
+        alg.filter();
+        alg.add_pinheads();
+        builder.ctl().cancelfn();
+        if(builder.ctl().stopcondition())return false;
+        if(builder.heads().empty())throw SlicingError("SLA分支支撑没有可验证的真实接触头。");
+        builder.ctl().statuscb(30,"SLA分支支撑路径生成");
+        const auto result=build_branching_supports(builder,sm.emesh,sm.cfg,sm.cfg.branching_bed,sm.cfg.max_weight_on_model_support);
+        if(!result.complete){
+            builder.ctl().cancelfn();
+            throw SlicingError("SLA分支支撑无法为所有有效接触头建立已验证路径。请调整支撑区域、角度或床位。");
+        }
+        // Reuse native cross/pattern geometry for the actual routed ground
+        // pillars, with stronger full-envelope clearance on this mode.
+        // Do not create extra inferred tall pillars or an unverified bed.
+        if(sm.cfg.max_pillar_link_distance_mm>EPSILON){
+            const size_t count=builder.pillars().size();
+            if(count>500)throw SlicingError("SLA分支支撑交叉连接超过已验证规模。关闭立柱连接或减少支撑数量。");
+            for(size_t a=0;a<count;++a)for(size_t b=a+1;b<count;++b){
+                builder.ctl().cancelfn();
+                const auto& first=builder.pillars()[a];const auto& second=builder.pillars()[b];
+                if(first.links>=sm.cfg.pillar_cascade_neighbors||second.links>=sm.cfg.pillar_cascade_neighbors)continue;
+                if((first.endpoint()-second.endpoint()).head<2>().norm()>sm.cfg.max_pillar_link_distance_mm)continue;
+                if(alg.interconnect(first,second)){builder.increment_links(first);builder.increment_links(second);}
+            }
+        }
+        builder.ctl().statuscb(80,"SLA分支支撑实体合并");
+        alg.merge_result();
+        builder.ctl().statuscb(100,"SLA分支支撑完成");
+        return true;
+    }
 
     // Let's define the individual steps of the processing. We can experiment
     // later with the ordering and the dependencies between them.
@@ -377,25 +418,43 @@ bool SupportTreeBuildsteps::interconnect(const Pillar &pillar,
     // results in a cross connection between the pillars.
     Vec3d sj = supper, ej = slower; sj(Z) = startz; ej(Z) = sj(Z) + zstep;
 
-    // TODO: This is a workaround to not have a faulty last bridge
-    while(ej(Z) >= eupper(Z) /*endz*/) {
-        if(bridge_mesh_distance(sj, dirv(sj, ej), pillar.r) >= bridge_distance)
-        {
-            m_builder.add_crossbridge(sj, ej, pillar.r);
-            was_connected = true;
+    // Preserve the original accepted route. Only increase the radius if
+    // conservative model-envelope screening and the existing native route
+    // clearance both accept it. Otherwise retain the original crossbrace.
+    auto add_clear_crossbrace=[&](const Vec3d& from,const Vec3d& to) {
+        if(!(bridge_mesh_distance(from,dirv(from,to),pillar.r)>=bridge_distance))return false;
+        if(m_cfg.native_branching_tree&&!crossbrace_envelope_clear(m_mesh,from,to,pillar.r,m_cfg.safety_distance_mm))return false;
+        double radius=pillar.r;
+        int percent=m_cfg.crossbrace_diameter_percent;
+        if(!m_cfg.crossbrace_width_overrides.empty())if(const auto key=crossbrace_axis_key(from,to)) {
+            for(size_t i=0;i<std::min(m_cfg.crossbrace_width_overrides.size(),m_used_crossbrace_overrides.size());++i) {
+                const auto& row=m_cfg.crossbrace_width_overrides[i];
+                if(!m_used_crossbrace_overrides[i] && row.axis==*key && row.percent>=100 && row.percent<=150) {
+                    percent=row.percent;m_used_crossbrace_overrides[i]=true;break;
+                }
+            }
         }
+        if(percent>100) {
+            const double proposed=clear_crossbrace_radius(m_mesh,from,to,pillar.r,
+                percent,m_cfg.safety_distance_mm);
+            if(proposed>pillar.r && bridge_mesh_distance(from,dirv(from,to),proposed)>=bridge_distance)
+                radius=proposed;
+        }
+        m_builder.add_crossbridge(from,to,radius);
+        return true;
+    };
+    // TODO: This is a workaround to not have a faulty last bridge
+    size_t branch_cycles=0;
+    while(ej(Z) >= eupper(Z) /*endz*/) {
+        if(m_cfg.native_branching_tree&&++branch_cycles>10000)throw SlicingError("分支立柱连接数量超过已验证限值。") ;
+        if(add_clear_crossbrace(sj,ej))was_connected=true;
 
         // double bridging: (crosses)
         if(docrosses) {
             Vec3d sjback(ej(X), ej(Y), sj(Z));
             Vec3d ejback(sj(X), sj(Y), ej(Z));
             if (sjback(Z) <= slower(Z) && ejback(Z) >= eupper(Z) &&
-                bridge_mesh_distance(sjback, dirv(sjback, ejback),
-                                      pillar.r) >= bridge_distance) {
-                // need to check collision for the cross stick
-                m_builder.add_crossbridge(sjback, ejback, pillar.r);
-                was_connected = true;
-            }
+                add_clear_crossbrace(sjback,ejback))was_connected=true;
         }
 
         sj.swap(ej);
@@ -686,8 +745,23 @@ void SupportTreeBuildsteps::filter()
             );
     }
 
+    // Only unique real physical support contacts can carry a requested
+    // connecting length. The completed tree verifies the entire result.
+    std::vector<double> requested_width;
+    std::vector<int> requested_shape;
+    std::vector<double> requested_lower,requested_upper;
+    if(!m_cfg.manual_head_widths.empty()||m_cfg.native_head_shape>0){
+        requested_width.assign(m_support_pts.size(),std::numeric_limits<double>::quiet_NaN());
+        requested_shape.assign(m_support_pts.size(),m_cfg.native_head_shape);
+        requested_lower.assign(m_support_pts.size(),0.);requested_upper.assign(m_support_pts.size(),0.);
+    }
+    for(const auto& request:m_cfg.manual_head_widths){
+        size_t match=0,count=0;
+        for(size_t i=0;i<m_support_pts.size();++i)if((m_support_pts[i].pos.cast<double>()-request.contact).norm()<.005){match=i;++count;}
+        if(count==1){if(request.width>=0.)requested_width[match]=request.width;requested_shape[match]=request.tip_shape;requested_lower[match]=request.connector_lower;requested_upper[match]=request.connector_upper;}
+    }
     std::function<void(unsigned, size_t, double)> filterfn;
-    filterfn = [this, &nmls, &heads, &filterfn](unsigned fidx, size_t i, double back_r) {
+    filterfn = [this, &nmls, &heads, &filterfn, &requested_width, &requested_shape, &requested_lower, &requested_upper](unsigned fidx, size_t i, double back_r) {
         m_thr();
 
         auto n = nmls.row(Eigen::Index(i));
@@ -710,17 +784,18 @@ void SupportTreeBuildsteps::filter()
         // save the head (pinpoint) position
         Vec3d hp = m_points.row(fidx);
 
-        double lmin = m_cfg.head_width_mm, lmax = lmin;
+        double lmin = !requested_width.empty()&&std::isfinite(requested_width[fidx])?requested_width[fidx]:m_cfg.head_width_mm, lmax = lmin;
 
         if (back_r < m_cfg.head_back_radius_mm) {
             lmin = 0., lmax = m_cfg.head_penetration_mm;
         }
 
-        // The distance needed for a pinhead to not collide with model.
-        double w = lmin + 2 * back_r + 2 * m_cfg.head_front_radius_mm -
-                   m_cfg.head_penetration_mm;
-
-        double pin_r = double(m_support_pts[fidx].head_front_radius);
+        // Match the clearance to the actual point radius, including manually
+        // edited tips. The global radius is only the default for new points.
+        const double pin_r = double(m_support_pts[fidx].head_front_radius);
+        const double head_offset = 2 * back_r + 2 * pin_r -
+                                   m_cfg.head_penetration_mm;
+        double w = lmin + head_offset;
 
         // Reassemble the now corrected normal
         auto nn = spheric_to_dir(polar, azimuth).normalized();
@@ -738,14 +813,16 @@ void SupportTreeBuildsteps::filter()
             solver.seed(0); // we want deterministic behavior
 
             auto oresult = solver.to_max().optimize(
-                [this, pin_r, back_r, hp](const opt::Input<3> &input)
+                [this, pin_r, back_r, hp, head_offset](const opt::Input<3> &input)
                 {
                     auto &[plr, azm, l] = input;
-
                     auto dir = spheric_to_dir(plr, azm).normalized();
+                    const double width = l + head_offset;
 
+                    // Compare free clearance, not raw ray length, so fallback
+                    // heads with different widths are evaluated consistently.
                     return pinhead_mesh_intersect(
-                        hp, dir, pin_r, back_r, l).distance();
+                        hp, dir, pin_r, back_r, width).distance() - width;
                 },
                 initvals({polar, azimuth, (lmin + lmax) / 2.}), // start with what we have
                 bounds({
@@ -754,18 +831,27 @@ void SupportTreeBuildsteps::filter()
                     {lmin, lmax}
                 }));
 
-            if(oresult.score > w) {
-                polar = std::get<0>(oresult.optimum);
-                azimuth = std::get<1>(oresult.optimum);
-                nn = spheric_to_dir(polar, azimuth).normalized();
-                lmin = std::get<2>(oresult.optimum);
-                t = IndexedMesh::hit_result(oresult.score);
+            if (oresult.score > 0.) {
+                const auto candidate_dir = spheric_to_dir(
+                    std::get<0>(oresult.optimum), std::get<1>(oresult.optimum)).normalized();
+                const double candidate_l = std::get<2>(oresult.optimum);
+                const double candidate_w = candidate_l + head_offset;
+                auto candidate_hit = pinhead_mesh_intersect(
+                    hp, candidate_dir, pin_r, back_r, candidate_w);
+                if (candidate_hit.distance() > candidate_w) {
+                    nn = candidate_dir;
+                    lmin = candidate_l;
+                    w = candidate_w;
+                    t = candidate_hit;
+                }
             }
         }
 
         if (t.distance() > w && hp(Z) + w * nn(Z) >= m_builder.ground_level) {
             Head &h = heads[fidx];
             h.id = fidx; h.dir = nn; h.width_mm = lmin; h.r_back_mm = back_r;
+            h.tip_shape=requested_shape.empty()?0:requested_shape[fidx];
+            h.connector_lower=requested_lower.empty()?0.:requested_lower[fidx];h.connector_upper=requested_upper.empty()?0.:requested_upper[fidx];
         } else if (back_r > m_cfg.head_fallback_radius_mm) {
             filterfn(fidx, i, m_cfg.head_fallback_radius_mm);
         }
@@ -1295,6 +1381,157 @@ void SupportTreeBuildsteps::interconnect_pillars()
             m_pillar_index.foreach(cascadefn);
         }
     }
+}
+
+void SupportTreeBuildsteps::append_manual_mini_supports()
+{
+    if(!m_cfg.mini_support_metadata_valid)
+        throw SlicingError(L("Invalid saved miniature supports. Clear or repair their settings."));
+    if(m_cfg.manual_mini_supports.empty())return;
+    if(m_cfg.manual_mini_supports.size()>64)
+        throw SlicingError(L("Too many requested miniature supports."));
+    // Review the actual complete existing support mesh including heads,
+    // pillars, bases, braces and anchors, before adding any new component.
+    const auto& existing=m_builder.merged_mesh();
+    m_thr();
+    if(existing.indices.size()>1000000)
+        throw SlicingError(L("Miniature support clearance review exceeded the mesh limit."));
+    std::unique_ptr<IndexedMesh> index;
+    if(!existing.indices.empty())index=std::make_unique<IndexedMesh>(existing);
+    std::vector<MiniSupportPlan> plans;plans.reserve(m_cfg.manual_mini_supports.size());
+    for(const auto& request:m_cfg.manual_mini_supports){
+        m_thr();
+        const auto plan=plan_mini_support(m_mesh,request,m_builder.ground_level);
+        if(!plan|| (index&&!mini_support_clear_of_support_mesh(*plan,*index,.03)))
+            throw SlicingError(L("A saved miniature support has no verified clear model-to-model path. Edit or clear miniature supports before slicing."));
+        for(const auto& prior:plans)if(!mini_support_pair_clear(prior,*plan,.03))
+            throw SlicingError(L("Saved miniature supports overlap. Edit or clear them before slicing."));
+        plans.push_back(*plan);
+    }
+    // Atomic: no support is appended until every requested column has a
+    // verified physical path and is separated from all other supports.
+    // Retain the true pre-miniature mesh, never a guessed mesh subtraction.
+    // It is bounded by the same one-million-face review limit above.
+    m_builder.remember_miniature_base(existing);
+    index.reset();
+    for(const auto& plan:plans)for(const auto& member:plan.segments){
+        if(member.kind==SupportMemberKind::Bridge)m_builder.add_bridge(member.start,member.end,member.start_radius);
+        else m_builder.add_diffbridge(member.start,member.end,member.start_radius,member.end_radius);
+    }
+}
+
+void SupportTreeBuildsteps::append_manual_crossbraces()
+{
+    const auto& requests=m_cfg.manual_crossbrace_links;
+    if(requests.empty())return;
+    size_t applied=0;
+    m_builder.set_manual_link_counts(requests.size(),0);
+    // Limit the matching pass; never add based on unmatched or ambiguous
+    // stored keys. Automatic supports remain unchanged.
+    const auto& pillars=m_builder.pillars();
+    if(requests.size()>32 || pillars.size()>50000||m_builder.crossbridges().size()>250000)return;
+    size_t root_manual_limit=0;
+    auto find=[&](const CrossbraceAxisKey& key,bool manual,bool chain)->std::optional<SupportMember> {
+        std::optional<SupportMember> found;
+        if(!manual)for(const auto& p:pillars)if(crossbrace_axis_key(p.startpoint(),p.endpoint())==std::optional<CrossbraceAxisKey>{key}) {
+            if(found)return {};
+            found=SupportMember{p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar};
+        }
+        // v5 resolves only to actual roots generated in passes 0/1.
+        // v6 resolves only to actual dependent rods generated later.
+        // Explicit kind prevents fallback to an unrelated automatic rod.
+        if(key[0]!=key[3]||key[1]!=key[4])for(size_t i=0;i<m_builder.crossbridges().size();++i){
+            const auto& bridge=m_builder.crossbridges()[i];
+            if(bridge.manual_crossbrace!=manual||(manual&&(chain?(i<root_manual_limit):(i>=root_manual_limit)))||
+               crossbrace_axis_key(bridge.startp,bridge.endp)!=std::optional<CrossbraceAxisKey>{key})continue;
+            if(found)return {};
+            found=SupportMember{bridge.startp,bridge.endp,bridge.r,bridge.r,
+                manual?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge};
+        }
+        return found;
+    };
+    // Preserve the previous straight-link route order, then add optional
+    // split paths only after all original requests, so each split screens
+    // straight links and earlier split rods against its actual geometry.
+    std::vector<bool> completed(requests.size(),false);
+    for(int pass=0;pass<4;++pass){
+        if(pass==2)root_manual_limit=m_builder.crossbridges().size();
+        // A v6 connection can only use physical dependent rods that have
+        // already been generated. Iterate a bounded number of times in the
+        // stored order; missing seeds or cycles cannot create any geometry.
+        const size_t rounds=pass==3?requests.size():1;
+        for(size_t round=0;round<rounds;++round){
+        const size_t before=applied;
+        for(size_t request_index=0;request_index<requests.size();++request_index){
+        if(completed[request_index])continue;
+        const auto& request=requests[request_index];
+        const bool dependent=request.first_manual||request.second_manual;
+        if((request.chain_anchor?3:dependent?2:request.joint_percent?1:0)!=pass)continue;
+        m_thr();
+        const auto first=find(request.first,request.first_manual,request.chain_anchor&&request.first_manual),
+            second=find(request.second,request.second_manual,request.chain_anchor&&request.second_manual);
+        if(!first || !second)continue;
+        if(request.joint_percent){
+            const auto path=make_split_manual_crossbrace(request,*first,*second,m_cfg.bridge_slope,
+                m_cfg.max_bridge_length_mm,m_builder.ground_level+m_cfg.base_height_mm);
+            if(!path)continue;
+            const size_t total=pillars.size()+m_builder.bridges().size()+m_builder.crossbridges().size()+m_builder.diffbridges().size();
+            if(total>50000||m_builder.crossbridges().size()>249998)continue;
+            std::vector<SupportMember> actual;actual.reserve(total);
+            for(const auto& p:pillars)actual.push_back({p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar});
+            for(const auto& b:m_builder.bridges())actual.push_back({b.startp,b.endp,b.r,b.r,SupportMemberKind::Bridge});
+            for(const auto& b:m_builder.crossbridges())actual.push_back({b.startp,b.endp,b.r,b.r,b.manual_crossbrace?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge});
+            for(const auto& b:m_builder.diffbridges())actual.push_back({b.startp,b.endp,b.r,b.end_r,SupportMemberKind::TaperedBridge});
+            bool clear=true;
+            for(const auto& segment:*path){
+                if(!manual_branch_clear(segment,actual,request.first,request.second)||
+                   !crossbrace_envelope_clear(m_mesh,segment.start,segment.end,segment.start_radius,m_cfg.safety_distance_mm)||
+                   !(bridge_mesh_distance(segment.start,dirv(segment.start,segment.end),segment.start_radius)>=(segment.end-segment.start).norm())){
+                    clear=false;break;
+                }
+            }
+            if(!clear)continue;
+            // No partially generated branch: verify both sections first,
+            // then join their common physical endpoint with a native sphere.
+            for(const auto& segment:*path)m_builder.add_crossbridge(segment.start,segment.end,segment.start_radius,true);
+            m_builder.add_junction((*path)[0].end,(*path)[0].start_radius);
+            ++applied;completed[request_index]=true;continue;
+        }
+        const bool branch=first->kind!=SupportMemberKind::Pillar||second->kind!=SupportMemberKind::Pillar;
+        if(branch&&(std::find(m_cfg.crossbrace_suppressions.begin(),m_cfg.crossbrace_suppressions.end(),request.first)!=m_cfg.crossbrace_suppressions.end()||
+                    std::find(m_cfg.crossbrace_suppressions.begin(),m_cfg.crossbrace_suppressions.end(),request.second)!=m_cfg.crossbrace_suppressions.end()))continue;
+        const auto link=make_manual_crossbrace(request,*first,*second,m_cfg.bridge_slope,
+            m_cfg.max_bridge_length_mm,m_builder.ground_level+m_cfg.base_height_mm);
+        if(!link)continue;
+        const auto key=crossbrace_axis_key(link->start,link->end);
+        if(!key)continue;
+        // Do not double an existing identical generated bridge.
+        auto duplicates=[&](const auto& members){
+            return std::any_of(members.begin(),members.end(),[&](const auto& b){
+                return crossbrace_axis_key(b.startp,b.endp)==key;
+            });
+        };
+        if(m_builder.crossbridges().size()>250000 || m_builder.bridges().size()>250000 ||
+            duplicates(m_builder.crossbridges()) || duplicates(m_builder.bridges()))continue;
+        if(branch){
+            const size_t total=pillars.size()+m_builder.bridges().size()+m_builder.crossbridges().size()+m_builder.diffbridges().size();
+            if(total>50000)continue;
+            std::vector<SupportMember> actual;actual.reserve(total);
+            for(const auto& p:pillars)actual.push_back({p.startpoint(),p.endpoint(),p.r,p.r,SupportMemberKind::Pillar});
+            for(const auto& b:m_builder.bridges())actual.push_back({b.startp,b.endp,b.r,b.r,SupportMemberKind::Bridge});
+            for(const auto& b:m_builder.crossbridges())actual.push_back({b.startp,b.endp,b.r,b.r,b.manual_crossbrace?SupportMemberKind::ManualCrossbridge:SupportMemberKind::Crossbridge});
+            for(const auto& b:m_builder.diffbridges())actual.push_back({b.startp,b.endp,b.r,b.end_r,SupportMemberKind::TaperedBridge});
+            if(!manual_branch_clear(*link,actual,request.first,request.second))continue;
+        }
+        if(!crossbrace_envelope_clear(m_mesh,link->start,link->end,link->start_radius,m_cfg.safety_distance_mm) ||
+            !(bridge_mesh_distance(link->start,dirv(link->start,link->end),link->start_radius)>=(link->end-link->start).norm()))continue;
+        m_builder.add_crossbridge(link->start,link->end,link->start_radius,true);
+        ++applied;completed[request_index]=true;
+        }
+        if(applied==before)break;
+        }
+    }
+    m_builder.set_manual_link_counts(requests.size(),applied);
 }
 
 }} // namespace Slic3r::sla

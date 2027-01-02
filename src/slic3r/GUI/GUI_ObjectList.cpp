@@ -4007,9 +4007,10 @@ void ObjectList::part_selection_changed()
 
     if (!this->IsShown())
         update_and_show_layers = false;
-    if (printer_technology() == ptSLA)
+    if (printer_technology() == ptSLA) {
         update_and_show_layers = false;
-    else if (update_and_show_layers) {
+        update_and_show_settings = false; // FDM local-parameter panel is inactive in resin mode
+    } else if (update_and_show_layers) {
         ;//wxGetApp().obj_layers()->get_og()->set_name(" " + og_name + " ");
     }
 
@@ -6210,8 +6211,13 @@ void ObjectList::update_object_list_by_printer_technology()
     wxDataViewItemArray sel;
     GetSelections(sel); // stash selection
 
+    // The root also contains plate rows in the Orca layout, not just objects.
+    // Use stable model IDs; never read object settings through a plate row.
     wxDataViewItemArray object_items;
-    m_objects_model->GetChildren(wxDataViewItem(nullptr), object_items);
+    if (m_objects) for (size_t i = 0; i < m_objects->size(); ++i) {
+        auto item = m_objects_model->GetItemById(int(i));
+        if (item && (m_objects_model->GetItemType(item) & itObject)) object_items.Add(item);
+    }
 
     for (auto& object_item : object_items) {
         // update custom supports info
@@ -6230,9 +6236,9 @@ void ObjectList::update_object_list_by_printer_technology()
 
         // Update Layers Items
         wxDataViewItem layers_item = m_objects_model->GetLayerRootItem(object_item);
-        if (!layers_item)
-            layers_item = add_layer_root_item(object_item);
-        else if (printer_technology() == ptSLA) {
+        if (!layers_item) {
+            if (printer_technology() == ptFFF) layers_item = add_layer_root_item(object_item);
+        } else if (printer_technology() == ptSLA) {
             // If layers root item will be deleted from the list, so
             // it's need to be deleted from selection array, if it was there
             wxDataViewItemArray del_items;

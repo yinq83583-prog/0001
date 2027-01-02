@@ -3,6 +3,7 @@
 
 #include "libslic3r/Point.hpp"
 #include <cstddef>
+#include <algorithm>
 #include <cassert>
 #include "libslic3r/libslic3r.h"
 #include <libslic3r/SLA/Concurrency.hpp>
@@ -13,6 +14,7 @@
 #include <libslic3r/MTUtils.hpp>
 #include <vector>
 #include <mutex>
+#include <memory>
 
 namespace Slic3r {
 namespace sla {
@@ -83,6 +85,8 @@ struct Head: public SupportTreeNode {
     double r_pin_mm = 0.5;
     double width_mm = 2;
     double penetration_mm = 0.5;
+    int tip_shape=0; // 0 round, 1 needle, 2 cone, 3 cylinder, 4 square
+    double connector_lower=0.,connector_upper=0.; // physical independent lower/upper robe diameters
 
     
     // If there is a pillar connecting to this head, then the id will be set.
@@ -133,7 +137,10 @@ struct Junction: public SupportTreeNode {
 
 struct Pillar: public SupportTreeNode {
     double height, r;
+    double lower_r=0.;
+    double bottom_radius() const {return lower_r>0.?lower_r:r;}
     Vec3d endpt;
+    bool square=false;
     
     // If the pillar connects to a head, this is the id of that head
     bool starts_from_head = true; // Could start from a junction as well
@@ -160,6 +167,10 @@ struct Pillar: public SupportTreeNode {
 struct Pedestal: public SupportTreeNode {
     Vec3d pos;
     double height, r_bottom, r_top;
+    bool square=false;
+    double boss_height=0.,boss_radius=0.,boss_end_radius=0.;
+    double total_height() const {return height+boss_height;}
+    double maximum_radius() const {return std::max({r_bottom,r_top,boss_radius,boss_end_radius});}
 
     Pedestal(const Vec3d &p, double h, double rbottom, double rtop)
         : pos{p}, height{h}, r_bottom{rbottom}, r_top{rtop}
@@ -173,11 +184,12 @@ struct Anchor: public Head { using Head::Head; };
 // A Bridge between two pillars (with junction endpoints)
 struct Bridge: public SupportTreeNode {
     double r = 0.8;
+    bool manual_crossbrace=false;
     Vec3d startp = Vec3d::Zero(), endp = Vec3d::Zero();
     
     Bridge(const Vec3d &j1,
            const Vec3d &j2,
-           double       r_mm  = 0.8): r{r_mm}, startp{j1}, endp{j2}
+           double       r_mm  = 0.8,bool manual=false): r{r_mm}, manual_crossbrace{manual}, startp{j1}, endp{j2}
     {}
 
     double get_length() const { return (endp - startp).norm(); }
@@ -236,12 +248,36 @@ class SupportTreeBuilder: public SupportTree {
     std::vector<Anchor>     m_anchors;
 
     Pad m_pad;
+    std::vector<SupportMember> m_completed_members;
+    std::vector<Head> m_completed_heads;
+    std::vector<Junction> m_completed_junctions;
+    std::vector<Pedestal> m_completed_pedestals;
+    std::vector<Anchor> m_completed_anchors;
+    bool m_member_metadata_ready = false;
+    size_t m_manual_links_requested=0,m_manual_links_applied=0;
+    size_t m_suppressions_requested=0,m_suppressions_applied=0;
+    size_t m_pillar_width_requested=0,m_pillar_width_applied=0;
+    size_t m_pillar_shape_requested=0,m_pillar_shape_applied=0;
+    size_t m_pillar_bottom_requested=0,m_pillar_bottom_applied=0;
+    size_t m_pillar_styles_requested=0,m_pillar_styles_applied=0;
+    size_t m_default_styles_requested=0,m_default_styles_applied=0,m_default_styles_excluded=0;
+    bool m_default_styles_limited=false;
+    PedestalSizeReport m_pedestal_sizes;
+    size_t m_head_width_requested=0,m_head_width_applied=0;
+    bool m_head_width_limited=false,m_head_width_blocked=false;
+    size_t m_default_shape_requested=0,m_default_shape_applied=0,m_default_shape_excluded=0;
+    bool m_default_shape_limited=false,m_default_shape_blocked=false;
     
     using Mutex = ccr::SpinningMutex;
     
     mutable indexed_triangle_set m_meshcache;
+    std::shared_ptr<const indexed_triangle_set> m_miniature_base_mesh;
     mutable Mutex m_mutex;
     mutable bool m_meshcache_valid = false;
+    mutable size_t m_meshcache_steps = 45; // exact facet resolution used for the cached tree
+    struct SupportSolidSpan {SupportSolidClass type;size_t begin,count;};
+    mutable std::vector<SupportSolidSpan> m_solid_display_spans;
+    mutable bool m_solid_display_verified=false,m_solid_display_limited=false;
     mutable double m_model_height = 0; // the full height of the model
     
     template<class BridgeT, class...Args>
@@ -262,6 +298,8 @@ public:
     SupportTreeBuilder(const SupportTreeBuilder &o);
     SupportTreeBuilder& operator=(SupportTreeBuilder &&o);
     SupportTreeBuilder& operator=(const SupportTreeBuilder &o);
+    void remember_miniature_base(const indexed_triangle_set& mesh) {m_miniature_base_mesh=std::make_shared<const indexed_triangle_set>(mesh);}
+    const indexed_triangle_set* miniature_base_mesh() const override {return m_miniature_base_mesh.get();}
 
     template<class...Args> Head& add_head(unsigned id, Args&&... args)
     {
@@ -403,6 +441,22 @@ public:
     inline const std::vector<Head>   &heads() const { return m_heads; }
     inline const std::vector<Bridge> &bridges() const { return m_bridges; }
     inline const std::vector<Bridge> &crossbridges() const { return m_crossbridges; }
+    inline const std::vector<DiffBridge>& diffbridges() const { return m_diffbridges; }
+    void suppress_redundant_crossbraces(const std::vector<CrossbraceAxisKey>& requests);
+    void apply_pillar_width_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm,int default_style=0);
+    void apply_pillar_shape_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,double safety_mm);
+    bool verify_pillar_expanded_prism(const IndexedMesh& model,size_t selected,double half_extent,double safety_mm,size_t& components,size_t& faces,size_t& near_pairs);
+    void apply_pedestal_size_overrides(const IndexedMesh& model,const std::vector<CrossbraceWidthOverride>& requests,const std::vector<MiniSupportRequest>& miniatures,double safety_mm);
+    PedestalSizeReport pedestal_size_report() const override {return m_member_metadata_ready?m_pedestal_sizes:PedestalSizeReport{};}
+    const std::vector<Head>& actual_completed_heads() const {return m_completed_heads;}
+    const std::vector<SupportMember>& actual_completed_members() const {return m_completed_members;}
+    void set_default_head_shape_result(size_t requested,size_t applied,size_t excluded,bool limited,bool blocked){m_default_shape_requested=requested;m_default_shape_applied=applied;m_default_shape_excluded=excluded;m_default_shape_limited=limited;m_default_shape_blocked=blocked;}
+    bool verify_head_connector_expansion(const IndexedMesh& model,const Head& selected);
+    void set_head_width_result(size_t requested,size_t applied,bool limited,bool blocked){m_head_width_requested=requested;m_head_width_applied=applied;m_head_width_limited=limited;m_head_width_blocked=blocked;}
+    HeadWidthReport head_width_report() const override;
+    void set_manual_link_counts(size_t requested,size_t applied) {
+        m_manual_links_requested=requested;m_manual_links_applied=applied;
+    }
     
     template<class T> inline IntegerOnly<T, const Pillar&> pillar(T id) const
     {
@@ -441,6 +495,9 @@ public:
     const indexed_triangle_set & merge_and_cleanup();
     
     // Implement SupportTree interface:
+    SupportMemberClearanceReport member_clearance_report() const override;
+    SupportMemberExactOverlap exact_component_overlap(size_t first,size_t second) const override;
+    SupportSolidDisplay support_solid_display() const override;
 
     const indexed_triangle_set &add_pad(const ExPolygons &modelbase,
                                         const PadConfig & pcfg) override;

@@ -3,11 +3,13 @@
 
 #include <math.h>
 #include <vector>
+#include <array>
 #include <memory>
 #include <Eigen/Geometry>
 
 #include <libslic3r/Polygon.hpp>
 #include <libslic3r/ExPolygon.hpp>
+#include <libslic3r/TriangleMesh.hpp>
 
 #include <libslic3r/SLA/Pad.hpp>
 #include <libslic3r/SLA/IndexedMesh.hpp>
@@ -33,6 +35,9 @@ enum class PillarConnectionMode
 struct SupportTreeConfig
 {
     bool   enabled = true;
+    bool   native_branching_tree = false;
+    double max_weight_on_model_support = 10.;
+    ExPolygons branching_bed; // actual common instance-local physical LCD footprint
     
     // Radius in mm of the pointing side of the head.
     double head_front_radius_mm = 0.2;
@@ -50,6 +55,19 @@ struct SupportTreeConfig
 
     // How to connect pillars
     PillarConnectionMode pillar_connection_mode = PillarConnectionMode::dynamic;
+    // Opt-in crossbrace diameter. Original routing and pillar dimensions
+    // are unchanged by the global setting; individual vertical keys can widen
+    // a uniquely matched pillar after all original connections are built.
+    int crossbrace_diameter_percent = 100;
+    std::vector<CrossbraceWidthOverride> crossbrace_width_overrides;
+    int native_pillar_style=0; // object-level automatic style, individual requests take precedence
+    int native_head_shape=0; // object-level actual terminal shape, 0 native round
+    std::vector<ManualCrossbraceLink> manual_crossbrace_links;
+    std::vector<MiniSupportRequest> manual_mini_supports;
+    std::vector<HeadWidthRequest> manual_head_widths;
+    bool head_width_metadata_valid=true,head_widths_manual_contacts=true;
+    bool mini_support_metadata_valid=true;
+    std::vector<CrossbraceAxisKey> crossbrace_suppressions;
 
     // Only generate pillars that can be routed to ground
     bool ground_facing_only = false;
@@ -136,6 +154,16 @@ struct SupportableMesh
     {}
 };
 
+// Structural display classes of actual native component faces, not
+// inferred contact provenance or a replacement support mesh.
+enum class SupportSolidClass : size_t { Head=0,Pillar,Bridge,AutomaticCrossbrace,ManualCrossbrace,TaperedBridge,Junction,Base,Anchor,Count };
+constexpr size_t SupportSolidClassCount=size_t(SupportSolidClass::Count);
+struct SupportSolidDisplay {
+    std::array<indexed_triangle_set,SupportSolidClassCount> meshes;
+    std::array<size_t,SupportSolidClassCount> components{};
+    size_t source_faces=0,group_faces=0;
+    bool evaluated=false,limited=false,complete_match=false;
+};
 /// The class containing mesh data for the generated supports.
 class SupportTree
 {
@@ -148,7 +176,16 @@ public:
 
     virtual ~SupportTree() = default;
 
+    virtual SupportMemberClearanceReport member_clearance_report() const { return {}; }
+    virtual SupportMemberExactOverlap exact_component_overlap(size_t,size_t) const { return {}; }
+    virtual SupportSolidDisplay support_solid_display() const {return {};}
+    virtual PedestalSizeReport pedestal_size_report() const {return {};}
+    virtual HeadWidthReport head_width_report() const {return {};}
+
     virtual const indexed_triangle_set &retrieve_mesh(MeshType meshtype) const = 0;
+    // Exact native ordinary support mesh before any miniature members were appended.
+    // nullptr means no verified snapshot; an empty nonnull mesh is a verified empty baseline.
+    virtual const indexed_triangle_set* miniature_base_mesh() const {return nullptr;}
 
     /// Adding the "pad" under the supports.
     /// modelbase will be used according to the embed_object flag in PoolConfig.

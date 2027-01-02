@@ -1636,6 +1636,14 @@ void Choice::BUILD()
 
 void Choice::propagate_value()
 {
+    // These resin string enums display localized labels but persist source tokens.
+    if(m_opt.type==coString&&(m_opt_id=="material_type"||m_opt_id=="sla_archive_format")){
+        const bool had_value=m_value.type()==typeid(std::string);
+        const std::string previous=had_value?boost::any_cast<std::string>(m_value):std::string();
+        const auto current=boost::any_cast<std::string>(get_value());
+        if(!had_value||current!=previous)on_change_field();
+        return;
+    }
     if (m_opt.type == coStrings) {
         on_change_field();
         return;
@@ -1685,6 +1693,13 @@ void Choice::set_selection()
 	wxString text_value = wxString("");
 
 	choice_ctrl* field = dynamic_cast<choice_ctrl*>(window);
+    if(m_opt.type==coString&&(m_opt_id=="material_type"||m_opt_id=="sla_archive_format")){
+        const std::string token=m_opt.default_value->serialize();
+        const auto found=std::find(m_opt.enum_values.begin(),m_opt.enum_values.end(),token);
+        if(found!=m_opt.enum_values.end())field->SetSelection(int(found-m_opt.enum_values.begin()));
+        else field->SetValue(from_u8(token));
+        return;
+    }
 	switch (m_opt.type) {
 	case coEnum:{
         const int val = m_opt.default_value->getInt();
@@ -1918,6 +1933,17 @@ boost::any& Choice::get_value()
     choice_ctrl* field = dynamic_cast<choice_ctrl*>(window);
 
 	wxString ret_str = field->GetValue();
+
+    if(m_opt.type==coString&&(m_opt_id=="material_type"||m_opt_id=="sla_archive_format")){
+        // Preserve user-entered custom resin types. Recognized translated choices
+        // are mapped back to stable raw values, never persisted in Chinese.
+        for(size_t i=0;i<m_opt.enum_values.size();++i){
+            if(ret_str==from_u8(m_opt.enum_values[i])||
+               (i<m_opt.enum_labels.size()&&ret_str==_(m_opt.enum_labels[i])))
+                return m_value=boost::any(m_opt.enum_values[i]);
+        }
+        return m_value=boost::any(into_u8(ret_str));
+    }
 
 	// options from right panel
 	std::vector <std::string> right_panel_options{ "support", "pad", "scale_unit" };

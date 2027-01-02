@@ -55,6 +55,8 @@
 #include "libslic3r/Model.hpp"
 
 #include <boost/functional/hash.hpp>
+#include <boost/log/trivial.hpp>
+#include "libslic3r/PresetBundle.hpp"
 
 #include <wx/glcanvas.h>
 #include "slic3r/GUI/GLTexture.hpp"
@@ -88,22 +90,33 @@ GLGizmosManager::GLGizmosManager(GLCanvas3D& parent)
     m_timer_set_color.Bind(wxEVT_TIMER, &GLGizmosManager::on_set_color_timer, this);
 }
 
+static bool gizmo_supported_by_workspace(GLGizmosManager::EType type)
+{
+    const auto* bundle = wxGetApp().preset_bundle;
+    if (!bundle || bundle->printers.get_edited_preset().printer_technology() == ptFFF)
+        return true;
+    using G = GLGizmosManager;
+    return type != G::FdmSupports && type != G::Seam && type != G::MmSegmentation &&
+           type != G::FuzzySkin && type != G::PaintedConnector && type != G::BrimEars;
+}
+
 std::vector<size_t> GLGizmosManager::get_selectable_idxs() const
 {
     std::vector<size_t> out;
     out.reserve(m_gizmos.size());
     if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
         for (size_t i = 0; i < m_gizmos.size(); ++i)
-            if (m_gizmos[i]->get_sprite_id() == (unsigned int) Move ||
+            if (gizmo_supported_by_workspace(static_cast<EType>(i)) &&
+                (m_gizmos[i]->get_sprite_id() == (unsigned int) Move ||
                 m_gizmos[i]->get_sprite_id() == (unsigned int) Rotate ||
                 m_gizmos[i]->get_sprite_id() == (unsigned int) Measure ||
                 m_gizmos[i]->get_sprite_id() == (unsigned int) Assembly ||
-                m_gizmos[i]->get_sprite_id() == (unsigned int) MmSegmentation)
+                m_gizmos[i]->get_sprite_id() == (unsigned int) MmSegmentation))
                 out.push_back(i);
     }
     else {
         for (size_t i = 0; i < m_gizmos.size(); ++i)
-            if (m_gizmos[i]->is_selectable())
+            if (gizmo_supported_by_workspace(static_cast<EType>(i)) && m_gizmos[i]->is_selectable())
                 out.push_back(i);
     }
     return out;
@@ -270,6 +283,7 @@ bool GLGizmosManager::init()
     m_common_gizmos_data.reset(new CommonGizmosDataPool(&m_parent));
 
     for (auto& gizmo : m_gizmos) {
+        BOOST_LOG_TRIVIAL(info) << "Initialize gizmo: " << gizmo->get_sprite_id();
         if (! gizmo->init()) {
             m_gizmos.clear();
             return false;
@@ -437,8 +451,8 @@ void GLGizmosManager::refresh_on_off_state()
     if (m_serializing || m_current == Undefined || m_gizmos.empty())
         return;
 
-    // FS: Why update data after Undefined gizmo activation?
-    if (!m_gizmos[m_current]->is_activable() && activate_gizmo(Undefined))
+    // FDM-only tools can be left open when the workspace is changed.
+    if ((!gizmo_supported_by_workspace(m_current) || !m_gizmos[m_current]->is_activable()) && activate_gizmo(Undefined))
         update_data(); 
 }
 
@@ -465,6 +479,8 @@ bool GLGizmosManager::open_gizmo(EType type)
     if (m_gizmos.empty())
         return false;
 
+    if (type == Undefined || (type != m_current && !gizmo_supported_by_workspace(type)))
+        return false;
     int idx = static_cast<int>(type);
 
     // re-open same type cause closing
@@ -565,7 +581,8 @@ bool GLGizmosManager::open_gizmo_by_shortcut(Shortcut shortcut)
         return false;
 
     auto it = std::find_if(m_gizmos.begin(), m_gizmos.end(), [shortcut](const std::unique_ptr<GLGizmoBase> &gizmo) {
-        return gizmo->is_activable() && gizmo->shortcut() == shortcut;
+        return gizmo_supported_by_workspace(static_cast<EType>(gizmo->get_sprite_id())) &&
+               gizmo->is_activable() && gizmo->shortcut() == shortcut;
     });
     if (it == m_gizmos.end())
         return false;
@@ -1502,6 +1519,7 @@ bool GLGizmosManager::activate_gizmo(EType type)
     }
 
     // set up new gizmo
+    if (!gizmo_supported_by_workspace(type)) return false;
     GLGizmoBase& new_gizmo = *m_gizmos[type];
     if (!new_gizmo.is_activable()) return false;
 

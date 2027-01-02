@@ -520,15 +520,30 @@ void ParamsPanel::create_layout()
 
 void ParamsPanel::rebuild_panels()
 {
+    wxPanel* previous = m_current_tab;
     refresh_tabs();
     free_sizers();
     create_layout();
+    if (!m_current_tab || previous != m_current_tab) {
+        if (m_tab_print || m_tab_filament)
+            select_default_tab();
+        else if (m_tab_printer)
+            set_active_tab(m_tab_printer);
+    }
 }
 
 void ParamsPanel::refresh_tabs()
 {
     auto& tabs_list = wxGetApp().tabs_list;
     auto print_tech = wxGetApp().preset_bundle->printers.get_selected_preset().printer_technology();
+    // Clear stale references before selecting the controls for the new technology.
+    m_tab_print = m_tab_filament = m_tab_printer = nullptr;
+    for (auto tab : tabs_list) {
+        if (tab->GetParent() == this && !tab->supports_printer_technology(print_tech)) {
+            tab->Hide();
+            if (m_current_tab == tab) m_current_tab = nullptr;
+        }
+    }
     for (auto tab : tabs_list)
         if (tab->supports_printer_technology(print_tech))
         {
@@ -552,7 +567,18 @@ void ParamsPanel::refresh_tabs()
                     break;
             }
         }
-    if (m_top_panel) {
+    if (print_tech == ptSLA) {
+        for (auto* panel : {m_tab_print_plate, m_tab_print_object, m_tab_print_part, m_tab_print_layer}) {
+            if (panel) panel->Hide();
+            if (m_current_tab == panel) m_current_tab = nullptr;
+        }
+        m_tab_print_plate = m_tab_print_object = m_tab_print_part = m_tab_print_layer = nullptr;
+        if (m_mode_region) {
+            m_mode_region->SetValue(false);
+            m_mode_region->Enable(false);
+        }
+    } else if (m_top_panel) {
+        if (m_mode_region) m_mode_region->Enable(true);
         m_tab_print_plate = wxGetApp().get_plate_tab();
         m_tab_print_object = wxGetApp().get_model_tab();
         m_tab_print_part = wxGetApp().get_model_tab(true);
@@ -582,7 +608,8 @@ void ParamsPanel::select_default_tab()
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": first time opened, set current tab to print");
     // BBS: open/close tab
     //m_current_tab = m_tab_print;
-    set_active_tab(m_tab_print ? m_tab_print : m_tab_filament);
+    wxPanel* tab = m_tab_print ? m_tab_print : (m_tab_filament ? m_tab_filament : m_tab_printer);
+    if (tab) set_active_tab(tab);
 }
 
 bool ParamsPanel::SettingsPagePrebuild::built() const
@@ -617,8 +644,20 @@ void ParamsPanel::OnToggled(wxCommandEvent& event)
 void ParamsPanel::set_active_tab(wxPanel* tab)
 {
     Tab* cur_tab = dynamic_cast<Tab *> (tab);
+    const auto technology = wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology();
+    if (cur_tab && !cur_tab->supports_printer_technology(technology)) return;
+    if (!cur_tab && technology == ptSLA) {
+        if (m_tab_print && static_cast<Tab*>(m_tab_print)->supports_printer_technology(technology))
+            set_active_tab(m_tab_print);
+        return;
+    }
 
     if (cur_tab == nullptr) {
+        // Printer/material dialogs do not have the Global/Objects switch.
+        if (!m_mode_region) {
+            select_default_tab();
+            return;
+        }
         if (!m_mode_region->GetValue()) {
             cur_tab = (Tab*) m_tab_print;
         } else if (m_tab_print_part && ((TabPrintModel*) m_tab_print_part)->has_model_config()) {
@@ -739,12 +778,14 @@ void ParamsPanel::msw_rescale()
 
 void ParamsPanel::switch_to_global()
 {
+    if (!m_mode_region) return;
     m_mode_region->SetValue(false);
     set_active_tab(nullptr);
 }
 
 void ParamsPanel::switch_to_object(bool with_tips)
 {
+    if (!m_mode_region || wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) return;
     m_mode_region->SetValue(true);
     set_active_tab(nullptr);
     if (with_tips) {
@@ -755,6 +796,7 @@ void ParamsPanel::switch_to_object(bool with_tips)
 
 void ParamsPanel::notify_object_config_changed()
 {
+    if (!m_mode_region || wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) return;
     auto & model = wxGetApp().model();
     bool has_config = false;
     for (auto obj : model.objects) {
@@ -787,6 +829,7 @@ void ParamsPanel::notify_object_config_changed()
 
 void ParamsPanel::switch_to_object_if_has_object_configs()
 {
+    if (!m_mode_region || wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) return;
     if (m_has_object_config)
         m_mode_region->SetValue(true);
     set_active_tab(nullptr);
@@ -794,6 +837,12 @@ void ParamsPanel::switch_to_object_if_has_object_configs()
 
 void ParamsPanel::free_sizers()
 {
+    // The toolbar sizer belongs to the top panel, not m_top_sizer. Detach
+    // its controls before creating another sizer for the same windows.
+    if (m_top_panel && m_top_panel->GetSizer()) {
+        m_top_panel->GetSizer()->Clear(false);
+        m_top_panel->SetSizer(nullptr);
+    }
     if (m_top_sizer)
     {
         m_top_sizer->Clear(false);

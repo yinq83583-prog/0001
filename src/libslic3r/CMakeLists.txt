@@ -234,6 +234,16 @@ set(lisbslic3r_sources
     Format/objparser.hpp
     Format/SL1.cpp
     Format/SL1.hpp
+    Format/GOO.cpp
+    Format/GOO.hpp
+    Format/CTB.cpp
+    Format/CTB.hpp
+    Format/PHZ.cpp
+    Format/PHZ.hpp
+    Format/ArcSlaJob.cpp
+    Format/ArcSlaJob.hpp
+    Format/ArcSlaConfig.cpp
+    Format/ArcSlaConfig.hpp
     Format/STEP.cpp
     Format/STEP.hpp
     Format/STL.cpp
@@ -461,6 +471,8 @@ set(lisbslic3r_sources
     SLA/Concurrency.hpp
     SLA/Hollowing.cpp
     SLA/Hollowing.hpp
+    SLA/MeshRepair.cpp
+    SLA/MeshRepair.hpp
     SLA/IndexedMesh.cpp
     SLA/IndexedMesh.hpp
     SLA/JobController.hpp
@@ -486,8 +498,14 @@ set(lisbslic3r_sources
     SLA/SupportTreeBuilder.hpp
     SLA/SupportTreeBuildsteps.cpp
     SLA/SupportTreeBuildsteps.hpp
+    SLA/BranchingGroundSLA.hpp
+    SLA/BranchingGroundSLA.cpp
     SLA/SupportTree.cpp
     SLA/SupportTree.hpp
+    BranchingTree/BranchingTree.hpp
+    BranchingTree/BranchingTree.cpp
+    BranchingTree/PointCloud.hpp
+    BranchingTree/PointCloud.cpp
     SLA/SupportTreeMesher.cpp
     SLA/SupportTreeMesher.hpp
     SlicesToTriangleMesh.cpp

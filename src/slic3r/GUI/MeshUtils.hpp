@@ -132,6 +132,9 @@ public:
     // Returns index of the contour which was clicked, -1 otherwise.
     int is_projection_inside_cut(const Vec3d& point) const;
     bool has_valid_contour() const;
+    double actual_cut_area_mm2() const;
+    size_t actual_cut_holes() const;
+    bool actual_cut_rendered() const {return m_last_cut_rendered;}
     int get_number_of_contours() const { return m_result ? m_result->cut_islands.size() : 0; }
     std::vector<Vec3d> point_per_contour() const;
 
@@ -160,6 +163,7 @@ private:
     };
     std::optional<ClipResult> m_result;
     bool m_fill_cut = true;
+    bool m_last_cut_rendered=false;
     double m_contour_width = 0.;
 };
 
@@ -198,6 +202,8 @@ public:
     ) const;
     
     const AABBMesh &get_aabb_mesh() const { return m_emesh; }
+    // The actual display/raycast mesh, shared so a section cap cannot outlive it.
+    std::shared_ptr<const TriangleMesh> shared_mesh() const {return m_mesh;}
 
     // Given a point and direction in world coords, returns whether the respective line
     // intersects the mesh if it is transformed into world by trafo.

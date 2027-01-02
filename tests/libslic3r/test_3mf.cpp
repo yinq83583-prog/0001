@@ -7,6 +7,8 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "catch2/generators/catch_generators_range.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/SLA/SupportBrush.hpp"
+#include "libslic3r/SLA/IndexedMesh.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
@@ -2693,5 +2695,381 @@ SCENARIO("a rendered no-light thumbnail does not suppress the plate thumbnail", 
                 REQUIRE_FALSE(got.empty());
             }
         }
+    }
+}
+
+
+TEST_CASE("SLA brush strokes preserve local contacts and manual radii across native 3MF", "[3mf][Model][SLA]")
+{
+    ScopedSlic3rTemporaryDir temporary_dir("entropy_sla_brush");
+    Model model;
+    auto* object = model.add_object();
+    object->add_volume(make_cube(10.,10.,10.), ModelVolumeType::MODEL_PART, false);
+    object->add_instance()->set_offset(Vec3d(20.,20.,0.));
+    auto* duplicate = object->add_instance();
+    Transform3d pose = Transform3d::Identity();
+    pose.linear() = Eigen::AngleAxisd(0.4, Vec3d::UnitZ()).toRotationMatrix() *
+        Vec3d(-2., 1., 1.).asDiagonal();
+    pose.translation() = Vec3d(60.,30.,0.);
+    duplicate->set_transformation(Geometry::Transformation(pose));
+    const sla::SupportPoint first(Vec3f(1.f,1.f,0.f), 0.35f, true);
+    const sla::SupportPoint second(Vec3f(8.f,8.f,0.f), 0.7f, false);
+    object->replace_sla_support_points({first, second});
+    const Model before(model);
+    auto stroke = object->sla_support_points;
+    // Using a scaled/mirrored duplicate must measure spacing in print mm,
+    // while all points continue to be stored in shared model coordinates.
+    REQUIRE(sla::support_brush_add(stroke, Vec3d(3.,1.,0.), pose, 3., 0.45));
+    CHECK_FALSE(sla::support_brush_add(stroke, Vec3d(3.5,1.,0.), pose, 3., 0.45));
+    REQUIRE(sla::support_brush_add(stroke, Vec3d(5.,1.,0.), pose, 3., 0.55));
+    CHECK(object->sla_support_points.size() == 2); // no mutation until commit
+    REQUIRE(stroke.size() == 4);
+    CHECK(stroke.front() == first);
+    CHECK(stroke[1] == second);
+    // Visibility is supplied by the real viewport pick. Simulate one hidden
+    // tip and ensure it is retained even though it lies in the erase radius.
+    auto erased = sla::support_brush_erase(stroke, Vec3d(3.,1.,0.), pose, 4.1,
+        [&](const sla::SupportPoint& p) { return p != first && p.pos.x() < 4.f; });
+    CHECK(erased == 1);
+    REQUIRE(stroke.size() == 3);
+    CHECK(stroke.front() == first);
+    CHECK(stroke[1] == second);
+    CHECK(stroke[2].head_front_radius == Catch::Approx(0.55f));
+    auto guard = stroke;
+    CHECK(sla::support_brush_erase(guard, Vec3d(3.,1.,0.), pose, 100.,
+        [](const sla::SupportPoint&) { return true; }) == 2);
+    REQUIRE(guard.size() == 1);
+    object->replace_sla_support_points(stroke);
+    const Model after(model);
+    model = before;
+    REQUIRE(model.objects.front()->sla_support_points.size() == 2);
+    CHECK(model.objects.front()->sla_support_points.front() == first);
+    model = after;
+    REQUIRE(model.objects.front()->sla_support_points == stroke);
+
+    // The BBS importer recenters single-volume objects and compensates each
+    // instance translation (including mirrored/scaled copies). Save the exact
+    // physical positions in both instance frames before the export, so the
+    // test detects drift rather than requiring an arbitrary unchanged origin.
+    std::vector<std::vector<Vec3d>> world_contacts;
+    for (const auto* instance : model.objects.front()->instances) {
+        world_contacts.emplace_back();
+        for (const auto& point : stroke)
+            world_contacts.back().emplace_back(instance->get_matrix() * point.pos.cast<double>());
+    }
+    // Actual app-native BBS 3MF export/import, not a mock serialization.
+    model.set_backup_path((temporary_dir.path() / "source_backup").string());
+    const std::string path = (temporary_dir.path() / "support-brush.3mf").string();
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("printer_technology", new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    StoreParams sp;
+    sp.path = path.c_str();
+    sp.model = &model;
+    sp.config = &config;
+    sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(sp));
+    Model reopened;
+    reopened.set_backup_path((temporary_dir.path() / "reopened_backup").string());
+    DynamicPrintConfig dst_config;
+    ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;
+    std::vector<Preset*> presets;
+    ScopeGuard cleanup([&] {
+        release_PlateData_list(plates);
+        for (auto* preset : presets) delete preset;
+    });
+    bool is_bbl = false, is_orca = false;
+    Semver version;
+    REQUIRE(load_bbs_3mf(path.c_str(), &dst_config, &ctxt, &reopened, &plates,
+        &presets, &is_bbl, &is_orca, &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size() == 1);
+    const auto* saved = reopened.objects.front();
+    REQUIRE(saved->instances.size() == 2);
+    CHECK(saved->instances[1]->get_matrix().linear().determinant() < 0.);
+    CHECK(saved->sla_points_status == sla::PointsStatus::UserModified);
+    REQUIRE(saved->sla_support_points.size() == stroke.size());
+    const TriangleMesh saved_mesh = saved->raw_mesh();
+    const sla::IndexedMesh saved_surface(saved_mesh);
+    for (size_t i = 0; i < stroke.size(); ++i) {
+        const auto& point = saved->sla_support_points[i];
+        // Annotated tip must still be on the reopened actual model surface.
+        CHECK(saved_surface.squared_distance(point.pos.cast<double>()) < 1e-8);
+        for (size_t instance = 0; instance < saved->instances.size(); ++instance) {
+            const Vec3d actual = saved->instances[instance]->get_matrix() * point.pos.cast<double>();
+            INFO("instance " << instance << " contact " << i << " expected " << world_contacts[instance][i].transpose()
+                << " actual " << actual.transpose());
+            CHECK((actual - world_contacts[instance][i]).norm() < 1e-4);
+        }
+        CHECK(point.head_front_radius == Catch::Approx(stroke[i].head_front_radius));
+        CHECK(point.is_new_island == stroke[i].is_new_island);
+    }
+}
+
+
+TEST_CASE("SLA sliced plate backup does not read FDM slice metadata or include stale gcode", "[3mf][Model][SLA]")
+{
+    ScopedTemporaryDir temp("sla_sliced_backup");
+    Model model;
+    model.set_backup_path((temp.path() / "source_backup").string());
+    auto* object = model.add_object();
+    object->add_volume(make_cube(12,12,12), false);
+    object->add_instance()->set_offset(Vec3d(20.,20.,0.));
+    object->replace_sla_support_points({sla::SupportPoint(Vec3f(3.f,3.f,0.f),0.45f,false)});
+    const auto world_contact = (object->instances.front()->get_matrix() *
+        object->sla_support_points.front().pos.cast<double>()).eval();
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    // A real resin preset does not carry FDM slice metadata options.
+    for (const auto* key : {"timelapse_type","extruder_type","nozzle_volume_type","nozzle_diameter",
+                            "gcode_flavor","filament_map"})
+        config.erase(key);
+    REQUIRE_FALSE(config.has("timelapse_type"));
+    REQUIRE_FALSE(config.has("extruder_type"));
+    PlateData plate;
+    plate.plate_index = 0;
+    plate.objects_and_instances.emplace_back(0,0);
+    plate.is_sliced_valid = true;
+    // Simulate a previous FDM workspace's stale path. Resin project export
+    // must not package it as a printable job, even with WithGcode requested.
+    plate.gcode_file = (temp.path() / "stale.gcode").string();
+    { boost::nowide::ofstream stale(plate.gcode_file, std::ios::binary); stale << "; stale FDM file"; }
+    plate.filament_change_sequence = {0};
+    const std::string file = (temp.path() / "sliced-resin.3mf").string();
+    StoreParams params;
+    params.path = file.c_str();
+    params.model = &model;
+    params.config = &config;
+    params.plate_data_list = {&plate};
+    params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::WithGcode;
+    REQUIRE(store_bbs_3mf(params));
+
+    std::string data;
+    REQUIRE(read_cad_recipe_entry(file,data,"Metadata/slice_info.config"));
+    CHECK(data.find("<plate>") == std::string::npos);
+    CHECK_FALSE(read_cad_recipe_entry(file,data,"Metadata/plate_1.gcode"));
+    CHECK_FALSE(read_cad_recipe_entry(file,data,"Metadata/filament_sequence.json"));
+    CHECK_FALSE(read_cad_recipe_entry(file,data,"Metadata/plate_1.gcode.md5"));
+
+    Model reopened;
+    reopened.set_backup_path((temp.path() / "reopened_backup").string());
+    DynamicPrintConfig dst;
+    ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;
+    std::vector<Preset*> presets;
+    ScopeGuard cleanup([&] {
+        release_PlateData_list(plates);
+        for (auto* preset : presets) delete preset;
+    });
+    bool is_bbl=false, is_orca=false;
+    Semver version;
+    REQUIRE(load_bbs_3mf(file.c_str(),&dst,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,
+        &version,nullptr,LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
+    REQUIRE(dst.has("printer_technology"));
+    CHECK(dst.opt_enum<PrinterTechnology>("printer_technology") == ptSLA);
+    REQUIRE(reopened.objects.size() == 1);
+    auto* saved = reopened.objects.front();
+    REQUIRE(saved->sla_support_points.size() == 1);
+    CHECK(saved->sla_points_status == sla::PointsStatus::UserModified);
+    CHECK(saved->sla_support_points.front().head_front_radius == Catch::Approx(0.45f));
+    REQUIRE(saved->instances.size() == 1);
+    CHECK((saved->instances.front()->get_matrix() * saved->sla_support_points.front().pos.cast<double>())
+        .isApprox(world_contact,1e-5));
+    REQUIRE(plates.size() == 1);
+    CHECK_FALSE(plates.front()->is_sliced_valid);
+    CHECK(plates.front()->gcode_file.empty());
+}
+
+
+TEST_CASE("SLA tapered and cylindrical holes survive native and legacy 3MF round trips", "[3mf][Model][SLA]")
+{
+    ScopedSlic3rTemporaryDir temp("entropy_tapered_drains");
+    Model model;
+    auto* object=model.add_object();
+    object->name="Mixed hole shell";
+    object->add_volume(make_cube(20,20,20),ModelVolumeType::MODEL_PART,false);
+    object->add_instance()->set_offset(Vec3d(30.,30.,0.));
+    sla::DrainHole cone(Vec3f(6,6,20),Vec3f(0,0,-1),3.f,8.f);
+    cone.end_radius=1.f;
+    const sla::DrainHole cylinder(Vec3f(14,14,20),Vec3f(0,0,-1),1.5f,4.f);
+    const auto tilted=sla::drain_hole_from_surface(Transform3d::Identity(),Vec3d(6,14,20),Vec3d::UnitZ(),4.,6.,25.,0.,2.);
+    REQUIRE(tilted.has_value());
+    const auto automatic=sla::through_drain_hole_from_surface(object->raw_mesh(),Transform3d::Identity(),
+        Vec3d(14,6,0),Vec3d(0,0,-1),2.4,0.,0.,1.);
+    REQUIRE(automatic);CHECK(automatic->height==Catch::Approx(21.));
+    object->sla_drain_holes={cone,cylinder,*tilted,*automatic};
+    auto* other=model.add_object();
+    other->name="Plain cylinder shell";
+    other->add_volume(make_cube(10,10,10),ModelVolumeType::MODEL_PART,false);
+    other->add_instance()->set_offset(Vec3d(70.,40.,0.));
+    other->sla_drain_holes={sla::DrainHole(Vec3f(5,5,10),Vec3f(0,0,-1),1.f,3.f)};
+    const auto expected_world=[&] {
+        std::vector<std::vector<Vec3d>> result;
+        for(const auto* o:model.objects) {
+            result.emplace_back();
+            for(const auto& h:o->sla_drain_holes)result.back().push_back(o->instances.front()->get_matrix()*h.pos.cast<double>());
+        }
+        return result;
+    }();
+    auto check=[&](const Model& reopened) {
+        REQUIRE(reopened.objects.size()==2);
+        for(size_t k=0;k<model.objects.size();++k) {
+            const auto* src=model.objects[k];
+            const auto found=std::find_if(reopened.objects.begin(),reopened.objects.end(),[&](const auto* o){return o->name==src->name;});
+            REQUIRE(found!=reopened.objects.end());
+            const auto* dst=*found;
+            REQUIRE(dst->instances.size()==1);
+            REQUIRE(dst->sla_drain_holes.size()==src->sla_drain_holes.size());
+            for(size_t i=0;i<src->sla_drain_holes.size();++i) {
+                const auto& a=src->sla_drain_holes[i];const auto& b=dst->sla_drain_holes[i];
+                CHECK(a.radius==Catch::Approx(b.radius));
+                CHECK(a.height==Catch::Approx(b.height));
+                CHECK(a.end_radius==Catch::Approx(b.end_radius));
+                CHECK(a.normal.isApprox(b.normal,1e-5f));
+                CHECK((dst->instances.front()->get_matrix()*b.pos.cast<double>()).isApprox(expected_world[k][i],1e-5));
+            }
+        }
+    };
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();
+    config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    model.set_backup_path((temp.path()/"native_backup").string());
+    const std::string native=(temp.path()/"tapered-native.3mf").string();
+    StoreParams sp;sp.path=native.c_str();sp.model=&model;sp.config=&config;
+    sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(sp));
+    Model native_reopened;native_reopened.set_backup_path((temp.path()/"native_reopened").string());
+    DynamicPrintConfig dst_config;
+    ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;
+    ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool is_bbl=false,is_orca=false;Semver version;
+    REQUIRE(load_bbs_3mf(native.c_str(),&dst_config,&ctxt,&native_reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    { INFO("Actual application-native BBS 3MF round trip"); check(native_reopened); }
+    const std::string legacy=(temp.path()/"tapered-legacy.3mf").string();
+    REQUIRE(store_3mf(legacy.c_str(),&model,&config,false));
+    Model legacy_reopened;
+    DynamicPrintConfig legacy_config;
+    ConfigSubstitutionContext legacy_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(legacy.c_str(),legacy_config,legacy_ctxt,&legacy_reopened,false));
+    { INFO("Actual legacy 3MF version-2 round trip"); check(legacy_reopened); }
+    // Verify the separate, old version-1 file path as well (the mixed model
+    // above necessarily uses version 2 for every object in the legacy file).
+    Model cylinders;
+    auto* plain=cylinders.add_object();
+    plain->name="Legacy v1 cylinder";
+    plain->add_volume(make_cube(10,10,10),ModelVolumeType::MODEL_PART,false);
+    plain->add_instance()->set_offset(Vec3d(30.,40.,0.));
+    plain->sla_drain_holes={sla::DrainHole(Vec3f(5,5,10),Vec3f(0,0,-1),1.f,3.f)};
+    const auto world=(plain->instances.front()->get_matrix()*plain->sla_drain_holes.front().pos.cast<double>()).eval();
+    const std::string legacy_v1=(temp.path()/"cylinder-v1.3mf").string();
+    REQUIRE(store_3mf(legacy_v1.c_str(),&cylinders,&config,false));
+    std::string metadata;
+    REQUIRE(read_cad_recipe_entry(legacy_v1,metadata,"Metadata/Slic3r_PE_sla_drain_holes.txt"));
+    CHECK(metadata.find("drain_holes_format_version=1\n")==0);
+    Model v1_reopened;
+    DynamicPrintConfig v1_config;
+    ConfigSubstitutionContext v1_ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    REQUIRE(load_3mf(legacy_v1.c_str(),v1_config,v1_ctxt,&v1_reopened,false));
+    REQUIRE(v1_reopened.objects.size()==1);
+    const auto* saved=v1_reopened.objects.front();
+    REQUIRE(saved->instances.size()==1);
+    REQUIRE(saved->sla_drain_holes.size()==1);
+    const auto& restored=saved->sla_drain_holes.front();
+    CHECK(restored.radius==Catch::Approx(1.f));
+    CHECK(restored.height==Catch::Approx(3.f));
+    CHECK(restored.end_radius==0.f);
+    CHECK(restored.normal.isApprox(Vec3f(0,0,-1),1e-5f));
+    CHECK((saved->instances.front()->get_matrix()*restored.pos.cast<double>()).isApprox(world,1e-5));
+}
+
+
+TEST_CASE("SLA individual crossbrace width overrides survive native 3MF independently per object", "[3mf][Model][SLA]")
+{
+    ScopedSlic3rTemporaryDir temp("entropy_crossbrace_overrides");
+    Model model;
+    std::vector<std::string> expected;
+    for(int i=0;i<2;++i) {
+        auto* object=model.add_object();
+        object->name=i==0?"Brace object A":"Brace object B";
+        object->add_volume(make_cube(20,20,4),ModelVolumeType::MODEL_PART,false);
+        object->add_instance()->set_offset(Vec3d(30.+40.*i,30.,0.));
+        std::vector<sla::CrossbraceWidthOverride> values;
+        const auto key=sla::crossbrace_axis_key(Vec3d(2+i,3,-4),Vec3d(8+i,3,-10));
+        REQUIRE(key);
+        REQUIRE(sla::edit_crossbrace_width_override(values,*key,120+10*i));
+        if(i==0) {
+            const auto second=sla::crossbrace_axis_key(Vec3d(2,3,-10),Vec3d(8,3,-4));
+            REQUIRE(second);
+            REQUIRE(sla::edit_crossbrace_width_override(values,*second,150));
+        }
+        expected.push_back(sla::serialize_crossbrace_width_overrides(values));
+        object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(expected.back()));
+        object->config.set_key_value("support_crossbrace_diameter_percent",new ConfigOptionInt(100+10*i));
+        std::vector<sla::CrossbraceAxisKey> suppressed;
+        REQUIRE(sla::add_crossbrace_suppression(suppressed,*key));
+        object->config.set_key_value("support_crossbrace_suppressions",new ConfigOptionString(sla::serialize_crossbrace_suppressions(suppressed)));
+        std::vector<sla::ManualCrossbraceLink> links;
+        const auto p1=sla::crossbrace_axis_key(Vec3d(2+i,3,-14),Vec3d(2+i,3,-2));
+        const auto p2=sla::crossbrace_axis_key(Vec3d(8+i,3,-14),Vec3d(8+i,3,-2));
+        REQUIRE(p1);REQUIRE(p2);
+        REQUIRE(sla::add_manual_crossbrace_link(links,{*p1,*p2,20+i,80,80+i}));
+        object->config.set_key_value("support_manual_crossbrace_links",new ConfigOptionString(sla::serialize_manual_crossbrace_links(links)));
+        object->config.set_key_value("hollowing_enable",new ConfigOptionBool(true));
+        object->config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(i==0));
+        object->config.set_key_value("hollowing_lattice_enable",new ConfigOptionBool(i==1));
+        object->config.set_key_value("hollowing_lattice_pitch",new ConfigOptionFloat(8.+i));
+        object->config.set_key_value("hollowing_lattice_width",new ConfigOptionFloat(1.5+.1*i));
+    }
+    DynamicPrintConfig config=DynamicPrintConfig::full_print_config();
+    config.set_key_value("printer_technology",new ConfigOptionEnum<PrinterTechnology>(ptSLA));
+    model.set_backup_path((temp.path()/"backup").string());
+    const std::string path=(temp.path()/"overrides.3mf").string();
+    StoreParams sp;sp.path=path.c_str();sp.model=&model;sp.config=&config;
+    sp.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(sp));
+    Model reopened;reopened.set_backup_path((temp.path()/"reopened").string());
+    DynamicPrintConfig dst_config;
+    ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs plates;std::vector<Preset*> presets;
+    ScopeGuard cleanup([&]{release_PlateData_list(plates);for(auto* preset:presets)delete preset;});
+    bool is_bbl=false,is_orca=false;Semver version;
+    REQUIRE(load_bbs_3mf(path.c_str(),&dst_config,&ctxt,&reopened,&plates,&presets,&is_bbl,&is_orca,&version,nullptr,LoadStrategy::LoadModel|LoadStrategy::LoadConfig));
+    REQUIRE(reopened.objects.size()==2);
+    for(int i=0;i<2;++i) {
+        const auto name=i==0?"Brace object A":"Brace object B";
+        auto found=std::find_if(reopened.objects.begin(),reopened.objects.end(),[&](const auto* o){return o->name==name;});
+        REQUIRE(found!=reopened.objects.end());
+        const auto* saved=(*found)->config.get().option<ConfigOptionString>("support_crossbrace_width_overrides");
+        const auto* width=(*found)->config.get().option<ConfigOptionInt>("support_crossbrace_diameter_percent");
+        REQUIRE(saved);
+        REQUIRE(width);
+        CHECK(saved->value==expected[size_t(i)]);
+        CHECK(width->getInt()==100+10*i);
+        const auto* suppression=(*found)->config.get().option<ConfigOptionString>("support_crossbrace_suppressions");
+        REQUIRE(suppression);
+        std::vector<sla::CrossbraceAxisKey> suppressed;
+        REQUIRE(sla::parse_crossbrace_suppressions(suppression->value,suppressed));
+        REQUIRE(suppressed.size()==1);
+        CHECK(suppressed.front()[0]==(2+i)*1000);
+        const auto* keep=(*found)->config.get().option<ConfigOptionBool>("hollowing_keep_largest_cavity");
+        const auto* hollow=(*found)->config.get().option<ConfigOptionBool>("hollowing_enable");
+        REQUIRE(keep);REQUIRE(hollow);CHECK(hollow->value);CHECK(keep->value==(i==0));
+        const auto* lattice=(*found)->config.get().option<ConfigOptionBool>("hollowing_lattice_enable");
+        const auto* pitch=(*found)->config.get().option<ConfigOptionFloat>("hollowing_lattice_pitch");
+        const auto* strut=(*found)->config.get().option<ConfigOptionFloat>("hollowing_lattice_width");
+        REQUIRE(lattice);REQUIRE(pitch);REQUIRE(strut);
+        CHECK(lattice->value==(i==1));CHECK(pitch->value==Catch::Approx(8.+i));CHECK(strut->value==Catch::Approx(1.5+.1*i));
+        std::vector<sla::CrossbraceWidthOverride> values;
+        REQUIRE(sla::parse_crossbrace_width_overrides(saved->value,values));
+        CHECK(values.size()==size_t(i==0?2:1));
+        const auto* manual=(*found)->config.get().option<ConfigOptionString>("support_manual_crossbrace_links");
+        REQUIRE(manual);
+        std::vector<sla::ManualCrossbraceLink> links;
+        REQUIRE(sla::parse_manual_crossbrace_links(manual->value,links));
+        REQUIRE(links.size()==1);
+        CHECK(links[0].first[0]==(2+i)*1000);
+        CHECK(links[0].first_height==20+i);
+        CHECK(links[0].second_height==80);
+        CHECK(links[0].diameter_percent==80+i);
     }
 }

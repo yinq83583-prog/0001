@@ -32,6 +32,7 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include <imgui.h>
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/SLA/VariableWorkspaceState.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include <cstdlib>
@@ -261,6 +262,7 @@ void PartPlate::init()
 
 	m_print_index = -1;
 	m_print = nullptr;
+	m_gcode_result = nullptr;
 	m_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = FilamentMapMode::fmmAutoForFlush;
 }
 
@@ -655,6 +657,8 @@ void PartPlate::calc_triangles(const ExPolygon &poly)
 void PartPlate::calc_exclude_triangles(const ExPolygon &poly)
 {
     m_exclude_triangles.reset();
+    if (poly.contour.points.empty())
+        return; // A resin plate normally has no FDM exclusion region.
 
     if (!init_model_from_poly(m_exclude_triangles, poly, GROUND_Z))
 		BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":Unable to create exclude triangles\n";
@@ -1188,7 +1192,7 @@ Polygon PartPlate::imex_wipe_tower_hull() const
     if (!m_plater || !m_print || !m_model)
         return Polygon();
     PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    if (!preset_bundle)
+    if (!preset_bundle || preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
         return Polygon();
 
     const DynamicPrintConfig& print_cfg = preset_bundle->prints.get_edited_preset().config;
@@ -3063,6 +3067,8 @@ int PartPlate::picking_id_component(int idx) const
 
 std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, bool expand_mixed_slots) const
 {
+    auto *bundle = wxGetApp().preset_bundle;
+    if (!bundle || bundle->printers.get_edited_preset().printer_technology() != ptFFF) return {};
 	std::vector<int> plate_extruders;
     if (check_objects_empty_and_gcode3mf(plate_extruders)) {
         return plate_extruders;
@@ -3075,6 +3081,9 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, bool expand
 // application object. get_extruders(bool) passes the edited presets; a full config serves both.
 std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config, bool expand_mixed_slots) const
 {
+    const auto *technology = glb_config.option("printer_technology");
+    if (technology && technology->getInt() != int(ptFFF))
+        return {};
 	std::vector<int> plate_extruders;
 	// A plate from a sliced .gcode.3mf holds no objects, so report the filaments the G-code
 	// used. check_objects_empty_and_gcode3mf does this for get_extruders(bool), but reaches
@@ -3854,8 +3863,17 @@ bool PartPlate::check_mixture_filament_compatible(const DynamicPrintConfig &conf
 
 bool PartPlate::check_compatible_of_nozzle_and_filament(const DynamicPrintConfig &config, const std::vector<std::string> &filament_presets, std::string &error_msg)
 {
-    float nozzle_diameter = config.option<ConfigOptionFloats>("nozzle_diameter")->values[0];
-    auto  volume_type_opt = config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    error_msg.clear();
+    const auto* tech = config.option<ConfigOptionEnum<PrinterTechnology>>("printer_technology");
+    if (tech && tech->value != ptFFF)
+        return true;
+    const auto* nozzles = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const auto* volume_type_opt = config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    if (!nozzles || nozzles->values.empty() || !volume_type_opt || volume_type_opt->values.empty()) {
+        error_msg = _u8L("Nozzle compatibility could not be checked: nozzle configuration is missing.");
+        return false;
+    }
+    float nozzle_diameter = nozzles->values[0];
 
     auto get_filament_alias = [](std::string preset_name) -> std::string {
         size_t      at_pos = preset_name.find('@');
@@ -3973,6 +3991,9 @@ bool PartPlate::check_compatible_of_nozzle_and_filament(const DynamicPrintConfig
 
 WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintConfig &config, int plate_extruder_size, bool use_global_objects) const
 {
+    const auto *technology = config.option("printer_technology");
+    if (technology && technology->getInt() != int(ptFFF))
+        return {};
     // The CLI calls this too, so the plate's filaments are derived from the passed config:
     // get_extruders(bool) reads the same keys off wxGetApp()'s presets, which the CLI has none of.
     // An explicit count is a floor: init-time and arrange estimates size an empty plate for that
@@ -4057,6 +4078,12 @@ Polygons PartPlate::wipe_tower_obstacles(const DynamicPrintConfig &config) const
 arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int plate_extruder_size, bool use_global_objects,
                                                             WipeTowerRelocation *relocation) const
 {
+    const auto *technology = config.option("printer_technology");
+    if (technology && technology->getInt() != int(ptFFF)) {
+        wt_pos = Vec3d::Zero();
+        wt_size = Vec3d::Zero();
+        return {};
+    }
 	float x = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_x"))->get_at(plate_index);
 	float y = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_y"))->get_at(plate_index);
 	//float a = dynamic_cast<const ConfigOptionFloat*>(config.option("wipe_tower_rotation_angle"))->value;
@@ -4318,13 +4345,13 @@ void PartPlate::generate_plate_name_texture()
 
 void PartPlate::invalidate_plate_name_texture()
 {
-	m_plate_name_edit_icon.mesh_raycaster.reset();
-
 	auto canvas = (m_plater != nullptr) ? m_plater->get_view3D_canvas3D() : nullptr;
 	if (canvas != nullptr) {
+		// Remove the registered object before releasing its owner.
 		canvas->remove_raycasters_for_picking(SceneRaycaster::EType::Bed, picking_id_component(6));
 		canvas->set_as_dirty();
 	}
+	m_plate_name_edit_icon.mesh_raycaster.reset();
 }
 
 // True if a G-code template uses {plate_name}. filename_format is skipped: the file name is
@@ -4351,6 +4378,12 @@ void PartPlate::sync_plate_name_to_print()
         update_slice_result_valid_state(false);
     }
     m_print->set_plate_name(m_name);
+}
+
+void PartPlate::set_variable_sla_workspace(const std::string& value)
+{
+    if(!sla::valid_variable_workspace(value))throw Slic3r::SlicingError("Invalid plate-local variable SLA workspace metadata.");
+    m_variable_sla_workspace=value;
 }
 
 void PartPlate::set_plate_name(const std::string& name) 
@@ -5472,7 +5505,9 @@ void PartPlate::update_slice_context(BackgroundSlicingProcess & process)
 
 	process.set_fff_print(m_print);
 	process.set_gcode_result(m_gcode_result);
-	process.select_technology(this->printer_technology);
+	// The selected workspace owns the engine; FFF plate metadata must not
+	// force the active native SLA engine back to FFF.
+	process.select_technology(process.current_printer_technology() == ptSLA ? ptSLA : this->printer_technology);
 	process.set_current_plate(this);
 	m_print->set_status_callback(statuscb);
 	process.switch_print_preprocess();
@@ -6330,11 +6365,25 @@ void PartPlateList::release_icon_textures()
 
 void PartPlateList::set_default_wipe_tower_pos_for_plate(int plate_idx, bool init_pos)
 {
+    // reset_size() calls this during a printer/workspace switch, even when the
+    // plate is empty. Resin has no wipe tower and must never read FFF-only
+    // project/nozzle fields or overwrite the remembered FFF tower position.
+    auto *preset_bundle = wxGetApp().preset_bundle;
+    if (!preset_bundle || preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) {
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: skipping FDM wipe tower positioning in SLA";
+        return;
+    }
+    if (plate_idx < 0 || size_t(plate_idx) >= m_plate_list.size())
+        return;
     DynamicConfig &     proj_cfg     = wxGetApp().preset_bundle->project_config;
     ConfigOptionFloats *wipe_tower_x = proj_cfg.opt<ConfigOptionFloats>("wipe_tower_x");
     ConfigOptionFloats *wipe_tower_y = proj_cfg.opt<ConfigOptionFloats>("wipe_tower_y");
-    wipe_tower_x->values.resize(m_plate_list.size(), wipe_tower_x->values.front());
-    wipe_tower_y->values.resize(m_plate_list.size(), wipe_tower_y->values.front());
+    if (!wipe_tower_x || !wipe_tower_y)
+        return;
+    const double previous_x = wipe_tower_x->values.empty() ? WIPE_TOWER_DEFAULT_X_POS : wipe_tower_x->values.front();
+    const double previous_y = wipe_tower_y->values.empty() ? WIPE_TOWER_DEFAULT_Y_POS : wipe_tower_y->values.front();
+    wipe_tower_x->values.resize(m_plate_list.size(), previous_x);
+    wipe_tower_y->values.resize(m_plate_list.size(), previous_y);
 
     auto printer_structure_opt = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnum<PrinterStructure>>("printer_structure");
     // set the default position, the same with print config(left top)
@@ -6430,6 +6479,7 @@ void PartPlateList::reset_size(int width, int depth, double height, bool reload_
 		m_plate_depth = depth;
 		m_plate_height = height;
 		update_all_plates_pos_and_size(false, false, true);
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: plate dimensions updated";
 		if (update_shapes) {
 			set_shapes(m_shape, m_exclude_areas, m_wrapping_exclude_areas, m_extruder_areas, m_extruder_heights, m_logo_texture_filename, m_height_to_lid, m_height_to_rod);
 		}
@@ -6669,6 +6719,7 @@ int PartPlateList::duplicate_plate(int index)
     PartPlate* new_plate = NULL;
     old_plate = get_plate(index);
     new_plate = get_plate(new_plate_index);
+    new_plate->set_variable_sla_workspace(old_plate->variable_sla_workspace());
 
     // get the offset between plate centers
     Vec3d plate_to_plate_offset = new_plate->m_origin - old_plate->m_origin;
@@ -8075,6 +8126,11 @@ bool PartPlateList::set_shapes(const Pointfs              &shape,
                                float                       height_to_rod)
 {
 	const std::lock_guard<std::mutex> local_lock(m_plates_mutex);
+    // Scene picking stores references to each plate mesh raycaster. Remove
+    // these BEFORE set_shape() frees/replaces them; rebind the new geometry
+    // once all plates have their new dimensions.
+    auto* canvas = m_plater ? m_plater->get_view3D_canvas3D() : nullptr;
+    if (canvas) canvas->remove_raycasters_for_picking(SceneRaycaster::EType::Bed);
 	m_shape = shape;
 	m_exclude_areas = exclude_areas;
     m_wrapping_exclude_areas = wrapping_exclude_areas;
@@ -8102,6 +8158,10 @@ bool PartPlateList::set_shapes(const Pointfs              &shape,
 	calc_bounding_boxes();
 
 	update_logo_texture_filename(texture_filename);
+    if (canvas && canvas->is_initialized()) {
+        register_raycasters_for_picking(*canvas);
+        canvas->set_as_dirty();
+    }
 
 	return true;
 }
@@ -8433,6 +8493,7 @@ int PartPlateList::store_to_3mf_structure(PlateDataPtrs& plate_data_list, bool w
 		plate_data_item->locked = m_plate_list[i]->m_locked;
 		plate_data_item->plate_index = m_plate_list[i]->m_plate_index;
 		plate_data_item->plate_name  = m_plate_list[i]->get_plate_name();
+		plate_data_item->variable_sla_workspace = m_plate_list[i]->variable_sla_workspace();
 		BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": plate %1% before load, width %2%, height %3%, size %4%!")
 			%(i+1) %m_plate_list[i]->thumbnail_data.width %m_plate_list[i]->thumbnail_data.height %m_plate_list[i]->thumbnail_data.pixels.size();
 		plate_data_item->plate_thumbnail.load_from(m_plate_list[i]->thumbnail_data);
@@ -8551,6 +8612,7 @@ int PartPlateList::load_from_3mf_structure(PlateDataPtrs& plate_data_list, int f
 		m_plate_list[index]->m_locked = plate_data_list[i]->locked;
 		m_plate_list[index]->config()->apply(plate_data_list[i]->config);
 		m_plate_list[index]->set_plate_name(plate_data_list[i]->plate_name);
+		m_plate_list[index]->set_variable_sla_workspace(plate_data_list[i]->variable_sla_workspace);
 		if (plate_data_list[i]->plate_index != index)
 		{
 			BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(":plate index %1% seems invalid, skip it")% plate_data_list[i]->plate_index;

@@ -40,7 +40,7 @@ public:
         auto szfilepck = new wxBoxSizer{wxHORIZONTAL};
 
         m_filepicker = new wxFilePickerCtrl(this, wxID_ANY, from_u8(wxGetApp().app_config->get_last_dir()), _(L("Choose SLA archive:")),
-                                            _L("SL1 / SL1S archive files") + " (*.sl1, *.sl1s, *.zip)|*.sl1;*.SL1;*.sl1s;*.SL1S;*.zip;*.ZIP",
+                                            _L("SL1 / SL1S / SL1 SVG archive files") + " (*.sl1, *.sl1s, *.sl1_svg, *.zip)|*.sl1;*.SL1;*.sl1s;*.SL1S;*.sl1_svg;*.SL1_SVG;*.zip;*.ZIP",
                                             wxDefaultPosition, wxDefaultSize, wxFLP_DEFAULT_STYLE | wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 
         szfilepck->Add(new wxStaticText(this, wxID_ANY, _L("Import file") + ": "), 0, wxALIGN_CENTER);
@@ -62,6 +62,7 @@ public:
 
         m_quality_dropdown = new wxComboBox(this, wxID_ANY, qual_choices[0], wxDefaultPosition, wxDefaultSize, qual_choices.size(),
                                             qual_choices.data(), wxCB_READONLY | wxCB_DROPDOWN);
+        m_quality_dropdown->SetToolTip(_L("Raster quality applies to PNG layers only; SVG geometry uses the precision stored in the archive."));
         szchoices->Add(m_quality_dropdown);
 
         m_import_dropdown->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent &) {

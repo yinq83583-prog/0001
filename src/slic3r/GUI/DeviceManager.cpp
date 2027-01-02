@@ -2698,19 +2698,28 @@ int MachineObject::connect()
     std::string ca_file;
 
     if (wxTheApp && GUI::wxGetApp().preset_bundle) {
-        const auto& config = GUI::wxGetApp().preset_bundle->printers.get_edited_preset().config;
-        if (port.empty())
-            port = config.opt_string("printhost_port");
-        ca_file = config.opt_string("printhost_cafile");
+        const auto& printer = GUI::wxGetApp().preset_bundle->printers.get_edited_preset();
+        // A device reconnect can fire after a resin workspace has been selected.
+        // Use the remembered device credentials, not the unrelated resin preset.
+        if (printer.printer_technology() == ptFFF) {
+            const auto &config = printer.config;
+            auto str = [&config](const char *key) {
+                const auto *option = config.option<ConfigOptionString>(key);
+                return option ? option->value : std::string();
+            };
+            if (port.empty())
+                port = str("printhost_port");
+            ca_file = str("printhost_cafile");
 
-        // Refresh credentials from the matching preset for connections that bypass GUI_App::select_machine().
-        const std::string print_host = config.opt_string("print_host");
-        if (printer_agent_id == MOONRAKER_PRINTER_AGENT_ID && config.opt_string("printer_agent") == MOONRAKER_PRINTER_AGENT_ID &&
-            !print_host.empty() && dev_id_from_address(print_host, config.opt_string("printhost_port")) == get_dev_id()) {
-            password = config.opt_string("printhost_apikey");
-            use_ssl  = boost::istarts_with(print_host, "https://");
-            if (password != get_access_code())
-                set_access_code(password);
+            // Refresh credentials only from the matching FDM preset.
+            const std::string print_host = str("print_host");
+            if (printer_agent_id == MOONRAKER_PRINTER_AGENT_ID && str("printer_agent") == MOONRAKER_PRINTER_AGENT_ID &&
+                !print_host.empty() && dev_id_from_address(print_host, str("printhost_port")) == get_dev_id()) {
+                password = str("printhost_apikey");
+                use_ssl  = boost::istarts_with(print_host, "https://");
+                if (password != get_access_code())
+                    set_access_code(password);
+            }
         }
     }
 

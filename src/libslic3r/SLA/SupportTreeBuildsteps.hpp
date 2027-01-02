@@ -206,6 +206,8 @@ IntegerOnly<DoubleI> pairhash(I a, I b)
 
 class SupportTreeBuildsteps {
     const SupportTreeConfig& m_cfg;
+    // A stored axis can affect at most one generated brace per tree.
+    std::array<bool,64> m_used_crossbrace_overrides{};
     const IndexedMesh& m_mesh;
     const std::vector<SupportPoint>& m_support_pts;
 
@@ -386,7 +388,9 @@ public:
 
     void interconnect_pillars();
 
-    inline void merge_result() { m_builder.merged_mesh(); }
+    void append_manual_crossbraces();
+    void append_manual_mini_supports();
+    inline void merge_result() { append_manual_crossbraces();m_builder.suppress_redundant_crossbraces(m_cfg.crossbrace_suppressions);m_builder.apply_pillar_width_overrides(m_mesh,m_cfg.crossbrace_width_overrides,m_cfg.safety_distance_mm,m_cfg.native_pillar_style);m_builder.apply_pillar_shape_overrides(m_mesh,m_cfg.crossbrace_width_overrides,m_cfg.safety_distance_mm);m_builder.apply_pedestal_size_overrides(m_mesh,m_cfg.crossbrace_width_overrides,m_cfg.manual_mini_supports,std::max(m_cfg.safety_distance_mm,m_cfg.pillar_base_safety_distance_mm));append_manual_mini_supports();m_builder.merged_mesh(); }
 
     static bool execute(SupportTreeBuilder & builder, const SupportableMesh &sm);
 };

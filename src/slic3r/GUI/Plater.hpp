@@ -77,6 +77,7 @@ class ModelObject;
 class ModelInstance;
 class Print;
 class SLAPrint;
+namespace sla { struct OrientationOption; }
 //BBS: add partplatelist and SlicingStatusEvent
 class PartPlateList;
 class SlicingStatusEvent;
@@ -504,6 +505,11 @@ public:
 
     void reload_paint_after_background_process_apply();
     bool is_preview_shown() const;
+    bool focus_sla_preview_layer(size_t layer);
+    bool show_sla_island_layers(const std::vector<size_t>& layers, double min_area, size_t focus_layer,double weak_ratio=0.,int support_mode=0);
+    bool render_sla_island_preview();
+    bool render_sla_weak_contact_preview();
+    bool render_sla_support_chain_preview(bool reachable);
     bool is_preview_loaded() const;
     bool is_view3D_shown() const;
 
@@ -516,6 +522,8 @@ public:
     bool is_view3D_overhang_shown() const;
     void show_view3D_overhang(bool show);
 
+    // Native AUI center viewport shared by Prepare and Preview.
+    wxWindow* resin_toolbar_parent() const;
     bool is_sidebar_enabled() const;
     void enable_sidebar(bool enabled);
     bool is_sidebar_collapsed() const;
@@ -613,6 +621,7 @@ public:
     void notify_painting_removed();
     void changed_mesh(int obj_idx);
 
+    bool apply_sla_orientation_option(size_t object_index,size_t instance_index,const sla::OrientationOption& option,const Transform3d& expected_before);
     void changed_object(ModelObject &object);
     void changed_object(int obj_idx);
     void changed_objects(const std::vector<size_t>& object_idxs);
@@ -871,6 +880,9 @@ public:
     //BBS: add an empty plate and switch to it (the toolbar's Add Plate). Returns the new
     // plate index, or -1 when the plate cap is reached.
     int add_plate();
+    int create_sla_boolean_result_plate(indexed_triangle_set mesh);
+    int create_sla_drain_plug_plate(const sla::DrainHoles& holes,const std::vector<bool>& selected,
+        double radial_clearance_mm,double max_length_mm,bool match_taper=false);
     //BBS: delete the plate, index= -1 means the current plate
     int delete_plate(int plate_index = -1);
     int duplicate_plate(int plate_index = -1);

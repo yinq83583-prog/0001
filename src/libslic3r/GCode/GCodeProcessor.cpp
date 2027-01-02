@@ -3950,6 +3950,32 @@ void GCodeProcessor::process_buffer(const std::string &buffer, bool producers_en
     });
 }
 
+std::vector<double> GCodeProcessor::layer_smoothing_line_times(size_t expected_lines)
+{
+    if (expected_lines == 0 || expected_lines != m_line_id)
+        return {};
+    // Same final planner drain used by finalize(), without rewriting
+    // files or finalizing statistics/warnings more than once.
+    calculate_time(m_result, 0, 0.0f, EMoveType::Noop, /*is_final=*/true);
+    const size_t normal = static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal);
+    std::vector<double> times(expected_lines, 0.0);
+    double total = 0.0;
+    for (const auto& move : m_result.moves) {
+        const double seconds = move.time[normal];
+        if (!std::isfinite(seconds) || seconds < 0.0)
+            return {};
+        if (seconds == 0.0)
+            continue;
+        // Native gcode_id is one-based. Actual-speed interpolation
+        // vertices have zero time and do not double-count a source move.
+        if (move.gcode_id == 0 || move.gcode_id > expected_lines)
+            return {};
+        times[move.gcode_id - 1] += seconds;
+        total += seconds;
+    }
+    return total > 0.0 && std::isfinite(total) ? times : std::vector<double>{};
+}
+
 void GCodeProcessor::configure_exclusion_volume_path_check(const PrintConfig &config)
 {
     m_exclusion_volume_path_checker.configure(config);

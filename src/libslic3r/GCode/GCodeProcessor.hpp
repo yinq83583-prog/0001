@@ -1471,6 +1471,10 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex());
         }
         void process_buffer(const std::string& buffer, bool producers_enabled = false);
+        // Flush the normal planner and collect preview time by physical
+        // G-code line before any post-processing inserts/remaps lines.
+        // Empty means the line count or timing cannot be trusted.
+        std::vector<double> layer_smoothing_line_times(size_t expected_lines);
         void finalize(bool post_process);
 
         double get_time(PrintEstimatedStatistics::ETimeMode mode) const;

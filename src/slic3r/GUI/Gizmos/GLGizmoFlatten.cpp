@@ -43,6 +43,12 @@ GLGizmoFlatten::GLGizmoFlatten(GLCanvas3D& parent, const std::string& icon_filen
 bool GLGizmoFlatten::on_mouse(const wxMouseEvent &mouse_event)
 {
     if (mouse_event.LeftDown()) {
+        if(mouse_event.AltDown() && !mouse_event.CmdDown() && !mouse_event.ShiftDown() &&
+            m_parent.align_sla_visible_face(Vec2d(mouse_event.GetX(),mouse_event.GetY()))) {
+            m_direct_face_mouse_down=true;
+            wxGetApp().obj_manipul()->set_dirty();
+            return true;
+        }
         if (m_hover_id != -1) {
             Selection &selection = m_parent.get_selection();
             if (selection.is_single_full_instance()) {
@@ -54,8 +60,10 @@ bool GLGizmoFlatten::on_mouse(const wxMouseEvent &mouse_event)
             return true;
         }
     }
-    else if (mouse_event.LeftUp())
+    else if (mouse_event.LeftUp()) {
+        if(m_direct_face_mouse_down) {m_direct_face_mouse_down=false;return true;}
         return m_hover_id != -1;
+    }
 
     return false;
 }
@@ -81,6 +89,7 @@ bool GLGizmoFlatten::on_init()
 
 void GLGizmoFlatten::on_set_state()
 {
+    m_direct_face_mouse_down=false;
 }
 
 CommonGizmosDataID GLGizmoFlatten::on_get_requirements() const
@@ -90,7 +99,10 @@ CommonGizmosDataID GLGizmoFlatten::on_get_requirements() const
 
 std::string GLGizmoFlatten::on_get_name() const
 {
-    return _u8L("Lay on Face");
+    std::string name=_u8L("Lay on Face");
+    if(m_parent.is_sla_face_alignment_mode())
+        name+="\n"+_u8L("SLA: Alt-click a visible real model surface to orient it downward (including recesses). Auto-drop places the lowest point on the bed.");
+    return name;
 }
 
 bool GLGizmoFlatten::on_is_activable() const
@@ -173,7 +185,10 @@ void GLGizmoFlatten::set_flattening_data(const ModelObject* model_object, int in
 void GLGizmoFlatten::update_planes()
 {
     const ModelObject* mo = m_c->selection_info()->model_object();
-    const Transform3d &inst_matrix = mo->instances.front()->get_matrix_no_offset();
+    const int selected=m_c->selection_info()->get_active_instance();
+    if(!mo || selected<0 || size_t(selected)>=mo->instances.size())return;
+    const auto* instance=mo->instances[size_t(selected)];
+    const Transform3d inst_matrix = instance->get_matrix_no_offset();
     // The candidate faces are shared with the CLI --ground-* options, the rest only prepares them for rendering.
     std::vector<LayOnFacePlane> planes = lay_on_face_planes(*mo, inst_matrix);
     m_planes.clear();
@@ -250,8 +265,8 @@ void GLGizmoFlatten::update_planes()
         m_volumes_matrices.push_back(vol->get_matrix());
         m_volumes_types.push_back(vol->type());
     }
-    m_first_instance_scale = mo->instances.front()->get_scaling_factor();
-    m_first_instance_mirror = mo->instances.front()->get_mirror();
+    m_instance_scale = instance->get_scaling_factor();
+    m_instance_mirror = instance->get_mirror();
     m_old_model_object = mo;
     m_old_instance_id = m_c->selection_info()->get_active_instance();
 
@@ -288,16 +303,18 @@ void GLGizmoFlatten::update_planes()
 bool GLGizmoFlatten::is_plane_update_necessary() const
 {
     const ModelObject* mo = m_c->selection_info()->model_object();
-    if (m_state != On || ! mo || mo->instances.empty())
+    const int selected=m_c->selection_info()->get_active_instance();
+    if (m_state != On || !mo || selected<0 || size_t(selected)>=mo->instances.size())
         return false;
+    const auto* instance=mo->instances[size_t(selected)];
 
-    if (m_planes.empty() || mo != m_old_model_object
+    if (m_planes.empty() || mo != m_old_model_object || selected!=m_old_instance_id
         || mo->volumes.size() != m_volumes_matrices.size())
         return true;
 
     // We want to recalculate when the scale changes - some planes could (dis)appear.
-    if (! mo->instances.front()->get_scaling_factor().isApprox(m_first_instance_scale)
-     || ! mo->instances.front()->get_mirror().isApprox(m_first_instance_mirror))
+    if (!instance->get_scaling_factor().isApprox(m_instance_scale)
+     || !instance->get_mirror().isApprox(m_instance_mirror))
         return true;
 
     for (unsigned int i=0; i < mo->volumes.size(); ++i)

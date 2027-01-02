@@ -98,9 +98,14 @@ protected:
         agg::path_storage path;
         
         auto it = v.begin();
-        path.move_to(getPy(*it), getPx(*it));
-        while(++it != v.end()) path.line_to(getPy(*it), getPx(*it));
-        path.line_to(getPy(v.front()), getPx(v.front()));
+        // Portrait swaps the physical axes, but each resulting raster
+        // coordinate must use its *destination* pixel pitch. Using getPy()
+        // for X and getPx() for Y is incorrect with non-square pixels.
+        const auto x = [this](const Point& point) { return point(1)*m_pxdim_scaled.w_mm; };
+        const auto y = [this](const Point& point) { return point(0)*m_pxdim_scaled.h_mm; };
+        path.move_to(x(*it), y(*it));
+        while(++it != v.end()) path.line_to(x(*it), y(*it));
+        path.line_to(x(v.front()), y(v.front()));
         
         return path;
     }

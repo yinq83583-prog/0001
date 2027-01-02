@@ -1306,7 +1306,8 @@ void PlaterPresetComboBox::update()
         else if (preset.is_default || preset.is_system) {
             //BBS: move system to the end
             if (m_type == Preset::TYPE_PRINTER) {
-                auto printer_model = preset.config.opt_string("printer_model");
+                const auto *model = preset.config.option<ConfigOptionString>("printer_model");
+                const std::string printer_model = model && !model->value.empty() ? model->value : preset.name;
 
                 // ORCA: Make system printer presets display the dirty "*" prefix when edited.
                 name = from_u8(is_selected && preset.is_dirty ? Preset::suffix_modified() + printer_model : printer_model);

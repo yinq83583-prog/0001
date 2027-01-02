@@ -230,6 +230,16 @@ Transform3d lay_on_face_rotation(const Vec3d &normal, const Transform3d &instanc
     return Transform3d(Eigen::Quaterniond().setFromTwoVectors(tnormal, down));
 }
 
+std::optional<Vec3d> lay_on_face_world_normal(const Vec3d &world_normal,const Transform3d &instance_matrix)
+{
+    if (!world_normal.allFinite() || !instance_matrix.matrix().allFinite() ||
+        std::abs(instance_matrix.linear().determinant())<1.e-12 ||
+        world_normal.squaredNorm()<1.e-12) return {};
+    const Vec3d object_normal=instance_matrix.linear().transpose()*world_normal.normalized();
+    if (!object_normal.allFinite() || object_normal.squaredNorm()<1.e-12) return {};
+    return Vec3d(object_normal.normalized());
+}
+
 void lay_on_face(ModelObject &object, size_t instance_idx, const Vec3d &normal)
 {
     ModelInstance                  &instance = *object.instances[instance_idx];

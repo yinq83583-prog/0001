@@ -1,5 +1,7 @@
+#include "libslic3r/SLA/OfficialCycleEstimate.hpp"
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
+#include "ResinWorkspaceVisual.hpp"
 #include "PresetHints.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -23,6 +25,9 @@
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 #include <memory>
+#include <iomanip>
+#include <sstream>
+#include <locale>
 #include "slic3r/GUI/Field.hpp"
 #include <map>
 #include <set>
@@ -55,6 +60,9 @@
 #include <wx/bookctrl.h>
 #include <wx/arrstr.h>
 #include <wx/button.h>
+#include <wx/grid.h>
+#include <wx/choice.h>
+#include <wx/checkbox.h>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
 #include <wx/panel.h>
@@ -67,6 +75,13 @@
 #include <wx/bmpcbox.h>
 #include <wx/bmpbuttn.h>
 #include <wx/timer.h>
+#include <wx/statbmp.h>
+#include <wx/stattext.h>
+#include <wx/textctrl.h>
+#include <wx/dialog.h>
+#include <wx/dcmemory.h>
+#include <array>
+#include <chrono>
 #include <wx/string.h>
 #include <wx/treebase.h>
 #include <wx/tglbtn.h>
@@ -74,6 +89,8 @@
 #include <wx/imaglist.h>
 #include <wx/settings.h>
 #include <wx/filedlg.h>
+#include <wx/listbox.h>
+#include <wx/listctrl.h>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/replace.hpp>
@@ -682,8 +699,14 @@ void Tab::create_preset_tab()
 
 void Tab::parse_extruder_selection(int selection, int &extruder_id, NozzleVolumeType &nozzle_type)
 {
+    extruder_id = 0;
+    nozzle_type = NozzleVolumeType::nvtStandard;
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     int  extruder_nums  = m_preset_bundle->get_printer_extruder_count();
+    if (!nozzle_volumes || extruder_nums <= 0 || static_cast<size_t>(extruder_nums) > nozzle_volumes->values.size())
+        return;
 
     int current_index = 0;
 
@@ -741,6 +764,8 @@ int Tab::calculate_selection_index_for_extruder(int extruder_id, NozzleVolumeTyp
 
 int Tab::get_current_active_extruder()
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return 0;
     if (m_extruder_switch && m_extruder_switch->IsThisEnabled()) {
         int selection = m_extruder_switch->GetSelection();
         int extruder_id;
@@ -1204,14 +1229,16 @@ static void drop_unchanged_added_entries(std::vector<std::string> &options, cons
 
 void Tab::update_all_extruder_options_status()
 {
-    if (!m_extruder_switch && !m_variant_combo) {
-        return;
-    }
     m_all_extruder_options_status.clear();
+    if ((!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) || (!m_extruder_switch && !m_variant_combo))
+        return;
 
     int extruder_count = m_preset_bundle->get_printer_extruder_count();
     auto extruders = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnumsGeneric>("extruder_type");
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    if (!extruders || !nozzle_volumes || extruder_count <= 0 ||
+        static_cast<size_t>(extruder_count) > extruders->values.size())
+        return;
 
     std::set<int> all_config_indices;
     for (int extruder_id = 0; extruder_id < extruder_count; ++extruder_id) {
@@ -1265,7 +1292,7 @@ void Tab::update_all_extruder_options_status()
 
 void Tab::update_extruder_switch_colors()
 {
-    if (!m_extruder_switch && !m_variant_combo) {
+    if ((!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) || (!m_extruder_switch && !m_variant_combo)) {
         return;
     }
 
@@ -1299,6 +1326,8 @@ void Tab::update_extruder_switch_colors()
 
 void Tab::check_extruder_options_status(int index, bool &sys_extruder, bool &modified_extruder, const std::vector<PageShp>& pages_to_check)
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
     int config_index = index;
     int extruder_id  = index;
     if (m_type == Preset::TYPE_PRINT || m_type == Preset::TYPE_PRINTER || m_type == Preset::TYPE_MODEL) {
@@ -1306,6 +1335,8 @@ void Tab::check_extruder_options_status(int index, bool &sys_extruder, bool &mod
         parse_extruder_selection(index, extruder_id, nozzle_type);
 
         auto extruders = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnumsGeneric>("extruder_type");
+        if (!extruders || extruder_id < 0 || static_cast<size_t>(extruder_id) >= extruders->values.size())
+            return;
         auto variant_keys = extruder_variant_keys[m_type >= Preset::TYPE_COUNT ? Preset::TYPE_PRINT : m_type];
         config_index = m_config->get_index_for_extruder(
             extruder_id + 1,
@@ -1648,6 +1679,8 @@ static const std::vector<std::string>& preset_type_options(Preset::Type type)
     switch (type) {
     case Preset::TYPE_PRINT:    return Preset::print_options();
     case Preset::TYPE_FILAMENT: return Preset::filament_options();
+    case Preset::TYPE_SLA_PRINT: return Preset::sla_print_options();
+    case Preset::TYPE_SLA_MATERIAL: return Preset::sla_material_options();
     case Preset::TYPE_PRINTER:  return Preset::printer_options();
     default:                    return none;
     }
@@ -1658,6 +1691,8 @@ static const char* preset_type_name(Preset::Type type)
     switch (type) {
     case Preset::TYPE_PRINT:    return "process";
     case Preset::TYPE_FILAMENT: return "filament";
+    case Preset::TYPE_SLA_PRINT: return "SLA process";
+    case Preset::TYPE_SLA_MATERIAL: return "SLA material";
     case Preset::TYPE_PRINTER:  return "printer";
     default:                    return "preset";
     }
@@ -1782,6 +1817,11 @@ void Tab::reload_config()
 void Tab::update_mode()
 {
     m_mode = wxGetApp().get_mode();
+    // All tabs (including hidden object/plate FDM tabs) receive mode updates.
+    // Do not rebuild pages or read parameters for the inactive technology.
+    if (m_preset_bundle == nullptr || m_config == nullptr ||
+        !supports_printer_technology(m_preset_bundle->printers.get_edited_preset().printer_technology()))
+        return;
 
     // toggle_options reads m_mode to gate Lines whose contents are mode-mixed
     // (e.g., a multi-option row where some options are Advanced and some Expert):
@@ -2813,7 +2853,7 @@ void Tab::on_presets_changed()
 
         // Trigger per-vendor preset update check
         const Preset& printer_preset = m_preset_bundle->printers.get_edited_preset();
-        if (printer_preset.vendor) {
+        if (printer_preset.vendor && wxGetApp().get_preset_updater()) {
             wxGetApp().get_preset_updater()->check_vendor_update(printer_preset.vendor->id);
         }
     }
@@ -2832,9 +2872,12 @@ void Tab::on_presets_changed()
     }
 
     // Printer selected at the Printer tab, update "compatible" marks at the print and filament selectors.
-    for (auto t: m_dependent_tabs)
+    auto dependent_tabs = std::move(m_dependent_tabs);
+    m_dependent_tabs.clear();
+    for (auto t: dependent_tabs)
     {
         Tab* tab = wxGetApp().get_tab(t);
+        if (!tab) continue;
         // If the printer tells us that the print or filament/sla_material preset has been switched or invalidated,
         // refresh the print or filament/sla_material tab page.
         // But if there are options, moved from the previously selected preset, update them to edited preset
@@ -2932,7 +2975,8 @@ void Tab::update_preset_description_line()
                             // TRN Short for "version"
                             ", " + _L("ver") + ": " + parent->vendor->config_version.to_string();
         if (m_type == Slic3r::Preset::TYPE_PRINTER) {
-            const std::string &printer_model = preset.config.opt_string("printer_model");
+            const auto *model_option = preset.config.option<ConfigOptionString>("printer_model");
+            const std::string printer_model = model_option ? model_option->value : std::string();
             if (! printer_model.empty())
                 description_line += "\n\n\t" + _(L("printer model")) + ": \n\t\t" + printer_model;
             switch (preset.printer_technology()) {
@@ -3592,7 +3636,9 @@ void TabPrint::update_description_lines()
 
 void TabPrint::toggle_options()
 {
-    if (!m_active_page) return;
+    if (!m_active_page || !m_config || !m_preset_bundle || !m_extruder_switch ||
+        m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
     // BBS: whether the preset is Bambu Lab printer
     if (m_preset_bundle) {
         bool is_BBL_printer = wxGetApp().preset_bundle->is_bbl_vendor();
@@ -5186,9 +5232,10 @@ unsigned int TabFilament::selected_variant_index() const
 
 void TabFilament::toggle_options()
 {
-    const unsigned int variant_index = selected_variant_index();
-    if (!m_active_page)
+    if (!m_active_page || !m_config || !m_preset_bundle ||
+        m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
         return;
+    const unsigned int variant_index = selected_variant_index();
     bool is_BBL_printer = false;
     if (m_preset_bundle) {
         is_BBL_printer = wxGetApp().preset_bundle->is_bbl_vendor();
@@ -5481,9 +5528,7 @@ void TabPrinter::build()
     // For DiffPresetDialog we use options list which is saved in Searcher class.
     // Options for the Searcher is added in the moment of pages creation.
     // So, build first of all printer pages for non-selected printer technology...
-    //std::string def_preset_name = "- default " + std::string(m_printer_technology == ptSLA ? "FFF" : "SLA") + " -";
-    std::string def_preset_name = "Default Printer";
-    m_config = &m_presets->find_preset(def_preset_name)->config;
+    m_config = &m_presets->default_preset(m_printer_technology == ptSLA ? 0 : 1).config;
     m_printer_technology == ptSLA ? build_fff() : build_sla();
     if (m_printer_technology == ptSLA)
         m_extruders_count_old = 0;// revert this value
@@ -5825,63 +5870,489 @@ void TabPrinter::build_fff()
     build_unregular_pages(true);
 }
 
+
+// Live schematics sit immediately above the existing native editable fields.
+// They read the same preset; they never own or apply a second configuration.
+// The value column is a presentation layer only. Preset serialization and
+// parameter navigation continue to use untranslated stable keys and tokens.
+static wxString resin_localized_preset_value(const ConfigOptionDef* def,const wxString& raw)
+{
+    if(!def)return raw;
+    if(def->type==coBool||def->type==coBools){
+        if(raw=="1"||raw=="true")return _L("Yes");
+        if(raw=="0"||raw=="false")return _L("No");
+    }
+    for(size_t i=0;i<def->enum_values.size()&&i<def->enum_labels.size();++i)
+        if(raw==from_u8(def->enum_values[i]))return _L(def->enum_labels[i]);
+    return raw;
+}
+class ResinPresetVisual final : public wxStaticBitmap {
+    std::function<const DynamicPrintConfig*()> config_;
+    std::string kind_;
+    wxTimer timer_;
+    std::vector<std::string> keys_;
+    int slot_=-1;
+    bool blueprint_=false;
+    std::function<void(const std::string&)> on_dimension_;
+    std::vector<std::pair<int,std::string>> dimension_hits_;
+    std::string fingerprint_;
+    wxSize last_size_;
+    double number(const char* key,double fallback=0.) const {
+        double result=0.;return raw(key).ToDouble(&result)&&std::isfinite(result)?result:fallback;
+    }
+    wxString raw(const char* key) const {
+        const auto* cfg=config_();const auto* value=cfg?cfg->option(key):nullptr;
+        if(!value)return "-";
+        if(slot_>=0){
+            if(const auto* vector=dynamic_cast<const ConfigOptionVectorBase*>(value)){
+                const auto list=vector->vserialize();
+                return size_t(slot_)<list.size()?from_u8(list[size_t(slot_)]):wxString("-");
+            }
+        }
+        return from_u8(value->serialize());
+    }
+    wxString displayed(const char* key) const {
+        const auto* cfg=config_();
+        const auto* def=cfg&&cfg->def()?cfg->def()->get(key):nullptr;
+        return resin_localized_preset_value(def,raw(key));
+    }
+    void update_image(bool force=false) {
+        if(!force&&!IsShownOnScreen())return;
+        std::string fp=resin_ui::dark_palette()?"dark\n":"light\n";
+        for(const auto& key:keys_)fp+=into_u8(raw(key.c_str()))+"\n";
+        const wxSize size=FromDIP(blueprint_?wxSize(450,196):wxSize(280,122));
+        if(!force&&fp==fingerprint_&&size==last_size_)return;
+        fingerprint_=std::move(fp);last_size_=size;
+        wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
+        const wxColour bg=blueprint_?wxColour(15,28,43):resin_ui::panel_background();
+        const wxColour fg=blueprint_?wxColour(221,235,245):resin_ui::panel_foreground();
+        const wxColour blue=blueprint_?wxColour(39,133,211):wxColour(38,145,186), light=blueprint_?wxColour(66,169,226):wxColour(101,190,219), amber=blueprint_?wxColour(246,198,92):wxColour(218,150,46);
+        dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(GetFont());
+        const double scale=double(size.x)/280.;
+        auto px=[&](double v){return int(std::lround(v*scale));};
+        dimension_hits_.clear();
+        if(blueprint_){
+            // Actual render surface: engineering grid, cyan geometry and gold dimensions.
+            dc.SetPen(wxPen(wxColour(29,46,64),1));
+            for(int x=0;x<280;x+=10)dc.DrawLine(px(x),0,px(x),size.y);
+            for(int y=0;y<122;y+=10)dc.DrawLine(0,px(y),size.x,px(y));
+            auto font=GetFont();font.SetPointSize(std::max(9,int(std::lround(font.GetPointSize()*scale*.84))));dc.SetFont(font);
+        }
+        auto rect=[&](double x,double y,double w,double h,const wxColour& c){dc.SetPen(wxPen(blue,std::max(1,px(1))));dc.SetBrush(wxBrush(c));dc.DrawRectangle(px(x),px(y),std::max(1,px(w)),std::max(1,px(h)));};
+        auto line=[&](double x,double y,double xx,double yy,const wxColour& c){dc.SetPen(wxPen(c,std::max(1,px(1.4))));dc.DrawLine(px(x),px(y),px(xx),px(yy));};
+        auto label=[&](const wxString& v,double x,double y){dc.DrawText(v,px(x),px(y));};
+        auto dimension=[&](double x,double y,double xx,double yy){line(x,y,xx,yy,amber);if(x==xx){line(x-3,y,x+3,y,amber);line(x-3,yy,x+3,yy,amber);}else{line(x,y-3,x,y+3,amber);line(xx,yy-3,xx,yy+3,amber);}};
+        auto amount=[&](const char* key,const wxString& title,double y,const wxString& unit=wxEmptyString){
+            label(title,110,y);
+            if(blueprint_){
+                wxString value=displayed(key)+unit;
+                if(dc.GetTextExtent(value).x>px(150)){while(value.length()>1&&dc.GetTextExtent(value+"…").x>px(150))value.RemoveLast();value+="…";}
+                const int width=std::min(px(162),dc.GetTextExtent(value).x+px(8));
+                dc.SetPen(wxPen(amber,1));dc.SetBrush(wxBrush(wxColour(61,49,31)));
+                dc.DrawRoundedRectangle(px(110),px(y+16),width,px(15),px(2));
+                dc.SetTextForeground(amber);label(value,114,y+16);dc.SetTextForeground(fg);
+                dimension_hits_.emplace_back(px(y+16),key);
+            }else label(displayed(key)+unit,110,y+16);
+        };
+        if(kind_=="display"){
+            const double w=std::max(.001,number("display_width",130)),h=std::max(.001,number("display_height",130));
+            const double factor=std::min(78./w,72./h),rw=w*factor,rh=h*factor;
+            rect(11,18,rw,rh,light);
+            for(int i=1;i<4;++i){line(11+rw*i/4,18,11+rw*i/4,18+rh,bg);line(11,18+rh*i/4,11+rw,18+rh*i/4,bg);}
+            dimension(11,12,11+rw,12);dimension(5,18,5,18+rh);
+            amount("display_width",_L("Display width"),3," mm");amount("display_height",_L("Display height"),39," mm");
+            label(raw("display_pixels_x")+" × "+raw("display_pixels_y")+" px",110,88);
+        }else if(kind_=="layers"){
+            const double h=std::clamp(number("layer_height",.05),.005,.5);
+            const int gap=std::clamp(int(std::lround(5.+h*75.)),6,28);
+            for(int y=96;y>=16;y-=gap)rect(15,y,76,std::max(2,gap-2),light);
+            dimension(7,96-gap,7,96);
+            amount("layer_height",_L("Layer height"),5," mm");amount("faded_layers",_L("Faded layers"),42);
+            amount("slicing_mode",_L("Slicing mode"),79);
+        }else if(kind_=="hollow"){
+            const double thickness=std::clamp(number("hollowing_min_thickness",2.),0.,5.);
+            rect(9,19,84,84,light);
+            const double edge=std::clamp(thickness*7.,2.,40.);
+            rect(9+edge,19+edge,std::max(1.,84-2*edge),std::max(1.,84-2*edge),bg);
+            dimension(9,12,9+edge,12);
+            amount("hollowing_min_thickness",_L("Minimum wall thickness"),4," mm");
+            amount("hollowing_quality",_L("Hollowing quality"),41);
+            amount("hollowing_closing_distance",_L("Closing distance"),78," mm");
+        }else if(kind_=="pad"){
+            const double wall=std::clamp(number("pad_wall_thickness",2.)*5.,2.,26.),height=std::clamp(number("pad_wall_height",1.)*10.,2.,35.);
+            const double brim=std::clamp(number("pad_brim_size",1.)*5.,0.,25.);
+            rect(12,92,80,8,light);rect(12,92-height,wall,height,light);rect(92-wall,92-height,wall,height,light);
+            rect(12-brim/3,98,80+2*brim/3,4,blue);
+            dimension(12,86-height,12+wall,86-height);dimension(5,92-height,5,92);
+            amount("pad_wall_thickness",_L("Pad wall thickness"),4," mm");amount("pad_wall_height",_L("Pad wall height"),41," mm");amount("pad_brim_size",_L("Pad brim size"),78," mm");
+        }else if(kind_=="exposure"){
+            const double normal=std::max(0.,number("exposure_time")),initial=std::max(0.,number("initial_exposure_time"));
+            const double maxval=std::max({1.,normal,initial});
+            rect(12,20,80*initial/maxval,20,amber);rect(12,68,80*normal/maxval,20,light);
+            amount("initial_exposure_time",_L("Initial exposure time"),4," s");
+            amount("exposure_time",_L("Exposure time"),51," s");
+            label(raw("initial_layer_height")+" mm",110,98);
+        }else if(kind_=="material"){
+            wxColour colour(raw("material_colour"));if(!colour.IsOk())colour=light;
+            rect(30,9,40,14,blue);rect(18,24,64,78,colour);
+            amount("bottle_volume",_L("Bottle volume"),4);
+            amount("material_density",_L("Material density"),41);
+            amount("bottle_cost",_L("Bottle cost"),78);
+        }else if(kind_=="size"){
+            line(13,91,56,74,blue);line(56,74,96,91,blue);line(96,91,53,108,blue);line(53,108,13,91,blue);
+            line(13,91,13,18,blue);line(56,74,56,1,blue);line(96,91,96,18,blue);line(13,18,56,1,blue);line(56,1,96,18,blue);
+            dimension(5,18,5,91);amount("printable_height",_L("Printable height"),26," mm");
+        }else if(kind_=="correction"){
+            const double rx=std::clamp(number("relative_correction_x",1.),.8,1.2);
+            const double ry=std::clamp(number("relative_correction_y",1.),.8,1.2);
+            rect(13,29,70,66,light);rect(48-35*rx,62-33*ry,70*rx,66*ry,bg);
+            dimension(13,18,83,18);dimension(7,29,7,95);
+            amount("relative_correction_x",_L("X correction"),4);amount("relative_correction_y",_L("Y correction"),41);
+            amount("relative_correction_z",_L("Z correction"),78);
+        }else if(kind_=="limits"){
+            const double nlo=std::max(0.,number("min_exposure_time")),nhi=std::max(nlo,number("max_exposure_time"));
+            const double ilo=std::max(0.,number("min_initial_exposure_time")),ihi=std::max(ilo,number("max_initial_exposure_time"));
+            const double total=std::max({1.,nhi,ihi});
+            line(9,34,93,34,fg);line(9,78,93,78,fg);
+            rect(9+84*nlo/total,27,84*(nhi-nlo)/total,14,light);
+            rect(9+84*ilo/total,71,84*(ihi-ilo)/total,14,amber);
+            label(_L("Normal exposure"),110,9);label(raw("min_exposure_time")+"–"+raw("max_exposure_time")+" s",110,26);
+            label(_L("Initial exposure"),110,55);label(raw("min_initial_exposure_time")+"–"+raw("max_initial_exposure_time")+" s",110,72);
+        }else if(kind_=="cycle"){
+            const double fast=std::max(0.,number("fast_tilt_time")),slow=std::max(0.,number("slow_tilt_time")),visc=std::max(0.,number("high_viscosity_tilt_time")),largest=std::max({1.,fast,slow,visc});
+            rect(9,13,84*fast/largest,15,light);rect(9,49,84*slow/largest,15,blue);rect(9,85,84*visc/largest,15,amber);
+            amount("fast_tilt_time",_L("Fast tilt time"),4," s");amount("slow_tilt_time",_L("Slow tilt time"),40," s");amount("high_viscosity_tilt_time",_L("High viscosity tilt time"),76," s");
+        }else if(kind_=="timing"){
+            const double before=std::max(0.,number("delay_before_exposure")),after=std::max(0.,number("delay_after_exposure")),reflood=std::max(0.,number("delay_to_reflood"));
+            const double largest=std::max({1.,before,after,reflood});
+            rect(9,13,84*before/largest,15,light);rect(9,49,84*after/largest,15,blue);rect(9,85,84*reflood/largest,15,amber);
+            amount("delay_before_exposure",_L("Delay before exposure"),4," s");amount("delay_after_exposure",_L("Delay after exposure"),40," s");amount("delay_to_reflood",_L("Delay to reflood"),76," s");
+        }else if(kind_=="autopoints"){
+            const double angle=std::clamp(number("support_critical_angle",45.),0.,90.)*3.141592653589793/180.;
+            line(9,96,95,96,fg);line(14,90,14+65*std::cos(angle),90-65*std::sin(angle),blue);
+            const double spacing=std::clamp(number("support_points_minimal_distance",2.)*5.,8.,25.);
+            for(double x=16;x<90;x+=spacing){dc.SetPen(wxPen(blue));dc.SetBrush(wxBrush(light));dc.DrawCircle(px(x),px(108),px(2.5));}
+            amount("support_critical_angle",_L("Critical angle"),4,"°");amount("support_points_density_relative",_L("Support points density"),41,"%");amount("support_points_minimal_distance",_L("Minimum contact spacing"),78," mm");
+        }else if(kind_=="branch"){
+            const double pillar=std::clamp(number("branchingsupport_pillar_diameter",1.3)*4.,2.,18.);
+            rect(52-pillar/2,45,pillar,55,light);
+            line(52,45,20,13,blue);line(52,45,84,13,blue);line(52,45,52,9,blue);
+            rect(21,99,62,6,blue);dimension(52-pillar/2,82,52+pillar/2,82);
+            amount("branchingsupport_pillar_diameter",_L("Pillar diameter"),4," mm");
+            amount("branchingsupport_head_front_diameter",_L("Tip diameter"),41," mm");
+            amount("branchingsupport_max_bridge_length",_L("Maximum bridge length"),78," mm");
+        }else if(kind_=="support"){
+            const double pillar=std::clamp(number("support_pillar_diameter",1.3)*4.,2.,18.),base=std::clamp(number("support_base_diameter",4.)*6.,6.,76.);
+            rect(52-pillar/2,28,pillar,70,light);rect(52-base/2,96,base,6,blue);
+            line(52,10,52-pillar/2,28,blue);line(52,10,52+pillar/2,28,blue);
+            dimension(52-pillar/2,62,52+pillar/2,62);dimension(52-base/2,110,52+base/2,110);
+            amount("support_head_front_diameter",_L("Tip diameter"),4," mm");
+            amount("support_pillar_diameter",_L("Pillar diameter"),41," mm");amount("support_base_diameter",_L("Base diameter"),78," mm");
+        }else if(kind_=="archive"){
+            for(int i=0;i<4;++i)rect(12+i*7,18+i*12,55,38,i==3?light:bg);
+            amount("sla_archive_format",_L("SLA exposure archive format"),12);amount("sla_output_precision",_L("Output precision"),65);
+        }else{
+            auto icon=resin_ui::glyph(kind_.c_str(),64).GetBitmapFor(this);
+            if(icon.IsOk())dc.DrawBitmap(icon,px(16),px(23),true);
+            int y=4;
+            for(const auto& key:keys_){
+                const auto* cfg=config_();const auto* def=cfg&&cfg->def()?cfg->def()->get(key):nullptr;
+                if(!def)continue;
+                wxString title=_L(def->label);if(title.size()>22)title=title.Left(21)+"…";
+                amount(key.c_str(),title,y);y+=38;if(y>83)break;
+            }
+        }
+        wxString tip=_L("Live preset illustration; edit the native fields below. Schematic only, not actual geometry or calibrated timing.");
+        for(const auto& key:keys_){const auto* cfg=config_();const auto* def=cfg&&cfg->def()?cfg->def()->get(key):nullptr;
+            tip+="\n"+(def&&!def->label.empty()?_L(def->label):_L("Native parameter"))+": "+displayed(key.c_str());
+        }
+        SetToolTip(tip);
+        dc.SelectObject(wxNullBitmap);SetBitmap(bitmap);Refresh(false);
+    }
+public:
+    ResinPresetVisual(wxWindow* parent,std::function<const DynamicPrintConfig*()> config,std::string kind,std::vector<std::string> keys,int slot=-1,bool blueprint=false,std::function<void(const std::string&)> on_dimension={})
+        :wxStaticBitmap(parent,wxID_ANY,wxBitmap(1,1)),config_(std::move(config)),kind_(std::move(kind)),timer_(this),keys_(std::move(keys)),slot_(slot),blueprint_(blueprint),on_dimension_(std::move(on_dimension)) {
+        SetName("entropy-resin-preset-visual-"+from_u8(kind_));
+        SetMinSize(FromDIP(blueprint_?wxSize(450,196):wxSize(280,122)));
+        if(blueprint_)Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& event){
+            if(on_dimension_&&event.GetX()>=FromDIP(172))for(const auto& hit:dimension_hits_)if(std::abs(event.GetY()-hit.first)<FromDIP(22)){on_dimension_(hit.second);return;}
+            event.Skip();
+        });
+        SetToolTip(_L("Live preset illustration; edit the native fields below. Schematic only, not actual geometry or calibrated timing."));
+        Bind(wxEVT_TIMER,[this](wxTimerEvent&){update_image();},timer_.GetId());
+        update_image(true);timer_.Start(250);
+    }
+    void redraw_now(){update_image(true);}
+    ~ResinPresetVisual() override {timer_.Stop();}
+};
+static void append_resin_visual(ConfigOptionsGroupShp group,std::function<const DynamicPrintConfig*()> config,const char* kind,std::vector<std::string> keys,int slot=-1)
+{
+    auto row=Line{L("Parameter illustration"),""};row.full_width=1;
+    row.widget=[config=std::move(config),kind=std::string(kind),keys=std::move(keys),slot](wxWindow* parent)->wxSizer*{
+        auto* layout=new wxBoxSizer(wxVERTICAL);
+        layout->Add(new ResinPresetVisual(parent,config,kind,keys,slot),0,wxALIGN_CENTER_HORIZONTAL|wxALL,parent->FromDIP(3));
+        return layout;
+    };
+    group->append_line(row);
+}
+
+
+void resin_ui::show_parameter_atlas(wxWindow* parent)
+{
+    auto* plater=wxGetApp().plater();
+    if(!parent||!plater||plater->printer_technology()!=ptSLA)return;
+    struct Group {wxString title;Preset::Type type;const char* page;const char* kind;std::vector<std::string> keys;int slot;};
+    std::vector<std::string> timing_keys(sla::official_timing_keys.begin(),sla::official_timing_keys.end());
+    const std::vector<Group> groups={
+        {_L("Layer and slicing"),Preset::TYPE_SLA_PRINT,"Layers and perimeters","layers",{"layer_height","faded_layers","slicing_mode"},-1},
+        {_L("Support head"),Preset::TYPE_SLA_PRINT,"Supports","support",{"supports_enable","support_tree_type","support_head_front_diameter","support_head_penetration","support_head_width"},-1},
+        {_L("Support pillar"),Preset::TYPE_SLA_PRINT,"Supports","support",{"support_pillar_diameter","support_base_diameter","support_base_height","support_object_elevation"},-1},
+        {_L("Automatic generation"),Preset::TYPE_SLA_PRINT,"Supports","autopoints",{"support_critical_angle","support_max_bridge_length","support_points_density_relative","support_enforcers_only","support_points_minimal_distance"},-1},
+        {_L("Branching support profile"),Preset::TYPE_SLA_PRINT,"Supports","branch",{"branchingsupport_head_front_diameter","branchingsupport_head_penetration","branchingsupport_head_width","branchingsupport_pillar_diameter","branchingsupport_small_pillar_diameter_percent","branchingsupport_max_bridges_on_pillar","branchingsupport_pillar_connection_mode","branchingsupport_buildplate_only","branchingsupport_max_weight_on_model","branchingsupport_pillar_widening_factor","branchingsupport_base_diameter","branchingsupport_base_height","branchingsupport_base_safety_distance","branchingsupport_critical_angle","branchingsupport_max_bridge_length","branchingsupport_max_pillar_link_distance","branchingsupport_object_elevation","support_max_weight_on_model"},-1},
+        {_L("Pad"),Preset::TYPE_SLA_PRINT,"Pad","pad",{"pad_enable","pad_wall_thickness","pad_wall_height","pad_brim_size","pad_around_object"},-1},
+        {_L("Hollowing"),Preset::TYPE_SLA_PRINT,"Hollowing","hollow",{"hollowing_enable","hollowing_min_thickness","hollowing_quality","hollowing_closing_distance"},-1},
+        {_L("Material"),Preset::TYPE_SLA_MATERIAL,"Material","material",{"material_colour","material_type","material_print_speed","bottle_cost","bottle_volume","bottle_weight","material_density"},-1},
+        {_L("Exposure"),Preset::TYPE_SLA_MATERIAL,"Exposure","exposure",{"initial_layer_height","exposure_time","initial_exposure_time","zcorrection_layers"},-1},
+        {_L("Resin material notes"),Preset::TYPE_SLA_MATERIAL,"Exposure","notes",{"material_notes"},-1},
+        {_L("Small area / fast timing profile"),Preset::TYPE_SLA_MATERIAL,"Official SLA offline timing","timing",timing_keys,0},
+        {_L("Large area / slow timing profile"),Preset::TYPE_SLA_MATERIAL,"Official SLA offline timing","timing",timing_keys,1},
+        {_L("Size and coordinates"),Preset::TYPE_PRINTER,"General","size",{"printable_height"},-1},
+        {_L("Display"),Preset::TYPE_PRINTER,"General","display",{"display_width","display_height","display_pixels_x","display_pixels_y","display_orientation","display_mirror_x","display_mirror_y"},-1},
+        {_L("Corrections"),Preset::TYPE_PRINTER,"General","correction",{"relative_correction_x","relative_correction_y","relative_correction_z","absolute_correction","elefant_foot_compensation","elefant_foot_min_width","gamma_correction"},-1},
+        {_L("Exposure limits"),Preset::TYPE_PRINTER,"General","limits",{"min_exposure_time","max_exposure_time","min_initial_exposure_time","max_initial_exposure_time"},-1},
+        {_L("SLA exposure archive format"),Preset::TYPE_PRINTER,"General","archive",{"sla_archive_format","sla_output_precision"},-1},
+        {_L("Offline cycle estimate"),Preset::TYPE_PRINTER,"General","cycle",{"fast_tilt_time","slow_tilt_time","high_viscosity_tilt_time","area_fill"},-1},
+    };
+    // Native visual parameter workbench, based on the user's reference:
+    // a dark engineering board, a horizontal category selector, direct typed
+    // adjustments in a real row grid, exact live values and Apply/Cancel.
+    wxDialog dlg(parent,wxID_ANY,_L("Resin visual parameter center"),wxDefaultPosition,parent->FromDIP(wxSize(1000,630)),wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER);
+    dlg.SetName("entropy-resin-parameter-atlas");
+    const wxColour dark(18,28,43),card(27,40,56),dim(134,157,177),ink(225,239,250),accent(66,163,221),gold(247,199,95);
+    dlg.SetBackgroundColour(dark);dlg.SetForegroundColour(ink);
+    auto* layout=new wxBoxSizer(wxVERTICAL);
+    auto header_label=[&](wxWindow* host,const wxString& label,const wxColour& colour,bool bold=false){
+        auto* text=new wxStaticText(host,wxID_ANY,label);
+        text->SetForegroundColour(colour);if(bold){auto font=text->GetFont();font.SetWeight(wxFONTWEIGHT_BOLD);text->SetFont(font);}return text;
+    };
+    auto* header=new wxPanel(&dlg);header->SetBackgroundColour(card);auto* top=new wxBoxSizer(wxHORIZONTAL);
+    auto* title=header_label(header,_L("Resin visual parameter center"),ink,true);
+    top->Add(title,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(8));top->AddStretchSpacer();
+    auto* live=new wxCheckBox(header,wxID_ANY,_L("Live schematic preview"));live->SetName("entropy-resin-atlas-live");live->SetValue(true);live->SetForegroundColour(ink);top->Add(live,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(8));
+    auto* reset=new wxButton(header,wxID_ANY,_L("Restore current page"));reset->SetName("entropy-resin-atlas-reset");resin_ui::decorate(reset,"refresh",16);top->Add(reset,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(6));header->SetSizer(top);layout->Add(header,0,wxEXPAND|wxALL,dlg.FromDIP(6));
+    auto* navigation=new wxPanel(&dlg);navigation->SetBackgroundColour(card);auto* nav=new wxBoxSizer(wxHORIZONTAL);
+    auto* process=new wxButton(navigation,wxID_ANY,_L("Process"));auto* material=new wxButton(navigation,wxID_ANY,_L("Material"));auto* printer=new wxButton(navigation,wxID_ANY,_L("Printer"));
+    resin_ui::decorate(process,"layers",16);resin_ui::decorate(material,"notes",16);resin_ui::decorate(printer,"lcd",16);
+    for(auto* button:{process,material,printer})nav->Add(button,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(4));
+    auto* previous=new wxButton(navigation,wxID_ANY,"<",wxDefaultPosition,dlg.FromDIP(wxSize(36,-1)));
+    auto* next=new wxButton(navigation,wxID_ANY,">",wxDefaultPosition,dlg.FromDIP(wxSize(36,-1)));previous->SetToolTip(_L("Previous parameter group"));next->SetToolTip(_L("Next parameter group"));
+    auto* categories=new wxChoice(navigation,wxID_ANY,wxDefaultPosition,dlg.FromDIP(wxSize(270,-1)));
+    categories->SetName("entropy-resin-atlas-groups");
+    for(const auto& group:groups)categories->Append((group.type==Preset::TYPE_SLA_PRINT?_L("Process"):group.type==Preset::TYPE_SLA_MATERIAL?_L("Material"):_L("Printer"))+wxString(" / ")+group.title);
+    nav->AddStretchSpacer();nav->Add(previous,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(3));nav->Add(categories,1,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(3));nav->Add(next,0,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(3));navigation->SetSizer(nav);layout->Add(navigation,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,dlg.FromDIP(6));
+    auto* body=new wxBoxSizer(wxHORIZONTAL);
+    auto* drawing=new wxPanel(&dlg);drawing->SetBackgroundColour(card);auto* left=new wxBoxSizer(wxVERTICAL);
+    auto* drawing_title=header_label(drawing,_L("Parameter illustration"),ink,true);left->Add(drawing_title,0,wxALL,dlg.FromDIP(8));
+    auto* chart_host=new wxPanel(drawing);chart_host->SetBackgroundColour(dark);auto* chart_layout=new wxBoxSizer(wxVERTICAL);chart_host->SetSizer(chart_layout);left->Add(chart_host,1,wxEXPAND|wxLEFT|wxRIGHT,dlg.FromDIP(8));
+    auto* schematic_caption=header_label(drawing,_L("Live preset illustration; edit the native fields below. Schematic only, not actual geometry or calibrated timing."),dim);
+    schematic_caption->Wrap(dlg.FromDIP(430));left->Add(schematic_caption,0,wxEXPAND|wxALL,dlg.FromDIP(8));drawing->SetSizer(left);body->Add(drawing,1,wxEXPAND|wxALL,dlg.FromDIP(4));
+    auto* adjustment=new wxPanel(&dlg);adjustment->SetBackgroundColour(card);auto* right=new wxBoxSizer(wxVERTICAL);
+    right->Add(header_label(adjustment,_L("Adjust parameters"),ink,true),0,wxALL,dlg.FromDIP(8));
+    auto* values=new wxGrid(adjustment,wxID_ANY,wxDefaultPosition,dlg.FromDIP(wxSize(410,300)));
+    values->SetName("entropy-resin-atlas-values");values->CreateGrid(0,3);values->SetRowLabelSize(0);values->SetColLabelValue(0,_L("Parameter"));values->SetColLabelValue(1,_L("Current value"));values->SetColLabelValue(2,_L("Unit"));
+    values->SetDefaultCellBackgroundColour(dark);values->SetDefaultCellTextColour(ink);values->SetLabelBackgroundColour(card);values->SetLabelTextColour(ink);values->SetGridLineColour(wxColour(48,67,86));values->SetSelectionBackground(wxColour(33,87,133));values->SetSelectionForeground(ink);
+    values->SetColSize(0,dlg.FromDIP(190));values->SetColSize(1,dlg.FromDIP(143));values->SetColSize(2,dlg.FromDIP(50));values->SetDefaultRowSize(dlg.FromDIP(32));values->SetColLabelSize(dlg.FromDIP(29));values->EnableDragRowSize(false);values->SetSelectionMode(wxGrid::wxGridSelectRows);
+    right->Add(values,1,wxEXPAND|wxLEFT|wxRIGHT,dlg.FromDIP(8));
+    auto* input_hint=header_label(adjustment,_L("Double-click a value to edit. Gold dimensions in the diagram select the matching parameter."),dim);input_hint->Wrap(dlg.FromDIP(390));right->Add(input_hint,0,wxALL|wxEXPAND,dlg.FromDIP(8));
+    adjustment->SetSizer(right);body->Add(adjustment,1,wxEXPAND|wxALL,dlg.FromDIP(4));layout->Add(body,1,wxEXPAND|wxLEFT|wxRIGHT,dlg.FromDIP(4));
+    auto* metrics=new wxBoxSizer(wxHORIZONTAL);std::array<wxStaticText*,3> metric_name{},metric_value{};
+    for(size_t n=0;n<metric_name.size();++n){
+        auto* metric=new wxPanel(&dlg);metric->SetBackgroundColour(card);auto* row=new wxBoxSizer(wxVERTICAL);
+        metric_name[n]=header_label(metric,"",dim);metric_value[n]=header_label(metric,"",accent,true);
+        row->Add(metric_name[n],0,wxEXPAND|wxLEFT|wxRIGHT|wxTOP,dlg.FromDIP(8));row->Add(metric_value[n],0,wxEXPAND|wxALL,dlg.FromDIP(8));metric->SetSizer(row);metrics->Add(metric,1,wxEXPAND|wxALL,dlg.FromDIP(4));
+    }
+    layout->Add(metrics,0,wxEXPAND|wxLEFT|wxRIGHT,dlg.FromDIP(4));
+    auto* footer=new wxPanel(&dlg);footer->SetBackgroundColour(card);auto* buttons=new wxBoxSizer(wxHORIZONTAL);auto* status=header_label(footer,_L("No unapplied changes"),dim);status->SetName("entropy-resin-atlas-status");buttons->Add(status,1,wxALIGN_CENTER_VERTICAL|wxALL,dlg.FromDIP(6));
+    auto* edit=new wxButton(footer,wxID_ANY,_L("Edit selected native parameter"));edit->SetName("entropy-resin-atlas-edit");resin_ui::decorate(edit,"edit",16);edit->Enable(false);buttons->Add(edit,0,wxALL,dlg.FromDIP(4));
+    auto* close=new wxButton(footer,wxID_CANCEL,_L("Cancel"));resin_ui::decorate(close,"close",16);buttons->Add(close,0,wxALL,dlg.FromDIP(4));
+    auto* apply=new wxButton(footer,wxID_ANY,_L("Apply parameters"));apply->SetName("entropy-resin-atlas-apply");resin_ui::decorate(apply,"accept",16);apply->SetBackgroundColour(wxColour(35,112,181));apply->SetForegroundColour(*wxWHITE);apply->Enable(false);buttons->Add(apply,0,wxALL,dlg.FromDIP(4));footer->SetSizer(buttons);layout->Add(footer,0,wxEXPAND|wxALL,dlg.FromDIP(6));
+
+    int current=-1,selected_group=-1;std::string selected_key;
+    std::unique_ptr<DynamicPrintConfig> baseline,staged;
+    std::vector<std::string> visible_keys;
+    std::vector<std::pair<std::string,std::string>> changes;
+    ResinPresetVisual* diagram=nullptr;
+    bool valid=true;
+    auto current_tab=[&]()->Tab* {return current>=0?wxGetApp().get_tab(groups[size_t(current)].type):nullptr;};
+    auto raw_value=[](const DynamicPrintConfig* config,const std::string& key,int slot)->wxString{
+        const auto* value=config?config->option(key):nullptr;if(!value)return wxString("-");
+        if(slot>=0){const auto* vector=dynamic_cast<const ConfigOptionVectorBase*>(value);if(!vector)return wxString("-");
+            const auto items=vector->vserialize();return size_t(slot)<items.size()?from_u8(items[size_t(slot)]):wxString("-");}
+        return from_u8(value->serialize());
+    };
+    auto label_for=[](const ConfigOptionDef* def)->wxString{if(!def)return _L("Native parameter");return !def->label.empty()?_L(def->label):!def->full_label.empty()?_L(def->full_label):_L("Native parameter");};
+    auto refresh_metrics=[&]{
+        const auto* cfg=live->GetValue()&&staged?staged.get():baseline.get();
+        for(size_t i=0;i<metric_name.size();++i){
+            if(cfg&&i<visible_keys.size()){const auto& key=visible_keys[i];const auto* def=cfg->def()->get(key);
+                metric_name[i]->SetLabel(label_for(def));metric_value[i]->SetLabel(resin_localized_preset_value(def,raw_value(cfg,key,groups[size_t(current)].slot))+(def&&!def->sidetext.empty()?" "+_L(def->sidetext):wxString()));}
+            else{metric_name[i]->SetLabel("");metric_value[i]->SetLabel("");}
+        }
+        drawing_title->SetLabel(current>=0?groups[size_t(current)].title:_L("Parameter illustration"));
+        dlg.Layout();
+    };
+    auto rebuild_staged=[&]{
+        if(!baseline||current<0)return false;
+        const auto& group=groups[size_t(current)];changes.clear();valid=true;auto candidate=std::make_unique<DynamicPrintConfig>(*baseline);
+        for(long row=0;row<long(visible_keys.size());++row){
+            const auto& key=visible_keys[size_t(row)];const auto* def=baseline->def()->get(key);if(!def)continue;
+            values->SetCellBackgroundColour(int(row),1,dark);
+            const wxString shown=values->GetCellValue(int(row),1),original=resin_localized_preset_value(def,raw_value(baseline.get(),key,group.slot));
+            if(shown==original)continue;
+            try{
+                if(values->IsReadOnly(int(row),1))throw std::invalid_argument("read-only");
+                wxString text=shown;text.Trim(true).Trim(false);
+                std::string token=into_u8(text);
+                const auto type=def->type;
+                if(type==coBool||type==coBools){
+                    if(text==_L("Yes")||text=="1")token="1";else if(text==_L("No")||text=="0")token="0";else throw std::invalid_argument("boolean");
+                }else if(!def->enum_values.empty()){
+                    bool known=false;
+                    for(size_t e=0;e<def->enum_values.size();++e){
+                        if(text==from_u8(def->enum_values[e])||(e<def->enum_labels.size()&&text==_L(def->enum_labels[e]))){token=def->enum_values[e];known=true;break;}
+                    }
+                    if(!known&&key!="material_type")throw std::invalid_argument("enum");
+                    if(!known&&key=="material_type")token=ConfigOptionString(into_u8(text)).serialize();
+                }else if(type==coFloat||type==coFloats||type==coInt||type==coInts||type==coPercent||type==coPercents){
+                    if((type==coPercent||type==coPercents)&&text.EndsWith("%"))text.RemoveLast();
+                    double val=0.;if(!text.ToDouble(&val)||!std::isfinite(val)||val<def->min||val>def->max||((type==coInt||type==coInts)&&std::floor(val)!=val))throw std::invalid_argument("range");
+                    std::ostringstream number;number.imbue(std::locale::classic());number<<std::setprecision(15)<<val;token=number.str();if(type==coPercent||type==coPercents)token+="%";
+                }else if(key=="material_colour"){
+                    const wxColour color(text);if(!color.IsOk()||text.size()!=7||!text.StartsWith("#"))throw std::invalid_argument("color");token=ConfigOptionString(into_u8(text)).serialize();
+                }else if(type==coString){token=ConfigOptionString(into_u8(shown)).serialize();}
+                else throw std::invalid_argument("type");
+                if(group.slot>=0){
+                    const auto* vector=dynamic_cast<const ConfigOptionVectorBase*>(baseline->option(key));if(!vector)throw std::invalid_argument("slot");
+                    auto slots=vector->vserialize();if(size_t(group.slot)>=slots.size())throw std::invalid_argument("slot");
+                    slots[size_t(group.slot)]=token;token.clear();for(size_t i=0;i<slots.size();++i){if(i)token+=",";token+=slots[i];}
+                }
+                candidate->set_deserialize_strict(key,token);
+                const auto* result=candidate->option(key);if(!result)throw std::invalid_argument("value");
+                const auto serial=result->serialize();if(serial!=baseline->option(key)->serialize())changes.emplace_back(key,serial);
+            }catch(...){
+                values->SetCellBackgroundColour(int(row),1,wxColour(101,43,48));valid=false;
+            }
+        }
+        if(valid)staged=std::move(candidate);else staged.reset();
+        apply->Enable(valid&&!changes.empty());
+        status->SetLabel(!valid?_L("Invalid input; schematic displays current preset"):changes.empty()?_L("No unapplied changes"):wxString::Format(_L("%d unapplied parameter changes"),int(changes.size())));
+        status->SetForegroundColour(valid?dim:gold);
+        if(diagram)diagram->redraw_now();refresh_metrics();values->ForceRefresh();return valid;
+    };
+    auto apply_current=[&]{
+        if(values->IsCellEditControlEnabled()){values->SaveEditControlValue();values->DisableCellEditControl();}
+        if(!rebuild_staged())return false;if(changes.empty())return true;
+        auto* tab=current_tab();auto* p=wxGetApp().plater();
+        if(!tab||!tab->get_config()||!p||p->printer_technology()!=ptSLA||p->is_background_process_slicing()){
+            status->SetLabel(_L("Preset is not ready to apply changes"));return false;
+        }
+        // Only the exact captured preset may be modified. The actual native callback
+        // owns validation, dirty state and geometry invalidation.
+        for(const auto& key:visible_keys){const auto* before=baseline->option(key);const auto* now=tab->get_config()->option(key);
+            if(!before||!now||before->serialize()!=now->serialize()){status->SetLabel(_L("Preset changed; reopen the parameter center"));return false;}}
+        try{tab->apply_preset_config_values(changes);baseline=std::make_unique<DynamicPrintConfig>(*tab->get_config());staged=std::make_unique<DynamicPrintConfig>(*baseline);changes.clear();return true;}
+        catch(const std::exception& e){status->SetLabel(resin_ui::localize_diagnostic(e.what()));return false;}
+    };
+    auto load_group=[&](int index){
+        if(index<0||size_t(index)>=groups.size())return;
+        if(values->IsCellEditControlEnabled())values->DisableCellEditControl();
+        current=index;categories->SetSelection(index);const auto& group=groups[size_t(index)];
+        auto* tab=current_tab();const auto* cfg=tab?tab->get_config():nullptr;baseline=cfg?std::make_unique<DynamicPrintConfig>(*cfg):nullptr;staged=baseline?std::make_unique<DynamicPrintConfig>(*baseline):nullptr;
+        changes.clear();valid=true;visible_keys.clear();if(values->GetNumberRows()>0)values->DeleteRows(0,values->GetNumberRows());edit->Enable(false);
+        if(baseline)for(const auto& key:group.keys){
+            const auto* option=baseline->option(key);const auto* def=baseline->def()?baseline->def()->get(key):nullptr;if(!option||!def)continue;
+            const int row=values->GetNumberRows();values->AppendRows(1);visible_keys.push_back(key);
+            values->SetCellValue(row,0,label_for(def));values->SetReadOnly(row,0);values->SetCellTextColour(row,0,ink);
+            values->SetCellValue(row,1,resin_localized_preset_value(def,raw_value(baseline.get(),key,group.slot)));values->SetCellTextColour(row,1,accent);
+            values->SetCellValue(row,2,_L(def->sidetext));values->SetReadOnly(row,2);values->SetCellTextColour(row,2,dim);
+            if(def->type==coBool||def->type==coBools){wxArrayString items;items.Add(_L("No"));items.Add(_L("Yes"));values->SetCellEditor(row,1,new wxGridCellChoiceEditor(items));}
+            else if(!def->enum_values.empty()){wxArrayString items;for(size_t e=0;e<def->enum_values.size();++e)items.Add(e<def->enum_labels.size()?_L(def->enum_labels[e]):from_u8(def->enum_values[e]));values->SetCellEditor(row,1,new wxGridCellChoiceEditor(items,key=="material_type"));}
+            else if(key=="material_notes")values->SetReadOnly(row,1); // Native multiline editor via the existing button.
+        }
+        auto choose_dimension=[&](const std::string& key){
+            const auto found=std::find(visible_keys.begin(),visible_keys.end(),key);if(found==visible_keys.end())return;
+            int row=int(found-visible_keys.begin());values->SetGridCursor(row,1);values->MakeCellVisible(row,1);values->SelectRow(row);edit->Enable(true);
+            if(!values->IsReadOnly(row,1)){values->SetFocus();values->EnableCellEditControl(true);}
+        };
+        chart_layout->Clear(true);diagram=nullptr;
+        auto getter=[&]()->const DynamicPrintConfig* {return live->GetValue()&&staged?staged.get():baseline.get();};
+        diagram=new ResinPresetVisual(chart_host,getter,group.kind,group.keys,group.slot,true,choose_dimension);diagram->SetName("entropy-resin-atlas-diagram");chart_layout->AddStretchSpacer();chart_layout->Add(diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,dlg.FromDIP(4));chart_layout->AddStretchSpacer();chart_host->Layout();
+        process->Enable(group.type!=Preset::TYPE_SLA_PRINT);material->Enable(group.type!=Preset::TYPE_SLA_MATERIAL);printer->Enable(group.type!=Preset::TYPE_PRINTER);
+        previous->Enable(index>0);next->Enable(size_t(index+1)<groups.size());rebuild_staged();
+    };
+    auto switch_group=[&](int target){
+        if(target==current||target<0||size_t(target)>=groups.size())return;
+        if(values->IsCellEditControlEnabled()){values->SaveEditControlValue();values->DisableCellEditControl();}
+        rebuild_staged();
+        if(!changes.empty()||!valid){
+            const int answer=wxMessageBox(_L("This page has unapplied changes. Apply before switching?"),_L("Apply parameters"),wxYES_NO|wxCANCEL|wxICON_QUESTION,&dlg);
+            if(answer==wxCANCEL||(answer==wxYES&&!apply_current())){categories->SetSelection(current);return;}
+        }
+        load_group(target);
+    };
+    categories->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){switch_group(categories->GetSelection());});
+    process->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){switch_group(0);});material->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){switch_group(7);});printer->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){switch_group(12);});
+    previous->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){switch_group(current-1);});next->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){switch_group(current+1);});
+    values->Bind(wxEVT_GRID_CELL_CHANGED,[&](wxGridEvent& e){rebuild_staged();e.Skip();});values->Bind(wxEVT_GRID_SELECT_CELL,[&](wxGridEvent& e){edit->Enable(e.GetRow()>=0&&size_t(e.GetRow())<visible_keys.size());e.Skip();});
+    live->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){if(diagram)diagram->redraw_now();refresh_metrics();});
+    reset->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(current>=0)load_group(current);});
+    apply->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(apply_current()){load_group(current);status->SetLabel(_L("Native parameters applied"));}});
+    edit->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){const int row=values->GetGridCursorRow();if(row<0||size_t(row)>=visible_keys.size())return;rebuild_staged();if(!changes.empty()||!valid){if(wxMessageBox(_L("Discard unapplied edits and open the original setting?"),_L("Edit selected native parameter"),wxYES_NO|wxICON_QUESTION,&dlg)!=wxYES)return;}selected_key=visible_keys[size_t(row)];selected_group=current;dlg.EndModal(wxID_OK);});
+    dlg.SetSizer(layout);dlg.SetMinSize(dlg.FromDIP(wxSize(850,500)));load_group(0);dlg.CentreOnParent();
+    if(dlg.ShowModal()!=wxID_OK||selected_group<0||selected_key.empty())return;
+    auto* p=wxGetApp().plater();if(!p||p->printer_technology()!=ptSLA)return;
+    const auto& group=groups[size_t(selected_group)];
+    if(auto* tab=wxGetApp().get_tab(group.type)){
+        if(group.slot>=0)selected_key+="#"+std::to_string(group.slot);
+        tab->activate_option(selected_key,wxString::FromUTF8(group.page));
+    }
+}
+
 void TabPrinter::build_sla()
 {
-    //if (!m_pages.empty())
-    //    m_pages.resize(0);
-    //auto page = add_options_page(L("General"), "printer");
-    //auto optgroup = page->new_optgroup(L("Size and coordinates"));
+    m_pages.clear();
+    auto page = add_options_page(L("General"), "entropy-resin-display");
+    auto optgroup = page->new_optgroup(L("Size and coordinates"));
+        append_resin_visual(optgroup,[this]{return m_config;},"size",{"printable_height"});
+    optgroup->append_single_option_line("printable_height");
 
-    //create_line_with_widget(optgroup.get(), "printable_area", "custom-svg-and-png-bed-textures_124612", [this](wxWindow* parent) {
-    //    return 	create_bed_shape_widget(parent);
-    //});
-    //optgroup->append_single_option_line("printable_height");
+    optgroup = page->new_optgroup(L("Display"));
+        append_resin_visual(optgroup,[this]{return m_config;},"display",{"display_width","display_height","display_pixels_x","display_pixels_y"});
+    for (const char* key : {"display_width", "display_height", "display_pixels_x", "display_pixels_y",
+                            "display_orientation", "display_mirror_x", "display_mirror_y"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
 
-    //optgroup = page->new_optgroup(L("Display"));
-    //optgroup->append_single_option_line("display_width");
-    //optgroup->append_single_option_line("display_height");
+    optgroup = page->new_optgroup(L("Corrections"));
+        append_resin_visual(optgroup,[this]{return m_config;},"correction",{"relative_correction_x","relative_correction_y","relative_correction_z","absolute_correction","elefant_foot_compensation","elefant_foot_min_width","gamma_correction"});
+    for (const char* key : {"relative_correction_x", "relative_correction_y", "relative_correction_z",
+                            "absolute_correction", "elefant_foot_compensation", "elefant_foot_min_width", "gamma_correction"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
 
-    //auto option = optgroup->get_option("display_pixels_x");
-    //Line line = { option.opt.full_label, "" };
-    //line.append_option(option);
-    //line.append_option(optgroup->get_option("display_pixels_y"));
-    //optgroup->append_line(line);
-    //optgroup->append_single_option_line("display_orientation");
+    optgroup = page->new_optgroup(L("Exposure"));
+        append_resin_visual(optgroup,[this]{return m_config;},"limits",{"min_exposure_time","max_exposure_time","min_initial_exposure_time","max_initial_exposure_time"});
+    for (const char* key : {"min_exposure_time", "max_exposure_time",
+                            "min_initial_exposure_time", "max_initial_exposure_time"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
 
-    //// FIXME: This should be on one line in the UI
-    //optgroup->append_single_option_line("display_mirror_x");
-    //optgroup->append_single_option_line("display_mirror_y");
+    optgroup = page->new_optgroup(L("SLA exposure archive format"));
+        append_resin_visual(optgroup,[this]{return m_config;},"archive",{"sla_archive_format","sla_output_precision"});
+    for (const char* key : {"sla_archive_format", "sla_output_precision"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
 
-    //optgroup = page->new_optgroup(L("Tilt"));
-    //line = { L("Tilt time"), "" };
-    //line.append_option(optgroup->get_option("fast_tilt_time"));
-    //line.append_option(optgroup->get_option("slow_tilt_time"));
-    //optgroup->append_line(line);
-    //optgroup->append_single_option_line("area_fill");
-
-    //optgroup = page->new_optgroup(L("Corrections"));
-    //line = Line{ m_config->def()->get("relative_correction")->full_label, "" };
-    //for (auto& axis : { "X", "Y", "Z" }) {
-    //    auto opt = optgroup->get_option(std::string("relative_correction_") + char(std::tolower(axis[0])));
-    //    opt.opt.label = axis;
-    //    line.append_option(opt);
-    //}
-    //optgroup->append_line(line);
-    //optgroup->append_single_option_line("absolute_correction");
-    //optgroup->append_single_option_line("elefant_foot_compensation");
-    //optgroup->append_single_option_line("elefant_foot_min_width");
-    //optgroup->append_single_option_line("gamma_correction");
-    //
-    //optgroup = page->new_optgroup(L("Exposure"));
-    //optgroup->append_single_option_line("min_exposure_time");
-    //optgroup->append_single_option_line("max_exposure_time");
-    //optgroup->append_single_option_line("min_initial_exposure_time");
-    //optgroup->append_single_option_line("max_initial_exposure_time");
-
-    //page = add_options_page(L("Dependencies"), "wrench.png");
-    //optgroup = page->new_optgroup(L("Profile dependencies"));
-
-    //build_preset_description_line(optgroup.get());
+    optgroup = page->new_optgroup(L("Offline cycle estimate"));
+        append_resin_visual(optgroup,[this]{return m_config;},"cycle",{"fast_tilt_time","slow_tilt_time","high_viscosity_tilt_time","area_fill"});
+    for (const char* key : {"fast_tilt_time", "slow_tilt_time", "high_viscosity_tilt_time", "area_fill"})
+        if (m_config->option(key)) optgroup->append_single_option_line(key);
 }
 
 void TabPrinter::extruders_count_changed(size_t extruders_count)
@@ -6454,6 +6925,8 @@ if (is_marlin_flavor)
 // this gets executed after preset is loaded and before GUI fields are updated
 void TabPrinter::on_preset_loaded()
 {
+    if (m_presets->get_edited_preset().printer_technology() != ptFFF)
+        return;
     // R8: reset the belt-tilt transition tracking to reflect the freshly loaded preset WITHOUT
     // running update_fff()'s reset logic. on_preset_loaded() is called from Tab::load_current_preset()
     // on every printer preset load, right before update()->update_fff(). Seeding m_was_belt_printer
@@ -6551,7 +7024,9 @@ void TabPrinter::update_pages()
     if (new_printer_technology == m_printer_technology)
         return;
 
-    //clear all active pages before switching
+    // Drop the old active page pointer before clearing its controls and swapping page sets.
+    m_active_page = nullptr;
+    m_last_select_item = -1;
     clear_pages();
 
     // set m_pages to m_pages_(technology before changing)
@@ -6591,7 +7066,7 @@ void TabPrinter::reload_config()
     if (m_active_page && m_active_page->title() == "Multimaterial")
         m_active_page->set_value("extruders_count", int(m_extruders_count));
 
-    if (m_config) {
+    if (m_config && m_presets->get_edited_preset().printer_technology() == ptFFF) {
         // imex_tool_layout / imex_viz_theme are now real enum options handled by
         // standard Choice fields; only the modes grid still needs explicit re-sync
         // because it spans three options at once and isn't a Field.
@@ -7302,57 +7777,23 @@ void Tab::load_current_preset()
         // checking out if this Tab exists till this moment
         if (!wxGetApp().checked_tab(this))
             return;
-        update_tab_ui();
+        // on_presets_changed() is called once below, after the technology/page switch.
+        update_tab_ui(false);
 
         // update show/hide tabs
         if (m_type == Slic3r::Preset::TYPE_PRINTER) {
             const PrinterTechnology printer_technology = m_presets->get_edited_preset().printer_technology();
             if (printer_technology != static_cast<TabPrinter*>(this)->m_printer_technology)
             {
-                // The change of the technology requires to remove some of unrelated Tabs
-                // During this action, wxNoteBook::RemovePage invoke wxEVT_NOTEBOOK_PAGE_CHANGED
-                // and as a result a function select_active_page() is called fron Tab::OnActive()
-                // But we don't need it. So, to avoid activation of the page, set m_active_page to NULL
-                // till unusable Tabs will be deleted
-                Page* tmp_page = m_active_page;
-                m_active_page = nullptr;
-                for (auto tab : wxGetApp().tabs_list) {
-                    if (tab->type() == Preset::TYPE_PRINTER) { // Printer tab is shown every time
-                        int cur_selection = wxGetApp().tab_panel()->GetSelection();
-                        if (cur_selection != 0)
-                            wxGetApp().tab_panel()->SetSelection(wxGetApp().tab_panel()->GetPageCount() - 1);
-                        continue;
-                    }
-                    if (tab->supports_printer_technology(printer_technology))
-                    {
-#ifdef _MSW_DARK_MODE
-                        if (!wxGetApp().tabs_as_menu()) {
-                            std::string bmp_name = tab->type() == Slic3r::Preset::TYPE_FILAMENT      ? "spool" :
-                                                   tab->type() == Slic3r::Preset::TYPE_SLA_MATERIAL  ? "" : "cog";
-                            tab->Hide(); // #ys_WORKAROUND : Hide tab before inserting to avoid unwanted rendering of the tab
-                            dynamic_cast<Notebook*>(wxGetApp().tab_panel())->InsertPage(wxGetApp().tab_panel()->FindPage(this), wxString(), tab, tab->title(), bmp_name);
-                        }
-                        else
-#endif
-                            wxGetApp().tab_panel()->InsertPage(wxGetApp().tab_panel()->FindPage(this), tab, tab->title(), "");
-                        #ifdef __linux__ // the tabs apparently need to be explicitly shown on Linux (pull request #1563)
-                            int page_id = wxGetApp().tab_panel()->FindPage(tab);
-                            wxGetApp().tab_panel()->GetPage(page_id)->Show(true);
-                        #endif // __linux__
-                    }
-                    else {
-                        int page_id = wxGetApp().tab_panel()->FindPage(tab);
-                        wxGetApp().tab_panel()->GetPage(page_id)->Show(false);
-                        wxGetApp().tab_panel()->RemovePage(page_id);
-                    }
-                }
+                // Parameter tabs are owned by ParamsPanel, not the main notebook.
+                // The old notebook reparenting code selected unrelated Prepare/Device
+                // pages in the middle of preset loading. Rebuild panels once when
+                // MainFrame::technology_changed() is called after preset selection.
                 static_cast<TabPrinter*>(this)->m_printer_technology = printer_technology;
-                m_active_page = tmp_page;
-#ifdef _MSW_DARK_MODE
-                if (!wxGetApp().tabs_as_menu())
-                    dynamic_cast<Notebook*>(wxGetApp().tab_panel())->SetPageImage(wxGetApp().tab_panel()->FindPage(this), printer_technology == ptFFF ? "printer" : "sla_printer");
-#endif
+
             }
+            // FDM-only extruder migration must not run on resin configurations.
+            if (printer_technology == ptFFF && m_presets->get_edited_preset().config.option("printer_extruder_variant")) {
             //update the object config due to extruder count change
             DynamicPrintConfig& new_print_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
             std::vector<std::string> new_variant_list = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionStrings>("printer_extruder_variant")->values;
@@ -7390,6 +7831,7 @@ void Tab::load_current_preset()
                 }
             }
 
+            }
             on_presets_changed();
             if (printer_technology == ptFFF) {
                 static_cast<TabPrinter*>(this)->m_initial_extruders_count = static_cast<const ConfigOptionFloats*>(m_presets->get_selected_preset().config.option("nozzle_diameter"))->values.size(); //static_cast<TabPrinter*>(this)->m_extruders_count;
@@ -7427,7 +7869,8 @@ void Tab::rebuild_page_tree()
     // BBS: fix new layout, record last select
     if (sel_item < 0)
         sel_item = m_last_select_item;
-    const auto selected = sel_item >= 0 ? m_tabctrl->GetItemText(sel_item) : "";
+    const auto selected = sel_item >= 0 && sel_item < static_cast<int>(m_tabctrl->GetCount()) ?
+        m_tabctrl->GetItemText(sel_item) : wxString();
 
     int item = -1;
 
@@ -7626,14 +8069,17 @@ bool Tab::select_preset(
             };
             std::vector<PresetUpdate> updates = {
                 { Preset::Type::TYPE_PRINT,         &m_preset_bundle->prints,       ptFFF },
-                //{ Preset::Type::TYPE_SLA_PRINT,     &m_preset_bundle->sla_prints,   ptSLA },
+                { Preset::Type::TYPE_SLA_PRINT,     &m_preset_bundle->sla_prints,   ptSLA },
                 { Preset::Type::TYPE_FILAMENT,      &m_preset_bundle->filaments,    ptFFF },
-                //{ Preset::Type::TYPE_SLA_MATERIAL,  &m_preset_bundle->sla_materials,ptSLA }
+                { Preset::Type::TYPE_SLA_MATERIAL,  &m_preset_bundle->sla_materials,ptSLA }
             };
             Preset *to_be_selected = m_presets->find_preset(preset_name, false, true);
             ConfigOptionStrings* cur_opt2 = dynamic_cast <ConfigOptionStrings *>(m_presets->get_edited_preset().config.option("printer_extruder_variant"));
-            ConfigOptionStrings* to_select_opt2 = dynamic_cast <ConfigOptionStrings *>(to_be_selected->config.option("printer_extruder_variant"));
-            bool no_transfer_variant = cur_opt2->values != to_select_opt2->values;
+            const auto* to_select_opt2 = to_be_selected ? to_be_selected->config.option<ConfigOptionStrings>("printer_extruder_variant") : nullptr;
+            // Resin presets need not define an FDM extruder variant. Never dereference
+            // missing options, or transfer extruder-specific settings across technologies.
+            const bool no_transfer_variant = old_printer_technology != new_printer_technology ||
+                !cur_opt2 || !to_select_opt2 || cur_opt2->values != to_select_opt2->values;
             for (PresetUpdate &pu : updates) {
                 pu.old_preset_dirty = (old_printer_technology == pu.technology) && pu.presets->current_is_dirty();
                 pu.new_preset_compatible = (new_printer_technology == pu.technology) && is_compatible_with_printer(pu.presets->get_edited_preset_with_vendor_profile(), new_printer_preset_with_vendor_profile);
@@ -7734,8 +8180,10 @@ bool Tab::select_preset(
             	update_compatible_type(technology_changed, print_tab,   (print_tab ? this : wxGetApp().get_tab(Preset::TYPE_PRINT))->m_show_incompatible_presets),
             	update_compatible_type(technology_changed, false, 		wxGetApp().get_tab(Preset::TYPE_FILAMENT)->m_show_incompatible_presets));
         // Initialize the UI from the current preset.
-        if (printer_tab)
+        if (printer_tab) {
+            BOOST_LOG_TRIVIAL(info) << "Workspace switch: update printer parameter pages";
             static_cast<TabPrinter*>(this)->update_pages();
+        }
 
         if (! is_selected && printer_tab)
         {
@@ -7748,9 +8196,9 @@ bool Tab::select_preset(
              * to the corresponding printer_technology
              */
             const PrinterTechnology printer_technology = m_presets->get_edited_preset().printer_technology();
-            if (printer_technology == ptFFF && m_dependent_tabs.front() != Preset::Type::TYPE_PRINT)
+            if (printer_technology == ptFFF && (m_dependent_tabs.empty() || m_dependent_tabs.front() != Preset::Type::TYPE_PRINT))
                 m_dependent_tabs = { Preset::Type::TYPE_PRINT, Preset::Type::TYPE_FILAMENT };
-            else if (printer_technology == ptSLA && m_dependent_tabs.front() != Preset::Type::TYPE_SLA_PRINT)
+            else if (printer_technology == ptSLA && (m_dependent_tabs.empty() || m_dependent_tabs.front() != Preset::Type::TYPE_SLA_PRINT))
                 m_dependent_tabs = { Preset::Type::TYPE_SLA_PRINT, Preset::Type::TYPE_SLA_MATERIAL };
         }
 
@@ -7758,11 +8206,13 @@ bool Tab::select_preset(
         apply_config_from_cache();
 
         // Orca: update presets for the selected printer
-        if (m_type == Preset::TYPE_PRINTER && wxGetApp().app_config->get_bool("remember_printer_config")) {
+        if (m_type == Preset::TYPE_PRINTER && m_presets->get_edited_preset().printer_technology() == ptFFF && wxGetApp().app_config->get_bool("remember_printer_config")) {
             m_preset_bundle->update_selections(*wxGetApp().app_config);
             wxGetApp().plater()->sidebar().on_filament_count_change(m_preset_bundle->filament_presets.size());
         }
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: reload current preset controls";
         load_current_preset();
+        BOOST_LOG_TRIVIAL(info) << "Workspace switch: preset controls loaded";
 
         // Wait for the settings dialog to close; its edits are still provisional.
         if (printer_tab && is_selected) {
@@ -8803,8 +9253,10 @@ void TabPrinter::refresh_printer_agent_dropdown() const
         return;
 
     // why: rows live on PrinterAgentChoice now; rebuild them from the live registry and re-select the stored id.
-    const std::string selected_agent = wxGetApp().preset_bundle->printers.get_edited_preset()
-                                                 .config.opt_string("printer_agent");
+    const auto &printer = wxGetApp().preset_bundle->printers.get_edited_preset();
+    if (printer.printer_technology() != ptFFF) return;
+    const auto *agent_option = printer.config.option<ConfigOptionString>("printer_agent");
+    const std::string selected_agent = agent_option ? agent_option->value : std::string();
     choice->reload_rows();
     choice->set_value(selected_agent, false);
     this->GetParent()->Layout();
@@ -8957,6 +9409,21 @@ void Tab::set_just_edit(bool just_edit)
 
 void Tab::update_extruder_variants(int extruder_id, bool reload)
 {
+    // The common preset-load path also runs for resin tabs. A resin preset
+    // deliberately contains no nozzle/extruder variant config. Do not resize
+    // the FDM project arrays or rebind the FDM controls while switching.
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) {
+        m_extruder_switch_variants = false;
+        if (m_extruder_switch) m_extruder_switch->Enable(false);
+        if (m_variant_combo) m_variant_combo->Enable(false);
+        if (m_extruder_sync) {
+            m_extruder_sync->Enable(false);
+            m_extruder_sync->Hide();
+        }
+        if (m_variant_sizer && m_main_sizer)
+            m_main_sizer->Show(m_variant_sizer, false);
+        return;
+    }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << extruder_id;
     if (m_extruder_switch) {
         auto    nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
@@ -9053,6 +9520,8 @@ static wxString short_nozzle_volume_name(const std::string &volume_name)
 std::vector<wxString> Tab::generate_extruder_options()
 {
     std::vector<wxString> options;
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return options;
     if (m_type == Preset::TYPE_FILAMENT) {
         auto variants = m_config->option<ConfigOptionStrings>("filament_extruder_variant");
         if (!variants)
@@ -9099,7 +9568,7 @@ std::vector<wxString> Tab::generate_extruder_options()
     auto nozzle_volumes_def = m_preset_bundle->project_config.def()->get("nozzle_volume_type");
     int  extruder_nums      = m_preset_bundle->get_printer_extruder_count();
 
-    if (!nozzle_volumes || extruder_nums <= 0) {
+    if (!nozzle_volumes || extruder_nums <= 0 || static_cast<size_t>(extruder_nums) > nozzle_volumes->values.size()) {
         return options;
     }
 
@@ -9154,7 +9623,7 @@ int TabPrinter::extruder_page_data_index(const std::string &field_id) const
 int TabPrinter::extruder_variant_index(int extruder)
 {
     const auto *extruders = m_config->option<ConfigOptionEnumsGeneric>("extruder_type");
-    const int   index     = extruder < int(extruders->size()) ?
+    const int   index     = (extruders && extruder >= 0 && extruder < int(extruders->size())) ?
                                 m_config->get_index_for_extruder(extruder + 1, "printer_extruder_id", ExtruderType(extruders->values[extruder]),
                                                                  get_actual_nozzle_volume_type(extruder), "printer_extruder_variant") :
                                 -1;
@@ -9201,10 +9670,12 @@ void TabPrinter::activate_option(const std::string &opt_key, const wxString &cat
 
 NozzleVolumeType Tab::get_actual_nozzle_volume_type(int extruder_id)
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return NozzleVolumeType::nvtStandard;
     int extruder_count = m_preset_bundle->get_printer_extruder_count();
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     if (extruder_count == 1) {
-        if (extruder_id < 0)
+        if (!nozzle_volumes || extruder_id < 0 || static_cast<size_t>(extruder_id) >= nozzle_volumes->values.size())
             return NozzleVolumeType::nvtStandard;
 
         return NozzleVolumeType(nozzle_volumes->values[extruder_id]);
@@ -9221,13 +9692,15 @@ NozzleVolumeType Tab::get_actual_nozzle_volume_type(int extruder_id)
 
 bool Tab::get_extruder_sync_enable_state(int extruder_id)
 {
+    if ((!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) || extruder_id < 0 || extruder_id > 1)
+        return false;
     Preset& printer_preset = m_preset_bundle->printers.get_edited_preset();
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     auto extruders = printer_preset.config.option<ConfigOptionEnumsGeneric>("extruder_type");
     // Orca: every rule below describes the two toolheads of a dual-nozzle printer as left/right.
     // A printer with any other extruder count has no single counterpart to copy to, so it gets no
     // sync button (a toolchanger would need a target to be chosen).
-    if (nozzle_volumes->values.size() != 2 || extruders->values.size() != 2) {
+    if (!nozzle_volumes || !extruders || nozzle_volumes->values.size() != 2 || extruders->values.size() != 2) {
         return false;
     }
 
@@ -9277,6 +9750,8 @@ bool Tab::get_extruder_sync_enable_state(int extruder_id)
 
 bool Tab::variant_switch_active() const
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return false;
     if (m_extruder_switch)
         return m_extruder_switch->IsThisEnabled();
     return m_variant_combo && m_variant_combo->IsThisEnabled();
@@ -9299,9 +9774,13 @@ void Tab::update_variant_sizer_visibility()
 
 void Tab::switch_excluder(int extruder_id, bool reload)
 {
+    if (!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return;
     Preset & printer_preset = m_preset_bundle->printers.get_edited_preset();
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     auto extruders      = printer_preset.config.option<ConfigOptionEnumsGeneric>("extruder_type");
+    if (!nozzle_volumes || nozzle_volumes->values.empty() || !extruders || extruders->values.empty())
+        return;
 
     // Orca: the printer tab re-targets its pages to the extruder selected on the switch. Resolved before
     // the range check below, which keeps the extruder_type read in get_index_for_extruder in range.
@@ -9331,6 +9810,8 @@ void Tab::switch_excluder(int extruder_id, bool reload)
     }
     auto get_index_for_extruder =
             [this, &extruders, variant_keys = extruder_variant_keys[m_type >= Preset::TYPE_COUNT ? Preset::TYPE_PRINT : m_type]](int extruder_id, int stride = 1) {
+        if (extruder_id < 0 || static_cast<size_t>(extruder_id) >= extruders->values.size())
+            return -1;
         return m_config->get_index_for_extruder(extruder_id + 1, variant_keys.first,
             ExtruderType(extruders->values[extruder_id]), get_actual_nozzle_volume_type(extruder_id), variant_keys.second, stride);
     };
@@ -9385,6 +9866,8 @@ void Tab::switch_excluder(int extruder_id, bool reload)
 
 void Tab::sync_excluder()
 {
+    if ((!m_preset_bundle || m_preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF) || !m_active_page)
+        return;
     Preset & printer_preset = m_preset_bundle->printers.get_edited_preset();
     auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
     auto extruders      = printer_preset.config.option<ConfigOptionEnumsGeneric>("extruder_type");
@@ -9781,89 +10264,42 @@ void TabSLAMaterial::build()
     m_presets = &m_preset_bundle->sla_materials;
     load_initial_data();
 
-    //auto page = add_options_page(L("Material"), "");
-
-    //auto optgroup = page->new_optgroup(L("Material"));
-    //optgroup->append_single_option_line("material_colour");
-    //optgroup->append_single_option_line("bottle_cost");
-    //optgroup->append_single_option_line("bottle_volume");
-    //optgroup->append_single_option_line("bottle_weight");
-    //optgroup->append_single_option_line("material_density");
-
-    //optgroup->m_on_change = [this, optgroup](t_config_option_key opt_key, boost::any value)
-    //{
-    //    if (opt_key == "material_colour") {
-    //        update_dirty();
-    //        on_value_change(opt_key, value);
-    //        return;
-    //    }
-
-    //    DynamicPrintConfig new_conf = *m_config;
-
-    //    if (opt_key == "bottle_volume") {
-    //        double new_bottle_weight =  boost::any_cast<double>(value)*(new_conf.option("material_density")->getFloat() / 1000);
-    //        new_conf.set_key_value("bottle_weight", new ConfigOptionFloat(new_bottle_weight));
-    //    }
-    //    if (opt_key == "bottle_weight") {
-    //        double new_bottle_volume =  boost::any_cast<double>(value)/new_conf.option("material_density")->getFloat() * 1000;
-    //        new_conf.set_key_value("bottle_volume", new ConfigOptionFloat(new_bottle_volume));
-    //    }
-    //    if (opt_key == "material_density") {
-    //        double new_bottle_volume = new_conf.option("bottle_weight")->getFloat() / boost::any_cast<double>(value) * 1000;
-    //        new_conf.set_key_value("bottle_volume", new ConfigOptionFloat(new_bottle_volume));
-    //    }
-
-    //    load_config(new_conf);
-
-    //    update_dirty();
-
-    //    // BBS
-    //    // Change of any from those options influences for an update of "Sliced Info"
-    //    //wxGetApp().sidebar().Layout();
-    //};
-
-    //optgroup = page->new_optgroup(L("Layers"));
-    //optgroup->append_single_option_line("initial_layer_height");
-
-    //optgroup = page->new_optgroup(L("Exposure"));
-    //optgroup->append_single_option_line("exposure_time");
-    //optgroup->append_single_option_line("initial_exposure_time");
-
-    //optgroup = page->new_optgroup(L("Corrections"));
-    //auto line = Line{ m_config->def()->get("material_correction")->full_label, "" };
-    //for (auto& axis : { "X", "Y", "Z" }) {
-    //    auto opt = optgroup->get_option(std::string("material_correction_") + char(std::tolower(axis[0])));
-    //    opt.opt.label = axis;
-    //    line.append_option(opt);
-    //}
-
-    //optgroup->append_line(line);
-
-    //page = add_options_page(L("Dependencies"), "wrench.png");
-    //optgroup = page->new_optgroup(L("Profile dependencies"));
-
-    //create_line_with_widget(optgroup.get(), "compatible_printers", "", [this](wxWindow* parent) {
-    //    return compatible_widget_create(parent, m_compatible_printers);
-    //});
-    //
-    //Option option = optgroup->get_option("compatible_printers_condition");
-    //option.opt.full_width = true;
-    //optgroup->append_single_option_line(option);
-
-    //create_line_with_widget(optgroup.get(), "compatible_prints", "", [this](wxWindow* parent) {
-    //    return compatible_widget_create(parent, m_compatible_prints);
-    //});
-
-    //option = optgroup->get_option("compatible_prints_condition");
-    //option.opt.full_width = true;
-    //optgroup->append_single_option_line(option);
-
-    //build_preset_description_line(optgroup.get());
-
-    //page = add_options_page(L("Material printing profile"), "printer.png");
-    //optgroup = page->new_optgroup(L("Material printing profile"));
-    //option = optgroup->get_option("material_print_speed");
-    //optgroup->append_single_option_line(option);
+    auto page = add_options_page(L("Material"), "entropy-resin-material");
+    {
+        auto optgroup = page->new_optgroup(L("Material"));
+        append_resin_visual(optgroup,[this]{return m_config;},"material",{"material_colour","bottle_volume","material_density","bottle_cost"});
+        if (m_config->option("material_colour")) optgroup->append_single_option_line("material_colour");
+        if (m_config->option("material_type")) optgroup->append_single_option_line("material_type");
+        if (m_config->option("material_print_speed")) optgroup->append_single_option_line("material_print_speed");
+        if (m_config->option("bottle_cost")) optgroup->append_single_option_line("bottle_cost");
+        if (m_config->option("bottle_volume")) optgroup->append_single_option_line("bottle_volume");
+        if (m_config->option("bottle_weight")) optgroup->append_single_option_line("bottle_weight");
+        if (m_config->option("material_density")) optgroup->append_single_option_line("material_density");
+    }
+    page = add_options_page(L("Exposure"), "entropy-resin-exposure");
+    {
+        auto optgroup = page->new_optgroup(L("Layers"));
+        if (m_config->option("initial_layer_height")) optgroup->append_single_option_line("initial_layer_height");
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Exposure"));
+        append_resin_visual(optgroup,[this]{return m_config;},"exposure",{"initial_layer_height","exposure_time","initial_exposure_time"});
+        if (m_config->option("exposure_time")) optgroup->append_single_option_line("exposure_time");
+        if (m_config->option("initial_exposure_time")) optgroup->append_single_option_line("initial_exposure_time");
+        if (m_config->option("zcorrection_layers")) optgroup->append_single_option_line("zcorrection_layers");
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Resin material notes"));
+        append_resin_visual(optgroup,[this]{return m_config;},"notes",{"material_notes"});
+        if (m_config->option("material_notes")) optgroup->append_single_option_line("material_notes");
+    }
+    page = add_options_page(L("Official SLA offline timing"), "entropy-resin-timing");
+    for(int slot=0;slot<2;++slot){
+        auto group=page->new_optgroup(slot==0?L("Small area / fast timing profile"):L("Large area / slow timing profile"));
+        append_resin_visual(group,[this]{return m_config;},"timing",std::vector<std::string>(sla::official_timing_keys.begin(),sla::official_timing_keys.end()),slot);
+        for(const char* key:sla::official_timing_keys)
+            if(m_config->option(key))group->append_single_option_line(key,std::string(),slot);
+    }
 }
 
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
@@ -9877,8 +10313,12 @@ void TabSLAMaterial::reload_config()
 void TabSLAMaterial::toggle_options()
 {
     const Preset &current_printer = m_preset_bundle->printers.get_edited_preset();
-    std::string model = current_printer.config.opt_string("printer_model");
-    m_config_manipulation.toggle_field("material_print_speed", model != "SL1", -1, _L("Material print speed cannot be edited for the SL1 printer."));
+    const auto *model_option = current_printer.config.option<ConfigOptionString>("printer_model");
+    const bool official = model_option && !sla::official_timing_model(current_printer.config).empty();
+    m_config_manipulation.toggle_field("material_print_speed", !official, -1, _L("Official Prusa models use their two configured timing profiles."));
+    for(const char* key:sla::official_timing_keys)
+        for(int slot=0;slot<2;++slot)
+            m_config_manipulation.toggle_field(key,official,slot,_L("This offline timing profile is only defined for supported official Prusa models."));
 }
 
 void TabSLAMaterial::update()
@@ -9898,106 +10338,482 @@ void TabSLAMaterial::update()
         wxGetApp().mainframe->on_config_changed(m_config);
 }
 
+// Native process setting illustration, not a generated support mesh. It reads
+// the same edited resin preset as the actual fields on this page.
+static bool sla_parameter_profile_is_branching(const DynamicPrintConfig* cfg)
+{
+    const auto* type=cfg?cfg->option<ConfigOptionEnum<SLASupportTreeType>>("support_tree_type"):nullptr;
+    return type&&type->value==slastBranching;
+}
+
+class SlaSupportParameterDiagram final : public wxStaticBitmap
+{
+public:
+    using Values=std::array<double,7>;
+    SlaSupportParameterDiagram(wxWindow* parent,std::function<const DynamicPrintConfig*()> config,bool blueprint=false,std::function<void(size_t)> on_dimension={})
+        : wxStaticBitmap(parent,wxID_ANY,wxBitmap(1,1)),config_(std::move(config)),timer_(this),blueprint_(blueprint),on_dimension_(std::move(on_dimension))
+    {
+        SetName("entropy-sla-support-parameter-diagram");
+        SetMinSize(FromDIP(blueprint_?wxSize(420,315):wxSize(280,210)));
+        if(blueprint_)Bind(wxEVT_LEFT_DOWN,[this](wxMouseEvent& e){if(on_dimension_&&e.GetX()>=FromDIP(160)){const int idx=(e.GetY()-FromDIP(5))/FromDIP(42);if(idx>=0&&idx<7){on_dimension_(size_t(idx));return;}}e.Skip();});
+        Bind(wxEVT_TIMER,[this](wxTimerEvent&){refresh_values();},timer_.GetId());
+        refresh_values(true);
+        timer_.Start(45);
+    }
+    ~SlaSupportParameterDiagram() override {timer_.Stop();}
+private:
+    std::function<const DynamicPrintConfig*()> config_;
+    wxTimer timer_;
+    bool blueprint_=false;
+    std::function<void(size_t)> on_dimension_;
+    Values from_{},shown_{},target_{};
+    bool known_=false,animating_=false,branching_=false,theme_dark_=false;
+    std::chrono::steady_clock::time_point start_;
+    wxSize drawn_size_;
+    static const std::array<const char*,7>& keys(bool branching)
+    {
+        static const std::array<const char*,7> value={"support_head_front_diameter","support_head_penetration",
+            "support_head_width","support_pillar_diameter","support_base_diameter","support_base_height","support_object_elevation"};
+        static const std::array<const char*,7> branch={"branchingsupport_head_front_diameter","branchingsupport_head_penetration",
+            "branchingsupport_head_width","branchingsupport_pillar_diameter","branchingsupport_base_diameter","branchingsupport_base_height","branchingsupport_object_elevation"};
+        return branching?branch:value;
+    }
+    static std::array<wxString,7> labels()
+    {
+        return {_L("Tip diameter"),_L("Head penetration"),_L("Head connecting width"),_L("Pillar diameter"),
+            _L("Base diameter"),_L("Base height"),_L("Object elevation")};
+    }
+    void refresh_values(bool force=false)
+    {
+        if(!force&&!IsShownOnScreen())return;
+        const bool dark=resin_ui::dark_palette();if(dark!=theme_dark_){theme_dark_=dark;force=true;}
+        const auto* cfg=config_();
+        const bool branching=sla_parameter_profile_is_branching(cfg);
+        if(branching_!=branching){branching_=branching;force=true;}
+        Values next{};
+        bool valid=cfg!=nullptr;
+        if(valid)for(size_t i=0;i<next.size();++i){
+            const auto* v=cfg->option<ConfigOptionFloat>(keys(branching_)[i]);
+            if(!v||!std::isfinite(v->value)||v->value<0.){valid=false;break;}
+            next[i]=v->value;
+        }
+        const wxSize size=FromDIP(blueprint_?wxSize(420,315):wxSize(280,210));
+        if(!valid){
+            if(known_||force||drawn_size_!=size){
+                known_=false;animating_=false;
+                SetToolTip(_L("Support parameter values unavailable"));
+                draw(size,false);
+            }
+            return;
+        }
+        const auto now=std::chrono::steady_clock::now();
+        if(!known_){
+            target_=shown_=from_=next;known_=true;animating_=false;force=true;
+        } else if(next!=target_){
+            from_=shown_;target_=next;start_=now;animating_=true;force=true;
+        }
+        if(force){
+            wxString tip=branching_?_L("Branching support profile (illustrative); actual geometry comes from the native support engine."):_L("Illustrative support profile; actual geometry comes from the native support engine.");
+            const auto names=labels();
+            for(size_t i=0;i<target_.size();++i)tip+="\n"+names[i]+wxString::Format(": %.2f mm",target_[i]);
+            SetToolTip(tip);
+        }
+        if(animating_){
+            const double t=std::clamp(std::chrono::duration<double>(now-start_).count()/0.22,0.,1.);
+            const double ease=1.-std::pow(1.-t,3.);
+            for(size_t i=0;i<shown_.size();++i)shown_[i]=from_[i]+(target_[i]-from_[i])*ease;
+            if(t>=1.)animating_=false;
+            force=true;
+        }
+        if(force||drawn_size_!=size)draw(size,true);
+    }
+    void draw(const wxSize& size,bool valid)
+    {
+        if(size.x<20||size.y<20)return;
+        wxBitmap bitmap(size.x,size.y,24);wxMemoryDC dc(bitmap);
+        const wxColour bg=blueprint_?wxColour(15,28,43):resin_ui::panel_background();
+        const wxColour fg=blueprint_?wxColour(224,238,248):resin_ui::panel_foreground();
+        const wxColour outline(30,126,176),fill=blueprint_?wxColour(62,157,226):wxColour(71,170,205),measurement=blueprint_?wxColour(246,198,92):wxColour(216,144,35);
+        dc.SetBackground(wxBrush(bg));dc.Clear();dc.SetTextForeground(fg);dc.SetFont(GetFont());
+        const double dpi=double(size.x)/280.;
+        auto pixel=[&](double v){return int(std::lround(v*dpi));};
+        if(blueprint_){dc.SetPen(wxPen(wxColour(29,46,64),1));for(int x=0;x<280;x+=10)dc.DrawLine(pixel(x),0,pixel(x),size.y);for(int y=0;y<210;y+=10)dc.DrawLine(0,pixel(y),size.x,pixel(y));auto f=GetFont();f.SetPointSize(std::max(9,int(std::lround(f.GetPointSize()*dpi*.85))));dc.SetFont(f);}
+        auto point=[&](double x,double y){return wxPoint(pixel(x),pixel(y));};
+        auto line=[&](double x1,double y1,double x2,double y2){dc.DrawLine(point(x1,y1),point(x2,y2));};
+        auto circle=[&](double x,double y,double r){if(r>0)dc.DrawCircle(point(x,y),std::max(1,pixel(r)));};
+        auto polygon=[&](std::initializer_list<wxPoint> list){std::vector<wxPoint> pts(list);dc.DrawPolygon(int(pts.size()),pts.data());};
+        auto label=[&](const wxString& value,double x,double y){dc.DrawText(value,point(x,y));};
+        if(valid){
+            // Pinhead has two rounded ends joined by the native head width.
+            // The middle pillar height is deliberately representative, not the
+            // height of any particular generated support.
+            const double fr=shown_[0]*.5,br=shown_[3]*.5,base=shown_[4]*.5;
+            const double height=shown_[0]+shown_[2]+shown_[3]+7.+shown_[5];
+            const double scale=std::min(152./std::max(1.,height),62./std::max({1.,2.*fr,2.*br,2.*base}));
+            const double x=53.,bottom=185.,base_top=bottom-shown_[5]*scale;
+            const double back=base_top-7.*scale-br*scale;
+            const double front=back-(fr+br+shown_[2])*scale,top=front-fr*scale;
+            const double sr=fr*scale,pr=br*scale,wr=base*scale;
+            dc.SetPen(wxPen(outline,std::max(1,pixel(1))));dc.SetBrush(wxBrush(fill));
+            polygon({point(x-pr,back),point(x-sr,front),point(x+sr,front),point(x+pr,back)});
+            circle(x,back,pr);circle(x,front,sr);
+            if(pr>0.)dc.DrawRectangle(pixel(x-pr),pixel(back),std::max(1,pixel(2.*pr)),std::max(1,pixel(base_top-back)));
+            polygon({point(x-wr,bottom),point(x-pr,base_top),point(x+pr,base_top),point(x+wr,bottom)});
+            if(branching_){
+                const double merge=back+(base_top-back)*.35,side=x+23.;
+                polygon({point(x-pr,merge),point(side-sr,front),point(side+sr,front),point(x+pr,merge)});
+                circle(side,front,sr);
+            }
+            dc.SetPen(wxPen(fg,std::max(1,pixel(1)),wxPENSTYLE_SHORT_DASH));
+            const double surface=std::min(base_top,top+shown_[1]*scale);
+            line(11,surface,95,surface);line(11,bottom,95,bottom);
+            dc.SetPen(wxPen(measurement,std::max(1,pixel(1))));
+            auto horizontal=[&](double y,double a,double b,const wxString& n){line(a,y,b,y);line(a,y-3,a,y+3);line(b,y-3,b,y+3);label(n,b+3,y-7);};
+            auto vertical=[&](double xx,double a,double b,const wxString& n){line(xx,a,xx,b);line(xx-3,a,xx+3,a);line(xx-3,b,xx+3,b);label(n,xx+4,(a+b)*.5-7);};
+            horizontal(top-5,x-sr,x+sr,"1");vertical(9,top,surface,"2");
+            vertical(88,front+sr,back-pr,"3");horizontal((back+base_top)*.5,x-pr,x+pr,"4");
+            horizontal(bottom+5,x-wr,x+wr,"5");vertical(92,base_top,bottom,"6");
+            const auto names=labels();
+            for(size_t i=0;i<names.size();++i){
+                label(wxString::Format("%d. ",int(i+1))+names[i],110,6.+28.*i);
+                if(blueprint_){const auto amount=wxString::Format("%.2f mm",target_[i]);dc.SetPen(wxPen(measurement,1));dc.SetBrush(wxBrush(wxColour(61,49,31)));dc.DrawRoundedRectangle(pixel(120),pixel(18.+28.*i),dc.GetTextExtent(amount).x+pixel(8),pixel(15),pixel(2));dc.SetTextForeground(measurement);label(amount,124,18.+28.*i);dc.SetTextForeground(fg);}else label(wxString::Format("%.2f mm",target_[i]),122,18.+28.*i);
+            }
+        }else label(_L("Support parameter values unavailable"),8,10);
+        dc.SelectObject(wxNullBitmap);
+        SetBitmap(bitmap);drawn_size_=size;
+        Refresh(false);
+    }
+};
+
+// Edit the existing real SLA preset, with a temporary local preview and a
+// single explicit atomic apply. No second persisted support settings store.
+class SlaSupportParameterCenter final : public wxDialog
+{
+public:
+    using Values=std::array<double,8>;
+    explicit SlaSupportParameterCenter(wxWindow* parent)
+        : wxDialog(parent,wxID_ANY,_L("Support parameter diagram"),wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER),timer_(this)
+    {
+        SetName("entropy-sla-support-parameter-diagram-dialog");
+        const wxColour dark(18,28,43),card(27,40,56),dim(134,157,177),ink(225,239,250),accent(66,163,221);
+        SetBackgroundColour(dark);SetForegroundColour(ink);
+        auto text=[&](wxWindow* host,const wxString& value,const wxColour& colour,bool bold=false){
+            auto* label=new wxStaticText(host,wxID_ANY,value);label->SetForegroundColour(colour);if(bold){auto f=label->GetFont();f.SetWeight(wxFONTWEIGHT_BOLD);label->SetFont(f);}return label;
+        };
+        auto* layout=new wxBoxSizer(wxVERTICAL);
+        auto* header=new wxPanel(this);header->SetBackgroundColour(card);auto* header_sizer=new wxBoxSizer(wxHORIZONTAL);
+        auto* title=text(header,_L("Support parameter diagram"),ink,true);header_sizer->Add(title,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(8));header_sizer->AddStretchSpacer();
+        live_preview_=new wxCheckBox(header,wxID_ANY,_L("Live schematic preview"));live_preview_->SetValue(true);live_preview_->SetForegroundColour(ink);header_sizer->Add(live_preview_,0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(6));
+        restore_=new wxButton(header,wxID_ANY,_L("Restore opening values"));restore_->SetName("entropy-sla-center-restore");resin_ui::decorate(restore_,"refresh",16);header_sizer->Add(restore_,0,wxALL,FromDIP(6));header->SetSizer(header_sizer);layout->Add(header,0,wxEXPAND|wxALL,FromDIP(6));
+        auto* navigation=new wxPanel(this);navigation->SetBackgroundColour(card);auto* profiles=new wxBoxSizer(wxHORIZONTAL);
+        const std::array<wxString,3> profile_names={_L("Light supports"),_L("Medium supports"),_L("Heavy supports")};
+        const std::array<const char*,3> profile_ids={"entropy-sla-support-preset-light","entropy-sla-support-preset-medium","entropy-sla-support-preset-heavy"};
+        profiles->Add(text(navigation,_L("Reference support sizes"),dim,true),0,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(6));profiles->AddStretchSpacer();
+        for(size_t i=0;i<profiles_.size();++i){
+            profiles_[i]=new wxButton(navigation,wxID_ANY,profile_names[i]);profiles_[i]->SetName(profile_ids[i]);resin_ui::decorate(profiles_[i],"supports",16);
+            profiles->Add(profiles_[i],1,wxALL,FromDIP(3));profiles_[i]->Bind(wxEVT_BUTTON,[this,i](wxCommandEvent&){choose_profile(i);});
+        }
+        navigation->SetSizer(profiles);layout->Add(navigation,0,wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM,FromDIP(6));
+        auto* main=new wxBoxSizer(wxHORIZONTAL);
+        auto* left_card=new wxPanel(this);left_card->SetBackgroundColour(card);auto* illustration=new wxBoxSizer(wxVERTICAL);
+        illustration->Add(text(left_card,_L("Parameter illustration"),ink,true),0,wxALL,FromDIP(8));
+        auto* diagram=new SlaSupportParameterDiagram(left_card,[this]()->const DynamicPrintConfig*{
+            auto* live=live_tab();if(!live||!live->get_config())return nullptr;
+            return preview_active_&&live_preview_->GetValue()?&scratch_:live->get_config();
+        },true,[this](size_t i){if(i<fields_.size()&&fields_[i]&&fields_[i]->IsEnabled()){fields_[i]->SetFocus();fields_[i]->SelectAll();}});
+        illustration->Add(diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,FromDIP(6));
+        auto* note=text(left_card,_L("Illustrative profile; representative pillar height. Actual support geometry is generated by the native engine."),dim);
+        note->Wrap(FromDIP(410));illustration->Add(note,0,wxEXPAND|wxALL,FromDIP(8));left_card->SetSizer(illustration);main->Add(left_card,1,wxEXPAND|wxALL,FromDIP(4));
+        auto* right_card=new wxPanel(this);right_card->SetBackgroundColour(card);auto* controls=new wxBoxSizer(wxVERTICAL);
+        controls->Add(text(right_card,_L("Adjust parameters"),ink,true),0,wxALL,FromDIP(8));
+        const auto names=labels();
+        const std::array<const char*,8> ids={"entropy-sla-center-tip","entropy-sla-center-penetration","entropy-sla-center-head-width","entropy-sla-center-pillar","entropy-sla-center-base","entropy-sla-center-base-height","entropy-sla-center-elevation","entropy-sla-center-spacing"};
+        const std::array<const char*,8> icons={"head","head","head","supports","base","base","orientation","autopoints"};
+        auto* grid=new wxFlexGridSizer(8,6,FromDIP(5),FromDIP(4));grid->AddGrowableCol(3);
+        for(size_t i=0;i<fields_.size();++i){
+            auto bitmap=resin_ui::glyph(icons[i],18,1).GetBitmapFor(right_card);
+            grid->Add(new wxStaticBitmap(right_card,wxID_ANY,bitmap),0,wxALIGN_CENTER_VERTICAL);
+            grid->Add(text(right_card,names[i],ink),0,wxALIGN_CENTER_VERTICAL);
+            auto* minus=new wxButton(right_card,wxID_ANY,"-",wxDefaultPosition,FromDIP(wxSize(30,-1)));
+            auto* plus=new wxButton(right_card,wxID_ANY,"+",wxDefaultPosition,FromDIP(wxSize(30,-1)));
+            fields_[i]=new wxTextCtrl(right_card,wxID_ANY,wxEmptyString,wxDefaultPosition,FromDIP(wxSize(80,-1)));
+            fields_[i]->SetName(ids[i]);fields_[i]->SetBackgroundColour(dark);fields_[i]->SetForegroundColour(accent);
+            grid->Add(minus,0,wxALIGN_CENTER_VERTICAL);grid->Add(fields_[i],1,wxEXPAND);grid->Add(plus,0,wxALIGN_CENTER_VERTICAL);grid->Add(text(right_card,"mm",dim),0,wxALIGN_CENTER_VERTICAL);
+            steps_[i*2]=minus;steps_[i*2+1]=plus;
+            auto adjust=[this,i](double direction){double value=0.;auto* tab=live_tab();if(!tab||!tab->get_config()||!fields_[i]->GetValue().ToDouble(&value))return;
+                const auto* def=tab->get_config()->def()->get(keys(sla_parameter_profile_is_branching(tab->get_config()))[i]);if(!def)return;
+                const double next=std::clamp(value+direction*(i<4?.05:.1),double(def->min),double(def->max));
+                fields_[i]->SetValue(from_u8(ConfigOptionFloat(next).serialize()));};
+            minus->Bind(wxEVT_BUTTON,[adjust](wxCommandEvent&){adjust(-1.);});plus->Bind(wxEVT_BUTTON,[adjust](wxCommandEvent&){adjust(1.);});
+            fields_[i]->Bind(wxEVT_TEXT,[this](wxCommandEvent&){handle_field_edit();});
+        }
+        controls->Add(grid,1,wxEXPAND|wxALL,FromDIP(8));
+        auto* reference=text(right_card,_L("Reference sizes from the original software. Native head width is converted to its exposed length; material, penetration and elevation are not calibrated by these choices."),dim);
+        reference->Wrap(FromDIP(390));controls->Add(reference,0,wxEXPAND|wxALL,FromDIP(6));right_card->SetSizer(controls);main->Add(right_card,1,wxEXPAND|wxALL,FromDIP(4));layout->Add(main,1,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
+        auto* metrics=new wxBoxSizer(wxHORIZONTAL);
+        const std::array<size_t,3> keys={0,3,7};
+        for(size_t i=0;i<keys.size();++i){auto* metric=new wxPanel(this);metric->SetBackgroundColour(card);auto* row=new wxBoxSizer(wxVERTICAL);
+            row->Add(text(metric,names[keys[i]],dim),0,wxALL|wxEXPAND,FromDIP(6));metric_values_[i]=text(metric,"",accent,true);row->Add(metric_values_[i],0,wxLEFT|wxRIGHT|wxBOTTOM|wxEXPAND,FromDIP(6));metric->SetSizer(row);metrics->Add(metric,1,wxEXPAND|wxALL,FromDIP(4));}
+        layout->Add(metrics,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
+        auto* footer=new wxPanel(this);footer->SetBackgroundColour(card);auto* buttons=new wxBoxSizer(wxHORIZONTAL);
+        status_=text(footer,_L("Support parameter values unavailable"),dim);status_->SetName("entropy-sla-center-status");buttons->Add(status_,1,wxALIGN_CENTER_VERTICAL|wxALL,FromDIP(6));
+        reload_=new wxButton(footer,wxID_ANY,_L("Reload current values"));reload_->SetName("entropy-sla-center-reload");resin_ui::decorate(reload_,"refresh",16);
+        apply_=new wxButton(footer,wxID_ANY,_L("Apply support settings"));apply_->SetName("entropy-sla-center-apply");resin_ui::decorate(apply_,"accept",16);apply_->SetBackgroundColour(wxColour(35,112,181));apply_->SetForegroundColour(*wxWHITE);
+        auto* close=new wxButton(footer,wxID_CLOSE,_L("Close"));resin_ui::decorate(close,"close",16);
+        buttons->Add(reload_,0,wxALL,FromDIP(4));buttons->Add(apply_,0,wxALL,FromDIP(4));buttons->Add(close,0,wxALL,FromDIP(4));footer->SetSizer(buttons);layout->Add(footer,0,wxEXPAND|wxALL,FromDIP(6));
+        live_preview_->Bind(wxEVT_CHECKBOX,[this](wxCommandEvent&){this->controls(loaded_);});
+        reload_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){reload_from_live(false);});
+        restore_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){restore_opening();});
+        apply_->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){apply_preview();});
+        close->Bind(wxEVT_BUTTON,[this](wxCommandEvent&){Close();});
+        Bind(wxEVT_CLOSE_WINDOW,[this](wxCloseEvent&){Destroy();});
+        Bind(wxEVT_TIMER,[this](wxTimerEvent&){observe_live();},timer_.GetId());
+        SetSizer(layout);SetMinSize(FromDIP(wxSize(880,540)));SetSize(FromDIP(wxSize(1000,650)));Layout();CentreOnParent();reload_from_live(true);timer_.Start(150);
+    }
+    ~SlaSupportParameterCenter() override {timer_.Stop();}
+private:
+    wxTimer timer_;
+    std::array<wxTextCtrl*,8> fields_{};
+    std::array<wxButton*,16> steps_{};
+    std::array<wxStaticText*,3> metric_values_{};
+    wxCheckBox* live_preview_=nullptr;
+    std::array<wxButton*,3> profiles_{};
+    wxStaticText* status_=nullptr;
+    wxButton *reload_=nullptr,*restore_=nullptr,*apply_=nullptr;
+    DynamicPrintConfig scratch_;
+    Values baseline_{},opening_{},preview_{};
+    std::string baseline_name_,opening_name_;
+    bool loaded_=false,opening_known_=false,dirty_=false,valid_=false,preview_active_=false,stale_=false,setting_=false;
+    static Tab* live_tab()
+    {
+        auto* plater=wxGetApp().plater();
+        return plater&&plater->printer_technology()==ptSLA?wxGetApp().get_tab(Preset::TYPE_SLA_PRINT):nullptr;
+    }
+    static const std::array<const char*,8>& keys(bool branching)
+    {
+        static const std::array<const char*,8> value={"support_head_front_diameter","support_head_penetration","support_head_width",
+            "support_pillar_diameter","support_base_diameter","support_base_height","support_object_elevation","support_points_minimal_distance"};
+        static const std::array<const char*,8> branch={"branchingsupport_head_front_diameter","branchingsupport_head_penetration","branchingsupport_head_width",
+            "branchingsupport_pillar_diameter","branchingsupport_base_diameter","branchingsupport_base_height","branchingsupport_object_elevation","support_points_minimal_distance"};
+        return branching?branch:value;
+    }
+    static std::array<wxString,8> labels()
+    {
+        return {_L("Tip diameter"),_L("Head penetration"),_L("Head connecting width"),_L("Pillar diameter"),
+            _L("Base diameter"),_L("Base height"),_L("Object elevation"),_L("Minimum contact spacing")};
+    }
+    static bool native_values(Tab* tab,Values& values,std::string& name)
+    {
+        if(!tab||!tab->get_config()||!tab->get_presets())return false;
+        const auto* cfg=tab->get_config();
+        const bool branching=sla_parameter_profile_is_branching(cfg);
+        for(size_t i=0;i<values.size();++i){
+            const auto* value=cfg->option<ConfigOptionFloat>(keys(branching)[i]);
+            if(!value||!std::isfinite(value->value))return false;
+            values[i]=value->value;
+        }
+        name=tab->get_presets()->get_edited_preset().name+(branching?"|branching":"|default");
+        return true;
+    }
+    void populate(const Values& values)
+    {
+        setting_=true;
+        for(size_t i=0;i<values.size();++i)fields_[i]->ChangeValue(from_u8(ConfigOptionFloat(values[i]).serialize()));
+        setting_=false;
+    }
+    void controls(bool available)
+    {
+        for(auto* field:fields_)field->Enable(available);
+        for(auto* step:steps_)step->Enable(available&&!stale_);
+        const auto& metric_preview=live_preview_->GetValue()&&preview_active_?preview_:baseline_;
+        const std::array<size_t,3> metric_keys={0,3,7};
+        for(size_t i=0;i<metric_values_.size();++i){const auto value=available?wxString::Format("%.2f mm",metric_preview[metric_keys[i]]):wxString("-");if(metric_values_[i]->GetLabel()!=value)metric_values_[i]->SetLabel(value);}
+        for(auto* button:profiles_)button->Enable(available&&!stale_);
+        reload_->Enable(available);
+        restore_->Enable(available&&!stale_&&opening_known_&&opening_name_==baseline_name_);
+        apply_->Enable(available&&dirty_&&valid_&&!stale_);
+    }
+    void reload_from_live(bool first)
+    {
+        auto* tab=live_tab();Values values{};std::string name;
+        if(!native_values(tab,values,name)){loaded_=false;preview_active_=false;controls(false);status_->SetLabel(_L("Support parameter values unavailable"));return;}
+        if(first||!opening_known_){opening_=values;opening_name_=name;opening_known_=true;}
+        baseline_=preview_=values;baseline_name_=name;scratch_=*tab->get_config();
+        loaded_=valid_=true;dirty_=preview_active_=stale_=false;
+        populate(values);controls(true);status_->SetLabel(_L("Showing current native preset. Edits are preview-only until applied."));
+    }
+    void observe_live()
+    {
+        auto* tab=live_tab();Values values{};std::string name;
+        if(!native_values(tab,values,name)){controls(false);status_->SetLabel(_L("Support parameter values unavailable"));return;}
+        if(!loaded_){reload_from_live(!opening_known_);return;}
+        if(name!=baseline_name_||values!=baseline_){
+            if(!dirty_){reload_from_live(false);return;}
+            stale_=true;controls(true);status_->SetLabel(_L("Native preset changed. Reload before applying pending edits."));return;
+        }
+        if(stale_){stale_=false;handle_field_edit();}
+        controls(true);
+    }
+    bool read_fields(Values& next) const
+    {
+        auto* tab=live_tab();if(!tab||!tab->get_config()||!tab->get_config()->def())return false;
+        const bool branching=sla_parameter_profile_is_branching(tab->get_config());
+        for(size_t i=0;i<next.size();++i){
+            const auto* def=tab->get_config()->def()->get(keys(branching)[i]);
+            if(!def||!fields_[i]->GetValue().ToDouble(&next[i])||!std::isfinite(next[i])||next[i]<def->min||next[i]>def->max)return false;
+        }
+        // The native rounded head must have a positive exposed axial length.
+        return next[0]>0.&&next[3]>0.&&next[4]>0.&&next[0]+next[2]+next[3]-next[1]>0.;
+    }
+    void handle_field_edit()
+    {
+        if(setting_||!loaded_)return;
+        auto* tab=live_tab();Values live{},next{};std::string name;
+        if(!native_values(tab,live,name)){controls(false);return;}
+        dirty_=true;
+        stale_=name!=baseline_name_||live!=baseline_;
+        if(stale_){valid_=false;controls(true);status_->SetLabel(_L("Native preset changed. Reload before applying pending edits."));return;}
+        if(!read_fields(next)){valid_=false;controls(true);status_->SetLabel(_L("Invalid support parameters. Previous valid preview retained."));return;}
+        preview_=next;valid_=true;dirty_=next!=baseline_;preview_active_=dirty_;
+        scratch_=*tab->get_config();const auto& active=keys(sla_parameter_profile_is_branching(tab->get_config()));for(size_t i=0;i<active.size();++i)scratch_.set_key_value(active[i],new ConfigOptionFloat(next[i]));
+        controls(true);status_->SetLabel(dirty_?_L("Pending preview only. Apply to the native SLA process."): _L("Showing current native preset. Edits are preview-only until applied."));
+    }
+    void choose_profile(size_t index)
+    {
+        if(index>=3||stale_)return;
+        Values next{};if(!read_fields(next)){status_->SetLabel(_L("Enter valid penetration and elevation before choosing a reference size."));return;}
+        struct Reference {double tip,exposed,shaft,base,height,spacing;};
+        static const std::array<Reference,3> references={Reference{.35,2.5,.8,3.5,.6,2.8},Reference{.6,3.,1.3,5.,.8,3.5},Reference{.9,3.5,1.8,6.,1.,5.}};
+        const auto& r=references[index];
+        // Native full exposed pinhead length = tip diameter + connection
+        // width + pillar diameter - penetration; preserve penetration as
+        // edited and convert the original reference's exposed head length.
+        const double connecting=r.exposed-r.tip-r.shaft+next[1];
+        if(!std::isfinite(connecting)||connecting<0.||connecting>20.){status_->SetLabel(_L("Reference head length is incompatible with the current penetration."));return;}
+        next[0]=r.tip;next[2]=connecting;next[3]=r.shaft;next[4]=r.base;next[5]=r.height;next[7]=r.spacing;
+        populate(next);handle_field_edit();
+    }
+    void restore_opening()
+    {
+        if(!opening_known_||stale_||opening_name_!=baseline_name_)return;
+        populate(opening_);handle_field_edit();
+    }
+    void apply_preview()
+    {
+        auto* tab=live_tab();Values current{},next{};std::string name;
+        if(!native_values(tab,current,name)||name!=baseline_name_||current!=baseline_){
+            stale_=true;controls(tab!=nullptr);status_->SetLabel(_L("Native preset changed. Reload before applying pending edits."));return;
+        }
+        if(!dirty_||!valid_||!read_fields(next))return;
+        std::vector<std::pair<std::string,std::string>> changes;
+        const auto& active=keys(sla_parameter_profile_is_branching(tab->get_config()));
+        for(size_t i=0;i<next.size();++i)if(next[i]!=baseline_[i])changes.emplace_back(active[i],ConfigOptionFloat(next[i]).serialize());
+        try{tab->apply_preset_config_values(changes);}
+        catch(const std::exception& e){status_->SetLabel(_L("Native support setting update rejected")+": "+resin_ui::localize_diagnostic(e.what()));return;}
+        reload_from_live(false);status_->SetLabel(_L("Applied actual native support settings."));
+    }
+};
+
+void TabSLAPrint::show_support_parameter_diagram(wxWindow* parent)
+{
+    if(!parent)return;
+    if(auto* existing=wxWindow::FindWindowByName("entropy-sla-support-parameter-diagram-dialog",parent)){
+        existing->Show();existing->Raise();return;
+    }
+    auto* dialog=new SlaSupportParameterCenter(parent);dialog->Show();
+}
+
 void TabSLAPrint::build()
 {
     m_presets = &m_preset_bundle->sla_prints;
     load_initial_data();
 
-//    auto page = add_options_page(L("Layers and perimeters"), "layers");
-//
-//    auto optgroup = page->new_optgroup(L("Layers"));
-//    optgroup->append_single_option_line("layer_height");
-//    optgroup->append_single_option_line("faded_layers");
-//
-//    page = add_options_page(L("Supports"), "support"/*"sla_supports"*/);
-//    optgroup = page->new_optgroup(L("Supports"));
-//    optgroup->append_single_option_line("supports_enable");
-//
-//    optgroup = page->new_optgroup(L("Support head"));
-//    optgroup->append_single_option_line("support_head_front_diameter");
-//    optgroup->append_single_option_line("support_head_penetration");
-//    optgroup->append_single_option_line("support_head_width");
-//
-//    optgroup = page->new_optgroup(L("Support pillar"));
-//    optgroup->append_single_option_line("support_pillar_diameter");
-//    optgroup->append_single_option_line("support_small_pillar_diameter_percent");
-//    optgroup->append_single_option_line("support_max_bridges_on_pillar");
-//
-//    optgroup->append_single_option_line("support_pillar_connection_mode");
-//    optgroup->append_single_option_line("support_buildplate_only");
-//    // TODO: This parameter is not used at the moment.
-//    // optgroup->append_single_option_line("support_pillar_widening_factor");
-//    optgroup->append_single_option_line("support_base_diameter");
-//    optgroup->append_single_option_line("support_base_height");
-//    optgroup->append_single_option_line("support_base_safety_distance");
-//
-//    // Mirrored parameter from Pad page for toggling elevation on the same page
-//    optgroup->append_single_option_line("support_object_elevation");
-//
-//    Line line{ "", "" };
-//    line.full_width = 1;
-//    line.widget = [this](wxWindow* parent) {
-//        return description_line_widget(parent, &m_support_object_elevation_description_line);
-//    };
-//    optgroup->append_line(line);
-//
-//    optgroup = page->new_optgroup(L("Connection of the support sticks and junctions"));
-//    optgroup->append_single_option_line("support_critical_angle");
-//    optgroup->append_single_option_line("support_max_bridge_length");
-//    optgroup->append_single_option_line("support_max_pillar_link_distance");
-//
-//    optgroup = page->new_optgroup(L("Automatic generation"));
-//    optgroup->append_single_option_line("support_points_density_relative");
-//    optgroup->append_single_option_line("support_points_minimal_distance");
-//
-//    page = add_options_page(L("Pad"), "");
-//    optgroup = page->new_optgroup(L("Pad"));
-//    optgroup->append_single_option_line("pad_enable");
-//    optgroup->append_single_option_line("pad_wall_thickness");
-//    optgroup->append_single_option_line("pad_wall_height");
-//    optgroup->append_single_option_line("pad_brim_size");
-//    optgroup->append_single_option_line("pad_max_merge_distance");
-//    // TODO: Disabling this parameter for the beta release
-////    optgroup->append_single_option_line("pad_edge_radius");
-//    optgroup->append_single_option_line("pad_wall_slope");
-//
-//    optgroup->append_single_option_line("pad_around_object");
-//    optgroup->append_single_option_line("pad_around_object_everywhere");
-//    optgroup->append_single_option_line("pad_object_gap");
-//    optgroup->append_single_option_line("pad_object_connector_stride");
-//    optgroup->append_single_option_line("pad_object_connector_width");
-//    optgroup->append_single_option_line("pad_object_connector_penetration");
-//
-//    page = add_options_page(L("Hollowing"), "hollowing");
-//    optgroup = page->new_optgroup(L("Hollowing"));
-//    optgroup->append_single_option_line("hollowing_enable");
-//    optgroup->append_single_option_line("hollowing_min_thickness");
-//    optgroup->append_single_option_line("hollowing_quality");
-//    optgroup->append_single_option_line("hollowing_closing_distance");
-//
-//    page = add_options_page(L("Advanced"), "advanced");
-//    optgroup = page->new_optgroup(L("Slicing"));
-//    optgroup->append_single_option_line("slice_closing_radius");
-//    optgroup->append_single_option_line("slicing_mode");
-//
-//    page = add_options_page(L("Output options"), "output+page_white");
-//    optgroup = page->new_optgroup(L("Output file"));
-//    Option option = optgroup->get_option("filename_format");
-//    option.opt.full_width = true;
-//    optgroup->append_single_option_line(option);
-//
-//    page = add_options_page(L("Dependencies"), "advanced");
-//    optgroup = page->new_optgroup(L("Profile dependencies"));
-//
-//    create_line_with_widget(optgroup.get(), "compatible_printers", "", [this](wxWindow* parent) {
-//        return compatible_widget_create(parent, m_compatible_printers);
-//    });
-//
-//    option = optgroup->get_option("compatible_printers_condition");
-//    option.opt.full_width = true;
-//    optgroup->append_single_option_line(option);
-//
-//    build_preset_description_line(optgroup.get());
+    auto page = add_options_page(L("Layers and perimeters"), "entropy-resin-layers");
+    {
+        auto optgroup = page->new_optgroup(L("Layers"));
+        append_resin_visual(optgroup,[this]{return m_config;},"layers",{"layer_height","faded_layers","slicing_mode"});
+        if (m_config->option("layer_height")) optgroup->append_single_option_line("layer_height");
+        if (m_config->option("faded_layers")) optgroup->append_single_option_line("faded_layers");
+        if (m_config->option("slicing_mode")) optgroup->append_single_option_line("slicing_mode");
+    }
+    page = add_options_page(L("Supports"), "entropy-resin-support");
+    {
+        auto optgroup = page->new_optgroup(L("Support head"));
+        if (m_config->option("supports_enable")) optgroup->append_single_option_line("supports_enable");
+        if (m_config->option("support_tree_type")) optgroup->append_single_option_line("support_tree_type");
+        if (m_config->option("support_head_front_diameter")) optgroup->append_single_option_line("support_head_front_diameter");
+        if (m_config->option("support_head_penetration")) optgroup->append_single_option_line("support_head_penetration");
+        if (m_config->option("support_head_width")) optgroup->append_single_option_line("support_head_width");
+        auto profile=Line{L("Support parameter diagram"),""};
+        profile.full_width=1;
+        profile.widget=[this](wxWindow* parent)->wxSizer*{
+            auto* row=new wxBoxSizer(wxVERTICAL);
+            auto* diagram=new SlaSupportParameterDiagram(parent,[this]{return m_config;});
+            row->Add(diagram,0,wxALIGN_CENTER_HORIZONTAL|wxALL,parent->FromDIP(3));
+            auto* note=new wxStaticText(parent,wxID_ANY,_L("Illustrative profile; representative pillar height. Actual support geometry is generated by the native engine."));
+            note->Wrap(parent->FromDIP(270)); row->Add(note,0,wxALIGN_CENTER_HORIZONTAL|wxLEFT|wxRIGHT,parent->FromDIP(3));
+            return row;
+        };
+        optgroup->append_line(profile);
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Support pillar"));
+        append_resin_visual(optgroup,[this]{return m_config;},"support",{"support_pillar_diameter","support_base_diameter","support_base_height","support_object_elevation"});
+        if (m_config->option("support_pillar_diameter")) optgroup->append_single_option_line("support_pillar_diameter");
+        if (m_config->option("support_base_diameter")) optgroup->append_single_option_line("support_base_diameter");
+        if (m_config->option("support_base_height")) optgroup->append_single_option_line("support_base_height");
+        if (m_config->option("support_object_elevation")) optgroup->append_single_option_line("support_object_elevation");
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Automatic generation"));
+        append_resin_visual(optgroup,[this]{return m_config;},"autopoints",{"support_critical_angle","support_max_bridge_length","support_points_density_relative","support_enforcers_only","support_points_minimal_distance"});
+        if (m_config->option("support_critical_angle")) optgroup->append_single_option_line("support_critical_angle");
+        if (m_config->option("support_max_bridge_length")) optgroup->append_single_option_line("support_max_bridge_length");
+        if (m_config->option("support_points_density_relative")) optgroup->append_single_option_line("support_points_density_relative");
+        if (m_config->option("support_enforcers_only")) optgroup->append_single_option_line("support_enforcers_only");
+        if (m_config->option("support_points_minimal_distance")) optgroup->append_single_option_line("support_points_minimal_distance");
+    }
+    {
+        auto optgroup = page->new_optgroup(L("Branching support profile"));
+        append_resin_visual(optgroup,[this]{return m_config;},"branch",{"branchingsupport_head_front_diameter","branchingsupport_head_penetration","branchingsupport_head_width","branchingsupport_pillar_diameter","branchingsupport_small_pillar_diameter_percent","branchingsupport_max_bridges_on_pillar","branchingsupport_pillar_connection_mode","branchingsupport_buildplate_only","branchingsupport_max_weight_on_model","branchingsupport_pillar_widening_factor","branchingsupport_base_diameter","branchingsupport_base_height","branchingsupport_base_safety_distance","branchingsupport_critical_angle","branchingsupport_max_bridge_length","branchingsupport_max_pillar_link_distance","branchingsupport_object_elevation","support_max_weight_on_model"});
+        if(m_config->option("branchingsupport_head_front_diameter"))optgroup->append_single_option_line("branchingsupport_head_front_diameter");
+        if(m_config->option("branchingsupport_head_penetration"))optgroup->append_single_option_line("branchingsupport_head_penetration");
+        if(m_config->option("branchingsupport_head_width"))optgroup->append_single_option_line("branchingsupport_head_width");
+        if(m_config->option("branchingsupport_pillar_diameter"))optgroup->append_single_option_line("branchingsupport_pillar_diameter");
+        if(m_config->option("branchingsupport_small_pillar_diameter_percent"))optgroup->append_single_option_line("branchingsupport_small_pillar_diameter_percent");
+        if(m_config->option("branchingsupport_max_bridges_on_pillar"))optgroup->append_single_option_line("branchingsupport_max_bridges_on_pillar");
+        if(m_config->option("branchingsupport_pillar_connection_mode"))optgroup->append_single_option_line("branchingsupport_pillar_connection_mode");
+        if(m_config->option("branchingsupport_buildplate_only"))optgroup->append_single_option_line("branchingsupport_buildplate_only");
+        if(m_config->option("branchingsupport_max_weight_on_model"))optgroup->append_single_option_line("branchingsupport_max_weight_on_model");
+        if(m_config->option("branchingsupport_pillar_widening_factor"))optgroup->append_single_option_line("branchingsupport_pillar_widening_factor");
+        if(m_config->option("branchingsupport_base_diameter"))optgroup->append_single_option_line("branchingsupport_base_diameter");
+        if(m_config->option("branchingsupport_base_height"))optgroup->append_single_option_line("branchingsupport_base_height");
+        if(m_config->option("branchingsupport_base_safety_distance"))optgroup->append_single_option_line("branchingsupport_base_safety_distance");
+        if(m_config->option("branchingsupport_critical_angle"))optgroup->append_single_option_line("branchingsupport_critical_angle");
+        if(m_config->option("branchingsupport_max_bridge_length"))optgroup->append_single_option_line("branchingsupport_max_bridge_length");
+        if(m_config->option("branchingsupport_max_pillar_link_distance"))optgroup->append_single_option_line("branchingsupport_max_pillar_link_distance");
+        if(m_config->option("branchingsupport_object_elevation"))optgroup->append_single_option_line("branchingsupport_object_elevation");
+        if(m_config->option("support_max_weight_on_model"))optgroup->append_single_option_line("support_max_weight_on_model");
+    }
+    page = add_options_page(L("Pad"), "entropy-resin-pad");
+    {
+        auto optgroup = page->new_optgroup(L("Pad"));
+        append_resin_visual(optgroup,[this]{return m_config;},"pad",{"pad_wall_thickness","pad_wall_height","pad_brim_size"});
+        if (m_config->option("pad_enable")) optgroup->append_single_option_line("pad_enable");
+        if (m_config->option("pad_wall_thickness")) optgroup->append_single_option_line("pad_wall_thickness");
+        if (m_config->option("pad_wall_height")) optgroup->append_single_option_line("pad_wall_height");
+        if (m_config->option("pad_brim_size")) optgroup->append_single_option_line("pad_brim_size");
+        if (m_config->option("pad_around_object")) optgroup->append_single_option_line("pad_around_object");
+    }
+    page = add_options_page(L("Hollowing"), "entropy-resin-hollow");
+    {
+        auto optgroup = page->new_optgroup(L("Hollowing"));
+        append_resin_visual(optgroup,[this]{return m_config;},"hollow",{"hollowing_min_thickness","hollowing_quality","hollowing_closing_distance"});
+        if (m_config->option("hollowing_enable")) optgroup->append_single_option_line("hollowing_enable");
+        if (m_config->option("hollowing_min_thickness")) optgroup->append_single_option_line("hollowing_min_thickness");
+        if (m_config->option("hollowing_quality")) optgroup->append_single_option_line("hollowing_quality");
+        if (m_config->option("hollowing_closing_distance")) optgroup->append_single_option_line("hollowing_closing_distance");
+    }
 }
 
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
@@ -10031,7 +10847,8 @@ void TabSLAPrint::update_description_lines()
 
 void TabSLAPrint::toggle_options()
 {
-    if (m_active_page)
+    if (m_active_page && m_config && m_preset_bundle &&
+        m_preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA)
         m_config_manipulation.toggle_print_sla_options(m_config);
 }
 
@@ -10054,11 +10871,8 @@ void TabSLAPrint::update()
     if (m_update_cnt == 0) {
         toggle_options();
 
-        // update() could be called during undo/redo execution
-        // Update of objectList can cause a crash in this case (because m_objects doesn't match ObjectList)
-        if (!wxGetApp().plater()->inside_snapshot_capture())
-            wxGetApp().obj_list()->update_and_show_object_settings_item();
-
+        // Resin has its own parameter panel. Do not open the FDM per-object
+        // settings controls as a side effect of loading a resin process.
         wxGetApp().mainframe->on_config_changed(m_config);
     }
 }

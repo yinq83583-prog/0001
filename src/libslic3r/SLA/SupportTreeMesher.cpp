@@ -1,4 +1,6 @@
 #include "SupportTreeMesher.hpp"
+#include <algorithm>
+#include <array>
 #include "libslic3r/libslic3r.h"
 #include <cmath>
 #include <vector>
@@ -164,10 +166,24 @@ indexed_triangle_set cylinder(double r, double h, size_t ssteps, const Vec3d &sp
     return ret;
 }
 
+std::array<double,2> head_connector_nominal_diameters(double r_pin,double r_back,double width,size_t steps)
+{
+    if(!std::isfinite(r_pin)||!std::isfinite(r_back)||!std::isfinite(width)||r_pin<=1.e-6||r_back<=1.e-6||width<0.||steps<3)return {};
+    const double h=r_back+r_pin+width,detail=2.*PI/steps;
+    const double phi=PI/2.-std::acos((r_back-r_pin)/h);
+    const auto first=sphere(r_back,make_portion(0,PI/2.+phi),detail);
+    const auto last=sphere(r_pin,make_portion(PI/2.+phi,PI),detail);
+    if(first.vertices.size()<steps||last.vertices.size()<steps||
+       last.vertices.front().z()+h-first.vertices[first.vertices.size()-steps].z()<=1.e-5)return {};
+    const double r0=first.vertices[first.vertices.size()-steps].head<2>().norm();
+    const double r1=last.vertices.front().head<2>().norm();
+    return {2.*(.85*r0+.15*r1),2.*(.15*r0+.85*r1)};
+}
+
 indexed_triangle_set pinhead(double r_pin,
                              double r_back,
                              double length,
-                             size_t steps)
+                             size_t steps,int tip_shape,double connector_lower,double connector_upper)
 {
     assert(steps > 0);
     assert(length >= 0.);
@@ -200,10 +216,96 @@ indexed_triangle_set pinhead(double r_pin,
     auto &&s1 = sphere(r_back, make_portion(0, PI / 2 + phi), detail);
     auto &&s2 = sphere(r_pin, make_portion(PI / 2 + phi, PI), detail);
 
+    // Native needle terminal is a true radial subset of the existing
+    // spherical front. Keep its seam, centerline, penetration and rear
+    // junction untouched. Every ring has the same original Z position.
+    // The near-tip section narrows progressively to 45% of the original
+    // radial profile; no triangle is added outside the old cap.
+    if(tip_shape==1&&!s2.vertices.empty()){
+        float z0=s2.vertices.front().z(),z1=z0;
+        for(const auto& p:s2.vertices){z0=std::min(z0,p.z());z1=std::max(z1,p.z());}
+        if(z1>z0)for(auto& p:s2.vertices){
+            const float t=std::clamp((p.z()-z0)/(z1-z0),0.f,1.f);
+            const float scale=1.f-.55f*t;
+            p.x()*=scale;p.y()*=scale;
+        }
+    }
+    // True straight conical terminal, preserving the original seam and apex.
+    if(tip_shape==2&&!s2.vertices.empty()){
+        const float z0=s2.vertices.front().z(),z1=s2.vertices.back().z();
+        const float r0=s2.vertices.front().head<2>().norm();
+        if(z1>z0)for(auto& p:s2.vertices){
+            const float r=p.head<2>().norm();
+            const float t=std::clamp((p.z()-z0)/(z1-z0),0.f,1.f);
+            if(r>1.e-7f){const float scale=r0*(1.f-t)/r;p.x()*=scale;p.y()*=scale;}
+        }
+    }
+    // Real flat cylindrical or square terminal with a conservative section:
+    // keep the circular rear seam, transition to a constant section using
+    // the smallest existing nonzero ring radius as its circumradius, and
+    // close the flat end at the original apex plane.
+    if((tip_shape==3||tip_shape==4)&&steps>=8&&s2.vertices.size()>=2*steps+1&&
+       (s2.vertices.size()-1)%steps==0){
+        const size_t rings=(s2.vertices.size()-1)/steps;
+        const float z1=s2.vertices.back().z();
+        float r=s2.vertices.front().head<2>().norm();
+        for(size_t k=1;k<rings;++k)r=std::min(r,s2.vertices[k*steps].head<2>().norm());
+        if(r>1.e-7f){
+            const std::array<Vec2f,4> square{Vec2f(0,r),Vec2f(-r,0),Vec2f(0,-r),Vec2f(r,0)};
+            for(size_t k=1;k<rings;++k)for(size_t i=0;i<steps;++i){
+                auto& p=s2.vertices[k*steps+i];
+                if(tip_shape==3){
+                    const float old=p.head<2>().norm();if(old>1.e-7f){p.x()*=r/old;p.y()*=r/old;}
+                }else{
+                    size_t edge=0;while(edge<3&&i>=(edge+1)*steps/4)++edge;
+                    const size_t begin=edge*steps/4,end=(edge+1)*steps/4;
+                    const float t=float(i-begin)/float(end-begin);
+                    const Vec2f q=(1.f-t)*square[edge]+t*square[(edge+1)%4];
+                    p.x()=q.x();p.y()=q.y();
+                }
+                if(k+1==rings)p.z()=z1;
+            }
+        }
+    }
     for (auto &p : s2.vertices) p.z() += h;
 
     its_merge(mesh, s1);
     its_merge(mesh, s2);
+
+    if(connector_lower>0.||connector_upper>0.){
+        const size_t n=steps;
+        if(s1.vertices.size()<n||s2.vertices.size()<n)return {};
+        const size_t lo=s1.vertices.size()-n,hi=s1.vertices.size();
+        const double z0=mesh.vertices[lo].z(),z1=mesh.vertices[hi].z();
+        const double r0=mesh.vertices[lo].head<2>().norm(),r1=mesh.vertices[hi].head<2>().norm();
+        if(z1-z0<=1.e-5||r0<=1.e-6||r1<=1.e-6)return {};
+        const std::array<double,2> t={.15,.85};
+        const std::array<double,2> requested={connector_lower,connector_upper};
+        std::array<size_t,4> rings={lo,0,0,hi};
+        for(size_t k=0;k<2;++k){
+            const double nominal=(1.-t[k])*r0+t[k]*r1;
+            const double chosen=requested[k]>0.?requested[k]/2.:nominal;
+            // Enlarged candidate geometry is bounded to 150% of the
+            // actual nominal section. The complete native tree separately
+            // verifies real model and support-component clearance.
+            if(!std::isfinite(chosen)||chosen<=1.e-6||chosen>1.5*nominal+1.e-6)return {};
+            const double radius=chosen,z=(1.-t[k])*z0+t[k]*z1;
+            rings[k+1]=mesh.vertices.size();
+            for(size_t i=0;i<n;++i){
+                // Same angular slots as the original seam: keep exact XY
+                // alignment and do not rotate the original terminal.
+                const auto& v=mesh.vertices[lo+i];
+                const double rr=v.head<2>().norm();if(rr<=1.e-6)return {};
+                mesh.vertices.emplace_back(float(v.x()*radius/rr),float(v.y()*radius/rr),float(z));
+            }
+        }
+        for(size_t k=0;k<3;++k)for(size_t i=0;i<n;++i){
+            const size_t j=(i+1)%n;
+            const coord_t a=coord_t(rings[k]+i),b=coord_t(rings[k]+j),c=coord_t(rings[k+1]+i),d=coord_t(rings[k+1]+j);
+            mesh.indices.emplace_back(a,b,d);mesh.indices.emplace_back(a,d,c);
+        }
+        return mesh;
+    }
 
     for (size_t idx1 = s1.vertices.size() - steps, idx2 = s1.vertices.size();
          idx1 < s1.vertices.size() - 1; idx1++, idx2++) {

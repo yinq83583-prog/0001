@@ -6,6 +6,7 @@
 #include "libslic3r/libslic3r.h"
 #include <libslic3r/Point.hpp>
 #include <vector>
+#include <array>
 
 namespace Slic3r { namespace sla {
 
@@ -65,6 +66,20 @@ struct SupportPoint
 };
 
 using SupportPoints = std::vector<SupportPoint>;
+
+// The native serialized flag identifies a new-island support contact. The
+// absence of this flag is not proof of overhang, stabilization or reinforcement.
+enum class ContactClass : size_t { IslandFlag=0, OtherUnclassified=1 };
+inline ContactClass contact_class(const SupportPoint& p)
+{
+    return p.is_new_island?ContactClass::IslandFlag:ContactClass::OtherUnclassified;
+}
+inline std::array<size_t,2> contact_class_counts(const SupportPoints& points)
+{
+    std::array<size_t,2> counts{};
+    for(const auto& p:points)++counts[size_t(contact_class(p))];
+    return counts;
+}
 
 }} // namespace Slic3r::sla
 

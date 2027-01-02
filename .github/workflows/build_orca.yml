@@ -519,12 +519,60 @@ jobs:
           .\build_win.bat -s --tests -i --arch ${{ inputs.arch }} --build-dir $env:BUILD_DIR --deps-dir $deps @flags
         shell: pwsh
 
+      - name: Run native SLA support regression tests (Windows x64)
+        if: runner.os == 'Windows' && inputs.arch == 'x64' && github.repository == 'yinq83583-prog/0001'
+        working-directory: ${{ github.workspace }}
+        shell: pwsh
+        run: |
+          $testRoot = Join-Path $env:BUILD_DIR 'tests/libslic3r'
+          $testExe = @(Get-ChildItem -LiteralPath $testRoot -Filter libslic3r_tests.exe -File -Recurse)
+          if ($testExe.Count -ne 1) {
+            throw "Expected one libslic3r_tests.exe, found $($testExe.Count)"
+          }
+          $exe = $testExe[0]
+          Push-Location -LiteralPath $exe.DirectoryName
+          try {
+            & $exe.FullName '[Model][SLA]'
+            if ($LASTEXITCODE -ne 0) {
+              throw "SLA model regression tests failed (exit code $LASTEXITCODE)"
+            }
+          } finally {
+            Pop-Location
+          }
+
       - name: Build system preset cache (Windows)
         if: runner.os == 'Windows'
         shell: cmd
         # Shipped into both the already-installed tree (portable zip, MSIX) and
         # the checkout cpack re-installs from when it builds the NSIS installer.
         run: scripts\build_preset_cache.bat --prune-source "%BUILD_DIR%" "resources\profiles" "%BUILD_DIR%\OrcaSlicer\resources\profiles"
+
+      - name: Verify packaged Simplified Chinese resin UI catalog (Windows x64)
+        if: runner.os == 'Windows' && inputs.arch == 'x64' && github.repository == 'yinq83583-prog/0001'
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          $catalog = Join-Path $env:BUILD_DIR 'OrcaSlicer/resources/i18n/zh_CN/OrcaSlicer.mo'
+          if (-not (Test-Path -LiteralPath $catalog -PathType Leaf)) { throw "Missing installed zh_CN catalog: $catalog" }
+          python scripts/check_resin_zh_catalog.py $catalog
+          if ($LASTEXITCODE -ne 0) { throw "Installed zh_CN resin catalog regression failed" }
+
+      - name: Exercise actual FDM and SLA/LCD GUI workspaces (Windows x64)
+        if: runner.os == 'Windows' && inputs.arch == 'x64' && github.repository == 'yinq83583-prog/0001'
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          $gui = Join-Path $env:BUILD_DIR 'OrcaSlicer/orca-slicer.exe'
+          & .\scripts\test_workspace_gui_windows.ps1 -Exe $gui
+
+      - name: Retain actual native resin GUI screenshots
+        if: always() && runner.os == 'Windows' && inputs.arch == 'x64' && github.repository == 'yinq83583-prog/0001'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ github.sha }}-native-resin-ui-screenshots
+          path: ${{ runner.temp }}/entropy-workspace-*/workspace-ui-*.png
+          retention-days: 14
+          if-no-files-found: warn
 
       # Taken after the build because the token lasts an hour, which covers signing, the installer
       # build and the checks.

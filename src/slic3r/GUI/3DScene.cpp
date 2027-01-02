@@ -1478,7 +1478,7 @@ bool GLVolumeCollection::check_outside_state(const BuildVolume &build_volume, Mo
     std::vector<std::vector<BedExcludeRegion>> exclusion_regions;
     // Legacy bed-exclude areas retain Orca's existing 2D presentation. The
     // per-extruder 3D state is needed only after collision volumes are enabled.
-    if (has_bed_exclude_volumes(*plater_config)) {
+    if (GUI::wxGetApp().plater()->printer_technology() == ptFFF && plater_config && has_bed_exclude_volumes(*plater_config)) {
         exclusion_regions = get_bed_excluded_regions_by_extruder(*plater_config);
         // The native BuildVolume path below already presents the shared legacy
         // area. Merge only opt-in collision volumes into nozzle-specific state.

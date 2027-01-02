@@ -446,6 +446,8 @@ enum SLADisplayOrientation {
     sladoPortrait
 };
 
+enum SLASupportTreeType { slastDefault, slastBranching };
+
 enum SLAPillarConnectionMode {
     slapcmZigZag,
     slapcmCross,
@@ -816,6 +818,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamPosition)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamScarfType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLADisplayOrientation)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLAPillarConnectionMode)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLASupportTreeType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TimelapseType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BedType)
@@ -2224,9 +2227,29 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInt,  faded_layers))/*= 10*/
 
     ((ConfigOptionFloat, slice_closing_radius))
+    ((ConfigOptionEnum<SlicingMode>, slicing_mode))
 
     // Enabling or disabling support creation
     ((ConfigOptionBool,  supports_enable))
+    ((ConfigOptionEnum<SLASupportTreeType>, support_tree_type))
+    ((ConfigOptionFloat, support_max_weight_on_model))
+    ((ConfigOptionFloat, branchingsupport_head_front_diameter))
+    ((ConfigOptionFloat, branchingsupport_head_penetration))
+    ((ConfigOptionFloat, branchingsupport_head_width))
+    ((ConfigOptionFloat, branchingsupport_pillar_diameter))
+    ((ConfigOptionPercent, branchingsupport_small_pillar_diameter_percent))
+    ((ConfigOptionInt, branchingsupport_max_bridges_on_pillar))
+    ((ConfigOptionEnum<SLAPillarConnectionMode>, branchingsupport_pillar_connection_mode))
+    ((ConfigOptionBool, branchingsupport_buildplate_only))
+    ((ConfigOptionFloat, branchingsupport_max_weight_on_model))
+    ((ConfigOptionFloat, branchingsupport_pillar_widening_factor))
+    ((ConfigOptionFloat, branchingsupport_base_diameter))
+    ((ConfigOptionFloat, branchingsupport_base_height))
+    ((ConfigOptionFloat, branchingsupport_base_safety_distance))
+    ((ConfigOptionFloat, branchingsupport_critical_angle))
+    ((ConfigOptionFloat, branchingsupport_max_bridge_length))
+    ((ConfigOptionFloat, branchingsupport_max_pillar_link_distance))
+    ((ConfigOptionFloat, branchingsupport_object_elevation))
 
     // Diameter in mm of the pointing side of the head.
     ((ConfigOptionFloat, support_head_front_diameter))/*= 0.2*/
@@ -2249,6 +2272,20 @@ PRINT_CONFIG_CLASS_DEFINE(
 
     // How the pillars are bridged together
     ((ConfigOptionEnum<SLAPillarConnectionMode>, support_pillar_connection_mode))
+    // Opt-in diameter multiplier for generated straight crossbraces only.
+    ((ConfigOptionInt, support_crossbrace_diameter_percent))
+    ((ConfigOptionInt, support_native_pillar_style))
+    ((ConfigOptionInt, support_native_head_shape))
+    // Versioned, object-local geometry-keyed crossbrace diameter overrides.
+    ((ConfigOptionString, support_crossbrace_width_overrides))
+    // Versioned explicit redundant automatic crossbrace removals.
+    ((ConfigOptionString, support_crossbrace_suppressions))
+    // Versioned manual brace requests connecting two generated pillars.
+    ((ConfigOptionString, support_manual_crossbrace_links))
+    ((ConfigOptionString, support_manual_mini_links))
+    ((ConfigOptionString, support_cross_mini_identity))
+    ((ConfigOptionString, support_cross_mini_links))
+    ((ConfigOptionString, support_manual_head_widths))
 
     // Generate only ground facing supports
     ((ConfigOptionBool, support_buildplate_only))
@@ -2282,6 +2319,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat, support_object_elevation))/*= 5.0*/
 
     /////// Following options influence automatic support points placement:
+    ((ConfigOptionBool, support_enforcers_only))
     ((ConfigOptionInt, support_points_density_relative))
     ((ConfigOptionFloat, support_points_minimal_distance))
 
@@ -2344,6 +2382,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     // /////////////////////////////////////////////////////////////////////////
 
     ((ConfigOptionBool, hollowing_enable))
+    ((ConfigOptionBool, hollowing_keep_largest_cavity))
+    ((ConfigOptionBool, hollowing_lattice_enable))
+    ((ConfigOptionFloat, hollowing_lattice_pitch))
+    ((ConfigOptionFloat, hollowing_lattice_width))
 
     // The minimum thickness of the model walls to maintain. Note that the
     // resulting walls may be thicker due to smoothing out fine cavities where
@@ -2357,7 +2399,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat, hollowing_closing_distance))
 )
 
-enum SLAMaterialSpeed { slamsSlow, slamsFast };
+enum SLAMaterialSpeed { slamsSlow, slamsFast, slamsHighViscosity };
 
 PRINT_CONFIG_CLASS_DEFINE(
     SLAMaterialConfig,
@@ -2367,6 +2409,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,                       bottle_volume))
     ((ConfigOptionFloat,                       bottle_weight))
     ((ConfigOptionFloat,                       material_density))
+    ((ConfigOptionInt,                         zcorrection_layers))
     ((ConfigOptionFloat,                       exposure_time))
     ((ConfigOptionFloat,                       initial_exposure_time))
     ((ConfigOptionFloats,                      material_correction))
@@ -2383,6 +2426,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPoints,                     printable_area))
     ((ConfigOptionFloat,                      printable_height))
     ((ConfigOptionFloat,                      display_width))
+    ((ConfigOptionString,                     sla_archive_format))
+    ((ConfigOptionFloat,                      sla_output_precision))
     ((ConfigOptionFloat,                      display_height))
     ((ConfigOptionInt,                        display_pixels_x))
     ((ConfigOptionInt,                        display_pixels_y))
@@ -2399,6 +2444,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,                      gamma_correction))
     ((ConfigOptionFloat,                      fast_tilt_time))
     ((ConfigOptionFloat,                      slow_tilt_time))
+    ((ConfigOptionFloat,                      high_viscosity_tilt_time))
     ((ConfigOptionFloat,                      area_fill))
     ((ConfigOptionFloat,                      min_exposure_time))
     ((ConfigOptionFloat,                      max_exposure_time))

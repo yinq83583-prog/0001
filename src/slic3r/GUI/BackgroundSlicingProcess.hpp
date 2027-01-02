@@ -201,7 +201,14 @@ public:
     // and it does not account for the OctoPrint scheduling.
     //BBS: improve the finished logic, also judge the m_gcode_result
     //bool    finished() const { return m_print->finished(); }
-    bool    finished() const { return m_print->finished() && !m_gcode_result->moves.empty(); }
+    bool    finished() const {
+        return m_print && m_print->finished() &&
+               (m_print == m_sla_print || (m_gcode_result && !m_gcode_result->moves.empty()));
+    }
+
+    // UI snapshots only: never read the archive while the worker mutates it.
+    std::vector<double> sla_exposure_layer_heights();
+    sla::EncodedRaster sla_exposure_layer(size_t index);
     bool    is_internal_cancelled() { return m_internal_cancelled; }
 
     //BBS: add Plater to friend class

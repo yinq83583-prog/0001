@@ -88,6 +88,10 @@ GLGizmoBrimEars::GLGizmoBrimEars(GLCanvas3D &parent, const std::string &icon_fil
 
 bool GLGizmoBrimEars::on_init()
 {
+    // This tool is constructed together with the generic 3D gizmos, even
+    // when the first OpenGL frame is already in the SLA/LCD workspace.
+    const auto* bundle = wxGetApp().preset_bundle;
+    m_radius_needs_fff_config = !bundle || bundle->printers.get_edited_preset().printer_technology() != ptFFF;
     m_new_point_head_radius = get_brim_default_radius();
 
     m_shortcut = Shortcut::GizmoBrimEars;
@@ -836,6 +840,9 @@ void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limi
 
 bool GLGizmoBrimEars::on_is_activable() const
 {
+    const auto* bundle = wxGetApp().preset_bundle;
+    if (!bundle || bundle->printers.get_edited_preset().printer_technology() != ptFFF)
+        return false;
     const Selection &selection = m_parent.get_selection();
 
     if (!selection.is_single_full_instance()) return false;
@@ -880,6 +887,12 @@ void GLGizmoBrimEars::on_set_state()
     if (m_state == m_old_state) return;
 
     if (m_state == On && m_old_state != On) {
+        // If the gizmos were first created in SLA, resolve the real FDM
+        // nozzle/line width only now, when this FDM tool is opened.
+        if (m_radius_needs_fff_config) {
+            m_new_point_head_radius = get_brim_default_radius();
+            m_radius_needs_fff_config = false;
+        }
         // the gizmo was just turned on
         wxGetApp().plater()->enter_gizmos_stack();
         first_layer_slicer();
@@ -1166,12 +1179,22 @@ void GLGizmoBrimEars::reset_all_pick() { std::map<GLVolume *, std::shared_ptr<Pi
 
 float GLGizmoBrimEars::get_brim_default_radius() const
 {
-    const double              nozzle_diameter = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0);
-    const DynamicPrintConfig &print_cfg = wxGetApp().preset_bundle->prints.get_edited_preset().config;
-    return std::clamp(
-        float(print_cfg.get_abs_value("initial_layer_line_width", nozzle_diameter) * 8.0),
-        BRIM_EAR_RADIUS_MIN,
-        BRIM_EAR_RADIUS_MAX);
+    constexpr float neutral_radius = 3.2f;
+    const auto* bundle = wxGetApp().preset_bundle;
+    if (!bundle) return neutral_radius;
+    const auto& printer = bundle->printers.get_edited_preset();
+    // Resin presets deliberately have no nozzle_diameter. The former
+    // unconditional dereference crashed during lazy GUI initialization.
+    if (printer.printer_technology() != ptFFF)
+        return neutral_radius;
+    const auto* nozzles = printer.config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (!nozzles || nozzles->values.empty() || !std::isfinite(nozzles->values.front()) || nozzles->values.front() <= 0.)
+        return neutral_radius;
+    const auto& print_cfg = bundle->prints.get_edited_preset().config;
+    if (!print_cfg.has("initial_layer_line_width"))
+        return neutral_radius;
+    const float radius = float(print_cfg.get_abs_value("initial_layer_line_width", nozzles->values.front()) * 8.0);
+    return std::isfinite(radius) ? std::clamp(radius, BRIM_EAR_RADIUS_MIN, BRIM_EAR_RADIUS_MAX) : neutral_radius;
 }
 
 ExPolygon GLGizmoBrimEars::make_polygon(BrimPoint point, const Geometry::Transformation &trsf)

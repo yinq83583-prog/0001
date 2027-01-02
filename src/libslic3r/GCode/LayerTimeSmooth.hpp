@@ -48,6 +48,10 @@ struct LayerTimeSmoothReport {
     double max_jump_after = 0.0;
     double effective_layer_ratio = 0.0;
     std::vector<double> scale_profile;
+    double native_roughness_before = 0.0;
+    double native_roughness_after = 0.0;
+    bool native_timing_used = false;
+    bool native_timing_verified = false;
     std::string message;
 };
 
@@ -58,7 +62,15 @@ public:
     // are changed; travel feedrates are restored when modal feed would leak.
     static bool process(std::string& gcode,
                         const LayerTimeSmoothConfig& config,
-                        LayerTimeSmoothReport* report = nullptr);
+                        LayerTimeSmoothReport* report = nullptr,
+                        const std::vector<double>* native_line_times = nullptr);
+
+    // Validate the candidate with the actual native motion-planner timing
+    // from its annotated G-code, then update report comments in place
+    // without inserting/removing lines (preview G-code IDs stay aligned).
+    static bool verify_native_result(std::string& gcode,
+        const std::vector<double>& native_line_times,
+        const LayerTimeSmoothConfig& config, LayerTimeSmoothReport& report);
 };
 
 } // namespace Slic3r::GCodeSmoothing

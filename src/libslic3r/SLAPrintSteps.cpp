@@ -8,10 +8,12 @@
 #include <cmath>
 #include <mutex>
 #include <numeric>
+#include <limits>
 #include <unordered_set>
 
 #include <libslic3r/Exception.hpp>
 #include <libslic3r/SLAPrintSteps.hpp>
+#include <libslic3r/MeshBoolean.hpp>
 #include <libslic3r/TriangleMeshSlicer.hpp>
 
 // Need the cylinder method for the drainholes in hollowing step
@@ -35,6 +37,7 @@
 #include "Point.hpp"
 #include "libslic3r.h"
 #include "SLA/Hollowing.hpp"
+#include "SLA/OfficialCycleEstimate.hpp"
 #include "TriangleMesh.hpp"
 #include "Line.hpp"
 #include "Model.hpp"
@@ -47,6 +50,7 @@
 #include "Polygon.hpp"
 #include "PrintConfig.hpp"
 #include "SLA/IndexedMesh.hpp"
+#include "PNGReadWrite.hpp"
 
 namespace Slic3r::sla { struct Interior; }
 
@@ -160,9 +164,14 @@ void SLAPrint::Steps::hollow_model(SLAPrintObject &po)
     double thickness = po.m_config.hollowing_min_thickness.getFloat();
     double quality  = po.m_config.hollowing_quality.getFloat();
     double closing_d = po.m_config.hollowing_closing_distance.getFloat();
-    sla::HollowingConfig hlwcfg{thickness, quality, closing_d};
+    sla::HollowingConfig hlwcfg{thickness,quality,closing_d,true,po.m_config.hollowing_keep_largest_cavity.value,
+        po.m_config.hollowing_lattice_enable.value,po.m_config.hollowing_lattice_pitch.value,po.m_config.hollowing_lattice_width.value};
 
-    sla::InteriorPtr interior = generate_interior(po.transformed_mesh(), hlwcfg);
+    sla::JobController ctl;
+    ctl.stopcondition = [this]() { return canceled(); };
+    ctl.cancelfn = [this]() { throw_if_canceled(); };
+    sla::InteriorPtr interior = generate_interior(po.transformed_mesh(), hlwcfg, ctl);
+    throw_if_canceled();
 
     if (!interior || sla::get_mesh(*interior).empty())
         BOOST_LOG_TRIVIAL(warning) << "Hollowed interior is empty!";
@@ -304,6 +313,12 @@ static std::vector<bool> create_exclude_mask(
 
         for (const sla::DrainHole &dh : holes) {
             if (dh.failed) continue;
+            if(dh.polygon_sides){
+                if(dh.matches_polygon_wall(tr_center,face_normal)){
+                    exclude_mask[fi]=true;exclude_neighbors(face);
+                }
+                continue;
+            }
 
             Vec3d dhpos = dh.pos.cast<double>();
             Vec3d dhend = dhpos + dh.normal.cast<double>() * dh.height;
@@ -364,138 +379,44 @@ remove_unconnected_vertices(const indexed_triangle_set &its)
 // Drill holes into the hollowed/original mesh.
 void SLAPrint::Steps::drill_holes(SLAPrintObject &po)
 {
-    /*
-    bool needs_drilling = ! po.m_model_object->sla_drain_holes.empty();
-    bool is_hollowed =
-        (po.m_hollowing_data && po.m_hollowing_data->interior &&
-         !sla::get_mesh(*po.m_hollowing_data->interior).empty());
+    const auto holes = po.transformed_drainhole_points();
+    const bool hollowed = po.m_hollowing_data && po.m_hollowing_data->interior &&
+                          !sla::get_mesh(*po.m_hollowing_data->interior).empty();
 
-    if (! is_hollowed && ! needs_drilling) {
-        // In this case we can dump any data that might have been
-        // generated on previous runs.
+    if (!hollowed && holes.empty()) {
         po.m_hollowing_data.reset();
         return;
     }
 
-    if (! po.m_hollowing_data)
+    if (!po.m_hollowing_data)
         po.m_hollowing_data.reset(new SLAPrintObject::HollowingData());
 
-    // Hollowing and/or drilling is active, m_hollowing_data is valid.
+    auto &data = *po.m_hollowing_data;
+    // Never reuse a previously drilled mesh after changing or removing holes.
+    data.hollow_mesh_with_holes = TriangleMesh{};
+    data.hollow_mesh_with_holes_trimmed = TriangleMesh{};
+    TriangleMesh preview = po.transformed_mesh();
+    if (hollowed)
+        sla::hollow_mesh(preview, *data.interior);
 
-    // Regenerate hollowed mesh, even if it was there already. It may contain
-    // holes that are no longer on the frontend.
-    TriangleMesh &hollowed_mesh = po.m_hollowing_data->hollow_mesh_with_holes;
-    hollowed_mesh = po.transformed_mesh();
-    if (is_hollowed)
-        sla::hollow_mesh(hollowed_mesh, *po.m_hollowing_data->interior);
-
-    TriangleMesh &mesh_view = po.m_hollowing_data->hollow_mesh_with_holes_trimmed;
-
-    if (! needs_drilling) {
-        mesh_view = po.transformed_mesh();
-
-        if (is_hollowed)
-            sla::hollow_mesh(mesh_view, *po.m_hollowing_data->interior,
-                             sla::hfRemoveInsideTriangles);
-
-        BOOST_LOG_TRIVIAL(info) << "Drilling skipped (no holes).";
-        return;
-    }
-
-    BOOST_LOG_TRIVIAL(info) << "Drilling drainage holes.";
-    sla::DrainHoles drainholes = po.transformed_drainhole_points();
-
-    auto tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(
-        hollowed_mesh.its.vertices,
-        hollowed_mesh.its.indices
-    );
-
-    std::uniform_real_distribution<float> dist(0., float(EPSILON));
-    auto holes_mesh_cgal = MeshBoolean::cgal::triangle_mesh_to_cgal({}, {});
-    indexed_triangle_set part_to_drill = hollowed_mesh.its;
-
-    bool hole_fail = false;
-    for (size_t i = 0; i < drainholes.size(); ++i) {
-        sla::DrainHole holept = drainholes[i];
-
-        holept.normal += Vec3f{dist(m_rng), dist(m_rng), dist(m_rng)};
-        holept.normal.normalize();
-        holept.pos += Vec3f{dist(m_rng), dist(m_rng), dist(m_rng)};
-        indexed_triangle_set m = holept.to_mesh();
-
-        part_to_drill.indices.clear();
-        auto bb = bounding_box(m);
-        Eigen::AlignedBox<float, 3> ebb{bb.min.cast<float>(),
-                                        bb.max.cast<float>()};
-        //BBS
-        //AABBTreeIndirect::traverse(
-        //            tree,
-        //            AABBTreeIndirect::intersecting(ebb),
-        //            [&part_to_drill, &hollowed_mesh](size_t faceid)
-        //{
-        //    part_to_drill.indices.emplace_back(hollowed_mesh.its.indices[faceid]);
-        //});
-
-        auto cgal_meshpart = MeshBoolean::cgal::triangle_mesh_to_cgal(
-            remove_unconnected_vertices(part_to_drill));
-
-        if (MeshBoolean::cgal::does_self_intersect(*cgal_meshpart)) {
-            BOOST_LOG_TRIVIAL(error) << "Failed to drill hole";
-
-            hole_fail = drainholes[i].failed =
-                    po.model_object()->sla_drain_holes[i].failed = true;
-
-            continue;
-        }
-
-        auto cgal_hole = MeshBoolean::cgal::triangle_mesh_to_cgal(m);
-        MeshBoolean::cgal::plus(*holes_mesh_cgal, *cgal_hole);
-    }
-
-    if (MeshBoolean::cgal::does_self_intersect(*holes_mesh_cgal))
-        throw Slic3r::SlicingError(L("Too many overlapping holes."));
-
-    auto hollowed_mesh_cgal = MeshBoolean::cgal::triangle_mesh_to_cgal(hollowed_mesh);
-
-    if (!MeshBoolean::cgal::does_bound_a_volume(*hollowed_mesh_cgal)) {
-        po.active_step_add_warning(
-            PrintStateBase::WarningLevel::NON_CRITICAL,
-            L("Mesh to be hollowed is not suitable for hollowing (does not "
-              "bound a volume)."));
-    }
-
-    if (!MeshBoolean::cgal::empty(*holes_mesh_cgal)
-        && !MeshBoolean::cgal::does_bound_a_volume(*holes_mesh_cgal)) {
-        po.active_step_add_warning(
-            PrintStateBase::WarningLevel::NON_CRITICAL,
-            L("Unable to drill the current configuration of holes into the "
-              "model."));
-    }
-
+    // This mesh is for the viewport and support ray queries. Printable layers
+    // are calculated independently below, so a Boolean failure cannot silently
+    // omit drain holes from the exported image stack.
     try {
-        if (!MeshBoolean::cgal::empty(*holes_mesh_cgal))
-            MeshBoolean::cgal::minus(*hollowed_mesh_cgal, *holes_mesh_cgal);
-
-        hollowed_mesh = MeshBoolean::cgal::cgal_to_triangle_mesh(*hollowed_mesh_cgal);
-        mesh_view = hollowed_mesh;
-
-        if (is_hollowed) {
-            auto &interior = *po.m_hollowing_data->interior;
-            std::vector<bool> exclude_mask =
-                    create_exclude_mask(mesh_view.its, interior, drainholes);
-
-            sla::remove_inside_triangles(mesh_view, interior, exclude_mask);
+        for (const auto &hole : holes) {
+            throw_if_canceled();
+            MeshBoolean::cgal::minus(preview, TriangleMesh{hole.to_mesh()});
         }
+        throw_if_canceled();
+        if (preview.empty())
+            throw Slic3r::RuntimeError("Empty SLA preview mesh");
+        data.hollow_mesh_with_holes = preview;
+        data.hollow_mesh_with_holes_trimmed = std::move(preview);
     } catch (const Slic3r::RuntimeError &) {
-        throw Slic3r::SlicingError(L(
-            "Drilling holes into the mesh failed. "
-            "This is usually caused by broken model. Try to fix it first."));
+        po.active_step_add_warning(
+            PrintStateBase::WarningLevel::NON_CRITICAL,
+            L("Unable to build the drilled 3D preview. Drain holes will still be applied to the sliced layers."));
     }
-
-    if (hole_fail)
-        po.active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
-                                   L("Failed to drill some holes into the model"));
-     */
 }
 
 // The slicing will be performed on an imaginary 1D grid which starts from
@@ -508,7 +429,9 @@ void SLAPrint::Steps::drill_holes(SLAPrintObject &po)
 // same imaginary grid (the height vector argument to TriangleMeshSlicer).
 void SLAPrint::Steps::slice_model(SLAPrintObject &po)
 {
-    const TriangleMesh &mesh = po.get_mesh_to_slice();
+    // Slice the original shell, then subtract the hollow interior and holes.
+    // The optional Boolean preview must not be sliced again (or be empty).
+    const TriangleMesh &mesh = po.transformed_mesh();
 
     // We need to prepare the slice index...
 
@@ -550,13 +473,13 @@ void SLAPrint::Steps::slice_model(SLAPrintObject &po)
     po.m_model_slices.clear();
     MeshSlicingParamsEx params;
     params.closing_radius = float(po.config().slice_closing_radius.value);
-    //BBS: always regular mode
-    //switch (po.config().slicing_mode.value) {
-    //case SlicingMode::Regular:    params.mode = MeshSlicingParams::SlicingMode::Regular; break;
-    //case SlicingMode::EvenOdd:    params.mode = MeshSlicingParams::SlicingMode::EvenOdd; break;
-    //case SlicingMode::CloseHoles: params.mode = MeshSlicingParams::SlicingMode::Positive; break;
-    //}
-    params.mode = MeshSlicingParams::SlicingMode::Regular;
+    // Restore the native object-level SLA slicing rule from PrusaSlicer.
+    switch (po.config().slicing_mode.value) {
+    case SlicingMode::Regular:    params.mode = MeshSlicingParams::SlicingMode::Regular; break;
+    case SlicingMode::EvenOdd:    params.mode = MeshSlicingParams::SlicingMode::EvenOdd; break;
+    case SlicingMode::CloseHoles: params.mode = MeshSlicingParams::SlicingMode::Positive; break;
+    default: throw SlicingError("Unsupported SLA object slicing mode.");
+    }
     auto  thr        = [this]() { m_print->throw_if_canceled(); };
     auto &slice_grid = po.m_model_height_levels;
     po.m_model_slices = slice_mesh_ex(mesh.its, slice_grid, params, thr);
@@ -580,6 +503,9 @@ void SLAPrint::Steps::slice_model(SLAPrintObject &po)
                            });
     }
 
+    sla::cut_drainholes(po.m_model_slices, slice_grid, 0.f,
+                        po.transformed_drainhole_points(), thr);
+
     auto mit = slindex_it;
     for (size_t id = 0;
          id < po.m_model_slices.size() && mit != po.m_slice_index.end();
@@ -590,10 +516,35 @@ void SLAPrint::Steps::slice_model(SLAPrintObject &po)
     // We apply the printer correction offset here.
     apply_printer_corrections(po, soModel);
 
-    if(po.m_config.supports_enable.getBool() || po.m_config.pad_enable.getBool())
-    {
-        po.m_supportdata.reset(new SLAPrintObject::SupportData(po.get_mesh_to_print()));
+    // PrusaSlicer 2.9.7, SLA/ZCorrection.cpp, AGPL-3.0-or-later:
+    // restrict each model slice to the common material of the requested
+    // preceding physical layers. Retain the first layer and never modify
+    // support or pad slices. Work from immutable uncured sections so that
+    // a two-layer correction never becomes a cumulative intersection.
+    const int correction_layers = m_print->m_material_config.zcorrection_layers.getInt();
+    if (correction_layers < 0)
+        throw SlicingError(L("Z exposure compensation layers cannot be negative."));
+    if (correction_layers > 0 && !po.m_model_slices.empty()) {
+        const auto& original = po.m_model_slices;
+        std::vector<ExPolygons> corrected(original.size());
+        sla::ccr::for_each(size_t(0), original.size(), [&](size_t i) {
+            m_print->throw_if_canceled();
+            ExPolygons section = original[i];
+            const size_t count = std::min(i, size_t(correction_layers));
+            for(size_t k=1; k<=count && !section.empty(); ++k) {
+                if (k % 16 == 0) m_print->throw_if_canceled();
+                section = intersection_ex(section, original[i-k]);
+            }
+            corrected[i] = std::move(section);
+        });
+        m_print->throw_if_canceled();
+        po.m_model_slices.swap(corrected);
     }
+
+    if (po.m_config.supports_enable.getBool() || po.m_config.pad_enable.getBool())
+        po.m_supportdata.reset(new SLAPrintObject::SupportData(po.get_mesh_to_print()));
+    else
+        po.m_supportdata.reset();
 }
 
 // In this step we check the slices, identify island and cover them with
@@ -631,7 +582,7 @@ void SLAPrint::Steps::support_points(SLAPrintObject &po)
         // the density config value is in percents:
         config.density_relative = float(cfg.support_points_density_relative / 100.f);
         config.minimal_distance = float(cfg.support_points_minimal_distance);
-        config.head_diameter    = float(cfg.support_head_front_diameter);
+        config.head_diameter    = float(sla_support_head_front_diameter(cfg));
 
         // scaling for the sub operations
         double d = objectstep_scale * OBJ_STEP_LEVELS[slaposSupportPoints] / 100.0;
@@ -654,6 +605,44 @@ void SLAPrint::Steps::support_points(SLAPrintObject &po)
         const std::vector<sla::SupportPoint>& points = auto_supports.output();
         throw_if_canceled();
         po.m_supportdata->pts = points;
+        // Only automatic contacts are filtered. Slice the actual nonprinting
+        // modifier volumes in the same object frame and physical height grid.
+        bool have_enforcer=false,have_blocker=false;
+        for(const auto* vol:mo.volumes){have_enforcer|=vol->is_support_enforcer();have_blocker|=vol->is_support_blocker();}
+        const bool enforcers_only=cfg.support_enforcers_only.getBool();
+        if(enforcers_only&&!have_enforcer)po.m_supportdata->pts.clear();
+        else if(have_enforcer||have_blocker){
+            MeshSlicingParamsEx mask_params;mask_params.closing_radius=float(cfg.slice_closing_radius.value);
+            mask_params.mode=MeshSlicingParams::SlicingMode::Regular;
+            const auto mask_slices=[&](bool enforce){
+                indexed_triangle_set combined;
+                for(const auto* vol:mo.volumes){
+                    if(enforce?!vol->is_support_enforcer():!vol->is_support_blocker())continue;
+                    if(vol->mesh().empty())continue;
+                    TriangleMesh physical(vol->mesh());physical.transform(po.trafo()*vol->get_matrix(),true);
+                    its_merge(combined,physical.its);
+                }
+                if(combined.empty())return std::vector<ExPolygons>{};
+                auto layers=slice_mesh_ex(combined,heights,mask_params,[this](){throw_if_canceled();});
+                if(layers.size()!=heights.size())throw SlicingError("SLA support region slice grid mismatch.");
+                return layers;
+            };
+            const auto enforcers=mask_slices(true),blockers=mask_slices(false);
+            if(!std::is_sorted(heights.begin(),heights.end()))throw SlicingError("Invalid SLA support region layer grid.");
+            const auto contains=[](const std::vector<ExPolygons>& masks,size_t i,const Point& xy){
+                return i<masks.size()&&std::any_of(masks[i].begin(),masks[i].end(),[&](const auto& poly){return poly.contains(xy,true);});
+            };
+            auto& filtered=po.m_supportdata->pts;
+            filtered.erase(std::remove_if(filtered.begin(),filtered.end(),[&](const auto& point){
+                throw_if_canceled();
+                if(!point.pos.allFinite())throw SlicingError("Invalid automatic SLA support point.");
+                const auto at=std::lower_bound(heights.begin(),heights.end(),point.pos.z());
+                if(at==heights.end())return enforcers_only;
+                const size_t layer=size_t(at-heights.begin());const Point xy(scaled(double(point.pos.x())),scaled(double(point.pos.y())));
+                if(contains(enforcers,layer,xy))return false; // explicit region precedence
+                return enforcers_only||contains(blockers,layer,xy);
+            }),filtered.end());
+        }
 
         BOOST_LOG_TRIVIAL(debug) << "Automatic support points: "
                                  << po.m_supportdata->pts.size();
@@ -686,6 +675,36 @@ void SLAPrint::Steps::support_tree(SLAPrintObject &po)
     }
 
     po.m_supportdata->cfg = make_support_cfg(po.m_config);
+    if(po.m_supportdata->cfg.native_branching_tree){
+        const double width=m_print->m_printer_config.display_width.getFloat();
+        const double height=m_print->m_printer_config.display_height.getFloat();
+        if(!std::isfinite(width)||!std::isfinite(height)||width<=.02||height<=.02||width>1.e5||height>1.e5)
+            throw SlicingError("无效的SLA物理LCD尺寸。");
+        const Point origin=m_print->m_plate_origin;
+        const coord_t margin=scaled<coord_t>(.01),ox=origin.x(),oy=origin.y();
+        const coord_t hx=ox+scaled<coord_t>(width)-margin,hy=oy+scaled<coord_t>(height)-margin;
+        const Points global{Point(ox+margin,oy+margin),Point(hx,oy+margin),Point(hx,hy),Point(ox+margin,hy)};
+        ExPolygons common;bool first=true;
+        for(const auto& inst:po.instances()){
+            throw_if_canceled();
+            Polygon local(global);
+            local.translate(Point(-inst.shift.x(),-inst.shift.y()));
+            local.rotate(-double(inst.rotation));
+            if(po.is_left_handed()){
+                for(auto& pt:local.points)pt.x()=-pt.x();
+                std::reverse(local.points.begin(),local.points.end());
+            }
+            ExPolygons one{ExPolygon(local)};
+            common=first?std::move(one):intersection_ex(common,one);first=false;
+            if(common.empty())break;
+        }
+        if(common.empty())throw SlicingError("分支支撑无法确定所有实例的共同物理LCD床位。");
+        po.m_supportdata->cfg.branching_bed=std::move(common);
+    }
+    for(auto& mini:po.m_supportdata->cfg.manual_mini_supports)mini.upper=po.trafo()*mini.upper;
+    po.m_supportdata->cfg.head_widths_manual_contacts=po.model_object()->sla_points_status==sla::PointsStatus::UserModified;
+    const auto point_transform=po.trafo().cast<float>();
+    for(auto& head:po.m_supportdata->cfg.manual_head_widths)head.contact=(point_transform*head.contact.cast<float>()).cast<double>();
 //    po.m_supportdata->emesh.load_holes(po.transformed_drainhole_points());
 
     // scaling for the sub operations
@@ -781,6 +800,11 @@ void SLAPrint::Steps::slice_supports(SLAPrintObject &po) {
 
         sd->support_slices = sd->support_tree_ptr->slice(
             heights, float(po.config().slice_closing_radius.value));
+        // Keep the configured hole volume clear where an embedded pad or a
+        // support intersects it; use the same coordinates as the model slices.
+        sla::cut_drainholes(sd->support_slices, heights, 0.f,
+                            po.transformed_drainhole_points(),
+                            [this]() { throw_if_canceled(); });
     }
 
     for (size_t i = 0; i < sd->support_slices.size() && i < po.m_slice_index.size(); ++i)
@@ -862,7 +886,7 @@ void SLAPrint::Steps::initialize_printer_input()
 
     size_t mx = 0;
     for(SLAPrintObject * o : m_print->m_objects) {
-        if(auto m = o->get_slice_index().size() > mx) mx = m;
+        mx = std::max(mx, o->get_slice_index().size());
     }
 
     printer_input.reserve(mx);
@@ -870,6 +894,8 @@ void SLAPrint::Steps::initialize_printer_input()
     auto eps = coord_t(SCALED_EPSILON);
 
     for(SLAPrintObject * o : m_print->m_objects) {
+        if (o->get_slice_index().empty())
+            throw Slic3r::SlicingError(L("SLA object has no printable layers."));
         coord_t gndlvl = o->get_slice_index().front().print_level() - ilhs;
 
         for(const SliceRecord& slicerecord : o->get_slice_index()) {
@@ -910,14 +936,150 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
 
     print_statistics.clear();
 
+    // Cross-model links are rebuilt only after every current-plate object's
+    // actual geometry and ordinary supports/pad have completed. Insert their
+    // real closed-solid sections into the same support union used for
+    // statistics, preview and final exposure. Never hide an invalid link.
+    std::vector<std::pair<size_t,size_t>> cross_owners;
+    const auto cross_solids=m_print->cross_mini_plate_solids(&cross_owners);
+    std::vector<ExPolygons> cross_slices;
+    if(!cross_solids.empty()){
+        const double xy_correction=printer_config.absolute_correction.getFloat(),
+            foot_correction=printer_config.elefant_foot_compensation.getFloat(),
+            foot_min_width=printer_config.elefant_foot_min_width.getFloat()*.5;
+        if(!std::isfinite(xy_correction)||std::abs(xy_correction)>1.||
+           !std::isfinite(foot_correction)||foot_correction<0.||foot_correction>1.||
+           !std::isfinite(foot_min_width)||foot_min_width<0.||foot_min_width>20.)
+            throw Slic3r::SlicingError(L("Cross-model support exposure corrections exceed verified limits."));
+        const coord_t xy_offset=scaled<coord_t>(xy_correction);
+        const bool corrected=xy_offset!=0||foot_correction>0.;
+        if(printer_input.empty()||printer_input.size()>12000)
+            throw Slic3r::SlicingError(L("Cross-model support layer count exceeds verified limits."));
+        std::vector<float> levels;levels.reserve(printer_input.size());
+        for(const auto& layer:printer_input){
+            if(layer.slices().empty())throw Slic3r::SlicingError(L("Invalid cross-model support layer grid."));
+            const auto& first=layer.slices().front().get();
+            const double height=first.layer_height(),level=unscaled<double>(layer.level())-height*.5;
+            if(!std::isfinite(height)||height<=0.||!std::isfinite(level)||(!levels.empty()&&level<=levels.back()))
+                throw Slic3r::SlicingError(L("Invalid cross-model support layer grid."));
+            for(const auto& ref:layer.slices()){
+                const auto& rec=ref.get();const auto& front=rec.print_obj()->get_slice_index().front();
+                const double ground=unscaled<double>(front.print_level())-double(front.layer_height());
+                if(std::abs(rec.layer_height()-height)>1.e-5||std::abs(double(rec.slice_level())-ground-level)>.001)
+                    throw Slic3r::SlicingError(L("Cross-model support requires matching physical layer planes."));
+            }
+            levels.push_back(float(level));
+        }
+        cross_slices.resize(levels.size());
+        MeshSlicingParamsEx params;params.closing_radius=0.f;
+        if(cross_owners.size()!=cross_solids.size())throw Slic3r::SlicingError(L("Missing cross-model support layer provenance."));
+        auto overlaps=[](const ExPolygons& a,const ExPolygons& b){
+            if(a.empty()||b.empty())return false;
+            const auto intersection=intersection_ex(a,b);
+            return std::any_of(intersection.begin(),intersection.end(),[](const ExPolygon& p){return area(p)*SCALING_FACTOR*SCALING_FACTOR>1.e-7;});
+        };
+        auto owner_overlap=[&](size_t layer,size_t owner,const ExPolygons& support){
+            if(layer>=printer_input.size())return false;
+            for(const auto& ref:printer_input[layer].slices()){
+                const auto& r=ref.get();
+                if(r.print_obj()->model_object()->id().id==owner&&overlaps(support,get_all_polygons(r,soModel)))return true;
+            }
+            return false;
+        };
+        for(size_t solid_index=0;solid_index<cross_solids.size();++solid_index){
+            const auto& solid=cross_solids[solid_index];const auto& owner=cross_owners[solid_index];
+            throw_if_canceled();
+            const SLAPrintObject *upper_object=nullptr,*lower_object=nullptr;
+            for(const auto* object:m_print->m_objects)if(object&&object->model_object()){
+                if(object->model_object()->id().id==owner.first)upper_object=object;
+                if(object->model_object()->id().id==owner.second)lower_object=object;
+            }
+            if(!upper_object||!lower_object)throw Slic3r::SlicingError(L("Missing cross-model support layer provenance."));
+            auto foot_amount=[&](const SLAPrintObject& object,size_t index){
+                const size_t fade=std::min(object.get_slice_index().size(),size_t(std::max(0,object.config().faded_layers.getInt())));
+                if(!fade||index>=fade)return 0.;
+                const size_t last=std::max(size_t(1),fade-1);
+                return double(last-index)*foot_correction/double(last);
+            };
+            const auto box=solid.bounding_box();
+            const auto first=std::lower_bound(levels.begin(),levels.end(),box.min.z());
+            const auto last=std::upper_bound(first,levels.end(),box.max.z());
+            if(first==last)throw Slic3r::SlicingError(L("Cross-model support has no physical exposure section."));
+            const std::vector<float> heights(first,last);
+            auto slices=slice_mesh_ex(solid.its,heights,params,[this](){throw_if_canceled();});
+            if(slices.size()!=heights.size()||std::none_of(slices.begin(),slices.end(),[](const auto& layer){return !layer.empty();}))
+                throw Slic3r::SlicingError(L("Cross-model support has no physical exposure section."));
+            // Use the same native corrections as ordinary supports, at the
+            // authoritative plate layer index. Distinct owner fades must
+            // agree where this connected support exists.
+            const auto uncorrected=corrected?slices:std::vector<ExPolygons>{};
+            if(corrected){
+                for(size_t i=0;i<slices.size();++i){
+                    throw_if_canceled();if(slices[i].empty())continue;
+                    const size_t layer_index=size_t(first-levels.begin())+i;
+                    const double a=foot_amount(*upper_object,layer_index),b=foot_amount(*lower_object,layer_index);
+                    if(std::abs(a-b)>1.e-7)throw Slic3r::SlicingError(L("Cross-model support owners use different effective elephant-foot corrections."));
+                    if(xy_offset!=0)slices[i]=offset_ex(slices[i],float(xy_offset));
+                    if(a>0.&&!slices[i].empty())slices[i]=elephant_foot_compensation(slices[i],foot_min_width,a);
+                }
+                if(std::none_of(slices.begin(),slices.end(),[](const auto& layer){return !layer.empty();}))
+                    throw Slic3r::SlicingError(L("Exposure correction removed the cross-model support."));
+            }
+            size_t lo=0,hi=slices.size()-1;while(lo<slices.size()&&slices[lo].empty())++lo;while(hi>lo&&slices[hi].empty())--hi;
+            const size_t first_index=size_t(first-levels.begin())+lo,last_index=size_t(first-levels.begin())+hi;
+            // Continuous positive-area intersections on the actual native
+            // exposure grid, with both verified individual model owners.
+            if(lo>=slices.size()||
+               (!owner_overlap(first_index,owner.second,slices[lo])&&
+                (first_index==0||!owner_overlap(first_index-1,owner.second,slices[lo])))||
+               (!owner_overlap(last_index,owner.first,slices[hi])&&
+                !owner_overlap(last_index+1,owner.first,slices[hi])))
+                throw Slic3r::SlicingError(L("Cross-model support does not connect both actual model exposure layers."));
+            for(size_t i=lo+1;i<=hi;++i)if(!overlaps(slices[i-1],slices[i]))
+                throw Slic3r::SlicingError(L("Cross-model support has a disconnected actual exposure layer."));
+            // Geometric clearance before correction is not sufficient.
+            // Check actual corrected exposure polygons against all other
+            // real model instances, ordinary supports/pad and earlier
+            // cross links. A new contact on a linked owner is allowed only
+            // in the immediate intended endpoint region.
+            if(corrected)for(size_t i=lo;i<=hi;++i){
+                throw_if_canceled();const size_t layer_index=size_t(first-levels.begin())+i;
+                if(overlaps(slices[i],cross_slices[layer_index]))
+                    throw Slic3r::SlicingError(L("Corrected cross-model support overlaps another saved support."));
+                for(const auto& ref:printer_input[layer_index].slices()){
+                    const auto& rec=ref.get();const auto model_id=rec.print_obj()->model_object()->id().id;
+                    if(overlaps(slices[i],get_all_polygons(rec,soSupport)))
+                        throw Slic3r::SlicingError(L("Corrected cross-model support overlaps actual ordinary support or pad."));
+                    const auto actual_model=get_all_polygons(rec,soModel);
+                    if(!overlaps(slices[i],actual_model))continue;
+                    if(model_id!=owner.first&&model_id!=owner.second)
+                        throw Slic3r::SlicingError(L("Corrected cross-model support overlaps a third actual model."));
+                    const bool endpoint=model_id==owner.second?(i<=lo+1):(i+1>=hi);
+                    if(!endpoint&&!overlaps(uncorrected[i],actual_model))
+                        throw Slic3r::SlicingError(L("Corrected cross-model support adds an unintended model contact."));
+                }
+            }
+            for(size_t i=0;i<slices.size();++i){
+                auto& layer=cross_slices[size_t(first-levels.begin())+i];
+                for(auto& p:slices[i])layer.emplace_back(std::move(p));
+            }
+        }
+    }
+
     const double area_fill = printer_config.area_fill.getFloat()*0.01;// 0.5 (50%);
     const double fast_tilt = printer_config.fast_tilt_time.getFloat();// 5.0;
     const double slow_tilt = printer_config.slow_tilt_time.getFloat();// 8.0;
+    const double high_viscosity_tilt = printer_config.high_viscosity_tilt_time.getFloat();
+    const auto material_speed = material_config.material_print_speed.value;
+    if (!std::isfinite(fast_tilt) || !std::isfinite(slow_tilt) || !std::isfinite(high_viscosity_tilt) ||
+        fast_tilt<0. || slow_tilt<0. || high_viscosity_tilt<0. || !std::isfinite(area_fill) || area_fill<0. || area_fill>1.)
+        throw SlicingError(L("Invalid SLA tilt duration estimate."));
 
     const double init_exp_time = material_config.initial_exposure_time.getFloat();
     const double exp_time      = material_config.exposure_time.getFloat();
 
     const int fade_layers_cnt = m_print->m_default_object_config.faded_layers.getInt();// 10 // [3;20]
+    const auto official=sla::official_sla_cycle_profile(m_print->full_print_config());
 
     const auto width          = scaled<double>(printer_config.display_width.getFloat());
     const auto height         = scaled<double>(printer_config.display_height.getFloat());
@@ -926,15 +1088,13 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
     double supports_volume(0.0);
     double models_volume(0.0);
 
-    double estim_time(0.0);
-    std::vector<double> layers_times;
-    layers_times.reserve(printer_input.size());
+    // Each parallel geometry worker stores its tilt estimate by Z index.
+    std::vector<double> layers_times(printer_input.size(),std::numeric_limits<double>::quiet_NaN());
 
     size_t slow_layers = 0;
     size_t fast_layers = 0;
 
-    const double delta_fade_time = (init_exp_time - exp_time) / (fade_layers_cnt + 1);
-    double fade_layer_time = init_exp_time;
+    const double delta_fade_time = (init_exp_time - exp_time) / (std::max(0,fade_layers_cnt) + 1);
 
     sla::ccr::SpinningMutex mutex;
     using Lock = std::lock_guard<sla::ccr::SpinningMutex>;
@@ -942,11 +1102,11 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
     // Going to parallel:
     auto printlayerfn = [this,
             // functions and read only vars
-            area_fill, display_area, exp_time, init_exp_time, fast_tilt, slow_tilt, delta_fade_time,
+            area_fill, display_area, fast_tilt, slow_tilt, high_viscosity_tilt, material_speed, official, fade_layers_cnt,
 
             // write vars
-            &mutex, &models_volume, &supports_volume, &estim_time, &slow_layers,
-            &fast_layers, &fade_layer_time, &layers_times](size_t sliced_layer_cnt)
+            &mutex, &models_volume, &supports_volume, &slow_layers,
+            &fast_layers, &layers_times, &cross_slices](size_t sliced_layer_cnt)
     {
         PrintLayer &layer = m_print->m_printer_input[sliced_layer_cnt];
 
@@ -991,6 +1151,9 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
 
         }
 
+        if(!cross_slices.empty())for(const auto& polygon:cross_slices[sliced_layer_cnt])
+            supports_polygons.emplace_back(polygon);
+
         model_polygons = union_ex(model_polygons);
         double layer_model_area = 0;
         for (const ExPolygon& polygon : model_polygons)
@@ -1024,8 +1187,15 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
 
         // Calculation of the slow and fast layers to the future controlling those values on FW
 
-        const bool is_fast_layer = (layer_model_area + layer_support_area) <= display_area*area_fill;
-        const double tilt_time = is_fast_layer ? fast_tilt : slow_tilt;
+        const bool fast_by_area = (layer_model_area + layer_support_area) <= display_area*area_fill;
+        const bool is_fast_layer = official?fast_by_area&&sliced_layer_cnt>=size_t(std::max(0,fade_layers_cnt)+3):fast_by_area;
+        // PrusaSlicer 2.9.7 sla-time-estimates/SLATimeEstimate.cpp legacy non-Prusa approximation (AGPL-3.0-or-later).
+        // It estimates time only; the area flag remains a geometry class, not a selected firmware motion command.
+        const bool forced_slow = material_speed == slamsSlow;
+        const bool high_viscosity = material_speed == slamsHighViscosity;
+        const double tilt_time = forced_slow ? slow_tilt : high_viscosity ? high_viscosity_tilt : is_fast_layer ? fast_tilt : slow_tilt;
+        const double delay = forced_slow ? 3.0 : high_viscosity ? 3.5 : is_fast_layer ? 0.0 : 1.0;
+        const double mechanical_estimate = official?sla::official_sla_mechanical_seconds(*official,is_fast_layer,l_height):tilt_time + delay + 5.0*l_height + 0.12;
 
         { Lock lck(mutex);
             if (is_fast_layer)
@@ -1033,27 +1203,22 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
             else
                 slow_layers++;
 
-            // Calculation of the printing time
-
-            double layer_times = 0.0;
-            if (sliced_layer_cnt < 3)
-                layer_times += init_exp_time;
-            else if (fade_layer_time > exp_time) {
-                fade_layer_time -= delta_fade_time;
-                layer_times += fade_layer_time;
-            }
-            else
-                layer_times += exp_time;
-            layer_times += tilt_time;
-
-            layers_times.push_back(layer_times);
-            estim_time += layer_times;
+            layers_times[sliced_layer_cnt] = mechanical_estimate;
         }
     };
 
     // sequential version for debugging:
     // for(size_t i = 0; i < m_printer_input.size(); ++i) printlayerfn(i);
     sla::ccr::for_each(size_t(0), printer_input.size(), printlayerfn);
+
+    // First three exposures and fading belong to actual Z order, never
+    // to nondeterministic worker completion order.
+    for (size_t i=0; i<layers_times.size(); ++i) {
+        const double exposure = i<3 ? init_exp_time : (init_exp_time>exp_time ?
+            std::max(exp_time,init_exp_time-double(i-2)*delta_fade_time) : exp_time);
+        layers_times[i] += exposure;
+    }
+    const double estim_time = std::accumulate(layers_times.begin(),layers_times.end(),0.);
 
     auto SCALING2 = SCALING_FACTOR * SCALING_FACTOR;
     print_statistics.support_used_material = supports_volume * SCALING2;
@@ -1077,7 +1242,41 @@ void SLAPrint::Steps::merge_slices_and_eval_stats() {
 // Rasterizing the model objects, and their supports
 void SLAPrint::Steps::rasterize()
 {
-    if(canceled() || !m_print->m_printer) return;
+    if (canceled()) return;
+    if (!m_print->m_printer || m_print->m_printer_input.empty() ||
+        std::none_of(m_print->m_printer_input.begin(), m_print->m_printer_input.end(), [](const auto &layer) {
+            return !layer.transformed_slices().empty();
+        }))
+        throw Slic3r::SlicingError(L("SLA rasterization requires a printer and printable layers."));
+
+    // The native rasterizer uses a zero-based physical LCD rectangle.
+    // Refuse to clip actual geometry or create apparently complete black
+    // archives from an oversized/stale FFF platform or off-screen placement.
+    const double display_w=m_print->m_printer_config.display_width.getFloat();
+    const double display_h=m_print->m_printer_config.display_height.getFloat();
+    if(!std::isfinite(display_w) || !std::isfinite(display_h) || display_w<=0. || display_h<=0. ||
+        display_w>1.e5 || display_h>1.e5)
+        throw Slic3r::SlicingError(L("Invalid physical LCD exposure dimensions."));
+    const coord_t max_x=scaled<coord_t>(display_w),max_y=scaled<coord_t>(display_h);
+    const coord_t tolerance=scaled<coord_t>(.01);
+    const Point plate_origin=m_print->m_plate_origin;
+    const Point to_lcd(-plate_origin.x(),-plate_origin.y());
+    for(const auto& layer:m_print->m_printer_input) {
+        for(const auto& poly:layer.transformed_slices()) {
+            if(poly.contour.points.empty())continue;
+            const auto bbox=poly.contour.bounding_box();
+            const Point low=bbox.min+to_lcd,high=bbox.max+to_lcd;
+            if(low.x()<-tolerance || low.y()<-tolerance ||
+                high.x()>max_x+tolerance || high.y()>max_y+tolerance) {
+                BOOST_LOG_TRIVIAL(error)<<"SLA exposure bounds: local geometry "<<unscaled<double>(low.x())<<","<<unscaled<double>(low.y())
+                    <<" to "<<unscaled<double>(high.x())<<","<<unscaled<double>(high.y())
+                    <<" mm; LCD "<<display_w<<" x "<<display_h<<" mm; plate origin "
+                    <<unscaled<double>(plate_origin.x())<<","<<unscaled<double>(plate_origin.y());
+                throw Slic3r::SlicingError(L("SLA model or supports extend outside the LCD exposure area. Reposition the model or check printer dimensions."));
+            }
+        }
+        throw_if_canceled();
+    }
 
     // coefficient to map the rasterization state (0-99) to the allocated
     // portion (slot) of the process state
@@ -1097,14 +1296,20 @@ void SLAPrint::Steps::rasterize()
 
     // procedure to process one height level. This will run in parallel
     auto lvlfn =
-        [this, &slck, increment, &dstatus, &pst]
+        [this, &slck, increment, &dstatus, &pst, to_lcd]
         (sla::RasterBase& raster, size_t idx)
     {
         PrintLayer& printlayer = m_print->m_printer_input[idx];
         if(canceled()) return;
 
-        for (const ExPolygon& poly : printlayer.transformed_slices())
-            raster.draw(poly);
+        for (const ExPolygon& poly : printlayer.transformed_slices()) {
+            if(to_lcd==Point(0,0))raster.draw(poly);
+            else {
+                ExPolygon local=poly;
+                local.translate(to_lcd);
+                raster.draw(local);
+            }
+        }
 
         // Status indication guarded with the spinlock
         {
@@ -1124,6 +1329,22 @@ void SLAPrint::Steps::rasterize()
     // Print all the layers in parallel
     m_print->m_printer->draw_layers(m_print->m_printer_input.size(), lvlfn,
                                     [this]() { return canceled(); }, ex_tbb);
+    throw_if_canceled();
+    if (!m_print->m_printer->has_complete_layers(m_print->m_printer_input.size()))
+        throw Slic3r::SlicingError(L("SLA layer images are incomplete. Slice the entire plate before exporting."));
+    // Having a nonempty PNG buffer does not mean that it exposes any pixels.
+    // Check the actual generated raster bytes, stopping at the first lit
+    // pixel; a fully black stack must never be marked as a completed job.
+    bool lit=false;
+    for(size_t i=0;i<m_print->m_printer_input.size() && !lit;++i) {
+        throw_if_canceled();
+        const auto* layer=m_print->m_printer->layer_view(i);
+        png::ImageGreyscale image{};
+        if(!layer || !png::decode_png(png::ReadBuf{layer->data(),layer->size()},image))
+            throw Slic3r::SlicingError(L("Cannot decode generated LCD exposure image."));
+        lit=std::any_of(image.buf.begin(),image.buf.end(),[](uint8_t px){return px!=0;});
+    }
+    if(!lit)throw Slic3r::SlicingError(L("All generated LCD exposure layers are black. Check the platform and model position."));
 }
 
 std::string SLAPrint::Steps::label(SLAPrintObjectStep step)

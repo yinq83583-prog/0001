@@ -67,6 +67,7 @@ class wxBookCtrlBase;
 class wxProgressDialog;
 
 namespace Slic3r {
+struct SLABorePlacementPlan;
 
 namespace GUI
 {
@@ -159,6 +160,8 @@ class MainFrame : public DPIFrame
     bool     m_mac_fullscreen{false};
 #endif
     bool     m_loaded {false};
+    bool     m_entropy_laser_sla_workspace{false};
+    void refresh_entropy_workspace_actions();
     wxTimer* m_reset_title_text_colour_timer{ nullptr };
     IdleScheduler         m_idle;
     bool                  m_prebuild_started{ false };
@@ -335,6 +338,8 @@ protected:
 #endif
 
 public:
+    // Both resin workspaces share native model/support geometry, but have independent output actions.
+    bool is_entropy_laser_sla_workspace() const;
     MainFrame();
     ~MainFrame();
 #ifdef __APPLE__
@@ -513,6 +518,7 @@ public:
     BBLTopbar*            m_topbar{ nullptr };
     PrintHostQueueDialog* printhost_queue_dlg() { return m_printhost_queue_dlg; }
     Plater*               m_plater { nullptr };
+    std::shared_ptr<SLABorePlacementPlan> m_last_sla_bore_placement;
     // Lazy pages, created once and kept for the frame's life; their panels are reached
     // through LazyInstance's statics, and show_device() only moves pages in and out of the book.
 #ifdef SLIC3R_CAD

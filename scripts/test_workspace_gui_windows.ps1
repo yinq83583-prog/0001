@@ -257,6 +257,7 @@ try {
                 $log -notmatch 'Workspace smoke: separate SLA laser and LCD workspaces preserve native geometry and isolate file actions' -or
                 $log -notmatch 'Workspace smoke: actual six resin ribbon categories and 37 native action glyphs verified' -or
                 $log -notmatch 'Workspace smoke: actual fixed category viewport and separate ordered 37 native icon tiles verified' -or
+                $log -notmatch 'Workspace smoke: native resin ribbon moved beneath main tabs into center viewport and workspace scroll reset verified' -or
                 $log -notmatch 'Workspace smoke: real nine-mode brush parameter diagram changed and cancel preserved settings' -or
                 $log -notmatch 'Workspace smoke: actual precise cut angle diagram changed with native fields' -or
                 $log -notmatch 'Workspace smoke: actual drain profile diagram changed with native diameter depth and tilt' -or

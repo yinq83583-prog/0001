@@ -705,7 +705,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         auto* selector = new wxPanel(this, wxID_ANY);
         selector->SetName("entropy-workspace-selector");
         auto* selector_sizer = new wxBoxSizer(wxHORIZONTAL);
-        auto* workspace = new wxScrolledWindow(this, wxID_ANY,wxDefaultPosition,wxDefaultSize,wxBORDER_NONE);
+        auto* workspace = new wxScrolledWindow(m_plater->resin_toolbar_parent(), wxID_ANY,wxDefaultPosition,wxDefaultSize,wxBORDER_NONE);
         workspace->SetName("entropy-resin-tools");
         workspace->SetScrollRate(0,0);
         workspace->SetMinSize(FromDIP(wxSize(80,102)));
@@ -778,7 +778,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 &&!m_plater->is_export_gcode_scheduled()&&!m_plater->only_gcode_mode()&&!m_plater->using_exported_file()
                 &&m_plater->get_ui_job_worker().is_idle();
         };
-        auto add_workspace = [this,selector,selector_sizer,workspace,can_switch](const wxString& label, const wxString& name, PrinterTechnology target,bool laser) {
+        auto add_workspace = [this,selector,selector_sizer,workspace,category_bar,action_bar,can_switch](const wxString& label, const wxString& name, PrinterTechnology target,bool laser) {
             auto* button = new wxButton(selector, wxID_ANY, label);
             button->SetName(name);
             resin_ui::decorate(button,target==ptFFF?"fdm":laser?"laser":"lcd",18);
@@ -788,7 +788,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 return m_plater&&m_plater->printer_technology()==target&&(target!=ptSLA||m_entropy_laser_sla_workspace==laser);
             };
             button->Bind(wxEVT_UPDATE_UI,[can_switch,active](wxUpdateUIEvent& event){event.Enable(can_switch()&&!active());});
-            button->Bind(wxEVT_BUTTON,[this,target,laser,active,can_switch,selector,workspace](wxCommandEvent&){
+            button->Bind(wxEVT_BUTTON,[this,target,laser,active,can_switch,selector,workspace,category_bar,action_bar](wxCommandEvent&){
                 if(!can_switch()||active()||!can_add_models())return;
                 // Same native resin geometry; switching the output workspace never
                 // changes model/support objects, preset, active plate or slice cache.
@@ -800,7 +800,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     refresh_entropy_workspace_actions();
                     selector->UpdateWindowUI(wxUPDATE_UI_RECURSE);
                     workspace->UpdateWindowUI(wxUPDATE_UI_RECURSE);
-                    resin_ui::layout_workspace_ribbon(workspace);workspace->Scroll(0,0);
+                    resin_ui::layout_workspace_ribbon(workspace);category_bar->Scroll(0,0);action_bar->Scroll(0,0);
                     Layout();
                     return;
                 }
@@ -874,7 +874,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 refresh_entropy_workspace_actions();
                 selector->UpdateWindowUI(wxUPDATE_UI_RECURSE);
                 workspace->UpdateWindowUI(wxUPDATE_UI_RECURSE);
-                resin_ui::layout_workspace_ribbon(workspace);workspace->Scroll(0,0);
+                resin_ui::layout_workspace_ribbon(workspace);category_bar->Scroll(0,0);action_bar->Scroll(0,0);
                 BOOST_LOG_TRIVIAL(info) << "Workspace switch: complete";
             });
         };
@@ -888,7 +888,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const wxString mode=!m_plater||m_plater->printer_technology()!=ptSLA?_L("FDM workspace"):
                 is_entropy_laser_sla_workspace()?_L("SLA laser workspace: geometry and offline planning only"):_L("LCD workspace: raster exposure and printer files");
             const bool resin=m_plater&&m_plater->printer_technology()==ptSLA;
-            if(workspace->IsShown()!=resin){workspace->Show(resin);Layout();}
+            if(workspace->IsShown()!=resin){workspace->Show(resin);workspace->GetParent()->Layout();Layout();}
             if(mode_text->GetLabel()!=mode){mode_text->SetLabel(mode);mode_text->SetToolTip(mode);selector->Layout();}
         });
         selector->SetSizer(selector_sizer);sizer->Add(selector,0,wxEXPAND);
@@ -9107,7 +9107,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         selector->SetBackgroundColour(resin_ui::dark_palette()?wxColour(30,43,58):wxColour(222,234,246));
         auto active_font=group_buttons[ModelTools]->GetFont();active_font.SetWeight(wxFONTWEIGHT_BOLD);group_buttons[ModelTools]->SetFont(active_font);
         resin_ui::layout_workspace_ribbon(workspace);
-        sizer->Add(workspace, 0, wxEXPAND);
+        // Reserve the right-side row below the main navigation, away from the
+        // parameter sidebar, without overlaying the native view or exposure pane.
+        workspace->Show(m_plater->printer_technology()==ptSLA);
+        workspace->GetParent()->GetSizer()->Insert(0,workspace,0,wxEXPAND);
+        workspace->GetParent()->Layout();
     }
 
     sizer->Add(m_main_sizer, 1, wxEXPAND);

@@ -465,7 +465,7 @@ static void entropy_capture_gui_fixture(wxWindow* window,const char* label)
         // The ribbon can intentionally be horizontally scrolled or extend
         // beyond a small desktop. Capture its actual visible pixels only.
         const bool ribbon_capture=window->GetName()=="entropy-resin-tools";
-        const bool main_capture=std::string_view(label)=="lcd-workspace"||std::string_view(label)=="sla-workspace"||std::string_view(label)=="resin-tools-collapsed";
+        const bool main_capture=std::string_view(label)=="lcd-workspace"||std::string_view(label)=="sla-workspace"||std::string_view(label)=="resin-tools-collapsed"||std::string_view(label)=="resin-prepare-workspace";
         if(area.width<100||area.height<min_height||double(area.width)*area.height<((ribbon_capture||main_capture)?.55:.96)*double(original.width)*original.height)return;
         wxScreenDC screen;wxBitmap bitmap(area.width,area.height,24);wxMemoryDC dc(bitmap);
         const bool copied=screen.IsOk()&&dc.Blit(0,0,area.width,area.height,&screen,area.x,area.y);
@@ -1480,6 +1480,22 @@ void GUI_App::post_init()
                 BOOST_LOG_TRIVIAL(error) << "Workspace smoke: FAIL technology mismatch";
                 timer->Stop();
                 return;
+            }
+            if (*count < 4) {
+                auto* ribbon=wxWindow::FindWindowByName("entropy-resin-tools",mainframe);
+                auto* mode_status=wxWindow::FindWindowByName("entropy-workspace-mode-status",mainframe);
+                if(mode_status)mode_status->UpdateWindowUI();
+                if(!ribbon||ribbon->GetParent()!=plater_->resin_toolbar_parent()||ribbon->IsShown()!=(*expected==ptSLA)){
+                    BOOST_LOG_TRIVIAL(error)<<"Workspace smoke: FAIL resin toolbar remained above the sidebar or occupied FDM space";
+                    timer->Stop();return;
+                }
+                if(*count==2&&*expected==ptSLA&&plater_->is_view3D_shown()){
+                    auto* center=plater_->resin_toolbar_parent();center->Layout();
+                    if(ribbon->GetPosition().y!=0||ribbon->GetSize().x!=center->GetClientSize().x){
+                        BOOST_LOG_TRIVIAL(error)<<"Workspace smoke: FAIL native Prepare ribbon not docked to center viewport";timer->Stop();return;
+                    }
+                    entropy_capture_gui_fixture(mainframe,"resin-prepare-workspace");
+                }
             }
             if (*count == 4) {
                 if (!*two_plates) {
@@ -10224,6 +10240,22 @@ void GUI_App::post_init()
                         auto* nav=wxWindow::FindWindowByName("entropy-resin-category-bar",mainframe);
                         auto* action_strip=wxWindow::FindWindowByName("entropy-resin-action-bar",mainframe);
                         if(!ribbon_root||!nav||!action_strip||nav->GetParent()!=ribbon_root||action_strip->GetParent()!=ribbon_root)throw std::runtime_error("Resin workflow navigation and action strip must have separate native viewports");
+                        auto* viewport=plater_->resin_toolbar_parent();
+                        auto* viewport_layout=viewport->GetSizer();
+                        auto verify_position=[&]{
+                            viewport->Layout();
+                            const auto rr=ribbon_root->GetScreenRect(),vr=viewport->GetScreenRect();
+                            const int tolerance=viewport->FromDIP(2);
+                            auto* top_item=viewport_layout->GetItem(size_t(0));
+                            auto* body_item=viewport_layout->GetItem(size_t(1));
+                            if(ribbon_root->GetParent()!=viewport||!ribbon_root->IsShownOnScreen()||
+                               !top_item||top_item->GetWindow()!=ribbon_root||!body_item||!body_item->IsSizer()||
+                               std::abs(rr.x-vr.x)>tolerance||std::abs(rr.y-vr.y)>tolerance||
+                               std::abs(rr.width-viewport->GetClientSize().x)>tolerance||
+                               body_item->GetRect().y<ribbon_root->GetRect().GetBottom()+1)
+                                throw std::runtime_error("Resin ribbon must occupy the top of the native center viewport, not the sidebar or canvas");
+                        };
+                        verify_position();
                         const std::map<std::string,std::vector<std::string>> expected_order={
                             {"model",{"entropy-sla-mesh-repair","entropy-sla-orientation-advice","entropy-sla-precise-cut","entropy-sla-solid-boolean","entropy-sla-slice-mode"}},
                             {"hollow",{"entropy-sla-hollow-action","entropy-sla-main-cavity","entropy-sla-hollow-inspect","entropy-sla-drain-holes","entropy-sla-drain-plugs","entropy-sla-toggle-pad"}},
@@ -10270,17 +10302,35 @@ void GUI_App::post_init()
                         }
                         if(visual_tools!=37)throw std::runtime_error("Native resin tool registry count changed");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual fixed category viewport and separate ordered 37 native icon tiles verified";
-                        switch_resin_workspace(false);verify_visibility(false);entropy_capture_gui_fixture(ribbon_root,"lcd-output-ribbon");entropy_capture_gui_fixture(mainframe,"lcd-workspace");
-                        switch_resin_workspace(true);verify_visibility(true);entropy_capture_gui_fixture(ribbon_root,"sla-output-ribbon");entropy_capture_gui_fixture(mainframe,"sla-workspace");
+                        switch_resin_workspace(false);verify_visibility(false);verify_position();
+                        entropy_capture_gui_fixture(ribbon_root,"lcd-output-ribbon");entropy_capture_gui_fixture(mainframe,"lcd-workspace");
+                        auto* action_scroll=dynamic_cast<wxScrolledWindow*>(action_strip);
+                        auto* nav_scroll=dynamic_cast<wxScrolledWindow*>(nav);
+                        if(!action_scroll||!nav_scroll)throw std::runtime_error("Resin viewport scroll controls are not native");
+                        int sx=0,sy=0,nx=0,ny=0;
+                        nav_scroll->GetViewStart(&nx,&ny);
+                        if(action_scroll->GetVirtualSize().x>action_scroll->GetClientSize().x){
+                            action_scroll->Scroll(999,0);action_scroll->GetViewStart(&sx,&sy);
+                            int after_x=0,after_y=0;nav_scroll->GetViewStart(&after_x,&after_y);
+                            if(sx<=0||after_x!=nx||after_y!=ny)throw std::runtime_error("Narrow resin action strip cannot scroll independently");
+                            entropy_capture_gui_fixture(ribbon_root,"lcd-output-scroll-end");
+                        }
+                        switch_resin_workspace(true);verify_visibility(true);verify_position();
+                        action_scroll->GetViewStart(&sx,&sy);
+                        if(sx!=0)throw std::runtime_error("Resin workspace switch retained hidden output scroll offset");
+                        entropy_capture_gui_fixture(ribbon_root,"sla-output-ribbon");entropy_capture_gui_fixture(mainframe,"sla-workspace");
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: native resin ribbon moved beneath main tabs into center viewport and workspace scroll reset verified";
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual six resin ribbon categories and 37 native action glyphs verified";
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual Chinese six categories and 37 action captions and tooltips verified";
                         auto* collapse=wxWindow::FindWindowByName("entropy-resin-collapse-tools",mainframe);
                         auto* ribbon=wxWindow::FindWindowByName("entropy-resin-tools",mainframe);
                         if(!collapse||!ribbon)throw std::runtime_error("Missing native resin ribbon fold control");
                         const int expanded_height=ribbon->GetMinSize().y;
+                        const int expanded_body_y=viewport_layout->GetItem(size_t(1))->GetRect().y;
                         auto fold_click=[&]{wxCommandEvent e(wxEVT_BUTTON,collapse->GetId());e.SetEventObject(collapse);collapse->GetEventHandler()->ProcessEvent(e);};
                         fold_click();
-                        if(ribbon->GetMinSize().y>=expanded_height)throw std::runtime_error("Native resin ribbon did not reclaim vertical canvas height");
+                        verify_position();
+                        if(ribbon->GetMinSize().y>=expanded_height||viewport_layout->GetItem(size_t(1))->GetRect().y>=expanded_body_y)throw std::runtime_error("Native resin ribbon did not reclaim vertical canvas height");
                         for(const char* name:names){
                             auto* panel=wxWindow::FindWindowByName(wxString("entropy-resin-group-")+wxString::FromUTF8(name),mainframe);
                             if(!panel||panel->IsShown())throw std::runtime_error("Collapsed resin ribbon still shows an action panel");

@@ -7968,6 +7968,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
     main_frame->m_tabpanel->Bind(wxEVT_NOTEBOOK_PAGE_CHANGING, &priv::on_tab_selection_changing, this);
 
     auto* panel_3d = new wxPanel(q);
+    panel_3d->SetName("entropy-plater-main-viewport");
     view3D = new View3D(panel_3d, bed, &model, config, &background_process);
     //BBS: use partplater's gcode
     preview = new Preview(panel_3d, bed, &model, config, &background_process, partplate_list.get_current_slice_result(), [this]() { schedule_background_process(); });
@@ -8029,7 +8030,11 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
     panel_sizer->Add(view3D, 1, wxEXPAND | wxALL, 0);
     panel_sizer->Add(preview, 1, wxEXPAND | wxALL, 0);
     panel_sizer->Add(assemble_view, 1, wxEXPAND | wxALL, 0);
-    panel_3d->SetSizer(panel_sizer);
+    // The resin-only ribbon sits above the active native view inside the AUI center pane.
+    // All original view panels retain the same parent and horizontal view sizer.
+    auto* center_sizer = new wxBoxSizer(wxVERTICAL);
+    center_sizer->Add(panel_sizer, 1, wxEXPAND);
+    panel_3d->SetSizer(center_sizer);
     m_aui_mgr.AddPane(panel_3d, wxAuiPaneInfo().Name("main").CenterPane().PaneBorder(false));
 
     q->Bind(wxEVT_AUI_PANE_CLOSE, [this](wxAuiManagerEvent& evt) {
@@ -19273,6 +19278,8 @@ void Plater::show_collision_volumes(bool show)
 
 bool Plater::is_view3D_overhang_shown() const { return p->is_view3D_overhang_shown(); }
 void Plater::show_view3D_overhang(bool show)  {  p->show_view3D_overhang(show); }
+
+wxWindow* Plater::resin_toolbar_parent() const { return p->view3D->GetParent(); }
 
 bool Plater::is_sidebar_enabled() const { return p->sidebar_layout.is_enabled; }
 void Plater::enable_sidebar(bool enabled) { p->enable_sidebar(enabled); }

@@ -522,6 +522,8 @@ public:
     bool is_view3D_overhang_shown() const;
     void show_view3D_overhang(bool show);
 
+    // Native AUI center viewport shared by Prepare and Preview.
+    wxWindow* resin_toolbar_parent() const;
     bool is_sidebar_enabled() const;
     void enable_sidebar(bool enabled);
     bool is_sidebar_collapsed() const;

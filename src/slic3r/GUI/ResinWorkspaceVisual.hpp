@@ -226,7 +226,7 @@ inline void size_ribbon_action(wxButton* button)
     button->SetBitmapPosition(wxTOP);
     button->SetBitmapMargins(button->FromDIP(2),button->FromDIP(1));
     const auto label=button->GetTextExtent(button->GetLabelText());
-    button->SetMinSize(wxSize(std::max(button->FromDIP(104),label.x+button->FromDIP(18)),button->FromDIP(56)));
+    button->SetMinSize(wxSize(std::max(button->FromDIP(84),label.x+button->FromDIP(18)),button->FromDIP(56)));
 }
 inline void rescale_workspace_ribbon(wxWindow* root)
 {

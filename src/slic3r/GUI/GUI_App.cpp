@@ -1810,7 +1810,7 @@ void GUI_App::post_init()
                                         overlap->GetEventHandler()->ProcessEvent(press);
                                         const auto result=detail->GetValue();
                                         *checked=result.Contains(_L("Layers with positive overlap")+": 0") &&
-                                            result.Contains(_L("Layer-integrated overlap volume")+": 0.000 mm³") &&!peak->IsEnabled();
+                                            result.Contains(_L("Layer-integrated overlap volume")+wxString(L": 0.000 mm³")) &&!peak->IsEnabled();
                                     }else *checked=false;
                                     auto* own=wxWindow::FindWindowByName("entropy-sla-inner-overlap",dialog);
                                     auto* own_peak=wxWindow::FindWindowByName("entropy-sla-inner-overlap-peak",dialog);

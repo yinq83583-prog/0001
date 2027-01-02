@@ -1908,7 +1908,7 @@ bool GLCanvas3D::place_sla_mini_support(const Vec2d& screen)
     if(!sla::parse_mini_support_requests(old?old->value:std::string{},requests)||requests.size()>=64)return false;
     request.upper=po->trafo().inverse()*plan->upper;
     requests.push_back(request);const auto encoded=sla::serialize_mini_support_requests(requests);if(encoded.empty())return false;
-    plater->take_snapshot("Add SLA miniature support");
+    plater->take_snapshot(_u8L("Add SLA miniature support"));
     object->config.set_key_value("support_manual_mini_links",new ConfigOptionString(encoded));
     m_sla_mini_tool=false;
     plater->reslice_SLA_supports(*object);set_as_dirty();return true;
@@ -2227,12 +2227,12 @@ void GLCanvas3D::finish_sla_support_brush(bool commit)
         !po->trafo().matrix().isApprox(stroke.to_print.matrix())) return;
     if (stroke.original_status == sla::PointsStatus::UserModified && object->sla_support_points != stroke.original)
         return;
-    plater->take_snapshot(stroke.mode == 2 ? "Erase SLA support points" :
-        stroke.mode == 3 ? "Place SLA outline support points" : stroke.mode == 4 ? "Fill SLA region support points" :
-        stroke.mode == 5 ? "Fill SLA coplanar support points" :
-        stroke.mode == 6 ? "Fill SLA connected mesh plane support points" :
-        stroke.mode == 7 ? "Fill SLA connected curved patch support points" :
-        stroke.mode == 8 ? "Fill SLA smooth surface wrap support points" : "Paint SLA support points");
+    plater->take_snapshot(stroke.mode == 2 ? _u8L("Erase SLA support points") :
+        stroke.mode == 3 ? _u8L("Place SLA outline support points") : stroke.mode == 4 ? _u8L("Fill SLA region support points") :
+        stroke.mode == 5 ? _u8L("Fill SLA coplanar support points") :
+        stroke.mode == 6 ? _u8L("Fill SLA connected mesh plane support points") :
+        stroke.mode == 7 ? _u8L("Fill SLA connected curved patch support points") :
+        stroke.mode == 8 ? _u8L("Fill SLA smooth surface wrap support points") : _u8L("Paint SLA support points"));
     object->replace_sla_support_points(std::move(stroke.working));
     plater->reslice_SLA_supports(*object);
     if (auto* notifications = wxGetApp().notification_manager())
@@ -2425,7 +2425,7 @@ void GLCanvas3D::edit_sla_points_in_box(const SLAPointBox& box)
         notify(_u8L("The selected support tips already have this diameter."), false);
         return;
     }
-    plater->take_snapshot(resize ? "Box resize SLA support tips" : "Box remove SLA support points");
+    plater->take_snapshot(resize ? _u8L("Box resize SLA support tips") : _u8L("Box remove SLA support points"));
     object->replace_sla_support_points(std::move(remaining));
     plater->reslice_SLA_supports(*object);
     notify(resize ? _u8L("Selected support tip diameters updated. Rebuilding supports once.") :
@@ -6298,8 +6298,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 return;
             points.emplace_back(model_pos.cast<float>(), radius, false);
         }
-        plater->take_snapshot(remove_point ? "Remove SLA support point" :
-                              moved_point ? "Move SLA support point" : "Add SLA support point");
+        plater->take_snapshot(remove_point ? _u8L("Remove SLA support point") :
+                              moved_point ? _u8L("Move SLA support point") : _u8L("Add SLA support point"));
         object->replace_sla_support_points(std::move(points));
         plater->reslice_SLA_supports(*object);
         notify(remove_point ? _u8L("Support point removed. Rebuilding supports.") :
@@ -6390,7 +6390,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 return;
             }
         }
-        plater->take_snapshot("Add SLA drain hole");
+        plater->take_snapshot(_u8L("Add SLA drain hole"));
         object->config.set_key_value("hollowing_enable", new ConfigOptionBool(true));
         object->sla_drain_holes.push_back(*hole);
         plater->reslice_SLA_hollowing(*object);

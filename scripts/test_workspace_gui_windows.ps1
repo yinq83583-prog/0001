@@ -2,7 +2,7 @@ param([Parameter(Mandatory=$true)][string]$Exe)
 $ErrorActionPreference = 'Stop'
 if (-not [Environment]::UserInteractive) {
     Write-Host 'Workspace GUI smoke: NOT RUN (Windows runner has no interactive desktop)'
-    exit 0
+    throw 'Simplified Chinese GUI validation requires an interactive Windows runner'
 }
 if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Missing GUI executable: $Exe" }
 $exePath = (Resolve-Path -LiteralPath $Exe).Path
@@ -468,19 +468,24 @@ try {
                 throw 'Actual SLA import, slicing, preview and LCD export regression was not completed'
             }
             if ($proc.HasExited) { throw "GUI exited after workspace switch: $($proc.ExitCode)" }
-            Write-Host 'Workspace GUI smoke: PASS (four original button callbacks, with event-loop intervals)'
+            if ($log -notmatch 'Workspace smoke: actual Simplified Chinese runtime catalog activated' -or
+                $log -notmatch 'Workspace smoke: actual Chinese six categories and 37 action captions and tooltips verified' -or
+                $log -notmatch 'Workspace smoke: actual Chinese atlas labels and enum/boolean values verified, rows=[1-9][0-9]+' -or
+                $log -notmatch 'Workspace smoke: actual Chinese material and archive choices preserve serialized tokens') {
+                throw 'Required actual Simplified Chinese UI checks did not complete'
+            }
+            Write-Host 'Workspace GUI smoke: PASS (four original button callbacks, with event-loop intervals; Simplified Chinese UI)'
             exit 0
         }
         if ($proc.HasExited) {
             if ($proc.ExitCode -ne 0 -or $started -or $gizmoStarted -or $log -match 'ACCESS_VIOLATION|Exception Code') {
                 throw "GUI crashed during startup, workspace switch or model import: $($proc.ExitCode)"
             }
-            Write-Host "Workspace GUI smoke: NOT RUN (application did not reach its initialized GUI; exit $($proc.ExitCode))"
-            exit 0
+            throw "Actual Simplified Chinese GUI did not reach its initialized state; exit $($proc.ExitCode)"
         }
     }
     if ($started -or $gizmoStarted) { throw 'Actual GUI workspace switch or gizmo initialization timed out after starting' }
-    Write-Host 'Workspace GUI smoke: NOT RUN (interactive/OpenGL startup unavailable or blocked)'
+    throw 'Actual Simplified Chinese GUI did not start before the deadline'
 } finally {
     $diagnostic = Read-WorkspaceLog
     if ($diagnostic) {

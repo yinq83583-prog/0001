@@ -5867,6 +5867,19 @@ void TabPrinter::build_fff()
 
 // Live schematics sit immediately above the existing native editable fields.
 // They read the same preset; they never own or apply a second configuration.
+// The value column is a presentation layer only. Preset serialization and
+// parameter navigation continue to use untranslated stable keys and tokens.
+static wxString resin_localized_preset_value(const ConfigOptionDef* def,const wxString& raw)
+{
+    if(!def)return raw;
+    if(def->type==coBool||def->type==coBools){
+        if(raw=="1"||raw=="true")return _L("Yes");
+        if(raw=="0"||raw=="false")return _L("No");
+    }
+    for(size_t i=0;i<def->enum_values.size()&&i<def->enum_labels.size();++i)
+        if(raw==from_u8(def->enum_values[i]))return _L(def->enum_labels[i]);
+    return raw;
+}
 class ResinPresetVisual final : public wxStaticBitmap {
     std::function<const DynamicPrintConfig*()> config_;
     std::string kind_;
@@ -5889,6 +5902,11 @@ class ResinPresetVisual final : public wxStaticBitmap {
         }
         return from_u8(value->serialize());
     }
+    wxString displayed(const char* key) const {
+        const auto* cfg=config_();
+        const auto* def=cfg&&cfg->def()?cfg->def()->get(key):nullptr;
+        return resin_localized_preset_value(def,raw(key));
+    }
     void update_image(bool force=false) {
         if(!force&&!IsShownOnScreen())return;
         std::string fp=resin_ui::dark_palette()?"dark\n":"light\n";
@@ -5908,7 +5926,7 @@ class ResinPresetVisual final : public wxStaticBitmap {
         auto label=[&](const wxString& v,double x,double y){dc.DrawText(v,px(x),px(y));};
         auto dimension=[&](double x,double y,double xx,double yy){line(x,y,xx,yy,amber);if(x==xx){line(x-3,y,x+3,y,amber);line(x-3,yy,x+3,yy,amber);}else{line(x,y-3,x,y+3,amber);line(xx,yy-3,xx,yy+3,amber);}};
         auto amount=[&](const char* key,const wxString& title,double y,const wxString& unit=wxEmptyString){
-            label(title,110,y);label(raw(key)+unit,110,y+16);
+            label(title,110,y);label(displayed(key)+unit,110,y+16);
         };
         if(kind_=="display"){
             const double w=std::max(.001,number("display_width",130)),h=std::max(.001,number("display_height",130));
@@ -6020,7 +6038,7 @@ class ResinPresetVisual final : public wxStaticBitmap {
         }
         wxString tip=_L("Live preset illustration; edit the native fields below. Schematic only, not actual geometry or calibrated timing.");
         for(const auto& key:keys_){const auto* cfg=config_();const auto* def=cfg&&cfg->def()?cfg->def()->get(key):nullptr;
-            tip+="\n"+(def?_L(from_u8(def->label)):from_u8(key))+": "+raw(key.c_str());
+            tip+="\n"+(def&&!def->label.empty()?_L(def->label):_L("Native parameter"))+": "+displayed(key.c_str());
         }
         SetToolTip(tip);
         dc.SelectObject(wxNullBitmap);SetBitmap(bitmap);Refresh(false);
@@ -6117,8 +6135,8 @@ void resin_ui::show_parameter_atlas(wxWindow* parent)
             if(group.slot>=0)if(const auto* vector=dynamic_cast<const ConfigOptionVectorBase*>(option)){
                 const auto v=vector->vserialize();raw=size_t(group.slot)<v.size()?from_u8(v[size_t(group.slot)]):wxString("-");
             }
-            const long row=values->InsertItem(values->GetItemCount(),def->label.empty()?(key=="faded_layers"?_L("Faded layers"):from_u8(key)):_L(def->label));
-            values->SetItem(row,1,raw);visible_keys.push_back(key);
+            const long row=values->InsertItem(values->GetItemCount(),def->label.empty()?(!def->full_label.empty()?_L(def->full_label):_L("Native parameter")):_L(def->label));
+            values->SetItem(row,1,resin_localized_preset_value(def,raw));visible_keys.push_back(key);
         }
         dlg.Layout();
     };

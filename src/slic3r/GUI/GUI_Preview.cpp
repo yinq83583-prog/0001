@@ -3,6 +3,7 @@
 #include "libslic3r/Layer.hpp"
 #include "IMSlider.hpp"
 #include "GUI_Preview.hpp"
+#include "ResinWorkspaceVisual.hpp"
 #include "GUI_App.hpp"
 #include <wx/slider.h>
 #include <wx/gdicmn.h>
@@ -605,7 +606,7 @@ void Preview::update_sla_island_overlay(size_t layer)
         m_sla_overlay_layer=layer;
     }catch(const std::exception& e){
         m_canvas->set_sla_island_triangles({});m_sla_overlay_layer=size_t(-1);
-        m_sla_island_status->SetLabel(wxString::FromUTF8(e.what()));
+        m_sla_island_status->SetLabel(resin_ui::localize_diagnostic(e.what()));
     }
 }
 

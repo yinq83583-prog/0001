@@ -9258,53 +9258,57 @@ void PrintConfigDef::init_sla_params()
     def->set_default_value(new ConfigOptionFloat(0.001));
 
     def = this->add("display_width", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->sidetext = L("mm");
+    def->label = L("Display width");
+    def->tooltip = L("Physical width of the exposure display.");
     def->min = 1;
     def->set_default_value(new ConfigOptionFloat(120.));
 
     def = this->add("display_height", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->sidetext = L("mm");
+    def->label = L("Display height");
+    def->tooltip = L("Physical height of the exposure display.");
     def->min = 1;
     def->set_default_value(new ConfigOptionFloat(68.));
 
     def = this->add("display_pixels_x", coInt);
-    //def->full_label = L("");
-    def->label = L_CONTEXT("X", "Axis");
-    //def->tooltip = L("");
+    def->sidetext = L("px");
+    def->full_label = L("Display pixels X");
+    def->label = L("Display pixels X");
+    def->tooltip = L("Number of exposure pixels along the display X axis.");
     def->min = 100;
     def->set_default_value(new ConfigOptionInt(2560));
 
     def = this->add("display_pixels_y", coInt);
-    //def->full_label = L("");
-    def->label = L_CONTEXT("Y", "Axis");
-    //def->tooltip = L("");
+    def->sidetext = L("px");
+    def->full_label = L("Display pixels Y");
+    def->label = L("Display pixels Y");
+    def->tooltip = L("Number of exposure pixels along the display Y axis.");
     def->min = 100;
     def->set_default_value(new ConfigOptionInt(1440));
 
     def = this->add("display_mirror_x", coBool);
-    //def->full_label = L("");
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->full_label = L("Mirror X");
+    def->label = L("Mirror X");
+    def->tooltip = L("Mirror the exposure image along the X axis.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("display_mirror_y", coBool);
-    //def->full_label = L("");
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->full_label = L("Mirror Y");
+    def->label = L("Mirror Y");
+    def->tooltip = L("Mirror the exposure image along the Y axis.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("display_orientation", coEnum);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->label = L("Display orientation");
+    def->tooltip = L("Select the orientation of the exposure display.");
     def->enum_keys_map = &ConfigOptionEnum<SLADisplayOrientation>::get_enum_values();
     def->enum_values.push_back("landscape");
     def->enum_values.push_back("portrait");
-    def->enum_labels.push_back(" ");
-    def->enum_labels.push_back(" ");
+    def->enum_labels.push_back(L("Landscape"));
+    def->enum_labels.push_back(L("Portrait"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SLADisplayOrientation>(sladoPortrait));
 
@@ -9342,57 +9346,58 @@ void PrintConfigDef::init_sla_params()
     def->set_default_value(new ConfigOptionFloat(50.));
 
     def = this->add("relative_correction", coFloats);
-    //def->label = L("");
-    //def->full_label = L("");
-    //def->tooltip = L("");
+    def->label = L("Relative correction");
+    def->full_label = L("Relative correction");
+    def->tooltip = L("Relative scale correction factors.");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats( { 1., 1.} ));
 
     def = this->add("relative_correction_x", coFloat);
-    //def->label = L("");
-    //def->full_label = L("");
-    //def->tooltip = L("");
+    def->label = L("X correction");
+    def->full_label = L("X correction");
+    def->tooltip = L("Relative scale factor along the X axis (1 means unchanged).");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1.));
 
     def = this->add("relative_correction_y", coFloat);
-    //def->label = L("");
-    //def->full_label = L("");
-    //def->tooltip = L("");
+    def->label = L("Y correction");
+    def->full_label = L("Y correction");
+    def->tooltip = L("Relative scale factor along the Y axis (1 means unchanged).");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1.));
 
     def = this->add("relative_correction_z", coFloat);
-    //def->label = L("");
-    //def->full_label = L("");
-    //def->tooltip = L("");
+    def->label = L("Z correction");
+    def->full_label = L("Z correction");
+    def->tooltip = L("Relative scale factor along the Z axis (1 means unchanged).");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1.));
 
     def = this->add("absolute_correction", coFloat);
-    //def->label = L("");
-    //def->full_label = L("");
-    //def->tooltip = L("");
+    def->sidetext = L("mm");
+    def->label = L("Absolute correction");
+    def->full_label = L("Absolute correction");
+    def->tooltip = L("Absolute in-plane dimensional correction.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.0));
 
     def = this->add("elefant_foot_min_width", coFloat);
-    //def->label = L("");
+    def->label = L("Elephant foot minimum width");
     //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->tooltip = L("Minimum feature width protected during elephant foot compensation.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.2));
 
     def = this->add("gamma_correction", coFloat);
-    //def->label = L("");
-    //def->full_label = L("");
-    //def->tooltip = L("");
+    def->label = L("Gamma correction");
+    def->full_label = L("Gamma correction");
+    def->tooltip = L("Gamma correction factor for raster exposure.");
     def->min = 0;
     def->max = 1;
     def->mode = comAdvanced;
@@ -9422,14 +9427,14 @@ void PrintConfigDef::init_sla_params()
     def->set_default_value(new ConfigOptionString(""));
 
     def = this->add("material_colour", coString);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->label = L("Resin color");
+    def->tooltip = L("Display color of the resin material.");
     def->gui_type = ConfigOptionDef::GUIType::color;
     def->set_default_value(new ConfigOptionString("#29B2B2"));
 
     def = this->add("material_type", coString);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->label = L("Resin type");
+    def->tooltip = L("Select or enter the resin material type.");
     def->gui_type = ConfigOptionDef::GUIType::f_enum_open;   // TODO: ???
     def->gui_flags = "show_value";
     def->enum_values.push_back("Tough");
@@ -9437,228 +9442,235 @@ void PrintConfigDef::init_sla_params()
     def->enum_values.push_back("Casting");
     def->enum_values.push_back("Dental");
     def->enum_values.push_back("Heat-resistant");
+    def->enum_labels = {L("Tough"), L("Flexible"), L("Casting"), L("Dental"), L("Heat-resistant")};
     def->set_default_value(new ConfigOptionString("Tough"));
 
     def = this->add("initial_layer_height", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Initial layer height");
+    def->tooltip = L("Physical thickness of the initial printed layer.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->set_default_value(new ConfigOptionFloat(0.3));
 
     def = this->add("bottle_volume", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Bottle volume");
+    def->tooltip = L("Nominal volume of a resin bottle.");
+    def->sidetext = L("ml");
     def->min = 50;
     def->set_default_value(new ConfigOptionFloat(1000.0));
 
     def = this->add("bottle_weight", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Bottle weight");
+    def->tooltip = L("Nominal weight of the resin in a bottle.");
+    def->sidetext = L("kg");
     def->min = 0;
     def->set_default_value(new ConfigOptionFloat(1.0));
 
     def = this->add("material_density", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Material density");
+    def->tooltip = L("Density of the resin material.");
+    def->sidetext = L("g/ml");
     def->min = 0;
     def->set_default_value(new ConfigOptionFloat(1.0));
 
     def = this->add("bottle_cost", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->label = L("Bottle cost");
+    def->tooltip = L("Cost per resin bottle in the selected currency.");
     //def->sidetext = "";
     def->min = 0;
     def->set_default_value(new ConfigOptionFloat(0.0));
 
     def = this->add("faded_layers", coInt);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->label = L("Faded layers");
+    def->tooltip = L("Number of layers used to transition from initial exposure to normal exposure.");
     def->min = 3;
     def->max = 20;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(10));
 
     def = this->add("min_exposure_time", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Minimum exposure time");
+    def->tooltip = L("Minimum normal-layer exposure time allowed by the printer profile.");
+    def->sidetext = L("s");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
 
     def = this->add("max_exposure_time", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Maximum exposure time");
+    def->tooltip = L("Maximum normal-layer exposure time allowed by the printer profile.");
+    def->sidetext = L("s");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(100));
 
     def = this->add("exposure_time", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Exposure time");
+    def->tooltip = L("Exposure duration for normal resin layers.");
+    def->sidetext = L("s");
     def->min = 0;
     def->set_default_value(new ConfigOptionFloat(10));
 
     def = this->add("min_initial_exposure_time", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Minimum initial exposure time");
+    def->tooltip = L("Minimum initial-layer exposure time allowed by the printer profile.");
+    def->sidetext = L("s");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
 
     def = this->add("max_initial_exposure_time", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Maximum initial exposure time");
+    def->tooltip = L("Maximum initial-layer exposure time allowed by the printer profile.");
+    def->sidetext = L("s");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(150));
 
     def = this->add("initial_exposure_time", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Initial exposure time");
+    def->tooltip = L("Exposure duration for the initial resin layer.");
+    def->sidetext = L("s");
     def->min = 0;
     def->set_default_value(new ConfigOptionFloat(15));
 
     def = this->add("material_correction", coFloats);
-    //def->full_label = L("");
-    //def->tooltip = L("");
+    def->label = L("Material correction");
+    def->full_label = L("Material correction");
+    def->tooltip = L("Material-specific relative scale correction factors.");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats( { 1., 1., 1. } ));
 
     def = this->add("material_correction_x", coFloat);
-    //def->full_label = L("");
-    //def->tooltip = L("");
+    def->label = L("Material X correction");
+    def->full_label = L("Material X correction");
+    def->tooltip = L("Material-specific X-axis scale correction factor.");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1.));
 
     def = this->add("material_correction_y", coFloat);
-    //def->full_label = L("");
-    //def->tooltip = L("");
+    def->label = L("Material Y correction");
+    def->full_label = L("Material Y correction");
+    def->tooltip = L("Material-specific Y-axis scale correction factor.");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1.));
 
     def = this->add("material_correction_z", coFloat);
-    //def->full_label = L("");
-    //def->tooltip = L("");
+    def->label = L("Material Z correction");
+    def->full_label = L("Material Z correction");
+    def->tooltip = L("Material-specific Z-axis scale correction factor.");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1.));
 
     def = this->add("material_vendor", coString);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->label = L("Resin vendor");
+    def->tooltip = L("Resin material provider.");
     def->set_default_value(new ConfigOptionString());
     def->cli = ConfigOptionDef::nocli;
 
     def = this->add("default_sla_material_profile", coString);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->label = L("Default resin material profile");
+    def->tooltip = L("Default resin material preset reference.");
     def->set_default_value(new ConfigOptionString());
     def->cli = ConfigOptionDef::nocli;
 
     def = this->add("sla_material_settings_id", coString);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->label = L("Resin material preset ID");
+    def->tooltip = L("Identifier of the resin material preset.");
     def->set_default_value(new ConfigOptionString());
     def->cli = ConfigOptionDef::nocli;
 
     def = this->add("default_sla_print_profile", coString);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->label = L("Default resin process profile");
+    def->tooltip = L("Default resin process preset reference.");
     def->set_default_value(new ConfigOptionString());
     def->cli = ConfigOptionDef::nocli;
 
     def = this->add("sla_print_settings_id", coString);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->label = L("Resin process preset ID");
+    def->tooltip = L("Identifier of the resin process preset.");
     def->set_default_value(new ConfigOptionString());
     def->cli = ConfigOptionDef::nocli;
 
     def = this->add("supports_enable", coBool);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
+    def->label = L("Enable resin supports");
+    def->category = L("Supports");
+    def->tooltip = L("Generate native resin supports for the model.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("support_head_front_diameter", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Support tip diameter");
+    def->category = L("Supports");
+    def->tooltip = L("Diameter of the contact tip at the model surface.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.4));
 
     def = this->add("support_head_penetration", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Support head penetration");
+    def->category = L("Supports");
+    def->tooltip = L("Contact tip penetration into the model.");
+    def->sidetext = L("mm");
     def->mode = comAdvanced;
     def->min = 0;
     def->set_default_value(new ConfigOptionFloat(0.2));
 
     def = this->add("support_head_width", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Support head width");
+    def->category = L("Supports");
+    def->tooltip = L("Width of the support contact head.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->max = 20;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1.0));
 
     def = this->add("support_pillar_diameter", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Support pillar diameter");
+    def->category = L("Supports");
+    def->tooltip = L("Nominal diameter of the support pillar.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->max = 15;
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloat(1.0));
 
     def = this->add("support_small_pillar_diameter_percent", coPercent);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Small pillar diameter ratio");
+    def->category = L("Supports");
+    def->tooltip = L("Small pillar diameter as a percentage of the nominal pillar diameter.");
+    def->sidetext = L("%");
     def->min = 1;
     def->max = 100;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionPercent(50));
 
     def = this->add("support_max_bridges_on_pillar", coInt);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->category = L("Supports");
+    def->label = L("Maximum bridges on a pillar");
+    def->tooltip = L("Maximum number of bridges attached to a support pillar.");
     def->min = 0;
     def->max = 50;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(3));
 
     def = this->add("support_pillar_connection_mode", coEnum);
-    //def->label = L("");
-    //def->tooltip = L("");
+    def->category = L("Supports");
+    def->label = L("Pillar connection mode");
+    def->tooltip = L("Select the pattern of links between support pillars.");
     def->enum_keys_map = &ConfigOptionEnum<SLAPillarConnectionMode>::get_enum_values();
     def->enum_values.push_back("zigzag");
     def->enum_values.push_back("cross");
     def->enum_values.push_back("dynamic");
-    def->enum_labels.push_back(" ");
-    def->enum_labels.push_back(" ");
-    def->enum_labels.push_back(" ");
+    def->enum_labels.push_back(L("Zig-Zag"));
+    def->enum_labels.push_back(L("Cross"));
+    def->enum_labels.push_back(L("Dynamic"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SLAPillarConnectionMode>(slapcmDynamic));
 
@@ -9718,83 +9730,83 @@ void PrintConfigDef::init_sla_params()
     def->set_default_value(new ConfigOptionString(""));
 
     def = this->add("support_buildplate_only", coBool);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
+    def->label = L("Support on build plate only");
+    def->category = L("Supports");
+    def->tooltip = L("Generate support anchors only on the build plate.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("support_pillar_widening_factor", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
+    def->label = L("Support pillar widening factor");
+    def->category = L("Supports");
+    def->tooltip = L("Widening factor for pillars when the native support algorithm requires it.");
     def->min = 0;
     def->max = 1;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.0));
 
     def = this->add("support_base_diameter", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Support base diameter");
+    def->category = L("Supports");
+    def->tooltip = L("Nominal diameter of the support base.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->max = 30;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(4.0));
 
     def = this->add("support_base_height", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Support base height");
+    def->category = L("Supports");
+    def->tooltip = L("Nominal height of the support base.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1.0));
 
     def = this->add("support_base_safety_distance", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Support base safety distance");
+    def->category = L("Supports");
+    def->tooltip = L("Minimum clearance between support bases and the model.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->max = 10;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1));
 
     def = this->add("support_critical_angle", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Critical angle");
+    def->category = L("Supports");
+    def->tooltip = L("Critical angle used when planning native supports.");
+    def->sidetext = L("°");
     def->min = 0;
     def->max = 90;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(45));
 
     def = this->add("support_max_bridge_length", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Maximum bridge length");
+    def->category = L("Supports");
+    def->tooltip = L("Maximum length of a support connection bridge.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(15.0));
 
     def = this->add("support_max_pillar_link_distance", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Maximum pillar link distance");
+    def->category = L("Supports");
+    def->tooltip = L("Maximum allowed distance for automatically linking pillars; zero disables such links.");
+    def->sidetext = L("mm");
     def->min = 0;   // 0 means no linking
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(10.0));
 
     def = this->add("support_object_elevation", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Object elevation");
+    def->category = L("Supports");
+    def->tooltip = L("Height of the model above the build plate when using lifted supports.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->max = 150; // This is the max height of print on SL1
     def->mode = comAdvanced;
@@ -9938,132 +9950,132 @@ void PrintConfigDef::init_sla_params()
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("support_points_density_relative", coInt);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Support points density");
+    def->category = L("Supports");
+    def->tooltip = L("Relative density of automatic support contacts.");
+    def->sidetext = L("%");
     def->min = 0;
     def->set_default_value(new ConfigOptionInt(100));
 
     def = this->add("support_points_minimal_distance", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
+    def->label = L("Minimum distance between support points");
+    def->category = L("Supports");
+    def->tooltip = L("Minimum distance between automatically placed support contacts.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->set_default_value(new ConfigOptionFloat(1.));
 
     def = this->add("pad_enable", coBool);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
+    def->label = L("Enable resin pad");
+    def->category = L("Pad");
+    def->tooltip = L("Enable the native resin pad.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("pad_wall_thickness", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Pad wall thickness");
+    def->category = L("Pad");
+    def->tooltip = L("Thickness of the pad wall.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->max = 30;
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloat(2.0));
 
     def = this->add("pad_wall_height", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->category = L("");
-    //def->sidetext = "";
+    def->label = L("Pad wall height");
+    def->tooltip = L("Height of the pad wall.");
+    def->category = L("Pad");
+    def->sidetext = L("mm");
     def->min = 0;
     def->max = 30;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.));
 
     def = this->add("pad_brim_size", coFloat);
-    //def->label = L("");
-    //def->tooltip = L("");
-    //def->category = L("");
-    //def->sidetext = "";
+    def->label = L("Pad brim size");
+    def->tooltip = L("Size of the pad brim extension.");
+    def->category = L("Pad");
+    def->sidetext = L("mm");
     def->min = 0;
     def->max = 30;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1.6));
 
     def = this->add("pad_max_merge_distance", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Pad maximum merge distance");
+    def->category = L("Pad");
+    def->tooltip = L("Maximum gap for merging neighboring pad regions.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(50.0));
 
     def = this->add("pad_wall_slope", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Pad wall slope");
+    def->category = L("Pad");
+    def->tooltip = L("Slope angle of the pad wall.");
+    def->sidetext = L("°");
     def->min = 45;
     def->max = 90;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(90.0));
 
     def = this->add("pad_around_object", coBool);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
+    def->label = L("Pad around object");
+    def->category = L("Pad");
+    def->tooltip = L("Generate a pad around the model rather than lifting it above the pad.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("pad_around_object_everywhere", coBool);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
+    def->label = L("Pad around all objects");
+    def->category = L("Pad");
+    def->tooltip = L("Apply the around-object pad option to all applicable objects.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("pad_object_gap", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Pad to object gap");
+    def->category = L("Pad");
+    def->tooltip = L("Gap between the surrounding pad and the model.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->max = 10;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1));
 
     def = this->add("pad_object_connector_stride", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Pad connector spacing");
+    def->category = L("Pad");
+    def->tooltip = L("Spacing of the connectors between the pad and the model.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(10));
 
     def = this->add("pad_object_connector_width", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Pad connector width");
+    def->category = L("Pad");
+    def->tooltip = L("Width of the connectors between the pad and the model.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.5));
 
     def = this->add("pad_object_connector_penetration", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Pad connector penetration");
+    def->category = L("Pad");
+    def->tooltip = L("Penetration depth of the pad connectors into the model.");
+    def->sidetext = L("mm");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.3));
 
     def = this->add("hollowing_enable", coBool);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
+    def->label = L("Enable resin hollowing");
+    def->category = L("Hollowing");
+    def->tooltip = L("Hollow the resin model using its configured wall parameters.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -10088,28 +10100,28 @@ void PrintConfigDef::init_sla_params()
     def->set_default_value(new ConfigOptionFloat(1.5));
 
     def = this->add("hollowing_min_thickness", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
-    //def->sidetext = "";
+    def->label = L("Minimum wall thickness");
+    def->category = L("Hollowing");
+    def->tooltip = L("Minimum wall thickness for the hollowed model.");
+    def->sidetext = L("mm");
     def->min = 1;
     def->max = 10;
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloat(3.));
 
     def = this->add("hollowing_quality", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
+    def->label = L("Hollowing quality");
+    def->category = L("Hollowing");
+    def->tooltip = L("Quality of the geometric hollowing calculation; higher precision may take longer.");
     def->min = 0;
     def->max = 1;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.5));
 
     def = this->add("hollowing_closing_distance", coFloat);
-    //def->label = L("");
-    //def->category = L("");
-    //def->tooltip = L("");
+    def->label = L("Closing distance");
+    def->category = L("Hollowing");
+    def->tooltip = L("Distance used to close small gaps during hollowing.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 10;
@@ -10159,7 +10171,7 @@ void PrintConfigDef::init_sla_params()
     def->mode=comAdvanced;
     def->enum_keys_map=&official_sla_Tower;
     def->enum_values={"layer1","layer2","layer3","layer4","layer5","layer8","layer11","layer14","layer18","layer22","layer24"};
-    def->enum_labels=def->enum_values;
+    def->enum_labels={L("Layer profile 1"),L("Layer profile 2"),L("Layer profile 3"),L("Layer profile 4"),L("Layer profile 5"),L("Layer profile 8"),L("Layer profile 11"),L("Layer profile 14"),L("Layer profile 18"),L("Layer profile 22"),L("Layer profile 24")};
     def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_Tower,2,9));
 
     def=this->add("tilt_down_initial_speed",coEnums);
@@ -10169,7 +10181,7 @@ void PrintConfigDef::init_sla_params()
     def->mode=comAdvanced;
     def->enum_keys_map=&official_sla_Tilt;
     def->enum_values={"move120","layer200","move300","layer400","layer600","layer800","layer1000","layer1250","layer1500","layer1750","layer2000","layer2250","move5120","move8000"};
-    def->enum_labels=def->enum_values;
+    def->enum_labels={L("Move profile 120"),L("Layer profile 200"),L("Move profile 300"),L("Layer profile 400"),L("Layer profile 600"),L("Layer profile 800"),L("Layer profile 1000"),L("Layer profile 1250"),L("Layer profile 1500"),L("Layer profile 1750"),L("Layer profile 2000"),L("Layer profile 2250"),L("Move profile 5120"),L("Move profile 8000")};
     def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_Tilt,2,9));
 
     def=this->add("tilt_down_finish_speed",coEnums);
@@ -10179,7 +10191,7 @@ void PrintConfigDef::init_sla_params()
     def->mode=comAdvanced;
     def->enum_keys_map=&official_sla_Tilt;
     def->enum_values={"move120","layer200","move300","layer400","layer600","layer800","layer1000","layer1250","layer1500","layer1750","layer2000","layer2250","move5120","move8000"};
-    def->enum_labels=def->enum_values;
+    def->enum_labels={L("Move profile 120"),L("Layer profile 200"),L("Move profile 300"),L("Layer profile 400"),L("Layer profile 600"),L("Layer profile 800"),L("Layer profile 1000"),L("Layer profile 1250"),L("Layer profile 1500"),L("Layer profile 1750"),L("Layer profile 2000"),L("Layer profile 2250"),L("Move profile 5120"),L("Move profile 8000")};
     def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_Tilt,2,9));
 
     def=this->add("tilt_up_initial_speed",coEnums);
@@ -10189,7 +10201,7 @@ void PrintConfigDef::init_sla_params()
     def->mode=comAdvanced;
     def->enum_keys_map=&official_sla_Tilt;
     def->enum_values={"move120","layer200","move300","layer400","layer600","layer800","layer1000","layer1250","layer1500","layer1750","layer2000","layer2250","move5120","move8000"};
-    def->enum_labels=def->enum_values;
+    def->enum_labels={L("Move profile 120"),L("Layer profile 200"),L("Move profile 300"),L("Layer profile 400"),L("Layer profile 600"),L("Layer profile 800"),L("Layer profile 1000"),L("Layer profile 1250"),L("Layer profile 1500"),L("Layer profile 1750"),L("Layer profile 2000"),L("Layer profile 2250"),L("Move profile 5120"),L("Move profile 8000")};
     def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_Tilt,2,13));
 
     def=this->add("tilt_up_finish_speed",coEnums);
@@ -10199,7 +10211,7 @@ void PrintConfigDef::init_sla_params()
     def->mode=comAdvanced;
     def->enum_keys_map=&official_sla_Tilt;
     def->enum_values={"move120","layer200","move300","layer400","layer600","layer800","layer1000","layer1250","layer1500","layer1750","layer2000","layer2250","move5120","move8000"};
-    def->enum_labels=def->enum_values;
+    def->enum_labels={L("Move profile 120"),L("Layer profile 200"),L("Move profile 300"),L("Layer profile 400"),L("Layer profile 600"),L("Layer profile 800"),L("Layer profile 1000"),L("Layer profile 1250"),L("Layer profile 1500"),L("Layer profile 1750"),L("Layer profile 2000"),L("Layer profile 2250"),L("Move profile 5120"),L("Move profile 8000")};
     def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_Tilt,2,9));
 
     def=this->add("tilt_down_initial_speed_slx",coEnums);
@@ -10209,7 +10221,7 @@ void PrintConfigDef::init_sla_params()
     def->mode=comAdvanced;
     def->enum_keys_map=&official_sla_SLX;
     def->enum_values={"layer160","layer1600","layer3040","layer4480","layer5920","layer7360","layer8800","layer10240","layer11680","layer13120"};
-    def->enum_labels=def->enum_values;
+    def->enum_labels={L("Layer profile 160"),L("Layer profile 1600"),L("Layer profile 3040"),L("Layer profile 4480"),L("Layer profile 5920"),L("Layer profile 7360"),L("Layer profile 8800"),L("Layer profile 10240"),L("Layer profile 11680"),L("Layer profile 13120")};
     def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_SLX,2,0));
 
     def=this->add("tilt_down_finish_speed_slx",coEnums);
@@ -10219,7 +10231,7 @@ void PrintConfigDef::init_sla_params()
     def->mode=comAdvanced;
     def->enum_keys_map=&official_sla_SLX;
     def->enum_values={"layer160","layer1600","layer3040","layer4480","layer5920","layer7360","layer8800","layer10240","layer11680","layer13120"};
-    def->enum_labels=def->enum_values;
+    def->enum_labels={L("Layer profile 160"),L("Layer profile 1600"),L("Layer profile 3040"),L("Layer profile 4480"),L("Layer profile 5920"),L("Layer profile 7360"),L("Layer profile 8800"),L("Layer profile 10240"),L("Layer profile 11680"),L("Layer profile 13120")};
     def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_SLX,2,0));
 
     def=this->add("tilt_up_initial_speed_slx",coEnums);
@@ -10229,7 +10241,7 @@ void PrintConfigDef::init_sla_params()
     def->mode=comAdvanced;
     def->enum_keys_map=&official_sla_SLX;
     def->enum_values={"layer160","layer1600","layer3040","layer4480","layer5920","layer7360","layer8800","layer10240","layer11680","layer13120"};
-    def->enum_labels=def->enum_values;
+    def->enum_labels={L("Layer profile 160"),L("Layer profile 1600"),L("Layer profile 3040"),L("Layer profile 4480"),L("Layer profile 5920"),L("Layer profile 7360"),L("Layer profile 8800"),L("Layer profile 10240"),L("Layer profile 11680"),L("Layer profile 13120")};
     def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_SLX,2,0));
 
     def=this->add("tilt_up_finish_speed_slx",coEnums);
@@ -10239,7 +10251,7 @@ void PrintConfigDef::init_sla_params()
     def->mode=comAdvanced;
     def->enum_keys_map=&official_sla_SLX;
     def->enum_values={"layer160","layer1600","layer3040","layer4480","layer5920","layer7360","layer8800","layer10240","layer11680","layer13120"};
-    def->enum_labels=def->enum_values;
+    def->enum_labels={L("Layer profile 160"),L("Layer profile 1600"),L("Layer profile 3040"),L("Layer profile 4480"),L("Layer profile 5920"),L("Layer profile 7360"),L("Layer profile 8800"),L("Layer profile 10240"),L("Layer profile 11680"),L("Layer profile 13120")};
     def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_SLX,2,0));
 
     def=this->add("dynamic_delay_before_profile",coEnums);
@@ -10249,7 +10261,7 @@ void PrintConfigDef::init_sla_params()
     def->mode=comAdvanced;
     def->enum_keys_map=&official_sla_DynBefore;
     def->enum_values={"disabled","neg0_2"};
-    def->enum_labels=def->enum_values;
+    def->enum_labels={L("Disabled"),L("Negative 0.2 profile")};
     def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_DynBefore,2,0));
 
     def=this->add("dynamic_delay_before_timeout",coFloats);
@@ -10268,7 +10280,7 @@ void PrintConfigDef::init_sla_params()
     def->mode=comAdvanced;
     def->enum_keys_map=&official_sla_DynUp;
     def->enum_values={"disabled","threshold_slowdown"};
-    def->enum_labels=def->enum_values;
+    def->enum_labels={L("Disabled"),L("Threshold slowdown")};
     def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_DynUp,2,0));
 
     def=this->add("dynamic_tilt_down_profile",coEnums);
@@ -10278,7 +10290,7 @@ void PrintConfigDef::init_sla_params()
     def->mode=comAdvanced;
     def->enum_keys_map=&official_sla_DynDown;
     def->enum_values={"disabled","first_peak"};
-    def->enum_labels=def->enum_values;
+    def->enum_labels={L("Disabled"),L("First peak")};
     def->set_default_value(new ConfigOptionEnumsGeneric(&official_sla_DynDown,2,0));
 
     def=this->add("use_tilt",coBools);

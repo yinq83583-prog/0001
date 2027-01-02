@@ -927,7 +927,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     !(objects[static_cast<std::size_t>(index)]->id() == object_id))
                     return;
                 auto& object = *objects[static_cast<std::size_t>(index)];
-                m_plater->take_snapshot(supports ? "Automatic SLA supports" : "SLA hollowing");
+                m_plater->take_snapshot(supports ? _u8L("Automatic SLA supports") : _u8L("SLA hollowing"));
                 if (supports) {
                     object.config.set_key_value("supports_enable", new ConfigOptionBool(true));
                     object.sla_support_points.clear();
@@ -1084,7 +1084,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             }
                             section_chart->SetBitmap(bm);section_chart->Show();dialog.Layout();
                         }
-                    }catch(const std::exception& ex){details->ChangeValue(info+"\n"+from_u8(ex.what()));dialog.Layout();}
+                    }catch(const std::exception& ex){details->ChangeValue(info+"\n"+resin_ui::localize_diagnostic(ex.what()));dialog.Layout();}
                 });
                 auto* profile_row=new wxBoxSizer(wxHORIZONTAL);
                 auto* layer_pitch=new wxChoice(&dialog,wxID_ANY);layer_pitch->SetName("entropy-sla-orientation-profile-pitch");
@@ -1137,7 +1137,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             dc.SelectObject(wxNullBitmap);}
                             section_chart->SetBitmap(bm);section_chart->Show();dialog.Layout();
                         }
-                    }catch(const std::exception& ex){details->ChangeValue(info+"\n"+from_u8(ex.what()));dialog.Layout();}
+                    }catch(const std::exception& ex){details->ChangeValue(info+"\n"+resin_ui::localize_diagnostic(ex.what()));dialog.Layout();}
                 });
                 auto* compare_risks=new wxButton(&dialog,wxID_ANY,_L("Compare all orientations at nominal layer pitch"));
                 compare_risks->SetName("entropy-sla-orientation-risk-comparison");layout->Add(compare_risks,0,wxALL|wxEXPAND,FromDIP(4));
@@ -1175,7 +1175,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             dc.SelectObject(wxNullBitmap);}
                             section_chart->SetBitmap(bm);section_chart->Show();dialog.Layout();
                         }
-                    }catch(const std::exception& ex){details->ChangeValue(info+"\n"+from_u8(ex.what()));dialog.Layout();}
+                    }catch(const std::exception& ex){details->ChangeValue(info+"\n"+resin_ui::localize_diagnostic(ex.what()));dialog.Layout();}
                 });
                 layout->Add(dialog.CreateButtonSizer(wxOK|wxCANCEL),0,wxEXPAND|wxALL,FromDIP(8));dialog.SetSizer(layout);dialog.CentreOnParent();
                 if(resin_ui::show_dialog(dialog)!=wxID_OK||!orientation_ready())return;
@@ -1189,7 +1189,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                    m_plater->get_selection().get_object_idx()!=int(idx)||m_plater->get_selection().get_instance_idx()!=int(instance_index))return;
                 if(!m_plater->apply_sla_orientation_option(idx,instance_index,proposal,before))
                     wxMessageBox(_L("Selected instance orientation could not be validated. Other copies were not changed."),_L("SLA orientation comparison"),wxOK|wxICON_WARNING,this);
-            }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("SLA orientation comparison"),wxOK|wxICON_ERROR,this);}
+            }catch(const std::exception& e){wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("SLA orientation comparison"),wxOK|wxICON_ERROR,this);}
         });
         auto* precise_cut=new wxButton(groups[ModelTools],wxID_ANY,_L("Precise SLA cut"));
         precise_cut->SetName("entropy-sla-precise-cut");
@@ -1288,10 +1288,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxMessageBox(_L("The native cut did not produce two closed, finite-volume pieces with matching total volume. The original model was not changed."),
                         _L("Precise SLA cut"),wxOK|wxICON_WARNING,this);return;
                 }
-                Plater::TakeSnapshot snapshot(m_plater,"Precise SLA plane cut");
+                Plater::TakeSnapshot snapshot(m_plater,_u8L("Precise SLA plane cut"));
                 m_plater->apply_cut_object_to_model(size_t(index),result.pieces);
             } catch(const std::exception& e) {
-                wxMessageBox(_L("Native SLA cut failed")+": "+from_u8(e.what()),_L("Precise SLA cut"),wxOK|wxICON_WARNING,this);
+                wxMessageBox(_L("Native SLA cut failed")+": "+resin_ui::localize_diagnostic(e.what()),_L("Precise SLA cut"),wxOK|wxICON_WARNING,this);
             }
         });
         auto* boolean_button=new wxButton(groups[ModelTools],wxID_ANY,_L("SLA solid Boolean"));
@@ -1384,7 +1384,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxMessageBox(_L("No result plate created. Check printable area and plate limit."),
                         _L("SLA solid Boolean"),wxOK|wxICON_WARNING,this);
             } catch(const std::exception& e) {
-                wxMessageBox(from_u8(e.what()),_L("SLA solid Boolean"),wxOK|wxICON_WARNING,this);
+                wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("SLA solid Boolean"),wxOK|wxICON_WARNING,this);
             }
         });
         auto* plate_preflight=new wxButton(groups[InspectTools],wxID_ANY,_L("SLA plate preflight"));
@@ -1430,7 +1430,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         sources.push_back({object->id().id,instance->id().id,object->name+" #"+std::to_string(ii+1),raw,instance->get_matrix(),plate->contain_instance_totally(int(oi),int(ii))});
                     }
                 }
-            }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("SLA plate preflight"),wxOK|wxICON_WARNING,this);return;}
+            }catch(const std::exception& e){wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("SLA plate preflight"),wxOK|wxICON_WARNING,this);return;}
             const auto result=sla::analyze_native_plate_preflight(sources,bed.min.cast<double>(),bed.max.cast<double>());
             if(!result.evaluated)return;
             auto count=[](const wxString& key,size_t n){return key+wxString::Format(": %llu\n",static_cast<unsigned long long>(n));};
@@ -1507,7 +1507,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const bool mutable_source=safe_replace(*object);
             sla::MeshInspection initial;
             try{initial=sla::inspect_native_mesh(original);}catch(const std::exception& e){
-                wxMessageBox(from_u8(e.what()),_L("SLA mesh inspection and repair"),wxOK|wxICON_WARNING,this);return;
+                wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("SLA mesh inspection and repair"),wxOK|wxICON_WARNING,this);return;
             }
             auto format=[](const sla::MeshInspection& q){
                 if(!q.evaluated)return q.limited?_L("Mesh inspection exceeded the bounded work limit."):_L("Mesh data is empty or invalid; no repair can be applied.");
@@ -1564,7 +1564,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(volume->id()!=volume_id||object->instances.front()->id()!=instance_id||
                !(object->instances.front()->get_matrix()*volume->get_matrix()).matrix().isApprox(physical.matrix(),1e-9)||
                volume->mesh().its.indices!=original.indices||volume->mesh().its.vertices!=original.vertices)return;
-            m_plater->take_snapshot("SLA mesh repair");
+            m_plater->take_snapshot(_u8L("SLA mesh repair"));
             volume->set_mesh(TriangleMesh(std::move(plan->mesh)));volume->set_new_unique_id();
             volume->calculate_convex_hull();volume->invalidate_convex_hull_2d();object->invalidate_bounding_box();
             object->sla_support_points.clear();object->sla_points_status=sla::PointsStatus::NoPoints;
@@ -1718,7 +1718,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(active && requested==keep && lattice_requested==lattice &&
                (!lattice_requested || (new_pitch==pitch_before && new_width==width_before)))return;
             auto& object=*objects[size_t(index)];
-            m_plater->take_snapshot("SLA hollow cavity options");
+            m_plater->take_snapshot(_u8L("SLA hollow cavity options"));
             object.config.set_key_value("hollowing_enable",new ConfigOptionBool(true));
             object.config.set_key_value("hollowing_keep_largest_cavity",new ConfigOptionBool(requested));
             object.config.set_key_value("hollowing_lattice_enable",new ConfigOptionBool(lattice_requested));
@@ -1766,7 +1766,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(resin_ui::show_dialog(dialog)!=wxID_OK||!points_ready()||!m_plater->get_selection().is_from_single_object()||
                m_plater->get_selection().get_object_idx()!=index||size_t(index)>=objects.size()||objects[size_t(index)]->id()!=id)return;
             const int selected=mode->GetSelection();if(selected<0||selected>3||selected==current)return;
-            auto& object=*objects[size_t(index)];m_plater->take_snapshot("SLA object slicing mode");
+            auto& object=*objects[size_t(index)];m_plater->take_snapshot(_u8L("SLA object slicing mode"));
             if(selected)object.config.set_key_value("slicing_mode",new ConfigOptionEnum<SlicingMode>(SlicingMode(selected-1)));
             else object.config.erase("slicing_mode");
             m_plater->reslice_SLA_supports(object);
@@ -1918,7 +1918,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(bool(old)!=bool(values[i])||(old&&values[i]&&old->serialize()!=values[i]->serialize()))changed=true;
             }
             if(!changed)return;
-            m_plater->take_snapshot("SLA object branching support profile");
+            m_plater->take_snapshot(_u8L("SLA object branching support profile"));
             if(selected)object.config.set_key_value("support_tree_type",new ConfigOptionEnum<SLASupportTreeType>(SLASupportTreeType(selected-1)));
             else object.config.erase("support_tree_type");
             for(size_t i=0;i<fields.size();++i){
@@ -1963,7 +1963,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             auto& object=*objects[size_t(index)];
             if(action==wxID_OK){
                 const int selected=mode->GetSelection();if(selected<0||selected>2||selected==current)return;
-                m_plater->take_snapshot("SLA automatic support region mode");
+                m_plater->take_snapshot(_u8L("SLA automatic support region mode"));
                 if(selected)object.config.set_key_value("support_enforcers_only",new ConfigOptionBool(selected==2));
                 else object.config.erase("support_enforcers_only");
                 m_plater->reslice_SLA_supports(object);return;
@@ -1972,7 +1972,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             if(!bb.min.allFinite()||!bb.max.allFinite()||!sz.allFinite()||sz.minCoeff()<=1.e-6)return;
             auto mesh=make_cube(sz.x()*.5+.25,sz.y()+.5,sz.z()+.5);
             mesh.translate(float(bb.min.x()-.25),float(bb.min.y()-.25),float(bb.min.z()-.25));
-            m_plater->take_snapshot("Add native SLA support region");
+            m_plater->take_snapshot(_u8L("Add native SLA support region"));
             auto* modifier=object.add_volume(std::move(mesh),action==enforce_id?ModelVolumeType::SUPPORT_ENFORCER:ModelVolumeType::SUPPORT_BLOCKER,false);
             modifier->name=into_u8(action==enforce_id?_L("SLA enforcer region"):_L("SLA blocker region"));modifier->source.is_from_builtin_objects=true;
             object.invalidate_bounding_box();
@@ -2184,7 +2184,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxMessageBox(transform?_L("Support layout transformation rejected: no valid non-overlapping surface contacts."):_L("Support translation rejected: no valid non-overlapping surface contacts at these offsets."),transform?_L("Rotate or scale selected support contacts"):_L("Precise support tip translation"),wxOK|wxICON_WARNING,this);
                     return;
                 }
-                m_plater->take_snapshot(transform?"Transform SLA support contacts":"Translate SLA support points");
+                m_plater->take_snapshot(transform?_u8L("Transform SLA support contacts"):_u8L("Translate SLA support points"));
                 object->replace_sla_support_points(std::move(*moved));
                 m_plater->reslice_SLA_supports(*object);
                 return;
@@ -2203,7 +2203,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
             if (kept == points)
                 return;
-            m_plater->take_snapshot("Edit SLA support points");
+            m_plater->take_snapshot(_u8L("Edit SLA support points"));
             object->sla_support_points = std::move(kept);
             object->sla_points_status = sla::PointsStatus::UserModified;
             m_plater->reslice_SLA_supports(*object);
@@ -2398,7 +2398,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto encoded=result==wxID_DELETE?std::string{}:sla::serialize_mini_support_requests(proposed);
             if((result==wxID_OK||result==replace_mini_result||(result==remove_mini_result&&!proposed.empty()))&&encoded.empty())return;
             if(encoded==original)return;
-            m_plater->take_snapshot(result==wxID_DELETE?"Clear SLA miniature supports":result==replace_mini_result?"Edit SLA miniature support dimensions":result==remove_mini_result?"Remove SLA miniature support":"Add SLA miniature supports");
+            m_plater->take_snapshot(result==wxID_DELETE?_u8L("Clear SLA miniature supports"):result==replace_mini_result?_u8L("Edit SLA miniature support dimensions"):result==remove_mini_result?_u8L("Remove SLA miniature support"):_u8L("Add SLA miniature supports"));
             object->config.set_key_value("support_manual_mini_links",new ConfigOptionString(encoded));m_plater->reslice_SLA_supports(*object);
         });
         auto* cross_mini=new wxButton(groups[SupportTools],wxID_ANY,_L("Cross-model miniature candidate review"));
@@ -2481,7 +2481,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         (result.limited?wxString(" | ")+_L("Search limited"):wxString{})+(result.evaluated?wxString{}:wxString(" | ")+_L("Review not verified")));
                     for(const auto& c:result.candidates)list->Append(label(c.upper_instance)+" → "+label(c.lower_instance)+wxString::Format(" | %.3f mm",c.plan.gap));
                     dialog.Layout();
-                }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
+                }catch(const std::exception& e){status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
             });
             // A saved row is not geometry authority. Replay its exact upper
             // point and lower owner/point against the complete live plate.
@@ -2508,7 +2508,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         details->AppendText("\n"+_L("Reverified closed solid volume")+wxString::Format(": %.4f mm³",solid.volume()));
                         export_solid->Enable();add_link->Enable();
                     }else details->AppendText("\n"+_L("Exact candidate no longer verified."));
-                }catch(const std::exception& e){details->AppendText("\n"+from_u8(e.what()));}
+                }catch(const std::exception& e){details->AppendText("\n"+resin_ui::localize_diagnostic(e.what()));}
                 const auto* now=m_plater->sla_print().get_print_object_by_model_object_id(id);
                 if(now&&now->is_step_done(slaposSupportTree)&&now->step_state_with_timestamp(slaposSupportTree).timestamp==audit->selected_support_stamp){
                     Pointf3s lines;for(const auto& segment:p.segments){auto outline=sla::support_member_outline(segment);for(const auto& v:outline)lines.emplace_back(audit->plate_to_selected*v);}
@@ -2528,7 +2528,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(!solid.write_binary(temp.string().c_str()))throw std::runtime_error(into_u8(_L("Failed to write SLA component STL.")));
                     const auto error=Slic3r::rename_file(temp.string(),dest.string());if(error)throw std::runtime_error(error.message());
                     status->SetLabel(_L("Closed support solid exported in current plate coordinates; no support added."));dialog.Layout();
-                }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));}
+                }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
             });
             auto identity=[](const ModelObject& object){
                 const auto* value=object.config.get().option<ConfigOptionString>("support_cross_mini_identity");
@@ -2577,20 +2577,20 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     links.push_back({target_id,request,lower_transform->inverse()*candidate.plan.lower});
                     const auto encoded=sla::serialize_cross_mini_links(links);
                     if(encoded.empty())throw std::runtime_error(into_u8(_L("Saved cross-model supports intersect or lack clearance.")));
-                    m_plater->take_snapshot("Add cross-model SLA support");
+                    m_plater->take_snapshot(_u8L("Add cross-model SLA support"));
                     source->config.set_key_value("support_cross_mini_identity",new ConfigOptionString(source_id));
                     target->config.set_key_value("support_cross_mini_identity",new ConfigOptionString(target_id));
                     source->config.set_key_value("support_cross_mini_links",new ConfigOptionString(encoded));
                     dialog.EndModal(wxID_OK);
                     m_plater->changed_objects({size_t(oi),target_index});m_plater->reslice_SLA_supports(*source);
-                }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));dialog.Layout();}
+                }catch(const std::exception& e){status->SetLabel(resin_ui::localize_diagnostic(e.what()));dialog.Layout();}
             });
             clear_links->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                 if(!selected_source())return;
                 auto* source=objects[size_t(oi)];
                 const auto* value=source->config.get().option<ConfigOptionString>("support_cross_mini_links");
                 if(!value||value->value.empty())return;
-                m_plater->take_snapshot("Remove cross-model SLA supports");
+                m_plater->take_snapshot(_u8L("Remove cross-model SLA supports"));
                 source->config.set_key_value("support_cross_mini_links",new ConfigOptionString(""));
                 dialog.EndModal(wxID_OK);m_plater->changed_objects({size_t(oi)});m_plater->reslice_SLA_supports(*source);
             });
@@ -2727,7 +2727,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto* now=m_plater->sla_print().get_print_object_by_model_object_id(id);
             if(!now||!now->is_step_done(slaposSupportTree)||now->step_state_with_timestamp(slaposSupportTree).timestamp!=stamp||
                 now->config().support_crossbrace_width_overrides.value!=original)return;
-            m_plater->take_snapshot("Edit SLA individual support base sizes");
+            m_plater->take_snapshot(_u8L("Edit SLA individual support base sizes"));
             object=objects[size_t(oi)];object->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(*pending));
             m_plater->reslice_SLA_supports(*object);
         });
@@ -2895,11 +2895,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                    now->config().support_native_head_shape.getInt()!=original_default_shape)return;
             }else if(pending_default||!pending||!pending->empty())return;
             if(pending_default){
-                m_plater->take_snapshot("Edit SLA default native contact head shape");
+                m_plater->take_snapshot(_u8L("Edit SLA default native contact head shape"));
                 object->config.set_key_value("support_native_head_shape",new ConfigOptionInt(*pending_default));m_plater->reslice_SLA_supports(*object);return;
             }
             if(!pending)return;
-            m_plater->take_snapshot("Edit SLA individual native head widths");
+            m_plater->take_snapshot(_u8L("Edit SLA individual native head widths"));
             object->config.set_key_value("support_manual_head_widths",new ConfigOptionString(*pending));m_plater->reslice_SLA_supports(*object);
         });
         auto* contact_classes=new wxButton(groups[SupportParameters],wxID_ANY,_L("Support contact categories"));
@@ -3371,7 +3371,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     return;
                 }
                 if (*updated==original) return;
-                m_plater->take_snapshot(op==4?"Replace SLA drain hole profiles":"Reorient SLA drain holes");
+                m_plater->take_snapshot(op==4?_u8L("Replace SLA drain hole profiles"):_u8L("Reorient SLA drain holes"));
                 current->sla_drain_holes=std::move(*updated);
                 m_plater->reslice_SLA_hollowing(*current);
                 return;
@@ -3438,7 +3438,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                 }
             }
-            m_plater->take_snapshot(op == 2 ? "Delete SLA drain holes" : "Resize SLA drain holes");
+            m_plater->take_snapshot(op == 2 ? _u8L("Delete SLA drain holes") : _u8L("Resize SLA drain holes"));
             object->sla_drain_holes = std::move(updated);
             m_plater->reslice_SLA_hollowing(*object);
         });
@@ -3539,7 +3539,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             const auto* bundle = wxGetApp().preset_bundle;
             const auto* global = bundle ? bundle->sla_prints.get_edited_preset().config.option<ConfigOptionBool>("pad_enable") : nullptr;
             const bool enabled = local ? local->value : (global && global->value);
-            m_plater->take_snapshot("Toggle SLA pad");
+            m_plater->take_snapshot(_u8L("Toggle SLA pad"));
             object->config.set_key_value("pad_enable", new ConfigOptionBool(!enabled));
             m_plater->reslice_SLA_supports(*object);
         });
@@ -3875,7 +3875,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     value+=_L("Native mesh resolution is preserved. Intended support joints may overlap; this does not verify structural strength.");
                     member_detail->SetValue(value);
-                }catch(const std::exception& e){member_detail->SetValue(from_u8(e.what()));}
+                }catch(const std::exception& e){member_detail->SetValue(resin_ui::localize_diagnostic(e.what()));}
             });
             const auto& auxiliary=members.auxiliary_mesh_review;
             const size_t aux_count=auxiliary.heads+auxiliary.junctions+auxiliary.pedestals+auxiliary.anchors;
@@ -3920,7 +3920,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     value+=_L("Native mesh resolution is preserved. Intended support joints may overlap; this does not verify structural strength.");
                     member_detail->SetValue(value);
-                }catch(const std::exception& e){member_detail->SetValue(from_u8(e.what()));}
+                }catch(const std::exception& e){member_detail->SetValue(resin_ui::localize_diagnostic(e.what()));}
             });
             // This is an explicit object-level request to regenerate the
             // whole tree. Inspecting a member never changes its geometry.
@@ -4095,7 +4095,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     value+=_L("Only automatic braces with verified positive model overlap and a separate model-clear automatic connection on the same pillars are suggested. This is not a structural strength guarantee.");
                     details->SetValue(message+value);details->ShowPosition(details->GetLastPosition());
                     apply_repair->Enable(!plan.recommended.empty());
-                }catch(const std::exception& e){details->SetValue(message+"\n"+from_u8(e.what()));}
+                }catch(const std::exception& e){details->SetValue(message+"\n"+resin_ui::localize_diagnostic(e.what()));}
             });
             struct PillarEntry { sla::CrossbraceAxisKey key;wxString label;sla::SupportMember member; };
             std::vector<PillarEntry> available_pillars;
@@ -4338,7 +4338,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         if(moving){
                             subtree=sla::plan_manual_subtree_relocation(manual_links,*moving,*spec,dependency_graph,inspected_members,indexed,
                                 config.bridge_slope,config.max_bridge_length_mm,ground+config.base_height_mm,config.safety_distance_mm,scale_subtree->GetValue(),reanchor->GetValue(),reparent->GetValue());
-                            if(!subtree.valid){preview_details->ChangeValue(_L("Connected subtree relocation is obstructed, unchanged or cannot preserve every verified descendant.")+"\n"+wxString::Format("#%llu ",static_cast<unsigned long long>(subtree.blocked_request))+from_u8(subtree.failure_reason));return;}
+                            if(!subtree.valid){preview_details->ChangeValue(_L("Connected subtree relocation is obstructed, unchanged or cannot preserve every verified descendant.")+"\n"+wxString::Format("#%llu ",static_cast<unsigned long long>(subtree.blocked_request))+resin_ui::localize_diagnostic(subtree.failure_reason));return;}
                         }
                         if(!report.geometry_valid){preview_details->ChangeValue(_L("Proposed link is outside the native slope, length, diameter or joint limits."));return;}
                         wxString detail=_L("Proposed physical sections")+wxString::Format(": %llu\n",static_cast<unsigned long long>(report.sections.size()))+
@@ -4426,7 +4426,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             }
                             preview_bitmap->SetBitmap(bmp);edit.Layout();
                         }
-                    }catch(const std::exception& ex){preview_details->ChangeValue(from_u8(ex.what()));}
+                    }catch(const std::exception& ex){preview_details->ChangeValue(resin_ui::localize_diagnostic(ex.what()));}
                 });
                 scale_subtree->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent&){clear_preview();});
                 for(auto* field:{first_height,second_height,diameter,repeat,repeat_step,joint_percent,joint_x,joint_y,joint_z})
@@ -4705,7 +4705,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 const int selected=default_style->GetSelection();
                 if(selected<0||selected>3||selected==original_default_style)return;
-                auto* target=objects[size_t(index)];m_plater->take_snapshot("SLA native default pillar style");
+                auto* target=objects[size_t(index)];m_plater->take_snapshot(_u8L("SLA native default pillar style"));
                 target->config.set_key_value("support_native_pillar_style",new ConfigOptionInt(selected));
                 view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();m_plater->reslice_SLA_supports(*target);return;
             }
@@ -4718,7 +4718,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(!plan.valid||!plan.changed)return;
                 const auto encoded=sla::serialize_crossbrace_width_overrides(plan.requests);
                 if((!plan.requests.empty()&&encoded.empty())||encoded==original_overrides)return;
-                auto* target=objects[size_t(index)];m_plater->take_snapshot("SLA verified direct-head pillar style batch");
+                auto* target=objects[size_t(index)];m_plater->take_snapshot(_u8L("SLA verified direct-head pillar style batch"));
                 target->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(encoded));
                 view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();m_plater->reslice_SLA_supports(*target);return;
             }
@@ -4732,7 +4732,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 if(!valid||sla::plan_crossbrace_suppressions(inspected_members,planned).size()!=planned.size()){
                     wxMessageBox(_L("Support tree changed. Reopen the support quality report."),_L("Support quality check"),wxOK|wxICON_WARNING,this);return;
                 }
-                auto* target=objects[size_t(index)];m_plater->take_snapshot("SLA verified redundant crossbrace collision repair");
+                auto* target=objects[size_t(index)];m_plater->take_snapshot(_u8L("SLA verified redundant crossbrace collision repair"));
                 target->config.set_key_value("support_crossbrace_suppressions",new ConfigOptionString(sla::serialize_crossbrace_suppressions(next)));
                 view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();m_plater->reslice_SLA_supports(*target);return;
             }
@@ -4751,7 +4751,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const auto encoded=sla::serialize_crossbrace_suppressions(suppressions);
                 if(encoded!=original_suppressions) {
                     auto* target=objects[size_t(index)];
-                    m_plater->take_snapshot("SLA redundant crossbrace removal");
+                    m_plater->take_snapshot(_u8L("SLA redundant crossbrace removal"));
                     target->config.set_key_value("support_crossbrace_suppressions",new ConfigOptionString(encoded));
                     view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();
                     m_plater->reslice_SLA_supports(*target);
@@ -4760,7 +4760,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             }
             if(pending_links && *pending_links!=original_links) {
                 auto* target=objects[size_t(index)];
-                m_plater->take_snapshot("SLA manual pillar connection");
+                m_plater->take_snapshot(_u8L("SLA manual pillar connection"));
                 target->config.set_key_value("support_manual_crossbrace_links",new ConfigOptionString(*pending_links));
                 view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();
                 m_plater->reslice_SLA_supports(*target);return;
@@ -4783,7 +4783,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const auto encoded=sla::serialize_crossbrace_width_overrides(overrides);
                 if(encoded!=original_overrides) {
                     auto* target=objects[size_t(index)];
-                    m_plater->take_snapshot("SLA individual support-member dimensions and shape");
+                    m_plater->take_snapshot(_u8L("SLA individual support-member dimensions and shape"));
                     target->config.set_key_value("support_crossbrace_width_overrides",new ConfigOptionString(encoded));
                     view->clear_sla_support_quality_markers();view->clear_sla_member_inspection();
                     m_plater->reslice_SLA_supports(*target);return;
@@ -4798,7 +4798,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
                 if(percent!=original_brace_percent) {
                     auto* target=objects[size_t(index)];
-                    m_plater->take_snapshot("SLA crossbrace diameter");
+                    m_plater->take_snapshot(_u8L("SLA crossbrace diameter"));
                     target->config.set_key_value("support_crossbrace_diameter_percent",new ConfigOptionInt(int(percent)));
                     view->clear_sla_support_quality_markers();
                     view->clear_sla_member_inspection();
@@ -4840,7 +4840,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                    fixture.filename()=="workspace-phz-smoke.phz"){path=into_u8(requested);smoke_mode=true;}
             }
             if(path.empty()) {
-                wxFileDialog file(this,_L("Select unencrypted PHZ v2 archive"),"","","PHZ (*.phz)|*.phz",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                wxFileDialog file(this,_L("Select unencrypted PHZ v2 archive"),"","",(_L("PHZ (*.phz)")+"|*.phz"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                 if(file.ShowModal()!=wxID_OK)return;
                 path=into_u8(file.GetPath());
             }
@@ -4912,18 +4912,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 save_png->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     try{
                         const auto destination=export_destination("ENTROPY_WORKSPACE_SMOKE_PHZ_PNG","workspace-phz-original.png",
-                            _L("Save original exposure PNG"),"exposure.png","PNG (*.png)|*.png");
+                            _L("Save original exposure PNG"),"exposure.png",(_L("PNG (*.png)")+"|*.png"));
                         if(destination.empty())return;
                         wxBusyCursor busy;
                         save_phz_v2_layer_png(path,inspected,size_t(spin->GetValue()-1),destination);
                         conversion_status->SetLabel(_L("Original exposure PNG saved and pixel-verified."));
-                    }catch(const std::exception& e){conversion_status->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){conversion_status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
                 save_zip->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     try{
                         const auto destination=export_destination("ENTROPY_WORKSPACE_SMOKE_PHZ_ZIP","workspace-phz-original.zip",
-                            _L("Export original exposure planes ZIP"),"exposure-planes.zip","ZIP (*.zip)|*.zip");
+                            _L("Export original exposure planes ZIP"),"exposure-planes.zip",(_L("ZIP (*.zip)")+"|*.zip"));
                         if(destination.empty())return;
                         bool saved=false;
                         if(smoke_mode)saved=export_phz_v2_exposure_zip(path,inspected,destination);
@@ -4932,7 +4932,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             saved=export_phz_v2_exposure_zip(path,inspected,destination,[&](int n){return progress.Update(n);});
                         }
                         conversion_status->SetLabel(saved?_L("Original exposure ZIP saved and all planes verified. Not a printer job."):_L("Original exposure export canceled. No output created."));
-                    }catch(const std::exception& e){conversion_status->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){conversion_status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
                 convert->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
@@ -4950,10 +4950,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             }
                         }
                         if(source_path.empty()) {
-                            wxFileDialog source(&dialog,_L("Choose native SL1 exposure archive"),"","","SL1 (*.sl1)|*.sl1",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                            wxFileDialog source(&dialog,_L("Choose native SL1 exposure archive"),"","",(_L("SL1 (*.sl1)")+"|*.sl1"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                             if(source.ShowModal()!=wxID_OK)return;
                             source_path=into_u8(source.GetPath());
-                            wxFileDialog target(&dialog,_L("Save PHZ with template settings"),"","result.phz","PHZ (*.phz)|*.phz",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                            wxFileDialog target(&dialog,_L("Save PHZ with template settings"),"","result.phz",(_L("PHZ (*.phz)")+"|*.phz"),wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                             if(target.ShowModal()!=wxID_OK)return;
                             destination=into_u8(target.GetPath());
                         }
@@ -4969,7 +4969,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }catch(const std::exception& e){
                         if(std::string(e.what())=="The SL1 contains gray values not exactly representable in PHZ v2. No lossy conversion was performed.")
                             conversion_status->SetLabel(_L("The SL1 contains gray values not exactly representable in PHZ v2. No lossy conversion was performed."));
-                        else conversion_status->SetLabel(from_u8(e.what()));
+                        else conversion_status->SetLabel(resin_ui::localize_diagnostic(e.what()));
                     }
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
@@ -4995,12 +4995,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             static_cast<unsigned long long>(line.gray),static_cast<unsigned long long>(line.white)));
                         dialog.Layout();
                     }catch(const std::exception& e) {
-                        preview->SetBitmap(wxNullBitmap);layer_info->SetLabel(from_u8(e.what()));dialog.Layout();
+                        preview->SetBitmap(wxNullBitmap);layer_info->SetLabel(resin_ui::localize_diagnostic(e.what()));dialog.Layout();
                     }
                 };
                 show->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){render_layer();});
                 render_layer();resin_ui::show_dialog(dialog);
-            }catch(const std::exception& e) {wxMessageBox(from_u8(e.what()),_L("PHZ archive validation failed"),wxOK|wxICON_ERROR,this);}
+            }catch(const std::exception& e) {wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("PHZ archive validation failed"),wxOK|wxICON_ERROR,this);}
         });
         auto* ctb_check=new wxButton(groups[OutputTools],wxID_ANY,_L("Check CTB / CBDDLP / Photon / PWS / PW0"));
         ctb_check->SetName("entropy-sla-ctb-check");
@@ -5024,7 +5024,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                    (fixture.filename()=="workspace-ctb-smoke.ctb"||fixture.filename()=="workspace-cbddlp-smoke.cbddlp"||fixture.filename()=="workspace-cbddlp-aa-smoke.cbddlp"||fixture.filename()=="workspace-photon-v1-smoke.photon"||fixture.filename()=="workspace-photon-v1-template.photon"||fixture.filename()=="workspace-pws-v1-smoke.pws"||fixture.filename()=="workspace-pws-v1-aa-smoke.pws"||fixture.filename()=="workspace-pws-v1-template.pws"||fixture.filename()=="workspace-pw0-v1-smoke.pw0"||fixture.filename()=="workspace-pw0-v1-template.pw0")){path=into_u8(requested);smoke_mode=true;}
             }
             if(path.empty()) {
-                wxFileDialog file(this,_L("Select CTB, CBDDLP, Photon, PWS or PW0 exposure archive"),"","","CTB/CBDDLP/Photon/PWS/PW0 (*.ctb;*.cbddlp;*.photon;*.pws;*.pw0)|*.ctb;*.cbddlp;*.photon;*.pws;*.pw0",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                wxFileDialog file(this,_L("Select CTB, CBDDLP, Photon, PWS or PW0 exposure archive"),"","",(_L("CTB/CBDDLP/Photon/PWS/PW0 (*.ctb;*.cbddlp;*.photon;*.pws;*.pw0)")+"|*.ctb;*.cbddlp;*.photon;*.pws;*.pw0"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                 if(file.ShowModal()!=wxID_OK)return;
                 path=into_u8(file.GetPath());
             }
@@ -5116,9 +5116,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             }
                             if(source_path.empty()){
                                 if(wxMessageBox(is_pw0?_L("Use a verified PW0 target template with identical unmirrored raster orientation and exact 4-bit values. PW0 v1 has no printer identity or absolute Z. Verify the resulting file before printing."):_L("Use a PWS template already verified on the intended printer and an identical unmirrored raw raster orientation. PWS v1 does not encode printer identity or absolute Z. Verify the resulting file before printing."),is_pw0?_L("Confirm verified PW0 target template"):_L("Confirm verified PWS target template"),wxYES_NO|wxNO_DEFAULT|wxICON_WARNING,&dialog)!=wxYES)return;
-                                wxFileDialog source_file(&dialog,_L("Choose native SL1 exposure archive"),"","","SL1 (*.sl1)|*.sl1",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                                wxFileDialog source_file(&dialog,_L("Choose native SL1 exposure archive"),"","",(_L("SL1 (*.sl1)")+"|*.sl1"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                                 if(source_file.ShowModal()!=wxID_OK)return;source_path=into_u8(source_file.GetPath());
-                                wxFileDialog target_file(&dialog,is_pw0?_L("Save PW0 with template settings"):_L("Save PWS with template settings"),"",is_pw0?"result.pw0":"result.pws",is_pw0?"PW0 (*.pw0)|*.pw0":"PWS (*.pws)|*.pws",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                                wxFileDialog target_file(&dialog,is_pw0?_L("Save PW0 with template settings"):_L("Save PWS with template settings"),"",is_pw0?"result.pw0":"result.pws",is_pw0?(_L("PW0 (*.pw0)")+"|*.pw0"):(_L("PWS (*.pws)")+"|*.pws"),wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                                 if(target_file.ShowModal()!=wxID_OK)return;destination=into_u8(target_file.GetPath());
                             }
                             bool saved=false;
@@ -5126,7 +5126,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             else{wxProgressDialog progress(is_pw0?_L("Convert SL1 using verified PW0 template"):_L("Convert SL1 using verified PWS template"),_L("Validating template and verifying all converted exposure pixels..."),100,&dialog,wxPD_APP_MODAL|wxPD_CAN_ABORT|wxPD_AUTO_HIDE);
                                 saved=is_pw0?export_pw0_v1_with_template(source_path,path,destination,[&](int n){return progress.Update(n);}):export_pws_v1_with_template(source_path,path,destination,[&](int n){return progress.Update(n);});}
                             conversion_status->SetLabel(is_pw0?(saved?_L("PW0 saved with exact verified pixels and original checksum convention. Target printer and raster orientation still require verification."):_L("PW0 conversion canceled. No output created.")):(saved?_L("PWS saved with exact verified pixels and preserved template settings. Target printer and raster orientation still require verification."):_L("PWS conversion canceled. No output created.")));
-                        }catch(const std::exception& e){conversion_status->SetLabel(from_u8(e.what()));}
+                        }catch(const std::exception& e){conversion_status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                         conversion_status->Wrap(FromDIP(800));dialog.Layout();
                     });
                 }
@@ -5143,20 +5143,20 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 save_png->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     try{
                         const auto destination=export_destination("ENTROPY_WORKSPACE_SMOKE_CBD_PNG",is_pw0?"workspace-pw0-original.png":is_pws?(inspected.plane_count>1?"workspace-pws-aa-original.png":"workspace-pws-original.png"):"workspace-cbddlp-original.png",
-                            _L("Save original exposure PNG"),"exposure.png","PNG (*.png)|*.png");
+                            _L("Save original exposure PNG"),"exposure.png",(_L("PNG (*.png)")+"|*.png"));
                         if(destination.empty())return;
                         wxBusyCursor busy;
                         if(is_pw0)save_pw0_v1_layer_png(path,pws_inspected,size_t(spin->GetValue()-1),destination);
                         else if(is_pws)save_pws_v1_layer_png(path,pws_inspected,size_t(spin->GetValue()-1),destination,size_t(plane->GetValue()-1));
                         else save_ctb_family_layer_png(path,inspected,size_t(spin->GetValue()-1),size_t(plane->GetValue()-1),destination);
                         conversion_status->SetLabel(_L("Original exposure PNG saved and pixel-verified."));
-                    }catch(const std::exception& e){conversion_status->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){conversion_status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
                 save_zip->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     try{
                         const auto destination=export_destination("ENTROPY_WORKSPACE_SMOKE_CBD_ZIP",is_pw0?"workspace-pw0-original.zip":is_pws?(inspected.plane_count>1?"workspace-pws-aa-original.zip":"workspace-pws-original.zip"):"workspace-cbddlp-original.zip",
-                            _L("Export original exposure planes ZIP"),"exposure-planes.zip","ZIP (*.zip)|*.zip");
+                            _L("Export original exposure planes ZIP"),"exposure-planes.zip",(_L("ZIP (*.zip)")+"|*.zip"));
                         if(destination.empty())return;
                         bool saved=false;
                         if(smoke_mode)saved=is_pw0?export_pw0_v1_exposure_zip(path,pws_inspected,destination):is_pws?export_pws_v1_exposure_zip(path,pws_inspected,destination):export_ctb_family_exposure_zip(path,inspected,destination);
@@ -5165,7 +5165,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             saved=is_pw0?export_pw0_v1_exposure_zip(path,pws_inspected,destination,[&](int n){return progress.Update(n);}):is_pws?export_pws_v1_exposure_zip(path,pws_inspected,destination,[&](int n){return progress.Update(n);}):export_ctb_family_exposure_zip(path,inspected,destination,[&](int n){return progress.Update(n);});
                         }
                         conversion_status->SetLabel(saved?_L("Original exposure ZIP saved and all planes verified. Not a printer job."):_L("Original exposure export canceled. No output created."));
-                    }catch(const std::exception& e){conversion_status->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){conversion_status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
                 convert->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
@@ -5185,10 +5185,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         }
                         if(source_path.empty()) {
                             if(legacy&&wxMessageBox(_L("Use only a template already verified on the intended printer. Legacy Photon v1 has no printer identity or motion settings. Verify the output before printing."),_L("Confirm legacy Photon target template"),wxYES_NO|wxNO_DEFAULT|wxICON_WARNING,&dialog)!=wxYES)return;
-                            wxFileDialog source(&dialog,_L("Choose native SL1 exposure archive"),"","","SL1 (*.sl1)|*.sl1",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                            wxFileDialog source(&dialog,_L("Choose native SL1 exposure archive"),"","",(_L("SL1 (*.sl1)")+"|*.sl1"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                             if(source.ShowModal()!=wxID_OK)return;
                             source_path=into_u8(source.GetPath());
-                            wxFileDialog target(&dialog,legacy?_L("Save Photon with template settings"):inspected.cbddlp?_L("Save CBDDLP with template settings"):_L("Save CTB with template settings"),"",legacy?"result.photon":inspected.cbddlp?"result.cbddlp":"result.ctb",legacy?"Photon (*.photon)|*.photon":inspected.cbddlp?"CBDDLP (*.cbddlp)|*.cbddlp":"CTB (*.ctb)|*.ctb",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                            wxFileDialog target(&dialog,legacy?_L("Save Photon with template settings"):inspected.cbddlp?_L("Save CBDDLP with template settings"):_L("Save CTB with template settings"),"",legacy?"result.photon":inspected.cbddlp?"result.cbddlp":"result.ctb",legacy?(_L("Photon (*.photon)")+"|*.photon"):inspected.cbddlp?(_L("CBDDLP (*.cbddlp)")+"|*.cbddlp"):(_L("CTB (*.ctb)")+"|*.ctb"),wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                             if(target.ShowModal()!=wxID_OK)return;
                             destination=into_u8(target.GetPath());
                         }
@@ -5206,7 +5206,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             conversion_status->SetLabel(_L("The SL1 contains gray values not exactly representable in CTB v2 (7-bit). No lossy conversion was performed."));
                         else if(std::string(e.what())=="The SL1 contains non-binary exposure values. CBDDLP single-level conversion would be lossy.")
                             conversion_status->SetLabel(_L("The SL1 contains non-binary exposure values. CBDDLP single-level conversion would be lossy."));
-                        else conversion_status->SetLabel(from_u8(e.what()));
+                        else conversion_status->SetLabel(resin_ui::localize_diagnostic(e.what()));
                     }
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
@@ -5233,12 +5233,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             static_cast<unsigned long long>(line.gray),static_cast<unsigned long long>(line.white)));
                         dialog.Layout();
                     }catch(const std::exception& e) {
-                        preview->SetBitmap(wxNullBitmap);layer_info->SetLabel(from_u8(e.what()));dialog.Layout();
+                        preview->SetBitmap(wxNullBitmap);layer_info->SetLabel(resin_ui::localize_diagnostic(e.what()));dialog.Layout();
                     }
                 };
                 show->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){render_layer();});
                 render_layer();resin_ui::show_dialog(dialog);
-            }catch(const std::exception& e) {wxMessageBox(from_u8(e.what()),_L("CTB archive validation failed"),wxOK|wxICON_ERROR,this);}
+            }catch(const std::exception& e) {wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("CTB archive validation failed"),wxOK|wxICON_ERROR,this);}
         });
         auto* goo_check=new wxButton(groups[OutputTools],wxID_ANY,_L("Check GOO archive"));
         goo_check->SetName("entropy-sla-goo-check");
@@ -5263,7 +5263,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                    fixture.filename()=="workspace-goo-smoke.goo"){path=into_u8(requested);smoke_mode=true;}
             }
             if(path.empty()) {
-                wxFileDialog file(this,_L("Select GOO exposure archive"),"","","GOO (*.goo)|*.goo",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                wxFileDialog file(this,_L("Select GOO exposure archive"),"","",(_L("GOO (*.goo)")+"|*.goo"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                 if(file.ShowModal()!=wxID_OK)return;
                 path=into_u8(file.GetPath());
             }
@@ -5337,18 +5337,18 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 save_png->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     try{
                         const auto destination=export_destination("ENTROPY_WORKSPACE_SMOKE_GOO_PNG","workspace-goo-original.png",
-                            _L("Save original exposure PNG"),"exposure.png","PNG (*.png)|*.png");
+                            _L("Save original exposure PNG"),"exposure.png",(_L("PNG (*.png)")+"|*.png"));
                         if(destination.empty())return;
                         wxBusyCursor busy;
                         save_goo_layer_png(path,inspected,size_t(spin->GetValue()-1),destination);
                         conversion_status->SetLabel(_L("Original exposure PNG saved and pixel-verified."));
-                    }catch(const std::exception& e){conversion_status->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){conversion_status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
                 save_zip->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     try{
                         const auto destination=export_destination("ENTROPY_WORKSPACE_SMOKE_GOO_ZIP","workspace-goo-original.zip",
-                            _L("Export original exposure planes ZIP"),"exposure-planes.zip","ZIP (*.zip)|*.zip");
+                            _L("Export original exposure planes ZIP"),"exposure-planes.zip",(_L("ZIP (*.zip)")+"|*.zip"));
                         if(destination.empty())return;
                         bool saved=false;
                         if(smoke_mode)saved=export_goo_exposure_zip(path,inspected,destination);
@@ -5357,7 +5357,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             saved=export_goo_exposure_zip(path,inspected,destination,[&](int n){return progress.Update(n);});
                         }
                         conversion_status->SetLabel(saved?_L("Original exposure ZIP saved and all planes verified. Not a printer job."):_L("Original exposure export canceled. No output created."));
-                    }catch(const std::exception& e){conversion_status->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){conversion_status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
                 convert->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
@@ -5379,10 +5379,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             }
                         }
                         if(source_path.empty()) {
-                            wxFileDialog source(&dialog,_L("Choose native SL1 exposure archive"),"","","SL1 (*.sl1)|*.sl1",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                            wxFileDialog source(&dialog,_L("Choose native SL1 exposure archive"),"","",(_L("SL1 (*.sl1)")+"|*.sl1"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                             if(source.ShowModal()!=wxID_OK)return;
                             source_path=into_u8(source.GetPath());
-                            wxFileDialog target(&dialog,_L("Save GOO with template settings"),"","result.goo","GOO (*.goo)|*.goo",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                            wxFileDialog target(&dialog,_L("Save GOO with template settings"),"","result.goo",(_L("GOO (*.goo)")+"|*.goo"),wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                             if(target.ShowModal()!=wxID_OK)return;
                             destination=into_u8(target.GetPath());
                         }
@@ -5396,7 +5396,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         conversion_status->SetLabel(saved?_L("GOO saved and verified with template settings. Verify on the intended printer before use.") :
                             _L("GOO conversion canceled. No output created."));
                     }catch(const std::exception& e) {
-                        conversion_status->SetLabel(from_u8(e.what()));
+                        conversion_status->SetLabel(resin_ui::localize_diagnostic(e.what()));
                     }
                     conversion_status->Wrap(FromDIP(800));dialog.Layout();
                 });
@@ -5422,13 +5422,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             static_cast<unsigned long long>(line.gray),static_cast<unsigned long long>(line.white)));
                         dialog.Layout();
                     }catch(const std::exception& e) {
-                        preview->SetBitmap(wxNullBitmap);layer_info->SetLabel(from_u8(e.what()));dialog.Layout();
+                        preview->SetBitmap(wxNullBitmap);layer_info->SetLabel(resin_ui::localize_diagnostic(e.what()));dialog.Layout();
                     }
                 };
                 show->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){render_layer();});
                 render_layer();resin_ui::show_dialog(dialog);
             }catch(const std::exception& e) {
-                wxMessageBox(from_u8(e.what()),_L("GOO archive validation failed"),wxOK|wxICON_ERROR,this);
+                wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("GOO archive validation failed"),wxOK|wxICON_ERROR,this);
             }
         });
         auto* sl1_check=new wxButton(groups[OutputTools],wxID_ANY,_L("Check SL1 archive"));
@@ -5452,7 +5452,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     requested.filename()=="workspace-native-smoke.sl1") {path=smoke_path;smoke=true;}
             }
             if(path.empty()) {
-                wxFileDialog file(this,_L("Select native SL1 archive"),"","","SL1 (*.sl1)|*.sl1",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                wxFileDialog file(this,_L("Select native SL1 archive"),"","",(_L("SL1 (*.sl1)")+"|*.sl1"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                 if(file.ShowModal()!=wxID_OK)return;
                 path=file.GetPath();
             }
@@ -5553,7 +5553,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         save->Enable(true);
                         status->SetLabel(_L("Display is scaled only. Saved PNG uses the original encoded bytes."));
                     } catch(const std::exception& e) {
-                        preview->SetBitmap(wxNullBitmap);layer_detail->SetValue(from_u8(e.what()));save->Enable(false);
+                        preview->SetBitmap(wxNullBitmap);layer_detail->SetValue(resin_ui::localize_diagnostic(e.what()));save->Enable(false);
                         status->SetLabel(_L("Cannot read the original exposure layer."));
                     }
                     dialog.Layout();
@@ -5572,7 +5572,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     if(dest.empty()) {
                         wxFileDialog chooser(&dialog,_L("Save original exposure PNG"),"",
-                            wxString::Format("exposure-%05d.png",spin->GetValue()),"PNG (*.png)|*.png",wxFD_SAVE);
+                            wxString::Format("exposure-%05d.png",spin->GetValue()),(_L("PNG (*.png)")+"|*.png"),wxFD_SAVE);
                         if(chooser.ShowModal()!=wxID_OK)return;
                         dest=chooser.GetPath();
                     }
@@ -5580,7 +5580,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         save_sl1_original_layer(utf8_path,result,size_t(spin->GetValue()-1),std::string(dest.ToUTF8().data()));
                         status->SetLabel(_L("Original exposure PNG saved without changes."));
                     } catch(const std::exception& e) {
-                        wxMessageBox(from_u8(e.what()),_L("Save original exposure PNG"),wxOK|wxICON_ERROR,&dialog);
+                        wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("Save original exposure PNG"),wxOK|wxICON_ERROR,&dialog);
                     }
                 });
                 save_archive->Bind(wxEVT_BUTTON,[&](wxCommandEvent&) {
@@ -5593,7 +5593,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     if(dest.empty()) {
                         wxFileDialog chooser(&dialog,_L("Save original SL1 archive without changes"),"",
-                            from_u8(result.job_name)+"-original.sl1","SL1 (*.sl1)|*.sl1",wxFD_SAVE);
+                            from_u8(result.job_name)+"-original.sl1",(_L("SL1 (*.sl1)")+"|*.sl1"),wxFD_SAVE);
                         if(chooser.ShowModal()!=wxID_OK)return;
                         dest=chooser.GetPath();
                     }
@@ -5611,13 +5611,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         }
                         status->SetLabel(saved?_L("Original SL1 archive saved byte-for-byte, without slicing."):_L("Original SL1 copy canceled. No output was created."));
                     } catch(const std::exception& e) {
-                        wxMessageBox(from_u8(e.what()),_L("Save original SL1 archive without changes"),wxOK|wxICON_ERROR,&dialog);
+                        wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("Save original SL1 archive without changes"),wxOK|wxICON_ERROR,&dialog);
                     }
                 });
                 content->Add(dialog.CreateButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
                 dialog.SetSizer(content);dialog.SetMinSize(FromDIP(wxSize(590,440)));show_layer();dialog.CentreOnParent();resin_ui::show_dialog(dialog);
             } catch(const std::exception& e) {
-                wxMessageBox(from_u8(e.what()),_L("SL1 archive validation failed"),wxOK|wxICON_ERROR,this);
+                wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("SL1 archive validation failed"),wxOK|wxICON_ERROR,this);
             }
         });
 
@@ -5856,7 +5856,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             vent_chart->SetBitmap(bitmap);vent_chart->Show();vent_chart_label->SetLabel(_L("Actual drain core volumes (first 30 holes, mm³)"));vent_chart_label->Show();dialog.Layout();
                         }
                     }
-                }catch(const std::exception& ex){detail->SetValue(from_u8(ex.what()));}
+                }catch(const std::exception& ex){detail->SetValue(resin_ui::localize_diagnostic(ex.what()));}
             });
             auto run=[this,object_id,instance_id,threshold,show,detail]() {
                 auto* canvas=m_plater?m_plater->get_view3D_canvas3D():nullptr;
@@ -5879,7 +5879,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxBusyCursor busy;
                     report=po->wall_thickness_report(mm);
                 } catch (const std::exception& e) {
-                    detail->SetValue(from_u8(e.what())); return;
+                    detail->SetValue(resin_ui::localize_diagnostic(e.what())); return;
                 }
                 wxString message=_L("Thin wall threshold (mm)")+wxString::Format(": %.3f\n",mm);
                 auto count=[&](const wxString& label,size_t n) {
@@ -5964,7 +5964,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(report.selected_cavity_bore.valid) bore_plate=m_plater->sla_print().review_bore_plate_obstacles(object_id,instance_id,report.selected_cavity_wall_ray,report.selected_cavity_bore);
                     if(source&&shared_bore_check->GetValue()&&report.selected_cavity_bore.valid)shared_bore=m_plater->sla_print().review_shared_cavity_bore(object_id,instance_id,requested_component,requested_layer,requested_diameter,source);
                 } catch (const std::exception& e) {
-                    detail->SetValue(from_u8(e.what())); return;
+                    detail->SetValue(resin_ui::localize_diagnostic(e.what())); return;
                 }
                 wxString message=_L("Model-only slice cavity connectivity")+"\n";
                 auto count=[&](const wxString& label,size_t n) {
@@ -6250,7 +6250,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 double diameter=0.;
                 const auto* source_model=current_bore_object();if(!source_model||!bore_check->GetValue()||!bore_diameter->GetValue().ToDouble(&diameter)||(source_model->instances.size()!=1&&!shared_bore_check->GetValue()))return {};
                 try{wxBusyCursor busy;return m_plater->sla_print().prepare_cavity_bore_placement(object_id,instance_id,size_t(cavity_component->GetValue()),size_t(pocket_layer->GetValue()),diameter,source_model);}
-                catch(const std::exception& e){detail->SetValue(from_u8(e.what()));return {};}
+                catch(const std::exception& e){detail->SetValue(resin_ui::localize_diagnostic(e.what()));return {};}
             };
             bore_place->Bind(wxEVT_BUTTON,[candidate_plan,pending_bore_plan,bore_place,confirm_bore,cancel_bore,detail](wxCommandEvent&){
                 auto plan=candidate_plan();
@@ -6266,7 +6266,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 auto fresh=candidate_plan();auto* object=current_bore_object();const auto& plan=pending_bore_plan->value();
                 const bool same_copies=fresh.source_instances.size()==plan.source_instances.size()&&std::equal(fresh.source_instances.begin(),fresh.source_instances.end(),plan.source_instances.begin(),[](const auto& a,const auto& b){return a.instance_id==b.instance_id&&a.shift==b.shift&&a.rotation==b.rotation&&a.source_matrix.matrix().isApprox(b.source_matrix.matrix(),1.e-9);});
                 if(!object||!fresh.valid||!same_copies||fresh.hole!=plan.hole||std::abs(fresh.actual_outer_extension_mm-plan.actual_outer_extension_mm)>.001){pending_bore_plan->reset();bore_place->Enable(false);confirm_bore->Enable(false);cancel_bore->Enable(false);detail->SetValue(_L("The verified candidate changed before confirmation. No drain hole was added."));return;}
-                m_plater->take_snapshot("Place verified SLA candidate drain hole");
+                m_plater->take_snapshot(_u8L("Place verified SLA candidate drain hole"));
                 object->sla_drain_holes.push_back(fresh.hole);
                 m_last_sla_bore_placement=std::make_shared<SLABorePlacementPlan>(std::move(fresh));
                 pending_bore_plan->reset();
@@ -6281,7 +6281,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 const ModelObject* source_model=nullptr;for(const auto* object:m_plater->model().objects)if(object&&object->id()==object_id){source_model=object;break;}
                 if(!source_model){detail->SetValue(_L("Last candidate baseline no longer matches this model, placement, holes or settings. No before/after comparison."));return;}
                 try{wxBusyCursor busy;report=m_plater->sla_print().review_cavity_bore_placement(object_id,instance_id,*m_last_sla_bore_placement,source_model);}
-                catch(const std::exception& e){detail->SetValue(from_u8(e.what()));return;}
+                catch(const std::exception& e){detail->SetValue(resin_ui::localize_diagnostic(e.what()));return;}
                 if(report.stale){detail->SetValue(_L("Last candidate baseline no longer matches this model, placement, holes or settings. No before/after comparison."));return;}
                 if(report.waiting){
                     for(auto* object:m_plater->model().objects)if(object&&object->id()==object_id){m_plater->reslice_SLA_until_step(slaposSliceSupports,*object);break;}
@@ -6371,7 +6371,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             } catch (const std::exception &e) {
                 boost::system::error_code ignored;
                 boost::filesystem::remove(temp, ignored);
-                wxMessageBox(from_u8(e.what()), _L("Export exposure PNGs"), wxOK | wxICON_ERROR, this);
+                wxMessageBox(resin_ui::localize_diagnostic(e.what()), _L("Export exposure PNGs"), wxOK | wxICON_ERROR, this);
                 return;
             }
             wxMessageBox(_L("Exposure ZIP exported. It contains the exact raster PNGs and layer height manifest, not a standalone printer file."),
@@ -6402,7 +6402,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxBusyCursor busy;
                 report=m_plater->sla_print().print_report();
             } catch (const std::exception& e) {
-                wxMessageBox(from_u8(e.what()),_L("SLA print report"),wxOK|wxICON_ERROR,this);
+                wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("SLA print report"),wxOK|wxICON_ERROR,this);
                 return;
             }
             wxString message;
@@ -6504,7 +6504,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     const wxString label=from_u8(c.object_name)+" "+wxString::Format("#%llu",static_cast<unsigned long long>(c.instance_id))+" / "+kind;
                     exact_first->Append(label);exact_second->Append(label);
                 }
-            }catch(const std::exception& e){exact_check->SetToolTip(from_u8(e.what()));}
+            }catch(const std::exception& e){exact_check->SetToolTip(resin_ui::localize_diagnostic(e.what()));}
             if(exact_choices.size()>=2){exact_first->SetSelection(0);exact_second->SetSelection(1);}
             exact_first->Enable(exact_choices.size()>=2);exact_second->Enable(exact_choices.size()>=2);exact_check->Enable(exact_choices.size()>=2);
             exact_row->Add(exact_first,1,wxEXPAND|wxALL,FromDIP(4));exact_row->Add(exact_second,1,wxEXPAND|wxALL,FromDIP(4));exact_row->Add(exact_check,0,wxALL,FromDIP(4));
@@ -6538,7 +6538,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     row(_L("All unlinked regions before → after"),prior.before_merged.unlinked_regions,after.unlinked_regions);
                     text+=_L("Unlinked merged slice volume before → after")+wxString::Format(": %.3f → %.3f mm³\n",prior.before_merged.unlinked_volume_mm3,after.unlinked_volume_mm3);
                     text+=_L("Comparison uses verified saved contact lists and completed native slices. Other changes after repair can affect results; not a causal or physical print guarantee.");detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
-                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+resin_ui::localize_diagnostic(e.what()));}
             });
             exact_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,exact_first,exact_second,exact_union,&message](wxCommandEvent&){
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
@@ -6567,7 +6567,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     text+=_L("Uses actual native printed meshes in their shared plate coordinates, without changing the project. Intended support penetration may overlap, and an unverified result is not zero.");
                     detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
-                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+resin_ui::localize_diagnostic(e.what()));}
             });
             exact_all->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,exact_union,&message](wxCommandEvent&){
                 if(!exposure_ready()||m_plater->get_partplate_list().get_curr_plate_index()!=report_plate||
@@ -6603,7 +6603,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     }
                     text+=_L("Same-instance connections are excluded. Spatial separation is not closed-solid validation. Pairwise intersection volumes are not summed because triple overlaps may be counted more than once.");
                     detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
-                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+resin_ui::localize_diagnostic(e.what()));}
             });
             inner_overlap->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,inner_peak,&message,&inner_peak_layer](wxCommandEvent&){
                 inner_peak_layer.reset();inner_peak->Enable(false);
@@ -6635,7 +6635,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(result.findings.size()>200)text+=_L("Showing the first 200 affected layers.")+"\n";
                     text+=_L("This sums actual positive intersection area per physical instance, integrated over layer thickness. Intentional support-tip penetration and pad contact may be included. It is not a collision verdict or exact CAD Boolean volume.");
                     detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
-                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+resin_ui::localize_diagnostic(e.what()));}
             });
             inner_peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(inner_peak_layer){focus_layer=inner_peak_layer;focus_weak=false;dialog.EndModal(wxID_OK);}});
             chain_check->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,chain_peak,chain_reachable,&message,&chain_peak_layer,&chain_unlinked_layers,&chain_reachable_layers](wxCommandEvent&){
@@ -6650,7 +6650,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     chain_unlinked_layers=c.unlinked_layers;chain_reachable_layers=c.reachable_layers;chain_reachable->Enable(!chain_reachable_layers.empty());
                     if(c.peak_layer){row(_L("Peak unlinked support-only layer"),c.peak_layer);chain_peak_layer=c.peak_layer-1;chain_peak->Enable(true);}
                     text+=_L("Tracks positive-area reachability through consecutive support/raft sections separately for each physical instance. Model anchors may intentionally connect via model geometry; this is not a defect or strength verdict.");detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
-                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+resin_ui::localize_diagnostic(e.what()));}
             });
             chain_peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(chain_peak_layer){focus_layer=chain_peak_layer;focus_weak=false;focus_support=1;dialog.EndModal(wxID_OK);}});
             chain_reachable->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!chain_reachable_layers.empty()){focus_layer=chain_reachable_layers.front();focus_weak=false;focus_support=2;dialog.EndModal(wxID_OK);}});
@@ -6666,7 +6666,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     merged_unlinked_layers=c.affected_layer_indices;merged_inherited_layers=c.inherited_layer_indices;inherited_show->Enable(!merged_inherited_layers.empty());
                     if(c.peak_layer){row(_L("Peak unlinked merged layer"),c.peak_layer);merged_peak_layer=c.peak_layer-1;merged_peak->Enable(true);}
                     text+=_L("Uses actual merged model, support and raft regions. A region can touch the previous layer but inherit an earlier unlinked region. Later geometric reconnection does not prove earlier print success; not a strength verdict.");detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
-                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+resin_ui::localize_diagnostic(e.what()));}
             });
             merged_peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(merged_peak_layer){focus_layer=merged_peak_layer;focus_weak=false;focus_support=4;dialog.EndModal(wxID_OK);}});
             inherited_show->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!merged_inherited_layers.empty()){focus_layer=merged_inherited_layers.front();focus_weak=false;focus_support=3;dialog.EndModal(wxID_OK);}});
@@ -6686,7 +6686,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     std::sort(source_layers.begin(),source_layers.end());source_layers.erase(std::unique(source_layers.begin(),source_layers.end()),source_layers.end());
                     text+=_L("Earliest source exposure layer")+wxString::Format(": %llu\n",static_cast<unsigned long long>(source_layers.front()+1));
                     text+=_L("Columns: current region, source layer and region, source Z, source/current area. Earliest positive-area ancestor only; later reconnection and physical success are not guaranteed.");origin_jump->Enable(true);origin_repair->Enable(true);origin_all->Enable(source_layers.size()>1&&source_layers.size()<=200);detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
-                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+resin_ui::localize_diagnostic(e.what()));}
             });
             origin_jump->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!source_layers.empty()){focus_layer=source_layers.front();focus_weak=false;focus_origin=true;dialog.EndModal(wxID_OK);}});
             origin_repair->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(!source_layers.empty()){focus_layer=source_layers.front();focus_origin=true;repair_origin=true;dialog.EndModal(wxID_OK);}});
@@ -6725,7 +6725,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(result.weak_regions>result.findings.size())text+=_L("Showing the first 200 weak regions; totals include all reviewed regions.")+"\n";
                     text+=_L("Contact coverage is the positive polygon intersection with the immediately preceding layer. Weak connections are not disconnected islands. Geometry alone does not guarantee support strength or print success.");
                     detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
-                }catch(const std::exception& e){detail->SetValue(message+"\n"+from_u8(e.what()));}
+                }catch(const std::exception& e){detail->SetValue(message+"\n"+resin_ui::localize_diagnostic(e.what()));}
             });
             contact_worst->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(worst_layer){focus_weak=true;focus_layer=worst_layer;dialog.EndModal(wxID_OK);}});
             overlap->Bind(wxEVT_BUTTON,[this,exposure_ready,report_plate,report_stamp,detail,peak,&message,&dialog,&peak_layer](wxCommandEvent&) {
@@ -6757,7 +6757,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     text+=_L("Zero-area touch is excluded, and multiply overlapping regions are counted once per layer. Volume is integrated from native slice sections, not an exact CAD Boolean volume.");
                     detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
                 }catch(const std::exception& e) {
-                    wxMessageBox(from_u8(e.what()),_L("Check layer overlap"),wxOK|wxICON_ERROR,&dialog);
+                    wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("Check layer overlap"),wxOK|wxICON_ERROR,&dialog);
                 }
             });
             peak->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(peak_layer){focus_layer=peak_layer;dialog.EndModal(wxID_OK);}});
@@ -6800,7 +6800,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     text+=_L("Same-instance support and pad contacts are excluded. Surface contacts do not prove solid overlap volume; this screening is not a print safety certification.");
                     detail->SetValue(message+text);detail->ShowPosition(detail->GetLastPosition());
                 } catch(const std::exception& e) {
-                    wxMessageBox(from_u8(e.what()),_L("Check plate component collisions"),wxOK|wxICON_ERROR,&dialog);
+                    wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("Check plate component collisions"),wxOK|wxICON_ERROR,&dialog);
                 }
             });
             save->Bind(wxEVT_BUTTON,[&dialog,&report](wxCommandEvent&) {
@@ -6821,7 +6821,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 } catch (const std::exception& e) {
                     boost::system::error_code ignored;
                     boost::filesystem::remove(temp,ignored);
-                    wxMessageBox(from_u8(e.what()),_L("Export print report ZIP"),wxOK|wxICON_ERROR,&dialog);
+                    wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("Export print report ZIP"),wxOK|wxICON_ERROR,&dialog);
                     return;
                 }
                 wxMessageBox(_L("Print report ZIP exported."),_L("SLA print report"),wxOK|wxICON_INFORMATION,&dialog);
@@ -6862,7 +6862,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
             }
             if(path.empty()){
-                wxFileDialog file(this,_L("Select legacy laser SLA job"),"","","G-code (*.gcode)|*.gcode",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                wxFileDialog file(this,_L("Select legacy laser SLA job"),"","",(_L("G-code (*.gcode)")+"|*.gcode"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                 if(file.ShowModal()!=wxID_OK)return;path=into_u8(file.GetPath());
             }
             try{
@@ -6979,7 +6979,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         if(p.parent_path()==into_path(from_u8(path)).parent_path()&&p.filename()=="workspace-arc-compare.gcode")variant=into_u8(requested_compare);
                     }
                     if(variant.empty()){
-                        wxFileDialog file(&dialog,_L("Select another original ARC job"),"","","G-code (*.gcode)|*.gcode",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                        wxFileDialog file(&dialog,_L("Select another original ARC job"),"","",(_L("G-code (*.gcode)")+"|*.gcode"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                         if(file.ShowModal()!=wxID_OK)return;variant=into_u8(file.GetPath());
                     }
                     try{
@@ -7009,7 +7009,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         append(_L("Reference sample raw fields"),ref);append(_L("Comparison sample raw fields"),other);
                         review+=_L("Raw values only; physical units, machine calibration and device protocol are not verified.");
                         box->ChangeValue(detail+review);box->SetInsertionPointEnd();
-                    }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("Compare original ARC job"),wxOK|wxICON_ERROR,&dialog);}
+                    }catch(const std::exception& e){wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("Compare original ARC job"),wxOK|wxICON_ERROR,&dialog);}
                 });
                 right->Add(stats_actions,0,wxEXPAND|wxLEFT|wxRIGHT,FromDIP(4));
                 auto* group=new wxChoice(&dialog,wxID_ANY);group->SetName("entropy-sla-arc-group");
@@ -7061,7 +7061,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             _L("Visible raw trace length / longest step")+wxString::Format(": %.3f / %.3f\n",filtered.visible.raw_trace_length,filtered.visible.max_raw_step)+
                             _L("Filtered incoming cross-group segments excluded")+wxString::Format(": %llu\n",static_cast<unsigned long long>(filtered.excluded_incoming_segments))+
                             _L("Visible G0 / G1 XY records")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(filtered.visible.g0_records),static_cast<unsigned long long>(filtered.visible.g1_records)));
-                    }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);status->SetValue(from_u8(e.what()));}
+                    }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);status->SetValue(resin_ui::localize_diagnostic(e.what()));}
                     dialog.Layout();
                 };
                 auto refresh=[&]{
@@ -7074,7 +7074,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         group->Append(_L("All path groups"));
                         for(size_t i=0;i<current->groups.size();++i)group->Append(wxString::Format("%llu: ",static_cast<unsigned long long>(i+1))+from_u8(current->groups[i]));
                         group->SetSelection(0);group->Enable(true);render();
-                    }catch(const std::exception& e){status->SetValue(from_u8(e.what()));dialog.Layout();}
+                    }catch(const std::exception& e){status->SetValue(resin_ui::localize_diagnostic(e.what()));dialog.Layout();}
                 };
                 prev->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(layer->GetValue()>1){layer->SetValue(layer->GetValue()-1);refresh();}});
                 next->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){if(layer->GetValue()<int(result.layers.size())){layer->SetValue(layer->GetValue()+1);refresh();}});
@@ -7089,7 +7089,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             if(output.parent_path()==source.parent_path()&&output.filename()=="workspace-arc-statistics.csv")destination=into_u8(fixture);
                         }
                         if(destination.empty()){
-                            wxFileDialog file(&dialog,_L("Export original layer statistics CSV"),"","arc-layer-statistics.csv","CSV (*.csv)|*.csv",wxFD_SAVE);
+                            wxFileDialog file(&dialog,_L("Export original layer statistics CSV"),"","arc-layer-statistics.csv",(_L("CSV (*.csv)")+"|*.csv"),wxFD_SAVE);
                             if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());
                         }
                         bool saved=false;
@@ -7099,7 +7099,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             saved=save_arc_sla_layer_statistics_csv(path,result,destination,[&](uint64_t done,uint64_t total){return progress.Update(total?int(done*100/total):0);});
                         }
                         status->SetValue(saved?_L("Original layer statistics CSV saved. Raw XY units, not a printer job."):_L("Original exposure export canceled. No output created."));
-                    }catch(const std::exception& e){status->SetValue(from_u8(e.what()));}
+                    }catch(const std::exception& e){status->SetValue(resin_ui::localize_diagnostic(e.what()));}
                 });
                 group->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){render();});
                 auto invalidate=[&]{if(current&&current->layer==uint32_t(layer->GetValue()))return;current.reset();preview->SetBitmap(wxNullBitmap);group->Enable(false);status->SetValue(_L("Load the selected original layer to refresh the preview."));prev->Enable(layer->GetValue()>1);next->Enable(layer->GetValue()<int(result.layers.size()));};
@@ -7107,7 +7107,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 layer->Bind(wxEVT_TEXT,[&](wxCommandEvent&){invalidate();});
                 refresh();dialog.CentreOnParent();resin_ui::show_dialog(dialog);
             }catch(const std::exception& e){
-                wxMessageBox(from_u8(e.what()),_L("Legacy laser SLA job inspection"),wxOK|wxICON_ERROR,this);
+                wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("Legacy laser SLA job inspection"),wxOK|wxICON_ERROR,this);
             }
         });
 
@@ -7133,11 +7133,11 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 }
             }
             if(factory_path.empty()){
-                wxFileDialog file(this,_L("Select factory slicer CFG"),"","","CFG (*.cfg)|*.cfg",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                wxFileDialog file(this,_L("Select factory slicer CFG"),"","",(_L("CFG (*.cfg)")+"|*.cfg"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                 if(file.ShowModal()!=wxID_OK)return;factory_path=into_u8(file.GetPath());
             }
             if(controller_path.empty()){
-                wxFileDialog file(this,_L("Select recorded controller configuration"),"","","G-code (*.gcode)|*.gcode",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                wxFileDialog file(this,_L("Select recorded controller configuration"),"","",(_L("G-code (*.gcode)")+"|*.gcode"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                 if(file.ShowModal()!=wxID_OK)return;controller_path=into_u8(file.GetPath());
             }
             try{
@@ -7185,7 +7185,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 box->SetName("entropy-sla-arc-config-detail");layout->Add(box,1,wxEXPAND|wxALL,FromDIP(8));
                 layout->Add(dialog.CreateSeparatedButtonSizer(wxOK),0,wxEXPAND|wxALL,FromDIP(8));
                 dialog.SetSizer(layout);dialog.CentreOnParent();resin_ui::show_dialog(dialog);
-            }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("ARC configuration source inspection"),wxOK|wxICON_ERROR,this);}
+            }catch(const std::exception& e){wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("ARC configuration source inspection"),wxOK|wxICON_ERROR,this);}
         });
 
         // Independent geometric laser vector analysis from the exact
@@ -7320,7 +7320,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         (calculated.short_fill_threshold_mm>0.?wxString("\n")+_L("Short fill segments / length")+wxString::Format(": %llu, %.4f mm",static_cast<unsigned long long>(calculated.short_fill_segments),calculated.short_fill_length_mm):wxString())+
                         wxString("\n")+_L("Layer geometric passes / weighted length")+wxString::Format(": %llu, %.4f mm",static_cast<unsigned long long>(calculated.geometry_passes),calculated.weighted_contour_length_mm()+calculated.weighted_fill_length_mm()));
                     plan=std::move(calculated);save->Enable(true);dialog.Layout();
-                }catch(const std::exception& e){detail->SetValue(from_u8(e.what()));preview->SetBitmap(wxNullBitmap);dialog.Layout();}
+                }catch(const std::exception& e){detail->SetValue(resin_ui::localize_diagnostic(e.what()));preview->SetBitmap(wxNullBitmap);dialog.Layout();}
             };
             auto stale=[&](wxCommandEvent&){plan.reset();save->Enable(false);status->SetLabel(_L("Recalculate vector geometry after changing settings."));};
             concentric->Bind(wxEVT_CHECKBOX,[&](wxCommandEvent& event){if(concentric->GetValue())grid->SetValue(false);angle->Enable(!concentric->GetValue());alternate->Enable(!concentric->GetValue()&&!grid->GetValue());stale(event);});
@@ -7344,7 +7344,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         destination=into_u8(requested);
                 }
                 if(destination.empty()){
-                    wxFileDialog file(&dialog,_L("Export vector analysis CSV"),"","sla-vector-analysis.csv","CSV (*.csv)|*.csv",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                    wxFileDialog file(&dialog,_L("Export vector analysis CSV"),"","sla-vector-analysis.csv",(_L("CSV (*.csv)")+"|*.csv"),wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                     if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());
                 }
                 const auto target=into_path(from_u8(destination));
@@ -7358,7 +7358,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(error)throw std::runtime_error(error.message());
                     status->SetLabel(_L("Vector analysis CSV saved. Not a printer job."));
                 }catch(const std::exception& e){
-                    boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));
+                    boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(resin_ui::localize_diagnostic(e.what()));
                 }
                 dialog.Layout();
             });
@@ -7379,7 +7379,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     status->SetLabel(_L("Invalid vector analysis settings."));return;
                 }
                 if(destination.empty()){
-                    wxFileDialog file(&dialog,_L("Export all layers vector ZIP"),"","sla-vector-analysis.zip","ZIP (*.zip)|*.zip",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                    wxFileDialog file(&dialog,_L("Export all layers vector ZIP"),"","sla-vector-analysis.zip",(_L("ZIP (*.zip)")+"|*.zip"),wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                     if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());
                 }
                 const auto target=into_path(from_u8(destination));
@@ -7416,7 +7416,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                 static_cast<unsigned long long>(report.contour_segments),static_cast<unsigned long long>(report.hatch_segments)));
                     }
                 }catch(const std::exception& e){
-                    boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));
+                    boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(resin_ui::localize_diagnostic(e.what()));
                 }
                 dialog.Layout();
             });
@@ -7570,7 +7570,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     profile_text=from_u8(saved.profiles);auxiliary_text=from_u8(saved.auxiliary);override_text=from_u8(saved.overrides);segment_text=from_u8(saved.segment_profiles);travel_text=from_u8(saved.travel_reference);mechanism_text=from_u8(saved.mechanism_reference);
                     status->SetLabel(_L("Saved laser analysis settings restored for this plate."));
                 }
-            }catch(const std::exception& e){status->SetLabel(_L("Could not restore plate laser analysis settings: ")+from_u8(e.what()));}
+            }catch(const std::exception& e){status->SetLabel(_L("Could not restore plate laser analysis settings: ")+resin_ui::localize_diagnostic(e.what()));}
 
             struct VariableJob {
                 std::atomic<bool> cancel{false},done{false};
@@ -7692,13 +7692,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         _L("Merged geometry volume / peak area")+wxString::Format(": %.3f mm³ / %.3f mm²\n",stack->merged_volume_mm3,stack->peak_area_mm2)+
                         _L("Hatch segments")+wxString::Format(": %llu, %.3f mm",static_cast<unsigned long long>(vector.hatches.size()),vector.hatch_length_mm));
                     vectors=std::move(vector);vector_save->Enable(true);stack_save->Enable(true);process->Enable(true);scene_preview->Enable(true);offline_plan->Enable(true);work_stats->Enable(true);handoff->Enable(true);arc_draft->Enable(true);status->SetLabel(_L("Variable layer geometry ready. Not a printer job."));dialog.Layout();
-                }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);detail->SetValue(from_u8(e.what()));dialog.Layout();}
+                }catch(const std::exception& e){preview->SetBitmap(wxNullBitmap);detail->SetValue(resin_ui::localize_diagnostic(e.what()));dialog.Layout();}
             };
 
             auto display_failure=[&](const std::string& error){
                 detail->SetValue(error=="Variable SLA geometry exceeds the triangle budget."?_L("Variable layer planning exceeds the triangle budget. No geometry was simplified."):
                     error=="Variable SLA mesh-layer work budget exceeded."?_L("Variable layer exact sectioning exceeds the triangle-layer budget. Fixed LCD data is unchanged."):
-                    error=="Variable SLA geometry exceeds the layer budget."?_L("Variable layer exact sectioning exceeds the layer count budget."):from_u8(error));dialog.Layout();
+                    error=="Variable SLA geometry exceeds the layer budget."?_L("Variable layer exact sectioning exceeds the layer count budget."):resin_ui::localize_diagnostic(error));dialog.Layout();
             };
             job_timer.Bind(wxEVT_TIMER,[&](wxTimerEvent&){
                 if(!job){job_timer.Stop();return;}
@@ -7791,7 +7791,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(path.parent_path()==into_path(model).parent_path()&&path.filename()==name)destination=into_u8(requested);
                 }
                 if(destination.empty()){
-                    wxFileDialog file(&dialog,_L("Export variable layer CSV"),"",from_u8(name),"CSV (*.csv)|*.csv",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                    wxFileDialog file(&dialog,_L("Export variable layer CSV"),"",from_u8(name),(_L("CSV (*.csv)")+"|*.csv"),wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                     if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());
                 }
                 const auto target=into_path(from_u8(destination));const auto temp=target.parent_path()/boost::filesystem::unique_path("sla-variable-%%%%-%%%%.tmp");
@@ -7800,7 +7800,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(!out)throw std::runtime_error("Cannot write variable geometry CSV.");
                     const auto error=Slic3r::rename_file(temp.string(),destination);if(error)throw std::runtime_error(error.message());
                     status->SetLabel(_L("Variable geometry CSV saved. Not a printer job."));
-                }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));}
+                }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
             };
             csv->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){save_geometry(false);});
             vector_save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){save_geometry(true);});
@@ -7811,7 +7811,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_ZIP");const auto path=into_path(requested);
                     if(path.parent_path()==into_path(model).parent_path()&&path.filename()=="workspace-variable-vector-stack.zip"){destination=into_u8(requested);smoke_mode=true;}
                 }
-                if(destination.empty()){wxFileDialog file(&dialog,_L("Export all layers vector ZIP"),"","sla-variable-vector-analysis.zip","ZIP (*.zip)|*.zip",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                if(destination.empty()){wxFileDialog file(&dialog,_L("Export all layers vector ZIP"),"","sla-variable-vector-analysis.zip",(_L("ZIP (*.zip)")+"|*.zip"),wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                     if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());}
                 const auto target=into_path(from_u8(destination));const auto temp=target.parent_path()/boost::filesystem::unique_path("sla-variable-%%%%-%%%%.tmp");
                 try{
@@ -7824,7 +7824,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     if(!result.complete||!current()){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(_L("Export canceled."));return;}
                     const auto error=Slic3r::rename_file(temp.string(),destination);if(error)throw std::runtime_error(error.message());
                     status->SetLabel(_L("Complete vector analysis ZIP saved. Not a printer job."));
-                }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));}
+                }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
             });
 
 
@@ -7932,7 +7932,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                                 _L("Visible neutral path segments")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(sla::variable_preview_visible_paths(scene->paths.size(),slider->GetValue())),static_cast<unsigned long long>(scene->paths.size()))+
                                 "\n"+_L("Visible neutral travel gaps")+wxString::Format(": %llu / %llu",static_cast<unsigned long long>(show_travel->GetValue()?std::count_if(scene->travel.begin(),scene->travel.end(),[&](const auto& g){return g.after_scan<sla::variable_preview_visible_paths(scene->paths.size(),slider->GetValue());}):0),static_cast<unsigned long long>(scene->travel.size()))+
                                 (colors->GetSelection()>=2?"\n"+_L("Gray means no explicit reference profile. No calibrated process is inferred."):wxString()));
-                        }catch(const std::exception& e){bitmap->SetBitmap(wxNullBitmap);note->SetValue(from_u8(e.what()));}
+                        }catch(const std::exception& e){bitmap->SetBitmap(wxNullBitmap);note->SetValue(resin_ui::localize_diagnostic(e.what()));}
                     };
                     auto rebuild=[&]{
                         animation.Stop();play->SetLabel(_L("Play paths"));
@@ -7941,7 +7941,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             scene=sla::variable_preview_scene(*stack,size_t(index->GetValue()-1),vo,history->GetValue(),size_t(sample->GetValue()),
                                 sla::VariablePreviewColor(colors->GetSelection()),profiles,120000);
                             paint();
-                        }catch(const std::exception& e){scene.reset();bitmap->SetBitmap(wxNullBitmap);note->SetValue(from_u8(e.what()));}
+                        }catch(const std::exception& e){scene.reset();bitmap->SetBitmap(wxNullBitmap);note->SetValue(resin_ui::localize_diagnostic(e.what()));}
                     };
                     index->Bind(wxEVT_SPINCTRL,[&](wxSpinEvent&){rebuild();});
                     index->Bind(wxEVT_TEXT,[&](wxCommandEvent&){rebuild();});
@@ -7967,7 +7967,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     bitmap->Bind(wxEVT_MOUSEWHEEL,[&](wxMouseEvent& e){zoom=std::clamp(zoom*std::pow(1.12,e.GetWheelRotation()/120.),.3,5.);paint();});
                     reset_view->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){yaw=.70;pitch=.57;zoom=1.;paint();});
                     rebuild();resin_ui::show_dialog(viewer);animation.Stop();if(bitmap->HasCapture())bitmap->ReleaseMouse();
-                }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
+                }catch(const std::exception& e){status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
             });
             process->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                 if(!stack||!vectors||!current())return;
@@ -8066,21 +8066,21 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         profile_chart->SetBitmap(resin_ui::metric_bars(&profiles,{{_L("Explicit layers"),double(result.explicit_rows)},{_L("Missing profile"),double(result.missing)},{_L("Explicit zero power"),double(result.zero_power)},{_L("Overridden layers"),double(result.overridden)},{_L("Partial reference"),double(result.partial)}},""));
                         summary->SetValue(out);report=std::move(result);report_save->Enable(true);profile_pages->SetSelection(3);profiles.Layout();report_page->Layout();report_page->FitInside();report_page->Scroll(0,0);
                         process_status->SetLabel(_L("Offline layer metadata reviewed. Not a printer job."));
-                    }catch(const std::exception& e){summary->SetValue(from_u8(e.what()));process_status->SetLabel("");}
+                    }catch(const std::exception& e){summary->SetValue(resin_ui::localize_diagnostic(e.what()));process_status->SetLabel("");}
                 };
                 input->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();report_save->Enable(false);process_status->SetLabel(_L("Review actual layer profiles"));});
                 overrides->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();report_save->Enable(false);process_status->SetLabel(_L("Review actual layer profiles"));});
                 segment_input->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();report_save->Enable(false);process_status->SetLabel(_L("Review actual layer profiles"));});
                 review->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){refresh_profiles();});
                 load_profile->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
-                    wxFileDialog file(&profiles,_L("Load reference profile CSV"),"","","CSV (*.csv)|*.csv",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                    wxFileDialog file(&profiles,_L("Load reference profile CSV"),"","",(_L("CSV (*.csv)")+"|*.csv"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                     if(file.ShowModal()!=wxID_OK)return;
                     try{const auto path=into_path(file.GetPath());if(boost::filesystem::file_size(path)>65536)throw std::runtime_error("Profile CSV exceeds input limit.");
                         std::ifstream in(std::filesystem::u8path(path.string()),std::ios::binary);
                         if(!in)throw std::runtime_error("Cannot read profile CSV.");
                         const std::string bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
                         sla::parse_variable_process_profiles(bytes);input->SetValue(from_u8(bytes));refresh_profiles();
-                    }catch(const std::exception& e){process_status->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){process_status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                 });
                 auto save_text=[&](bool is_report){
                     if(!current()||(is_report&&!report))return;
@@ -8094,7 +8094,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         if(!is_report)sla::parse_variable_process_profiles(bytes);
                         if(destination.empty()){
                             wxFileDialog file(&profiles,is_report?_L("Export offline layer process CSV"):_L("Save reference profile CSV"),"",
-                                is_report?"sla-variable-layer-process.csv":"sla-variable-reference-profiles.csv","CSV (*.csv)|*.csv",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                                is_report?"sla-variable-layer-process.csv":"sla-variable-reference-profiles.csv",(_L("CSV (*.csv)")+"|*.csv"),wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                             if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());
                         }
                         const auto target=into_path(from_u8(destination));const auto temp=target.parent_path()/boost::filesystem::unique_path("sla-variable-process-%%%%.tmp");
@@ -8103,7 +8103,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             const auto error=Slic3r::rename_file(temp.string(),destination);if(error)throw std::runtime_error(error.message());
                         }catch(...){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);throw;}
                         process_status->SetLabel(_L("Offline profile CSV saved. Not a printer job."));
-                    }catch(const std::exception& e){process_status->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){process_status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                 };
                 report_save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){save_text(true);});
                 save_profile->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){save_text(false);});
@@ -8112,7 +8112,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     sla::parse_variable_process_profiles(into_u8(input->GetValue()));
                     sla::validate_variable_overrides(sla::parse_variable_overrides(into_u8(overrides->GetValue())),stack->sections.size());
                     sla::parse_variable_segment_profiles(into_u8(segment_input->GetValue()));profiles.EndModal(wxID_OK);
-                }catch(const std::exception& e){process_status->SetLabel(from_u8(e.what()));}},wxID_OK);
+                }catch(const std::exception& e){process_status->SetLabel(resin_ui::localize_diagnostic(e.what()));}},wxID_OK);
                 if(resin_ui::show_dialog(profiles)==wxID_OK){profile_text=input->GetValue();override_text=overrides->GetValue();override_text.Replace("\r\n","\n");segment_text=segment_input->GetValue();segment_text.Replace("\r\n","\n");refresh();}
             });
 
@@ -8196,7 +8196,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             _L("Explicit resin temperature references")+wxString::Format(": %llu\n",static_cast<unsigned long long>(data.temperature_references));
                         timing_chart->SetBitmap(resin_ui::metric_bars(&planner,{{_L("Known scan-only estimate"),data.process.known_scan_only_seconds},{_L("Known travel and delay estimate"),data.process.known_travel_seconds},{_L("Known auxiliary phase sum"),data.known_auxiliary_seconds}},"s"));
                         summary->SetValue(out);report=std::move(data);export_json->Enable(true);planning_pages->SetSelection(3);planner.Layout();report_page->Layout();report_page->FitInside();report_page->Scroll(0,0);state->SetLabel(_L("Offline geometry planning report ready. Not a printer job."));
-                    }catch(const std::exception& e){summary->SetValue(from_u8(e.what()));state->SetLabel("");}
+                    }catch(const std::exception& e){summary->SetValue(resin_ui::localize_diagnostic(e.what()));state->SetLabel("");}
                 };
                 input->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();export_json->Enable(false);state->SetLabel(_L("Review configured phase times"));});
                 travel_input->Bind(wxEVT_TEXT,[&](wxCommandEvent&){report.reset();export_json->Enable(false);state->SetLabel(_L("Review configured phase times"));});
@@ -8209,7 +8209,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_OFFLINE_JSON");const auto p=into_path(request);
                         if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-variable-offline.json"){destination=into_u8(request);smoke_mode=true;}
                     }
-                    if(destination.empty()){wxFileDialog file(&planner,_L("Export planning-only JSON"),"","sla-variable-offline-plan.json","JSON (*.json)|*.json",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                    if(destination.empty()){wxFileDialog file(&planner,_L("Export planning-only JSON"),"","sla-variable-offline-plan.json",(_L("JSON (*.json)")+"|*.json"),wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                         if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());}
                     const auto target=into_path(from_u8(destination));const auto temp=target.parent_path()/boost::filesystem::unique_path("sla-offline-%%%%.tmp");
                     try{
@@ -8224,12 +8224,12 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         std::ofstream out(std::filesystem::u8path(temp.string()),std::ios::binary|std::ios::trunc);out.write(json.data(),std::streamsize(json.size()));out.close();if(!out)throw std::runtime_error("Cannot write offline JSON.");
                         const auto error=Slic3r::rename_file(temp.string(),destination);if(error)throw std::runtime_error(error.message());
                         state->SetLabel(_L("Offline planning JSON saved. Not a printer job."));
-                    }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);state->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);state->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                 });
                 planner.Bind(wxEVT_BUTTON,[&](wxCommandEvent&){try{
                     sla::parse_variable_auxiliary_profiles(into_u8(input->GetValue()));sla::parse_variable_travel_reference(into_u8(travel_input->GetValue()));
                     sla::validate_variable_mechanisms(sla::parse_variable_mechanisms(into_u8(mechanism_input->GetValue())),stack->sections.size());planner.EndModal(wxID_OK);
-                }catch(const std::exception& e){state->SetLabel(from_u8(e.what()));}},wxID_OK);
+                }catch(const std::exception& e){state->SetLabel(resin_ui::localize_diagnostic(e.what()));}},wxID_OK);
                 refresh_offline();if(resin_ui::show_dialog(planner)==wxID_OK){auxiliary_text=input->GetValue();auxiliary_text.Replace("\r\n","\n");travel_text=travel_input->GetValue();mechanism_text=mechanism_input->GetValue();mechanism_text.Replace("\r\n","\n");}
             });
             work_stats->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
@@ -8294,14 +8294,14 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         if(wxGetEnv("ENTROPY_WORKSPACE_GUI_SMOKE",&flag)&&flag=="1"&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_WORK_CSV",&request)&&wxGetEnv("ENTROPY_WORKSPACE_SMOKE_MODEL",&model)){
                             wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_VARIABLE_WORK_CSV");const auto p=into_path(request);if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-variable-work-stat.csv")destination=into_u8(request);
                         }
-                        if(destination.empty()){wxFileDialog file(&viewer,_L("Export work statistics CSV"),"","sla-work-statistics.csv","CSV (*.csv)|*.csv",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());}
+                        if(destination.empty()){wxFileDialog file(&viewer,_L("Export work statistics CSV"),"","sla-work-statistics.csv",(_L("CSV (*.csv)")+"|*.csv"),wxFD_SAVE|wxFD_OVERWRITE_PROMPT);if(file.ShowModal()!=wxID_OK)return;destination=into_u8(file.GetPath());}
                         const auto dest=into_path(from_u8(destination)),temp=dest.parent_path()/boost::filesystem::unique_path("sla-work-%%%%.tmp");
                         try{const auto bytes=stats.csv();std::ofstream out(std::filesystem::u8path(temp.string()),std::ios::binary);out.write(bytes.data(),std::streamsize(bytes.size()));out.close();if(!out)throw std::runtime_error("Cannot write offline work statistics.");
-                            const auto ec=Slic3r::rename_file(temp.string(),dest.string());if(ec)throw std::runtime_error(ec.message());state->SetLabel(_L("Work statistics CSV saved. Not a printer job.")+wxString::Format(" | %llu bytes",num(bytes.size())));
-                        }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);state->SetLabel(from_u8(e.what()));}
+                            const auto ec=Slic3r::rename_file(temp.string(),dest.string());if(ec)throw std::runtime_error(ec.message());state->SetLabel(_L("Work statistics CSV saved. Not a printer job.")+wxString::Format(_L(" | %llu bytes"),num(bytes.size())));
+                        }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);state->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                     });
                     viewer.SetSizer(lo);viewer.CentreOnParent();refresh_work();resin_ui::show_dialog(viewer);
-                }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
+                }catch(const std::exception& e){status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
             });
 
             handoff->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
@@ -8313,7 +8313,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 std::optional<sla::LaserMachineProfile> active_machine;
                 try{const auto bank=sla::decode_laser_machine_bank(wxGetApp().app_config->get("entropy_laser_machine_bank"));
                     if(!bank.profiles.empty())active_machine=bank.profiles.at(bank.active);}
-                catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("Laser machine profiles"),wxOK|wxICON_WARNING,&transfer);}
+                catch(const std::exception& e){wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("Laser machine profiles"),wxOK|wxICON_WARNING,&transfer);}
                 auto* include_machine=new wxCheckBox(&transfer,wxID_ANY,_L("Include active offline laser machine reference (no hardware settings applied)"));
                 include_machine->SetName("entropy-sla-handoff-machine");include_machine->Enable(bool(active_machine));include_machine->SetValue(bool(active_machine));
                 handoff_layout->Add(include_machine,0,wxALL,FromDIP(6));
@@ -8331,7 +8331,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_HANDOFF_SOURCE");const auto p=into_path(request);
                         if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-handoff-source.gcode"){path=into_u8(request);source_smoke=true;}
                     }
-                    if(path.empty()){wxFileDialog file(&transfer,_L("Select legacy laser SLA job"),"","","G-code (*.gcode)|*.gcode",wxFD_OPEN|wxFD_FILE_MUST_EXIST);if(file.ShowModal()!=wxID_OK)return;path=into_u8(file.GetPath());}
+                    if(path.empty()){wxFileDialog file(&transfer,_L("Select legacy laser SLA job"),"","",(_L("G-code (*.gcode)")+"|*.gcode"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);if(file.ShowModal()!=wxID_OK)return;path=into_u8(file.GetPath());}
                     try{
                         ArcSlaJobInspection parsed;
                         if(source_smoke)parsed=inspect_arc_sla_job(path);
@@ -8342,7 +8342,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             _L("Physical XY range not checked; coordinate scale and origin are unverified.")+"\n"+
                             _L("Target printer job protocol and parameter semantics still require manufacturer evidence."));
                         source=std::move(parsed);
-                    }catch(const std::exception& e){source.reset();information->SetValue(from_u8(e.what()));}
+                    }catch(const std::exception& e){source.reset();information->SetValue(resin_ui::localize_diagnostic(e.what()));}
                 });
                 save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     if(!current()||!is_entropy_laser_sla_workspace())return;std::string destination;bool smoke_mode=false;wxString smoke,request,model;
@@ -8370,7 +8370,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         if(!current())throw std::runtime_error("Native geometry changed during original-slicer handoff.");
                         const auto ec=Slic3r::rename_file(temp.string(),dest.string());if(ec)throw std::runtime_error(ec.message());
                         notice->SetLabel(_L("Original-slicer handoff saved. Not a printer job.")+wxString::Format(" | %llu",static_cast<unsigned long long>(result.files)));
-                    }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);notice->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);notice->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                 });
                 resin_ui::show_dialog(transfer);
             });
@@ -8441,7 +8441,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             const auto error=Slic3r::rename_file(temp.string(),dest.string());if(error)throw std::runtime_error(error.message());
                             status_draft->SetLabel(_L("ARC draft saved and re-read. Not a printer job.")+wxString::Format(" | %llu XY",static_cast<unsigned long long>(result.xy_records))+" | "+_L("Collapsed at raw precision")+wxString::Format(": %llu",static_cast<unsigned long long>(result.collapsed_visits)));
                         }catch(...){boost::system::error_code error;boost::filesystem::remove(temp,error);throw;}
-                    }catch(const std::exception& e){status_draft->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){status_draft->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                 });
                 browse_frame->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     wxString smoke,request,model;std::string path;
@@ -8453,7 +8453,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_ARC_RECIPE_SOURCE");const auto p=into_path(request);
                         if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-arc-recipe-source.gcode")path=into_u8(request);
                     }
-                    if(path.empty()){wxFileDialog file(&draft,_L("Select original ARC frame"),"","","G-code (*.gcode)|*.gcode",wxFD_OPEN|wxFD_FILE_MUST_EXIST);
+                    if(path.empty()){wxFileDialog file(&draft,_L("Select original ARC frame"),"","",(_L("G-code (*.gcode)")+"|*.gcode"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);
                         if(file.ShowModal()!=wxID_OK)return;path=into_u8(file.GetPath());}
                     frame_source=path;source_label->SetLabel(from_path(into_path(from_u8(path)).filename()));save_frame->Enable(true);save_recipe->Enable(true);draft.Layout();
                 });
@@ -8482,7 +8482,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             const auto error=Slic3r::rename_file(temp.string(),dest.string());if(error)throw std::runtime_error(error.message());
                             status_draft->SetLabel(_L("Complete ARC frame candidate saved for offline review. Not approved for machine use.")+wxString::Format(" | %llu",static_cast<unsigned long long>(result.visits)));
                         }catch(...){boost::system::error_code error;boost::filesystem::remove(temp,error);throw;}
-                    }catch(const std::exception& e){status_draft->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){status_draft->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                 });
                 save_recipe->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     if(frame_source.empty()||!current()||!is_entropy_laser_sla_workspace())return;
@@ -8516,7 +8516,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             const auto error=Slic3r::rename_file(temp.string(),dest.string());if(error)throw std::runtime_error(error.message());
                             status_draft->SetLabel(_L("ARC reference-cycle candidate saved. Not approved for machine use.")+wxString::Format(" | %llu / %llu",static_cast<unsigned long long>(result.source_layers),static_cast<unsigned long long>(result.target_layers)));
                         }catch(...){boost::system::error_code error;boost::filesystem::remove(temp,error);throw;}
-                    }catch(const std::exception& e){status_draft->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){status_draft->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                 });
                 resin_ui::show_dialog(draft);
             });
@@ -8539,7 +8539,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     status->SetLabel(_L("Laser analysis settings saved for this plate. Save the 3MF project to keep them."));
                     return true;
                 }catch(const std::exception& e){
-                    status->SetLabel(_L("Laser analysis settings were not saved: ")+from_u8(e.what()));dialog.Layout();return false;
+                    status->SetLabel(_L("Laser analysis settings were not saved: ")+resin_ui::localize_diagnostic(e.what()));dialog.Layout();return false;
                 }
             };
             dialog.Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
@@ -8615,8 +8615,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     return _L("Unknown original field");
                 };
                 auto unique_name=[&](std::string base){
-                    if(base.empty())base="Laser profile";
-                    if(base.size()>110)base="Laser profile";
+                    if(base.empty())base=_u8L("Laser profile");
+                    if(base.size()>110)base=_u8L("Laser profile");
                     const auto used=[&](const std::string& n){return std::any_of(bank.profiles.begin(),bank.profiles.end(),[&](const auto& p){return p.name==n;});};
                     std::string result=base;for(unsigned i=2;used(result);++i)result=base+" "+std::to_string(i);return result;
                 };
@@ -8667,7 +8667,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             sla::edit_laser_machine_reference(p,k,v==unknown?std::optional<std::string>{}:std::optional<std::string>{into_u8(v)});
                         }
                         (void)sla::encode_laser_machine_bank(candidate);bank=std::move(candidate);return true;
-                    }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));return false;}
+                    }catch(const std::exception& e){status->SetLabel(resin_ui::localize_diagnostic(e.what()));return false;}
                 };
                 choice->Bind(wxEVT_CHOICE,[&](wxCommandEvent&){
                     int next=choice->GetSelection();if(next<0||size_t(next)>=bank.profiles.size())return;
@@ -8690,7 +8690,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                         wxUnsetEnv("ENTROPY_WORKSPACE_SMOKE_LASER_MACHINE_CFG");const auto p=into_path(request);
                         if(p.parent_path()==into_path(model).parent_path()&&p.filename()=="workspace-laser-machine.cfg")path=into_u8(request);
                     }
-                    if(path.empty()){wxFileDialog file(&dlg,_L("Import factory CFG or profile JSON"),"","","CFG / JSON (*.cfg;*.json)|*.cfg;*.json",wxFD_OPEN|wxFD_FILE_MUST_EXIST);if(file.ShowModal()!=wxID_OK)return;path=into_u8(file.GetPath());}
+                    if(path.empty()){wxFileDialog file(&dlg,_L("Import factory CFG or profile JSON"),"","",(_L("CFG / JSON (*.cfg;*.json)")+"|*.cfg;*.json"),wxFD_OPEN|wxFD_FILE_MUST_EXIST);if(file.ShowModal()!=wxID_OK)return;path=into_u8(file.GetPath());}
                     try{
                         const auto p=into_path(from_u8(path));auto candidate=bank;
                         if(p.extension()==".json"){
@@ -8708,26 +8708,26 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                             candidate.profiles.push_back(sla::import_laser_machine_profile(inspect_arc_factory_cfg(path),unique_name(p.stem().string())));
                         }
                         candidate.active=candidate.profiles.size()-1;(void)sla::encode_laser_machine_bank(candidate);bank=std::move(candidate);refresh();
-                    }catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                 });
                 save->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     if(!commit_edits())return;
-                    wxFileDialog file(&dlg,_L("Export offline profile JSON"),"","laser-reference-profiles.json","JSON (*.json)|*.json",wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
+                    wxFileDialog file(&dlg,_L("Export offline profile JSON"),"","laser-reference-profiles.json",(_L("JSON (*.json)")+"|*.json"),wxFD_SAVE|wxFD_OVERWRITE_PROMPT);
                     if(file.ShowModal()!=wxID_OK)return;const auto dest=into_path(file.GetPath());const auto temp=dest.parent_path()/boost::filesystem::unique_path("laser-profile-%%%%.tmp");
                     try{
                         const auto bytes=sla::encode_laser_machine_bank(bank);
                         std::ofstream out(std::filesystem::u8path(temp.string()),std::ios::binary);out.write(bytes.data(),std::streamsize(bytes.size()));out.close();if(!out)throw std::runtime_error("Cannot write offline profile file.");
                         const auto ec=Slic3r::rename_file(temp.string(),dest.string());if(ec)throw std::runtime_error(ec.message());
                         status->SetLabel(_L("Offline profile JSON saved. Not a printer job."));
-                    }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(from_u8(e.what()));}
+                    }catch(const std::exception& e){boost::system::error_code ignored;boost::filesystem::remove(temp,ignored);status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                 });
                 dlg.Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                     if(!commit_edits())return;
                     try{wxGetApp().app_config->set("entropy_laser_machine_bank",sla::encode_laser_machine_bank(bank));dlg.EndModal(wxID_OK);}
-                    catch(const std::exception& e){status->SetLabel(from_u8(e.what()));}
+                    catch(const std::exception& e){status->SetLabel(resin_ui::localize_diagnostic(e.what()));}
                 },wxID_OK);
                 refresh();resin_ui::show_dialog(dlg);
-            }catch(const std::exception& e){wxMessageBox(from_u8(e.what()),_L("Laser machine profiles"),wxOK|wxICON_ERROR,this);}
+            }catch(const std::exception& e){wxMessageBox(resin_ui::localize_diagnostic(e.what()),_L("Laser machine profiles"),wxOK|wxICON_ERROR,this);}
         });
 
         auto* laser_workspace=new wxButton(groups[OutputTools],wxID_ANY,_L("Laser SLA analysis workspace"));
@@ -8814,7 +8814,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxBusyCursor busy;
                 report = m_plater->sla_print().island_report(min_area);
             } catch (const std::exception &e) {
-                wxMessageBox(from_u8(e.what()), _L("Island detection"), wxOK | wxICON_ERROR, this);
+                wxMessageBox(resin_ui::localize_diagnostic(e.what()), _L("Island detection"), wxOK | wxICON_ERROR, this);
                 return;
             }
             wxString summary = _L("Layers checked") + wxString::Format(": %llu\n", static_cast<unsigned long long>(report.checked_layers)) +
@@ -8863,7 +8863,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                 wxBusyCursor busy;
                 plan = print->island_support_plan(.01,1,1.5,{},.20,initial_source,initial_batch);
             } catch (const std::exception& e) {
-                wxMessageBox(from_u8(e.what()), _L("Add island supports"), wxOK | wxICON_ERROR, this);
+                wxMessageBox(resin_ui::localize_diagnostic(e.what()), _L("Add island supports"), wxOK | wxICON_ERROR, this);
                 return;
             }
             std::optional<size_t> prepared_weak_layer,prepared_source_layer=initial_source;std::vector<size_t> prepared_batch=initial_batch;double prepared_ratio=.20;
@@ -8956,7 +8956,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
                     prepared_count=contact_count->GetValue();prepared_spacing=value;prepared_weak_layer=layer;prepared_ratio=ratio;prepared_source_layer=source;prepared_batch=batch;
                     summary->SetLabel(summarize());summary->Wrap(FromDIP(510));
                     yes->Enable(!plan.edits.empty()&&!plan.limited);confirm.Layout();confirm.Fit();
-                }catch(const std::exception& e){summary->SetLabel(from_u8(e.what()));yes->Enable(false);confirm.Layout();}
+                }catch(const std::exception& e){summary->SetLabel(resin_ui::localize_diagnostic(e.what()));yes->Enable(false);confirm.Layout();}
             });
             yes->Bind(wxEVT_BUTTON,[&](wxCommandEvent&){
                 double value=0.,ratio=.20;std::optional<size_t> layer;std::vector<size_t> batch;
@@ -9047,7 +9047,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             } catch (const std::exception &e) {
                 boost::system::error_code ignored;
                 boost::filesystem::remove(temp, ignored);
-                wxMessageBox(from_u8(e.what()), _L("Export SLA geometry"), wxOK | wxICON_ERROR, this);
+                wxMessageBox(resin_ui::localize_diagnostic(e.what()), _L("Export SLA geometry"), wxOK | wxICON_ERROR, this);
                 return;
             }
             wxMessageBox(_L("SLA geometry exported. Components retain alignment; this is not a printer job."),

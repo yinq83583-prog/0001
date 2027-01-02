@@ -34,6 +34,46 @@
 #include <string>
 #include <string_view>
 namespace Slic3r::GUI::resin_ui {
+// Do not translate machine tokens, file paths or stored configuration.
+// Only localize human-readable diagnostics at their GUI presentation boundary.
+inline bool contains_han(const wxString& label)
+{
+    for(size_t i=0;i<label.size();++i){
+        const wxUniChar ch=label[i];
+        if(ch.GetValue()>=0x3400&&ch.GetValue()<=0x9fff)return true;
+    }
+    return false;
+}
+inline wxString localize_diagnostic(const std::string& message)
+{
+    if(message.empty())return _L("Unknown error");
+    const wxString raw=wxString::FromUTF8(message.c_str());
+    const wxString translated=wxGetTranslation(raw);
+    if(translated!=raw||contains_han(raw))return translated;
+    // Some library errors include a raw layer index or an original key.
+    // Translate the known prefix but preserve the precise source details.
+    for(const char* prefix:{"ARC template layer ","ARC reference candidate layer ","SL1 metadata is missing or invalid: ","Cannot decode SLA exposure layer: "}) {
+        const wxString p=wxString::FromUTF8(prefix);
+        if(raw.StartsWith(p))return wxGetTranslation(p)+raw.Mid(p.length());
+    }
+    const wxString caption=_L("Technical details (original text)");
+    return caption=="Technical details (original text)"?raw:caption+": "+raw;
+}
+inline void localize_stock_button(wxButton* button)
+{
+    const wxString label=button->GetLabelText();
+    // Never replace a custom action such as Apply table values that shares wxID_OK.
+    if(button->GetId()==wxID_OK&&(label.CmpNoCase("OK")==0||label==_L("OK")))button->SetLabel(_L("Confirm"));
+    else if(button->GetId()==wxID_CANCEL&&label.CmpNoCase("Cancel")==0)button->SetLabel(_L("Cancel"));
+    else if(button->GetId()==wxID_CLOSE&&label.CmpNoCase("Close")==0)button->SetLabel(_L("Close"));
+    else if(button->GetId()==wxID_APPLY&&label.CmpNoCase("Apply")==0)button->SetLabel(_L("Apply"));
+    else if(button->GetId()==wxID_YES&&label.CmpNoCase("Yes")==0)button->SetLabel(_L("Yes"));
+    else if(button->GetId()==wxID_NO&&label.CmpNoCase("No")==0)button->SetLabel(_L("No"));
+    else if(button->GetId()==wxID_SAVE&&label.CmpNoCase("Save")==0)button->SetLabel(_L("Save"));
+    else if(button->GetId()==wxID_OPEN&&label.CmpNoCase("Open")==0)button->SetLabel(_L("Open"));
+    else if(button->GetId()==wxID_DELETE&&label.CmpNoCase("Delete")==0)button->SetLabel(_L("Delete"));
+}
+
 inline bool dark_palette(){return GUI_App::dark_mode();}
 inline wxColour panel_background(){return dark_palette()?wxColour(43,43,43):wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);}
 inline wxColour panel_foreground(){return dark_palette()?wxColour(250,250,250):wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);}
@@ -239,6 +279,7 @@ inline void decorate_dialog_tree(wxWindow* parent)
 {
     for(auto* child:parent->GetChildren()){
         if(auto* button=dynamic_cast<wxButton*>(child)){
+            localize_stock_button(button);
             if(!button->GetBitmap().IsOk())decorate(button,action_glyph(button),16);
         }
         if(!child->GetChildren().IsEmpty())decorate_dialog_tree(child);
@@ -507,7 +548,7 @@ inline void edit_reference_table(wxWindow* parent,wxTextCtrl* target,const wxStr
             collected.push_back(std::move(cells));
         }
         try{replacement=collected==initial?original:normalized;validate(replacement);dialog.EndModal(wxID_OK);}
-        catch(const std::exception& e){status->SetLabel(wxString::FromUTF8(e.what()));dialog.Layout();}
+        catch(const std::exception& e){status->SetLabel(localize_diagnostic(e.what()));dialog.Layout();}
     });
     update_buttons();dialog.SetSizer(layout);dialog.SetMinSize(dialog.FromDIP(wxSize(600,340)));dialog.CentreOnParent();
     if(show_dialog(dialog)==wxID_OK&&replacement!=original)target->SetValue(replacement);

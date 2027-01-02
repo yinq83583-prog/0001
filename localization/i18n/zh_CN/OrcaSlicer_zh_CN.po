@@ -3754,7 +3754,7 @@ msgid "Outer wall speed"
 msgstr "外墙速度"
 
 msgid "Brim"
-msgstr "Brim"
+msgstr "裙边"
 
 msgid "Object/Part Settings"
 msgstr "对象/零件设置"
@@ -46761,3 +46761,1500 @@ msgstr "应用程序正在关闭"
 
 msgid "Closing Application. Current project is modified."
 msgstr "正在关闭应用程序。当前工程已修改。"
+
+msgid "Open PrusaSlicer"
+msgstr "打开 PrusaSlicer"
+
+msgid "Open a new PrusaSlicer"
+msgstr "新建 PrusaSlicer 窗口"
+
+msgid "G-code Viewer"
+msgstr "G-code 查看器"
+
+msgid "Open G-code Viewer"
+msgstr "打开 G-code 查看器"
+
+msgid "Open new G-code Viewer"
+msgstr "新建 G-code 查看器"
+
+msgid "Print technology"
+msgstr "打印技术"
+
+msgid "Select a printer for the workspace"
+msgstr "选择工作区打印机"
+
+msgid "FDM"
+msgstr "FDM 熔融沉积"
+
+msgid "SLA / LCD"
+msgstr "SLA / LCD 光固化"
+
+msgid "Replace manually edited support points with automatic supports?"
+msgstr "是否用自动支撑点替换已手动编辑的支撑点？"
+
+msgid "Generate supports, select the model, and hold Ctrl+Alt to show points. Click an empty surface to add, drag a tip or click a tip and then its new location to move. Hold Shift and click to remove a tip, or drag a box to batch edit visible tip diameters or delete the tips. Esc cancels."
+msgstr "生成支撑并选中模型，按住 Ctrl+Alt 显示支撑点。单击空白模型表面添加支撑点；拖动尖端，或依次单击尖端和新位置进行移动。按住 Shift 单击删除支撑点，或拖动框选批量修改可见尖端直径或删除支撑点。按 Esc 取消。"
+
+msgid "Parameters"
+msgstr "参数"
+
+msgid "Report Bug(TODO)"
+msgstr "报告问题（待完善）"
+
+msgid "Report a bug of OrcaSlicer"
+msgstr "报告 OrcaSlicer 问题"
+
+msgid "Show Model Mesh(TODO)"
+msgstr "显示模型网格（待完善）"
+
+msgid "Display triangles of models."
+msgstr "显示模型三角面。"
+
+msgid "Show Model Shadow(TODO)"
+msgstr "显示模型阴影（待完善）"
+
+msgid "Display shadow of objects."
+msgstr "显示对象阴影。"
+
+msgid "Show Printable Box(TODO)"
+msgstr "显示打印范围（待完善）"
+
+msgid "Display printable box."
+msgstr "显示可打印范围。"
+
+msgid "Show &Wireframe"
+msgstr "显示线框(&W)"
+
+msgid "Enter"
+msgstr "回车"
+
+msgid "Show wireframes in 3D scene."
+msgstr "在三维场景中显示线框。"
+
+msgid "Show Edges(TODO)"
+msgstr "显示边线（待完善）"
+
+msgid "Show Edges."
+msgstr "显示边线。"
+
+#, c-format
+msgid "Run %s"
+msgstr "运行 %s"
+
+msgid "Loading profile file"
+msgstr "正在加载配置文件"
+
+msgid "Exporting current profile bundle"
+msgstr "正在导出当前配置包"
+
+msgid "Some presets are modified and the unsaved changes will not be exported into profile bundle."
+msgstr "部分预设已修改，未保存的修改不会导出到配置包。"
+
+msgid "Save BBL Default bundle as:"
+msgstr "将 BBL 默认配置包另存为："
+
+msgid "choose a directory"
+msgstr "选择目录"
+
+msgid "Loading user presets..."
+msgstr "正在加载用户预设…"
+
+msgid "Loading Opengl resourses..."
+msgstr "正在加载 OpenGL 资源…"
+
+msgid "All modifications will be discarded for new project."
+msgstr "新建工程将丢弃所有未保存的修改。"
+
+msgid "The native SLA/LCD workspace is not ready: resin process and material settings must be available before switching."
+msgstr "原生 SLA/LCD 工作区尚未就绪：切换前必须有可用的树脂工艺与材料设置。"
+
+msgid "The current project contains multi-part objects. Save it and open a compatible resin project before switching."
+msgstr "当前工程包含多零件对象。请先保存工程，再打开兼容的树脂工程后切换。"
+
+msgid "Select the printers this profile is compatible with."
+msgstr "选择此预设兼容的打印机。"
+
+msgid "Compatible print profiles"
+msgstr "兼容的工艺预设"
+
+msgid "Select the print profiles this profile is compatible with."
+msgstr "选择此预设兼容的工艺预设。"
+
+msgid "Search in settings [%1%]"
+msgstr "搜索设置 [%1%]"
+
+msgid "Options for support material and raft"
+msgstr "支撑材料和底筏选项"
+
+msgid "Profile dependencies"
+msgstr "预设依赖关系"
+
+msgid "Found reserved keywords in"
+msgstr "发现保留关键字："
+
+msgid "Volumetric flow hints not available"
+msgstr "无法显示体积流量提示"
+
+msgid "Minimum feedrates"
+msgstr "最低进给速度"
+
+msgid "Reset to Filament Color"
+msgstr "恢复为耗材颜色"
+
+msgid "Edit physical printer"
+msgstr "编辑实体打印机"
+
+msgid "Add physical printer"
+msgstr "添加实体打印机"
+
+msgid "WHITE BULLET icon indicates a non system (or non default) preset."
+msgstr "白色圆点表示非系统（或非默认）预设。"
+
+msgid "LOCKED LOCK icon indicates that the value is the same as the system (or default) value."
+msgstr "闭合锁图标表示该值与系统（或默认）值相同。"
+
+msgid "WHITE BULLET icon indicates a non system preset."
+msgstr "白色圆点表示非系统预设。"
+
+msgid "WHITE BULLET icon indicates that the value is the same as in the last saved preset."
+msgstr "白色圆点表示该值与上次保存的预设相同。"
+
+msgid "Layers and perimeters"
+msgstr "层与轮廓"
+
+msgid "Pad around object"
+msgstr "对象周围底筏"
+
+msgid "Sync info"
+msgstr "同步信息"
+
+msgid "The object is too small"
+msgstr "对象尺寸过小"
+
+msgid "Apply to all the remaining small objects being loaded."
+msgstr "应用于其余正在加载的小尺寸对象。"
+
+msgid "This file cannot be loaded in a simple mode. Do you want to switch to an advanced mode?"
+msgstr "简单模式无法加载此文件。是否切换到高级模式？"
+
+msgid "Detected advanced data"
+msgstr "检测到高级数据"
+
+msgid "Your object appears to be too large, so it was automatically scaled down to fit your print bed."
+msgstr "对象尺寸过大，已自动缩小至适合打印平台的范围。"
+
+msgid "Object too large?"
+msgstr "对象尺寸过大？"
+
+msgid "All non-solid parts (modifiers) were deleted"
+msgstr "已删除所有非实体零件（修改器）"
+
+msgid "Enable supports for enforcers only"
+msgstr "仅在强制支撑区域启用支撑"
+
+msgid "Slice now"
+msgstr "立即切片"
+
+msgid "Preview only mode for gcode file."
+msgstr "G-code 文件仅预览模式。"
+
+msgid "This option can be changed later in preferences, under 'Load Behavior'."
+msgstr "之后可在偏好设置的“加载行为”中修改此选项。"
+
+msgid "No objects to export."
+msgstr "没有可导出的对象。"
+
+msgid "The selected model is outside the printable volume or is not printable."
+msgstr "选中的模型超出可打印范围或不可打印。"
+
+msgid "No errors"
+msgstr "无错误"
+
+msgid "Higher print quality versus higher print speed."
+msgstr "在更高打印质量与更快打印速度之间取舍。"
+
+msgid "No visible support points in the selection box."
+msgstr "选框内没有可见支撑点。"
+
+#, c-format
+msgid "Selected support points: %u"
+msgstr "已选支撑点：%u"
+
+msgid "The selected support tips already have this diameter."
+msgstr "选中支撑尖端已是此直径。"
+
+msgid "Selected support tip diameters updated. Rebuilding supports once."
+msgstr "已更新选中尖端直径，正在重新生成支撑。"
+
+msgid "Selected support points removed. Rebuilding supports once."
+msgstr "已删除选中支撑点，正在重新生成支撑。"
+
+msgid "Wait until support generation finishes before editing support points."
+msgstr "请等待支撑生成完成后再编辑支撑点。"
+
+msgid "Select one model before editing support points."
+msgstr "编辑支撑点前请选择一个模型。"
+
+msgid "Select a single model instance before box-editing support points."
+msgstr "框选编辑支撑点前，请选择一个模型实例。"
+
+msgid "Click a visible surface of the selected model."
+msgstr "单击选中模型的可见表面。"
+
+msgid "Click the model surface or a support tip."
+msgstr "单击模型表面或支撑尖端。"
+
+msgid "Generate automatic supports before editing points in the viewport."
+msgstr "请先生成自动支撑，再在视图中编辑支撑点。"
+
+msgid "Click closer to an existing support tip to remove it."
+msgstr "请靠近已有支撑尖端单击以删除。"
+
+msgid "Selection changed. Select a support tip again to move it."
+msgstr "选区已变化，请重新选择支撑尖端进行移动。"
+
+msgid "Support points changed. Select the tip again."
+msgstr "支撑点已变化，请重新选择尖端。"
+
+msgid "Support point move canceled."
+msgstr "已取消移动支撑点。"
+
+msgid "Click the new position on the model surface."
+msgstr "单击模型表面上的新位置。"
+
+msgid "Another support point already exists near this position."
+msgstr "此位置附近已存在另一个支撑点。"
+
+msgid "Support point selected. Drag to a new position, or Ctrl+Alt+click a new location. Esc cancels."
+msgstr "已选择支撑点。拖动至新位置，或按 Ctrl+Alt 单击新位置。按 Esc 取消。"
+
+msgid "Click the model surface to add a support point."
+msgstr "单击模型表面添加支撑点。"
+
+msgid "A support point already exists near this position."
+msgstr "此位置附近已存在支撑点。"
+
+msgid "Support point removed. Rebuilding supports."
+msgstr "已删除支撑点，正在重新生成支撑。"
+
+msgid "Support point moved. Rebuilding supports."
+msgstr "已移动支撑点，正在重新生成支撑。"
+
+msgid "Support point added. Rebuilding supports."
+msgstr "已添加支撑点，正在重新生成支撑。"
+
+msgid "Overhang Angle"
+msgstr "悬垂角度"
+
+msgid "SLA layers"
+msgstr "树脂切片层"
+
+msgid "Slice the resin model to view layers"
+msgstr "请先切片树脂模型以查看各层"
+
+#, c-format
+msgid "Layer %d / %d  |  Z %.3f mm"
+msgstr "第 %d / %d 层  |  Z %.3f 毫米"
+
+msgid "Support top/bottom Z distance is automatically changed to multiple of layer height."
+msgstr "支撑顶部和底部 Z 间距已自动调整为层高的整数倍。"
+
+msgid "Head penetration should not be greater than the head width."
+msgstr "接触头嵌入深度不能大于接触头宽度。"
+
+msgid "Invalid Head penetration"
+msgstr "接触头嵌入深度无效"
+
+msgid "Pinhead diameter should be smaller than the pillar diameter."
+msgstr "尖端直径应小于立柱直径。"
+
+msgid "Invalid pinhead diameter"
+msgstr "尖端直径无效"
+
+msgid "Tower hop height"
+msgstr "升降平台抬升高度"
+
+msgid "Tower speed profile"
+msgstr "升降平台速度档位"
+
+msgid "Tilt down initial profile"
+msgstr "下倾初始速度档位"
+
+msgid "Tilt down finish profile"
+msgstr "下倾结束速度档位"
+
+msgid "Tilt up initial profile"
+msgstr "上倾初始速度档位"
+
+msgid "Tilt up finish profile"
+msgstr "上倾结束速度档位"
+
+msgid "SLX tilt down initial profile"
+msgstr "SLX 下倾初始速度档位"
+
+msgid "SLX tilt down finish profile"
+msgstr "SLX 下倾结束速度档位"
+
+msgid "SLX tilt up initial profile"
+msgstr "SLX 上倾初始速度档位"
+
+msgid "SLX tilt up finish profile"
+msgstr "SLX 上倾结束速度档位"
+
+msgid "Dynamic pre-exposure profile"
+msgstr "动态曝光前档位"
+
+msgid "Dynamic pre-exposure timeout"
+msgstr "动态曝光前超时"
+
+msgid "Dynamic tilt up profile"
+msgstr "动态上倾档位"
+
+msgid "Dynamic tilt down profile"
+msgstr "动态下倾档位"
+
+msgid "Use tilt"
+msgstr "启用倾斜机构"
+
+msgid "Tilt down offset steps"
+msgstr "下倾偏移步数"
+
+msgid "Tilt down offset delay"
+msgstr "下倾偏移延时"
+
+msgid "Tilt down cycles"
+msgstr "下倾循环次数"
+
+msgid "Tilt down delay"
+msgstr "下倾延时"
+
+msgid "Tilt up offset steps"
+msgstr "上倾偏移步数"
+
+msgid "Tilt up offset delay"
+msgstr "上倾偏移延时"
+
+msgid "Tilt up cycles"
+msgstr "上倾循环次数"
+
+msgid "Tilt up delay"
+msgstr "上倾延时"
+
+msgid "Slow"
+msgstr "慢速"
+
+msgid "Tough"
+msgstr "高韧性"
+
+msgid "Flexible"
+msgstr "柔性"
+
+msgid "Casting"
+msgstr "铸造树脂"
+
+msgid "Dental"
+msgstr "牙科树脂"
+
+msgid "Heat-resistant"
+msgstr "耐高温"
+
+msgid "Threshold slowdown"
+msgstr "阈值减速"
+
+msgid "First peak"
+msgstr "首个峰值"
+
+msgid "Negative 0.2 profile"
+msgstr "负 0.2 档位"
+
+#, c-format
+msgid "Layer speed profile %s"
+msgstr "层循环速度档位 %s"
+
+#, c-format
+msgid "Move speed profile %s"
+msgstr "移动速度档位 %s"
+
+msgid "Native parameter"
+msgstr "原生参数"
+
+msgid "Technical details (original text)"
+msgstr "技术诊断（原文）"
+
+msgid "Invalid laser machine profile name or field count."
+msgstr "激光设备预设名称或字段数量无效。"
+
+msgid "Incomplete laser machine reference schema."
+msgstr "激光设备参考配置结构不完整。"
+
+msgid "Invalid laser machine field key."
+msgstr "激光设备字段标识无效。"
+
+msgid "Invalid laser machine reference value."
+msgstr "激光设备参考值无效。"
+
+msgid "Unknown original configuration fields are read-only."
+msgstr "未知的原厂配置字段为只读。"
+
+msgid "Edited numeric reference must be a finite number."
+msgstr "修改的数值参考项必须为有限数值。"
+
+msgid "Ambiguous duplicate source CFG keys."
+msgstr "原始 CFG 存在重复键，无法确定唯一配置。"
+
+msgid "Invalid explicit edited reference value."
+msgstr "手动修改的参考值无效。"
+
+msgid "Invalid laser machine profile JSON."
+msgstr "激光设备预设 JSON 无效。"
+
+msgid "Invalid laser machine profile value."
+msgstr "激光设备预设值无效。"
+
+msgid "Invalid laser machine field JSON."
+msgstr "激光设备字段 JSON 无效。"
+
+msgid "Duplicate laser machine profile field."
+msgstr "激光设备预设字段重复。"
+
+msgid "Invalid laser machine profile bank."
+msgstr "激光设备预设库无效。"
+
+msgid "Duplicate laser machine profile name."
+msgstr "激光设备预设名称重复。"
+
+msgid "Laser machine reference bank exceeds size limit."
+msgstr "激光设备参考配置库超过大小限制。"
+
+msgid "Invalid laser machine reference bank schema."
+msgstr "激光设备参考配置库结构无效。"
+
+msgid "Invalid variable SLA workspace layer options."
+msgstr "可变层高工作区的层参数无效。"
+
+msgid "Invalid variable SLA workspace manual zone."
+msgstr "可变层高工作区的手动范围无效。"
+
+msgid "Overlapping variable SLA workspace zones."
+msgstr "可变层高工作区的范围相互重叠。"
+
+msgid "Invalid variable SLA workspace vector options."
+msgstr "可变层高工作区的矢量参数无效。"
+
+msgid "Variable SLA workspace metadata exceeds size limit."
+msgstr "可变层高工作区元数据超过大小限制。"
+
+msgid "Unsupported variable SLA workspace metadata version."
+msgstr "不支持此可变层高工作区元数据版本。"
+
+msgid "Invalid variable SLA workspace metadata fields."
+msgstr "可变层高工作区元数据字段无效。"
+
+msgid "Invalid variable SLA workspace number."
+msgstr "可变层高工作区数值无效。"
+
+msgid "Invalid variable SLA workspace integer."
+msgstr "可变层高工作区整数无效。"
+
+msgid "Invalid variable SLA workspace flag."
+msgstr "可变层高工作区开关无效。"
+
+msgid "Invalid variable SLA workspace zones."
+msgstr "可变层高工作区范围列表无效。"
+
+msgid "Invalid variable SLA workspace zone."
+msgstr "可变层高工作区范围无效。"
+
+msgid "Invalid variable SLA workspace profile metadata."
+msgstr "可变层高工作区工艺预设元数据无效。"
+
+msgid "Invalid variable SLA workspace auxiliary metadata."
+msgstr "可变层高工作区辅助参数元数据无效。"
+
+msgid "Invalid variable SLA physical layer override metadata."
+msgstr "可变层高物理层覆盖参数元数据无效。"
+
+msgid "Invalid variable SLA segment reference metadata."
+msgstr "可变层高线段参考元数据无效。"
+
+msgid "Invalid variable SLA travel reference metadata."
+msgstr "可变层高空移参考元数据无效。"
+
+msgid "Invalid variable SLA mechanism reference metadata."
+msgstr "可变层高辅助机构参考元数据无效。"
+
+msgid "Invalid variable SLA workspace JSON."
+msgstr "可变层高工作区 JSON 无效。"
+
+msgid "Incomplete variable work statistics geometry."
+msgstr "可变层高作业统计几何数据不完整。"
+
+msgid "Variable work statistics canceled."
+msgstr "已取消可变层高作业统计。"
+
+msgid "Variable work statistics exceeds segment limit."
+msgstr "可变层高作业统计超过线段数限制。"
+
+msgid "Neutral vector CSV statistics exceeds byte limit."
+msgstr "中性矢量 CSV 统计超过文件大小限制。"
+
+msgid "Invalid variable SLA preview coordinate."
+msgstr "可变层高预览坐标无效。"
+
+msgid "Incomplete variable SLA preview geometry."
+msgstr "可变层高预览几何数据不完整。"
+
+msgid "Empty variable SLA preview geometry."
+msgstr "可变层高预览几何为空。"
+
+msgid "Invalid variable SLA preview selection or display budget."
+msgstr "可变层高预览选区或显示限额无效。"
+
+msgid "Variable SLA 3D preview exceeds display triangle budget; reduce history."
+msgstr "可变层高三维预览超过三角面显示限制，请缩短历史范围。"
+
+msgid "Invalid variable SLA preview facet."
+msgstr "可变层高预览三角面无效。"
+
+msgid "Invalid variable SLA preview triangulation."
+msgstr "可变层高预览三角剖分无效。"
+
+msgid "Repeated layer path preview exceeds display budget."
+msgstr "重复层路径预览超过显示限制。"
+
+msgid "Invalid variable SLA path playback selection."
+msgstr "可变层高路径播放选区无效。"
+
+msgid "Canceled original source is not suitable for reference evidence."
+msgstr "已取消的原厂作业不适合作为参考依据。"
+
+msgid "Incomplete actual geometry for original-slicer handoff."
+msgstr "原厂切片器交接用的真实几何数据不完整。"
+
+msgid "Original-slicer handoff geometry exceeds triangle budget."
+msgstr "原厂切片器交接几何超过三角面数量限制。"
+
+msgid "Original-slicer handoff canceled."
+msgstr "已取消原厂切片器交接。"
+
+msgid "Original-slicer handoff exceeds payload budget."
+msgstr "原厂切片器交接包超过大小限制。"
+
+msgid "Invalid handoff geometry bounds."
+msgstr "交接几何边界无效。"
+
+msgid "Cannot write aligned handoff STL."
+msgstr "无法写入坐标对齐的交接 STL。"
+
+msgid "Invalid or excessive handoff STL payload."
+msgstr "交接 STL 数据无效或超过限额。"
+
+msgid "Cannot read aligned handoff STL."
+msgstr "无法读取坐标对齐的交接 STL。"
+
+msgid "Incomplete actual geometry for ARC scan draft."
+msgstr "ARC 扫描草稿所需真实几何数据不完整。"
+
+msgid "ARC scan draft canceled."
+msgstr "已取消 ARC 扫描草稿。"
+
+msgid "Cannot write ARC verification draft."
+msgstr "无法写入 ARC 验证草稿。"
+
+msgid "ARC offline draft structural verification failed."
+msgstr "ARC 离线草稿结构验证失败。"
+
+msgid "ARC draft re-read coordinates differ from emitted native geometry."
+msgstr "ARC 草稿回读坐标与输出的原生几何不一致。"
+
+msgid "Invalid ARC template native layer."
+msgstr "ARC 模板原生切片层无效。"
+
+msgid "ARC template native group budget exceeded."
+msgstr "ARC 模板原生组限额已超出。"
+
+msgid "ARC template native group count exceeded."
+msgstr "ARC 模板原生组数量超限。"
+
+msgid "Native ARC original and inset contour decomposition differs."
+msgstr "原生 ARC 原始轮廓和内缩轮廓的分解结果不同。"
+
+msgid "ARC template repeated work exceeds budget."
+msgstr "ARC 模板重复扫描计算超过限额。"
+
+msgid "Incomplete native ARC template geometry."
+msgstr "ARC 模板原生几何不完整。"
+
+msgid "ARC template candidate canceled."
+msgstr "已取消 ARC 模板候选。"
+
+msgid "ARC template must be a complete original job with the same actual physical layer count."
+msgstr "ARC 模板必须是完整原厂作业，并具有相同的实际物理层数。"
+
+msgid "ARC template candidate exceeds scan budget."
+msgstr "ARC 模板候选扫描数量超过限额。"
+
+msgid "ARC template layer "
+msgstr "ARC 模板层 "
+
+msgid "ARC template frame or geometry count changed during lexical recomposition."
+msgstr "ARC 模板帧或几何计数在文本重组期间发生变化。"
+
+msgid "ARC template candidate exceeds byte budget."
+msgstr "ARC 模板候选超过文件大小限制。"
+
+msgid "Original ARC source changed during frame reading."
+msgstr "读取帧期间原厂 ARC 源文件发生变化。"
+
+msgid "Cannot write ARC candidate verification source."
+msgstr "无法写入 ARC 候选验证源。"
+
+msgid "ARC template candidate failed complete lexical readback."
+msgstr "ARC 模板候选完整文本回读验证失败。"
+
+msgid "ARC template candidate discarded an original literal control record."
+msgstr "ARC 模板候选未保留一条原厂控制记录。"
+
+msgid "Several incomplete native island groups exceed observed ARC reference recipe."
+msgstr "多个不完整的原生岛区域组超出已观察到的 ARC 参考规则范围。"
+
+msgid "Native island has an unsupported ARC reference recipe group layout."
+msgstr "原生岛区域的分组布局不受 ARC 参考规则支持。"
+
+msgid "ARC reference candidate canceled."
+msgstr "已取消 ARC 参考候选。"
+
+msgid "ARC reference candidate layer "
+msgstr "ARC 参考候选层 "
+
+msgid "ARC reference recipe lexical geometry verification failed."
+msgstr "ARC 参考规则文本几何验证失败。"
+
+msgid "ARC reference candidate exceeds payload budget."
+msgstr "ARC 参考候选超过数据限额。"
+
+msgid "ARC reference verification write failed."
+msgstr "ARC 参考验证文件写入失败。"
+
+msgid "ARC reference candidate did not pass complete lexical readback."
+msgstr "ARC 参考候选未通过完整文本回读。"
+
+msgid "ARC reference candidate control cycle readback failed."
+msgstr "ARC 参考候选控制周期回读验证失败。"
+
+msgid "Invalid SL1 / SL1S file"
+msgstr "SL1 / SL1S 文件无效"
+
+msgid "Unable to initialize SVG parser."
+msgstr "无法初始化 SVG 解析器。"
+
+msgid "Unsupported SLA resin profile metadata."
+msgstr "不支持的 SLA 树脂预设元数据。"
+
+msgid "Invalid CTB run length prefix."
+msgstr "CTB 游程编码前缀无效。"
+
+msgid "Unexpected layer marker in legacy SLA preview."
+msgstr "旧版 SLA 预览中出现意外的层标记。"
+
+msgid "GOO template changed after inspection."
+msgstr "GOO 模板在检查后发生变化。"
+
+msgid "SL1 preview allocation failed"
+msgstr "SL1 预览内存分配失败"
+
+msgid "Cannot allocate legacy layer preview."
+msgstr "无法分配旧版切片层预览。"
+
+msgid "Original ARC filtered trace preview disagrees with statistics."
+msgstr "原厂 ARC 筛选轨迹预览与统计结果不一致。"
+
+msgid "Invalid laser vector settings."
+msgstr "激光矢量设置无效。"
+
+msgid "SLA layer geometry changed. Reopen this analysis after slicing."
+msgstr "SLA 层几何已变化，请重新切片后打开分析。"
+
+msgid "Cannot allocate vector preview."
+msgstr "无法分配矢量预览。"
+
+msgid "Cannot write vector analysis CSV."
+msgstr "无法写入矢量分析 CSV。"
+
+msgid "SLA geometry changed. Reopen this vector analysis."
+msgstr "SLA 几何已变化，请重新打开矢量分析。"
+
+msgid "SLA geometry changed during export."
+msgstr "导出期间 SLA 几何发生变化。"
+
+msgid "Invalid physical layer height."
+msgstr "实际物理层高无效。"
+
+msgid "Invalid manual layer zone; expected three numeric values."
+msgstr "手动层范围无效，应输入三个数值。"
+
+msgid "Invalid variable vector geometry settings."
+msgstr "可变层高矢量几何设置无效。"
+
+msgid "SLA geometry changed; reopen after slicing."
+msgstr "SLA 几何已变化，请重新切片后打开。"
+
+msgid "Variable SLA calculation canceled."
+msgstr "已取消 SLA 可变层高计算。"
+
+msgid "Cannot write variable geometry CSV."
+msgstr "无法写入可变层高几何 CSV。"
+
+msgid "Variable geometry changed; reopen the analysis."
+msgstr "可变层高几何已变化，请重新打开分析。"
+
+msgid "Profile CSV exceeds input limit."
+msgstr "工艺预设 CSV 超过输入大小限制。"
+
+msgid "Cannot read profile CSV."
+msgstr "无法读取工艺预设 CSV。"
+
+msgid "Cannot write offline profile CSV."
+msgstr "无法写入离线工艺预设 CSV。"
+
+msgid "SLA geometry changed during offline export."
+msgstr "离线导出期间 SLA 几何发生变化。"
+
+msgid "Cannot write offline JSON."
+msgstr "无法写入离线 JSON。"
+
+msgid "Cannot write offline work statistics."
+msgstr "无法写入离线作业统计。"
+
+msgid "Native geometry changed during original-slicer handoff."
+msgstr "原厂切片器交接期间原生几何发生变化。"
+
+msgid "Expected five explicit raw coordinate mapping values."
+msgstr "应提供五个明确的原始坐标映射值。"
+
+msgid "Invalid raw E/F reference."
+msgstr "原始 E/F 参考值无效。"
+
+msgid "Expected six raw integer E/F reference values."
+msgstr "应提供六个原始整数 E/F 参考值。"
+
+msgid "Expected two short-fill raw integer E/F values."
+msgstr "应提供两个短填充线原始整数 E/F 值。"
+
+msgid "Native geometry changed during ARC offline draft."
+msgstr "生成 ARC 离线草稿期间原生几何发生变化。"
+
+msgid "Invalid explicit ARC template raw coordinate or Z offset."
+msgstr "明确设置的 ARC 模板原始坐标或 Z 偏移无效。"
+
+msgid "Output cannot overwrite the original ARC source."
+msgstr "输出不得覆盖原始 ARC 源文件。"
+
+msgid "Native geometry changed during ARC template candidate."
+msgstr "生成 ARC 模板候选期间原生几何发生变化。"
+
+msgid "Invalid explicit ARC recipe raw coordinate mapping."
+msgstr "明确设置的 ARC 参考规则原始坐标映射无效。"
+
+msgid "Native geometry changed during ARC reference recipe candidate."
+msgstr "生成 ARC 参考规则候选期间原生几何发生变化。"
+
+msgid "SLA plate or geometry changed; settings not saved."
+msgstr "SLA 打印板或几何已变化，设置未保存。"
+
+msgid "No offline profiles to import."
+msgstr "没有可导入的离线预设。"
+
+msgid "Profile limit reached."
+msgstr "已达到预设数量上限。"
+
+msgid "Cannot write offline profile file."
+msgstr "无法写入离线预设文件。"
+
+msgid "Variable SLA worker did not return geometry."
+msgstr "SLA 可变层高后台任务未返回几何数据。"
+
+msgid "Invalid variable geometry layer count."
+msgstr "可变层高几何层数无效。"
+
+msgid "Unknown variable SLA worker failure."
+msgstr "SLA 可变层高后台任务发生未知错误。"
+
+msgid "Laser profile"
+msgstr "激光设备预设"
+
+msgid "Automatic SLA supports"
+msgstr "SLA 自动支撑"
+
+msgid "SLA hollowing"
+msgstr "SLA 掏空"
+
+msgid "Precise SLA plane cut"
+msgstr "SLA 精确平面切割"
+
+msgid "SLA mesh repair"
+msgstr "SLA 网格修复"
+
+msgid "SLA hollow cavity options"
+msgstr "SLA 掏空腔体设置"
+
+msgid "SLA object slicing mode"
+msgstr "SLA 对象切片模式"
+
+msgid "SLA object branching support profile"
+msgstr "SLA 对象分支支撑预设"
+
+msgid "SLA automatic support region mode"
+msgstr "SLA 自动支撑区域模式"
+
+msgid "Add native SLA support region"
+msgstr "添加原生 SLA 支撑区域"
+
+msgid "Translate SLA support points"
+msgstr "平移 SLA 支撑点"
+
+msgid "Edit SLA support points"
+msgstr "编辑 SLA 支撑点"
+
+msgid "Clear SLA miniature supports"
+msgstr "清空 SLA 短支撑"
+
+msgid "Edit SLA miniature support dimensions"
+msgstr "编辑 SLA 短支撑尺寸"
+
+msgid "Remove SLA miniature support"
+msgstr "删除 SLA 短支撑"
+
+msgid "Add SLA miniature supports"
+msgstr "添加 SLA 短支撑"
+
+msgid "Add cross-model SLA support"
+msgstr "添加跨模型 SLA 支撑"
+
+msgid "Remove cross-model SLA supports"
+msgstr "删除跨模型 SLA 支撑"
+
+msgid "Edit SLA individual support base sizes"
+msgstr "编辑 SLA 独立支撑底座尺寸"
+
+msgid "Edit SLA default native contact head shape"
+msgstr "编辑 SLA 默认原生接触头形状"
+
+msgid "Edit SLA individual native head widths"
+msgstr "编辑 SLA 独立原生接触头宽度"
+
+msgid "Replace SLA drain hole profiles"
+msgstr "替换 SLA 排液孔形状"
+
+msgid "Reorient SLA drain holes"
+msgstr "调整 SLA 排液孔方向"
+
+msgid "Delete SLA drain holes"
+msgstr "删除 SLA 排液孔"
+
+msgid "Resize SLA drain holes"
+msgstr "调整 SLA 排液孔尺寸"
+
+msgid "Toggle SLA pad"
+msgstr "切换 SLA 底筏"
+
+msgid "SLA native default pillar style"
+msgstr "SLA 原生默认立柱样式"
+
+msgid "SLA verified direct-head pillar style batch"
+msgstr "批量设置已验证 SLA 直接接触头立柱样式"
+
+msgid "SLA verified redundant crossbrace collision repair"
+msgstr "SLA 已验证冗余斜撑碰撞修复"
+
+msgid "SLA redundant crossbrace removal"
+msgstr "移除 SLA 冗余斜撑"
+
+msgid "SLA manual pillar connection"
+msgstr "SLA 手动立柱连接"
+
+msgid "SLA individual support-member dimensions and shape"
+msgstr "SLA 独立支撑杆尺寸与形状"
+
+msgid "SLA crossbrace diameter"
+msgstr "SLA 斜撑直径"
+
+msgid "Place verified SLA candidate drain hole"
+msgstr "放置已验证 SLA 候选排液孔"
+
+msgid "Add SLA miniature support"
+msgstr "添加 SLA 短支撑"
+
+msgid "Erase SLA support points"
+msgstr "擦除 SLA 支撑点"
+
+msgid "Place SLA outline support points"
+msgstr "沿轮廓布置 SLA 支撑点"
+
+msgid "Fill SLA region support points"
+msgstr "在区域内填充 SLA 支撑点"
+
+msgid "Fill SLA coplanar support points"
+msgstr "共面填充 SLA 支撑点"
+
+msgid "Fill SLA connected mesh plane support points"
+msgstr "连通网格平面填充 SLA 支撑点"
+
+msgid "Fill SLA connected curved patch support points"
+msgstr "连通曲面片填充 SLA 支撑点"
+
+msgid "Fill SLA smooth surface wrap support points"
+msgstr "光滑曲面包覆填充 SLA 支撑点"
+
+msgid "Paint SLA support points"
+msgstr "涂绘 SLA 支撑点"
+
+msgid "Box resize SLA support tips"
+msgstr "框选调整 SLA 支撑尖端"
+
+msgid "Box remove SLA support points"
+msgstr "框选删除 SLA 支撑点"
+
+msgid "Remove SLA support point"
+msgstr "删除 SLA 支撑点"
+
+msgid "Move SLA support point"
+msgstr "移动 SLA 支撑点"
+
+msgid "Add SLA support point"
+msgstr "添加 SLA 支撑点"
+
+msgid "Add SLA drain hole"
+msgstr "添加 SLA 排液孔"
+
+msgid "Create SLA Boolean result plate"
+msgstr "创建 SLA 布尔运算结果打印板"
+
+msgid "Create SLA drain plug plate"
+msgstr "创建 SLA 排液孔堵头打印板"
+
+#, c-format
+msgid " | %llu bytes"
+msgstr " | %llu 字节"
+
+msgid "PHZ (*.phz)"
+msgstr "PHZ 曝光文件 (*.phz)"
+
+msgid "PNG (*.png)"
+msgstr "PNG 图像 (*.png)"
+
+msgid "ZIP (*.zip)"
+msgstr "ZIP 压缩包 (*.zip)"
+
+msgid "SL1 (*.sl1)"
+msgstr "SL1 曝光文件 (*.sl1)"
+
+msgid "CTB/CBDDLP/Photon/PWS/PW0 (*.ctb;*.cbddlp;*.photon;*.pws;*.pw0)"
+msgstr "LCD 曝光文件 CTB/CBDDLP/Photon/PWS/PW0 (*.ctb;*.cbddlp;*.photon;*.pws;*.pw0)"
+
+msgid "PW0 (*.pw0)"
+msgstr "PW0 曝光文件 (*.pw0)"
+
+msgid "PWS (*.pws)"
+msgstr "PWS 曝光文件 (*.pws)"
+
+msgid "Photon (*.photon)"
+msgstr "Photon 曝光文件 (*.photon)"
+
+msgid "CBDDLP (*.cbddlp)"
+msgstr "CBDDLP 曝光文件 (*.cbddlp)"
+
+msgid "CTB (*.ctb)"
+msgstr "CTB 曝光文件 (*.ctb)"
+
+msgid "GOO (*.goo)"
+msgstr "GOO 曝光文件 (*.goo)"
+
+msgid "G-code (*.gcode)"
+msgstr "G-code 文件 (*.gcode)"
+
+msgid "CSV (*.csv)"
+msgstr "CSV 表格 (*.csv)"
+
+msgid "CFG (*.cfg)"
+msgstr "CFG 配置文件 (*.cfg)"
+
+msgid "JSON (*.json)"
+msgstr "JSON 数据文件 (*.json)"
+
+msgid "CFG / JSON (*.cfg;*.json)"
+msgstr "CFG / JSON 配置文件 (*.cfg;*.json)"
+
+msgid "Layer profile 1"
+msgstr "层循环档位 1"
+
+msgid "Layer profile 2"
+msgstr "层循环档位 2"
+
+msgid "Layer profile 3"
+msgstr "层循环档位 3"
+
+msgid "Layer profile 4"
+msgstr "层循环档位 4"
+
+msgid "Layer profile 5"
+msgstr "层循环档位 5"
+
+msgid "Layer profile 8"
+msgstr "层循环档位 8"
+
+msgid "Layer profile 11"
+msgstr "层循环档位 11"
+
+msgid "Layer profile 14"
+msgstr "层循环档位 14"
+
+msgid "Layer profile 18"
+msgstr "层循环档位 18"
+
+msgid "Layer profile 22"
+msgstr "层循环档位 22"
+
+msgid "Layer profile 24"
+msgstr "层循环档位 24"
+
+msgid "Move profile 120"
+msgstr "移动档位 120"
+
+msgid "Layer profile 200"
+msgstr "层循环档位 200"
+
+msgid "Move profile 300"
+msgstr "移动档位 300"
+
+msgid "Layer profile 400"
+msgstr "层循环档位 400"
+
+msgid "Layer profile 600"
+msgstr "层循环档位 600"
+
+msgid "Layer profile 800"
+msgstr "层循环档位 800"
+
+msgid "Layer profile 1000"
+msgstr "层循环档位 1000"
+
+msgid "Layer profile 1250"
+msgstr "层循环档位 1250"
+
+msgid "Layer profile 1500"
+msgstr "层循环档位 1500"
+
+msgid "Layer profile 1750"
+msgstr "层循环档位 1750"
+
+msgid "Layer profile 2000"
+msgstr "层循环档位 2000"
+
+msgid "Layer profile 2250"
+msgstr "层循环档位 2250"
+
+msgid "Move profile 5120"
+msgstr "移动档位 5120"
+
+msgid "Move profile 8000"
+msgstr "移动档位 8000"
+
+msgid "Layer profile 160"
+msgstr "层循环档位 160"
+
+msgid "Layer profile 1600"
+msgstr "层循环档位 1600"
+
+msgid "Layer profile 3040"
+msgstr "层循环档位 3040"
+
+msgid "Layer profile 4480"
+msgstr "层循环档位 4480"
+
+msgid "Layer profile 5920"
+msgstr "层循环档位 5920"
+
+msgid "Layer profile 7360"
+msgstr "层循环档位 7360"
+
+msgid "Layer profile 8800"
+msgstr "层循环档位 8800"
+
+msgid "Layer profile 10240"
+msgstr "层循环档位 10240"
+
+msgid "Layer profile 11680"
+msgstr "层循环档位 11680"
+
+msgid "Layer profile 13120"
+msgstr "层循环档位 13120"
+
+msgid "Physical width of the exposure display."
+msgstr "曝光屏幕的物理宽度。"
+
+msgid "Physical height of the exposure display."
+msgstr "曝光屏幕的物理高度。"
+
+msgid "Display pixels X"
+msgstr "屏幕 X 向像素数"
+
+msgid "Number of exposure pixels along the display X axis."
+msgstr "曝光屏幕 X 轴方向的像素数。"
+
+msgid "Display pixels Y"
+msgstr "屏幕 Y 向像素数"
+
+msgid "Number of exposure pixels along the display Y axis."
+msgstr "曝光屏幕 Y 轴方向的像素数。"
+
+msgid "Mirror the exposure image along the X axis."
+msgstr "沿 X 轴方向镜像曝光图像。"
+
+msgid "Mirror the exposure image along the Y axis."
+msgstr "沿 Y 轴方向镜像曝光图像。"
+
+msgid "Select the orientation of the exposure display."
+msgstr "选择曝光屏幕的横向或纵向方向。"
+
+msgid "Relative correction"
+msgstr "相对尺寸补偿"
+
+msgid "Relative scale correction factors."
+msgstr "相对尺寸缩放补偿系数。"
+
+msgid "Relative scale factor along the X axis (1 means unchanged)."
+msgstr "X 轴相对缩放系数（1 表示不变）。"
+
+msgid "Relative scale factor along the Y axis (1 means unchanged)."
+msgstr "Y 轴相对缩放系数（1 表示不变）。"
+
+msgid "Relative scale factor along the Z axis (1 means unchanged)."
+msgstr "Z 轴相对缩放系数（1 表示不变）。"
+
+msgid "Absolute correction"
+msgstr "绝对尺寸补偿"
+
+msgid "Absolute in-plane dimensional correction."
+msgstr "平面内的绝对尺寸补偿。"
+
+msgid "Elephant foot minimum width"
+msgstr "象脚补偿最小宽度"
+
+msgid "Minimum feature width protected during elephant foot compensation."
+msgstr "象脚补偿时需要保护的最小特征宽度。"
+
+msgid "Gamma correction"
+msgstr "灰度伽马校正"
+
+msgid "Gamma correction factor for raster exposure."
+msgstr "栅格曝光的伽马校正系数。"
+
+msgid "Resin color"
+msgstr "树脂颜色"
+
+msgid "Display color of the resin material."
+msgstr "树脂材料的显示颜色。"
+
+msgid "Resin type"
+msgstr "树脂类型"
+
+msgid "Select or enter the resin material type."
+msgstr "选择或输入树脂材料类型。"
+
+msgid "Initial layer height"
+msgstr "首层厚度"
+
+msgid "Physical thickness of the initial printed layer."
+msgstr "打印首层的物理厚度。"
+
+msgid "Nominal volume of a resin bottle."
+msgstr "单瓶树脂的标称容积。"
+
+msgid "Bottle weight"
+msgstr "树脂瓶重量"
+
+msgid "Nominal weight of the resin in a bottle."
+msgstr "单瓶树脂的标称重量。"
+
+msgid "Density of the resin material."
+msgstr "树脂材料的密度。"
+
+msgid "Cost per resin bottle in the selected currency."
+msgstr "所选币种下每瓶树脂的成本。"
+
+msgid "Number of layers used to transition from initial exposure to normal exposure."
+msgstr "从首层曝光过渡到普通曝光的层数。"
+
+msgid "Minimum exposure time"
+msgstr "普通层最小曝光时间"
+
+msgid "Minimum normal-layer exposure time allowed by the printer profile."
+msgstr "打印机预设允许的普通层最小曝光时间。"
+
+msgid "Maximum exposure time"
+msgstr "普通层最大曝光时间"
+
+msgid "Maximum normal-layer exposure time allowed by the printer profile."
+msgstr "打印机预设允许的普通层最大曝光时间。"
+
+msgid "Exposure duration for normal resin layers."
+msgstr "普通树脂切片层的曝光时长。"
+
+msgid "Minimum initial exposure time"
+msgstr "首层最小曝光时间"
+
+msgid "Minimum initial-layer exposure time allowed by the printer profile."
+msgstr "打印机预设允许的首层最小曝光时间。"
+
+msgid "Maximum initial exposure time"
+msgstr "首层最大曝光时间"
+
+msgid "Maximum initial-layer exposure time allowed by the printer profile."
+msgstr "打印机预设允许的首层最大曝光时间。"
+
+msgid "Exposure duration for the initial resin layer."
+msgstr "树脂首层的曝光时长。"
+
+msgid "Material correction"
+msgstr "材料尺寸补偿"
+
+msgid "Material-specific relative scale correction factors."
+msgstr "该材料专用的相对缩放补偿系数。"
+
+msgid "Material X correction"
+msgstr "材料 X 轴补偿"
+
+msgid "Material-specific X-axis scale correction factor."
+msgstr "该材料专用的 X 轴缩放补偿系数。"
+
+msgid "Material Y correction"
+msgstr "材料 Y 轴补偿"
+
+msgid "Material-specific Y-axis scale correction factor."
+msgstr "该材料专用的 Y 轴缩放补偿系数。"
+
+msgid "Material Z correction"
+msgstr "材料 Z 轴补偿"
+
+msgid "Material-specific Z-axis scale correction factor."
+msgstr "该材料专用的 Z 轴缩放补偿系数。"
+
+msgid "Resin vendor"
+msgstr "树脂品牌"
+
+msgid "Resin material provider."
+msgstr "树脂材料供应商。"
+
+msgid "Default resin material profile"
+msgstr "默认树脂材料预设"
+
+msgid "Default resin material preset reference."
+msgstr "默认树脂材料预设引用。"
+
+msgid "Resin material preset ID"
+msgstr "树脂材料预设标识"
+
+msgid "Identifier of the resin material preset."
+msgstr "树脂材料预设的标识符。"
+
+msgid "Default resin process profile"
+msgstr "默认树脂工艺预设"
+
+msgid "Default resin process preset reference."
+msgstr "默认树脂工艺预设引用。"
+
+msgid "Resin process preset ID"
+msgstr "树脂工艺预设标识"
+
+msgid "Identifier of the resin process preset."
+msgstr "树脂工艺预设的标识符。"
+
+msgid "Enable resin supports"
+msgstr "启用树脂支撑"
+
+msgid "Generate native resin supports for the model."
+msgstr "为模型生成原生树脂支撑。"
+
+msgid "Diameter of the contact tip at the model surface."
+msgstr "接触模型表面的支撑尖端直径。"
+
+msgid "Support head penetration"
+msgstr "支撑尖端嵌入深度"
+
+msgid "Contact tip penetration into the model."
+msgstr "支撑尖端嵌入模型的深度。"
+
+msgid "Support head width"
+msgstr "支撑接触头连接宽度"
+
+msgid "Width of the support contact head."
+msgstr "支撑接触头的连接宽度。"
+
+msgid "Support pillar diameter"
+msgstr "支撑立柱直径"
+
+msgid "Nominal diameter of the support pillar."
+msgstr "支撑立柱的标称直径。"
+
+msgid "Small pillar diameter ratio"
+msgstr "细支撑柱直径比例"
+
+msgid "Small pillar diameter as a percentage of the nominal pillar diameter."
+msgstr "细支撑柱相对于标称立柱直径的比例。"
+
+msgid "Maximum bridges on a pillar"
+msgstr "立柱最大连接杆数量"
+
+msgid "Maximum number of bridges attached to a support pillar."
+msgstr "一根支撑立柱允许连接的最大连接杆数。"
+
+msgid "Pillar connection mode"
+msgstr "立柱交叉连接方式"
+
+msgid "Select the pattern of links between support pillars."
+msgstr "选择支撑立柱之间的连接方式。"
+
+msgid "Support on build plate only"
+msgstr "仅从打印平台生成支撑"
+
+msgid "Generate support anchors only on the build plate."
+msgstr "仅在打印平台上生成支撑锚点。"
+
+msgid "Support pillar widening factor"
+msgstr "立柱增粗系数"
+
+msgid "Widening factor for pillars when the native support algorithm requires it."
+msgstr "原生支撑算法需要时使用的立柱增粗系数。"
+
+msgid "Support base diameter"
+msgstr "支撑底座直径"
+
+msgid "Nominal diameter of the support base."
+msgstr "支撑底座的标称直径。"
+
+msgid "Support base height"
+msgstr "支撑底座高度"
+
+msgid "Nominal height of the support base."
+msgstr "支撑底座的标称高度。"
+
+msgid "Support base safety distance"
+msgstr "底座模型安全间隙"
+
+msgid "Minimum clearance between support bases and the model."
+msgstr "支撑底座与模型之间的最小安全间隙。"
+
+msgid "Critical angle used when planning native supports."
+msgstr "规划原生支撑时使用的临界角。"
+
+msgid "Maximum length of a support connection bridge."
+msgstr "支撑连接杆的最大长度。"
+
+msgid "Maximum pillar link distance"
+msgstr "立柱最大连接间距"
+
+msgid "Maximum allowed distance for automatically linking pillars; zero disables such links."
+msgstr "允许自动连接立柱的最大间距；0 表示禁用此类连接。"
+
+msgid "Height of the model above the build plate when using lifted supports."
+msgstr "使用抬高支撑时模型相对打印平台的高度。"
+
+msgid "Relative density of automatic support contacts."
+msgstr "自动支撑接触点的相对密度。"
+
+msgid "Minimum distance between support points"
+msgstr "最小支撑点间距"
+
+msgid "Minimum distance between automatically placed support contacts."
+msgstr "自动放置支撑接触点之间的最小间距。"
+
+msgid "Enable resin pad"
+msgstr "启用树脂底筏"
+
+msgid "Enable the native resin pad."
+msgstr "启用原生树脂底筏。"
+
+msgid "Thickness of the pad wall."
+msgstr "底筏壁的厚度。"
+
+msgid "Height of the pad wall."
+msgstr "底筏壁的高度。"
+
+msgid "Size of the pad brim extension."
+msgstr "底筏边缘向外扩展的尺寸。"
+
+msgid "Pad maximum merge distance"
+msgstr "底筏最大合并间距"
+
+msgid "Maximum gap for merging neighboring pad regions."
+msgstr "允许合并相邻底筏区域的最大间距。"
+
+msgid "Pad wall slope"
+msgstr "底筏壁斜角"
+
+msgid "Slope angle of the pad wall."
+msgstr "底筏侧壁的倾斜角度。"
+
+msgid "Generate a pad around the model rather than lifting it above the pad."
+msgstr "围绕模型生成底筏，而不是将模型抬高至底筏上方。"
+
+msgid "Pad around all objects"
+msgstr "所有对象周围生成底筏"
+
+msgid "Apply the around-object pad option to all applicable objects."
+msgstr "对所有适用对象启用周围底筏。"
+
+msgid "Pad to object gap"
+msgstr "底筏与模型间隙"
+
+msgid "Gap between the surrounding pad and the model."
+msgstr "周围底筏与模型之间的间隙。"
+
+msgid "Pad connector spacing"
+msgstr "底筏连接间距"
+
+msgid "Spacing of the connectors between the pad and the model."
+msgstr "底筏与模型之间连接件的间距。"
+
+msgid "Pad connector width"
+msgstr "底筏连接宽度"
+
+msgid "Width of the connectors between the pad and the model."
+msgstr "底筏与模型之间连接件的宽度。"
+
+msgid "Pad connector penetration"
+msgstr "底筏连接嵌入深度"
+
+msgid "Penetration depth of the pad connectors into the model."
+msgstr "底筏连接件嵌入模型的深度。"
+
+msgid "Enable resin hollowing"
+msgstr "启用树脂掏空"
+
+msgid "Hollow the resin model using its configured wall parameters."
+msgstr "使用设置的壁厚参数掏空树脂模型。"
+
+msgid "Minimum wall thickness for the hollowed model."
+msgstr "掏空模型的最小壁厚。"
+
+msgid "Quality of the geometric hollowing calculation; higher precision may take longer."
+msgstr "掏空几何计算的质量，精度越高可能耗时越长。"
+
+msgid "Distance used to close small gaps during hollowing."
+msgstr "掏空过程中用于闭合小间隙的距离。"
+
+msgid "Override"
+msgstr "独立覆盖"
+
+msgid "Hover the cursor over buttons to find more information\nor click this button."
+msgstr "将鼠标悬停在按钮上查看详细信息，\n或单击此按钮。"
+
+msgid "For support enforcers only"
+msgstr "仅在强制支撑区域生成"
+
+msgid "Around object"
+msgstr "围绕对象"
+
+msgid "Below object"
+msgstr "对象下方"

@@ -260,6 +260,8 @@
 #include "slic3r/Config/Snapshot.hpp"
 #include "Preferences.hpp"
 #include "Tab.hpp"
+#include "Field.hpp"
+#include "Widgets/ComboBox.hpp"
 #include "UpdateDialogs.hpp"
 #include "Mouse3DController.hpp"
 #include "RemovableDriveManager.hpp"
@@ -1372,6 +1374,13 @@ void GUI_App::post_init()
         plater_->select_view_3D("3D");
         mainframe->Show(true);
         mainframe->Layout();
+        if(!resin_ui::contains_han(_L("Resin visual parameter center"))||
+           _L("Resin visual parameter center")!=wxString::FromUTF8("光固化可视化参数中心")||
+           !resin_ui::contains_han(_L("Support point added. Rebuilding supports."))){
+            BOOST_LOG_TRIVIAL(error)<<"Workspace smoke: FAIL real Simplified Chinese catalog not active";
+            return;
+        }
+        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual Simplified Chinese runtime catalog activated";
         BOOST_LOG_TRIVIAL(info) << "Workspace smoke: waiting for visible Prepare canvas";
         auto* timer = new wxTimer(mainframe);
         auto count = std::make_shared<int>(0);
@@ -7534,8 +7543,10 @@ void GUI_App::post_init()
                                     if(!edit)return;
                                 auto* viewport=wxWindow::FindWindowByName("entropy-sla-manual-parameter-viewport",edit);
                                     auto* ok_button=wxWindow::FindWindowById(wxID_OK,edit);
+                                    auto* cancel_button=wxWindow::FindWindowById(wxID_CANCEL,edit);
                                     auto* preview_image=wxWindow::FindWindowByName("entropy-sla-manual-preview-bitmap",edit);
-                                    if(!viewport||!viewport->IsShownOnScreen()||!ok_button||!preview_image||
+                                    if(!viewport||!viewport->IsShownOnScreen()||!ok_button||!cancel_button||!preview_image||
+                                       !resin_ui::contains_han(ok_button->GetLabel())||!resin_ui::contains_han(cancel_button->GetLabel())||
                                        !edit->GetScreenRect().Contains(ok_button->GetScreenRect())||!edit->GetScreenRect().Contains(preview_image->GetScreenRect())||
                                        !entropy_check_report_chart(edit,"entropy-sla-manual-preview-bitmap","manual brace requested geometry")){edit->EndModal(wxID_CANCEL);return;}
                                     auto* operation=dynamic_cast<wxChoice*>(wxWindow::FindWindowByName("entropy-sla-manual-operation",edit));
@@ -10147,7 +10158,7 @@ void GUI_App::post_init()
                         for(const char* name:names){
                             auto* category=dynamic_cast<wxButton*>(wxWindow::FindWindowByName(wxString("entropy-resin-category-")+wxString::FromUTF8(name),mainframe));
                             auto* group=wxWindow::FindWindowByName(wxString("entropy-resin-group-")+wxString::FromUTF8(name),mainframe);
-                            if(!category||!category->GetBitmap().IsOk()||!group)throw std::runtime_error("Missing resin category or glyph");
+                            if(!category||!category->GetBitmap().IsOk()||!group||!resin_ui::contains_han(category->GetLabelText()))throw std::runtime_error("Missing resin category, Chinese caption or glyph");
                             if(category->IsEnabled()){
                                 wxCommandEvent click(wxEVT_BUTTON,category->GetId());click.SetEventObject(category);category->GetEventHandler()->ProcessEvent(click);
                             }
@@ -10155,6 +10166,13 @@ void GUI_App::post_init()
                             for(auto* child:group->GetChildren()){
                                 auto* command=dynamic_cast<wxButton*>(child);
                                 if(!command||!command->GetBitmap().IsOk())throw std::runtime_error("Missing native resin action glyph");
+                                const auto caption=command->GetLabelText();
+                                const bool format_only=caption=="PHZ"||caption=="CTB / PWS"||caption=="GOO"||caption=="SL1";
+                                if((!format_only&&!resin_ui::contains_han(caption))||
+                                   !command->GetToolTip()||!resin_ui::contains_han(command->GetToolTip()->GetTip())){
+                                    BOOST_LOG_TRIVIAL(error)<<"Workspace smoke: untranslated resin action id="<<into_u8(command->GetName())<<" label="<<into_u8(caption);
+                                    throw std::runtime_error("Native resin action missing Chinese label or tooltip");
+                                }
                                 ++visual_tools;
                             }
                             for(const char* other:names)if(std::string(other)!=name){
@@ -10166,6 +10184,7 @@ void GUI_App::post_init()
                         switch_resin_workspace(false);verify_visibility(false);entropy_capture_gui_fixture(mainframe,"lcd-workspace");
                         switch_resin_workspace(true);verify_visibility(true);entropy_capture_gui_fixture(mainframe,"sla-workspace");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual six resin ribbon categories and 37 native action glyphs verified";
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual Chinese six categories and 37 action captions and tooltips verified";
                         auto* collapse=wxWindow::FindWindowByName("entropy-resin-collapse-tools",mainframe);
                         auto* ribbon=wxWindow::FindWindowByName("entropy-resin-tools",mainframe);
                         if(!collapse||!ribbon)throw std::runtime_error("Missing native resin ribbon fold control");
@@ -10194,19 +10213,55 @@ void GUI_App::post_init()
                             if(!dialog)return;
                             auto* list=dynamic_cast<wxListBox*>(wxWindow::FindWindowByName("entropy-resin-atlas-groups",dialog));
                             auto* values=dynamic_cast<wxListCtrl*>(wxWindow::FindWindowByName("entropy-resin-atlas-values",dialog));
-                            bool ok=list&&values&&list->GetCount()==18;
+                            bool ok=list&&values&&list->GetCount()==18&&resin_ui::contains_han(dialog->GetTitle());
+                            size_t localized_rows=0;
                             if(ok)for(int group=0;group<18;++group){
                                 list->SetSelection(group);
                                 wxCommandEvent select(wxEVT_LISTBOX,list->GetId());select.SetEventObject(list);select.SetInt(group);list->GetEventHandler()->ProcessEvent(select);
                                 auto* bitmap=dynamic_cast<wxStaticBitmap*>(wxWindow::FindWindowByName("entropy-resin-atlas-diagram",dialog));
-                                if(!bitmap||!bitmap->GetBitmap().IsOk()||values->GetItemCount()==0){ok=false;break;}
+                                if(!bitmap||!bitmap->GetBitmap().IsOk()||values->GetItemCount()==0||!resin_ui::contains_han(list->GetString(group))){ok=false;break;}
+                                for(long row=0;row<values->GetItemCount();++row){
+                                    const auto name=values->GetItemText(row,0);
+                                    if(!resin_ui::contains_han(name)||name==_L("Native parameter")){
+                                        BOOST_LOG_TRIVIAL(error)<<"Workspace smoke: untranslated native parameter label group="<<group<<" row="<<row<<" label="<<into_u8(name);
+                                        ok=false;break;
+                                    }
+                                    ++localized_rows;
+                                }
+                                if(!ok)break;
+                                // Display labels for the stored enum and bool tokens, not raw identifiers.
+                                if(group==0&&(values->GetItemCount()<3||!resin_ui::contains_han(values->GetItemText(2,1)))){ok=false;break;}
+                                if(group==1&&!resin_ui::contains_han(values->GetItemText(0,1))){ok=false;break;}
+                                if(group==7&&!resin_ui::contains_han(values->GetItemText(1,1))){ok=false;break;}
+                                if(group==13&&!resin_ui::contains_han(values->GetItemText(4,1))){ok=false;break;}
+                                if(group==10)entropy_capture_gui_fixture(dialog,"zh-cn-timing-atlas");
+                                if(group==7)entropy_capture_gui_fixture(dialog,"zh-cn-material-atlas");
                                 if(group==0){entropy_capture_gui_fixture(dialog,"parameter-atlas");auto* tab=wxGetApp().get_tab(Preset::TYPE_SLA_PRINT);const auto* value=tab&&tab->get_config()?tab->get_config()->option("layer_height"):nullptr;if(!value||values->GetItemText(0,1)!=from_u8(value->serialize())){ok=false;break;}}
                             }
+                            if(ok)BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual Chinese atlas labels and enum/boolean values verified, rows="<<localized_rows;
                             *atlas_ok=ok;dialog->EndModal(wxID_CANCEL);
                         });
                         wxCommandEvent open(wxEVT_BUTTON,atlas->GetId());open.SetEventObject(atlas);atlas->GetEventHandler()->ProcessEvent(open);
                         if(!*atlas_ok)throw std::runtime_error("Native resin parameter center did not render 18 live groups");
                         BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: real native resin visual parameter center rendered all 18 preset groups";
+                        // Exercise the same native editable choice control that the
+                        // real preset pages use. Chinese display labels must round-trip
+                        // to the exact existing English serialization keys.
+                        wxDialog choices(mainframe,wxID_ANY,_L("Resin visual parameter center"));
+                        for(const auto& sample:std::array<std::pair<const char*,const char*>,2>{{{"material_type","Flexible"},{"sla_archive_format","SL1SVG"}}}){
+                            const auto* def=print_config_def.get(sample.first);
+                            if(!def)throw std::runtime_error("Missing resin string enum definition");
+                            auto field=Field::Create<Choice>(&choices,*def,sample.first);
+                            auto* combo=dynamic_cast<::ComboBox*>(field->getWindow());
+                            if(!combo)throw std::runtime_error("Missing native localized resin choice");
+                            combo->SetSelection(1);
+                            const auto label=combo->GetValue();
+                            const bool correct=resin_ui::contains_han(label)&&boost::any_cast<std::string>(field->get_value())==sample.second;
+                            // Destroy the window before the bound field callbacks leave scope.
+                            choices.DestroyChildren();
+                            if(!correct)throw std::runtime_error("Localized resin choice changed its stored token");
+                        }
+                        BOOST_LOG_TRIVIAL(info)<<"Workspace smoke: actual Chinese material and archive choices preserve serialized tokens";
 
                     }
 
@@ -19098,6 +19153,15 @@ bool GUI_App::load_language(wxString language, bool initial)
 	    wxFileTranslationsLoader::AddCatalogLookupPathPrefix(from_u8(localization_dir()));
     	// Get the active language from PrusaSlicer.ini, or empty string if the key does not exist.
         language = app_config->get("language");
+        // This Z1 release requested a Chinese-first interface. Migrate the
+        // old English/default setting once; preserve other explicit languages
+        // and all changes made later in Preferences.
+        if(is_editor()&&app_config->get("entropy_zh_ui_migrated")!="1"){
+            if(language.empty()||language.Lower().StartsWith("en")){
+                language="zh_CN";app_config->set("language","zh_CN");
+            }
+            app_config->set("entropy_zh_ui_migrated","1");
+        }
         if (! language.empty())
         	BOOST_LOG_TRIVIAL(info) << boost::format("language provided by OrcaSlicer.conf: %1%") % language;
         else {

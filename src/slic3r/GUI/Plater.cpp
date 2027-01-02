@@ -22539,7 +22539,7 @@ bool Plater::apply_sla_orientation_option(size_t object_index,size_t instance_in
     if(!sla::apply_orientation_option_to_instance(object,instance_index,option,expected_before))return false;
     const auto after=instance->get_transformation();
     instance->set_transformation(before);object.invalidate_bounding_box();
-    take_snapshot("SLA orientation comparison");
+    take_snapshot(_u8L("SLA orientation comparison"));
     instance->set_transformation(after);object.invalidate_bounding_box();
     // Unlike changed_object(), do not translate every sibling to the bed.
     // Only the explicitly selected instance was rotated and dropped.
@@ -23917,7 +23917,7 @@ int Plater::create_sla_boolean_result_plate(indexed_triangle_set mesh)
     object->config.set_key_value("pad_enable",new ConfigOptionBool(false));
     object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
     auto* instance=object->add_instance();
-    TakeSnapshot snapshot(this,"Create SLA Boolean result plate");
+    TakeSnapshot snapshot(this,_u8L("Create SLA Boolean result plate"));
     const int index=p->partplate_list.create_plate();
     if(index<0)return -1;
     auto* plate=p->partplate_list.get_plate(index);
@@ -23978,7 +23978,7 @@ int Plater::create_sla_drain_plug_plate(const sla::DrainHoles& holes,const std::
     object->config.set_key_value("hollowing_enable",new ConfigOptionBool(false));
     auto* instance=object->add_instance();
     // One snapshot covers both the new plate and its independent native model.
-    TakeSnapshot snapshot(this,"Create SLA drain plug plate");
+    TakeSnapshot snapshot(this,_u8L("Create SLA drain plug plate"));
     const int plate_index=p->partplate_list.create_plate();
     if (plate_index<0) return -1;
     auto* plate=p->partplate_list.get_plate(plate_index);
